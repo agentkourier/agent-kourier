@@ -57,12 +57,13 @@ thread. Replies and questions come back in the same thread, and the session surv
     New in 0.10.1: the experimental Claude Managed Agents add-on no longer fails a turn whose session idles on a sandbox
     tool call that has already returned ([release notes](release-notes.md#version-0101)). In 0.10.0 the add-on began
     creating its sessions with the vaults you name, so an MCP server of the agent can get its credential from a vault
-    ([release notes](release-notes.md#version-0100)). In 0.9.0 a **Stop** button in the thread cancels the agent's task, and a question the agent asks can notify the people
-    a Binding declares ([release notes](release-notes.md#version-090)). In 0.8.0 the experimental AX add-on became a
-    Task launcher that runs your own agent image in an AX Task ([Connect the AX add-on](how-to/connect-ax.md)). The
-    Claude Managed Agents and AX [add-ons](explanation/add-ons.md) arrived in 0.7.0, both experimental. Microsoft Teams
-    ([Configure Microsoft Teams](how-to/configure-teams.md)) and webhooks ([Start agents from
-    webhooks](how-to/receive-webhooks.md)) arrived in 0.6.0, both experimental.
+    ([release notes](release-notes.md#version-0100)). In 0.9.0 a **Stop** button in the thread cancels the agent's task,
+    and a question the agent asks can notify the people a Binding declares ([release
+    notes](release-notes.md#version-090)). In 0.8.0 the experimental AX add-on became a Task launcher that runs your own
+    agent image in an AX Task ([Connect the AX add-on](how-to/connect-ax.md)). The Claude Managed Agents and AX
+    [add-ons](explanation/add-ons.md) arrived in 0.7.0, both experimental. Microsoft Teams ([Configure Microsoft
+    Teams](how-to/configure-teams.md)) and webhooks ([Start agents from webhooks](how-to/receive-webhooks.md)) arrived
+    in 0.6.0, both experimental.
 
 ## What Agent Kourier handles
 
