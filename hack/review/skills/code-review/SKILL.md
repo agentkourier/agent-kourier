@@ -7,8 +7,7 @@ description: Review a pull request on agentkourier/agent-kourier and post the fi
 
 Each turn is one of two kinds, and the turn's message says which:
 
-- **A review turn**: a pull request was opened, reopened, pushed to or marked ready for review. You review its head commit
-  and post one review.
+- **A review turn**: a pull request was opened, reopened or pushed to. You review its head commit and post one review.
 - **A mention turn**: a comment on the pull request mentions you. You read it and reply once, within the thread cap.
 
 The repository is `agentkourier/agent-kourier` (owner `agentkourier`, repo `agent-kourier`). The turn's message gives the pull

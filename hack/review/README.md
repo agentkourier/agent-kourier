@@ -30,8 +30,10 @@ Not in this directory, and deployed where the broker runs (the maintainer's clus
   out unauthenticated.
 - **Agent Kourier's ChatConnection, Binding and AgentBackend** for the App's webhook. They follow the
   [GitHub webhook guide](../../docs/how-to/webhooks/github.md), with three changes: the identity is the App's login,
-  `kourier-review[bot]`; the review trigger has no `exclude: {draft: '^true$'}`, so drafts are reviewed; each prompt
-  template names the App's login, since the agent counts its own comments by it. People mention it as `@kourier-review`.
+  `kourier-review[bot]`; the review trigger has no `exclude: {draft: '^true$'}`, so drafts are reviewed, and its `action`
+  drops `ready_for_review` (`^(opened|reopened|synchronize)$`), since a draft was already reviewed at its head and marking
+  it ready would review the same commit again; each prompt template names the App's login, since the agent counts its own
+  comments by it. People mention it as `@kourier-review`.
 - **A token rotator.** An App's installation token expires after an hour (GitHub's documentation), and the vault holds it as
   a `static_bearer`, which nothing refreshes. A CronJob mints a new one every 30 minutes, so one missed run still leaves a
   valid token, and updates the credential (below).
