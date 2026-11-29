@@ -306,7 +306,7 @@ Every duration is a Go duration, such as `90s` or `720h`, of zero or more unless
 | `CMA_ENVIRONMENT_ID` | Required | The environment sessions run in. | `addons.cma.environmentId` |
 | `ANTHROPIC_API_KEY` | None | The API key, read by the Anthropic Go SDK. The SDK reads its other `ANTHROPIC_*` variables too, such as `ANTHROPIC_BASE_URL`. | `addons.cma.anthropicApiKeySecret`; the others through `addons.cma.extraEnv` |
 | `TOOL_RESULT_TIMEOUT` | `10m`<!--addon-limit:cma.tool-result-timeout--> | How long a turn waits, with no session event, on a tool the sandbox runs. `0` waits for ever. | `addons.cma.toolResultTimeout` |
-| `CMA_VAULT_IDS` | None | The [vaults](#vaults) each new session is created with, separated by commas, in order: the first vault with a credential for an MCP server wins. Space around an ID is dropped. Each ID is `vlt_` and then letters and digits, none twice, at most `16`<!--addon-limit:cma.vault-ids-->. A session keeps the vaults it was created with. | `addons.cma.vaultIds`, a list |
+| `CMA_VAULT_IDS` | None | The [vaults](#vaults) each new session is created with, separated by commas, in order: the Claude Managed Agents documentation says the first vault with a credential for an MCP server wins (not tested here). Space around an ID is dropped. Each ID is `vlt_` and then letters and digits, none twice, at most `16`<!--addon-limit:cma.vault-ids-->. A session keeps the vaults it was created with. | `addons.cma.vaultIds`, a list |
 
 ### Every add-on's
 

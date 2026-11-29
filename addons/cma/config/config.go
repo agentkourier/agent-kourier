@@ -20,9 +20,10 @@ var (
 	vaultIDs          = settings.Func("CMA_VAULT_IDS", "", parseVaultIDs)
 )
 
-// maxVaultIDs is the most vaults CMA_VAULT_IDS may name. The Managed Agents API documents no limit of its own; a
-// session matches an MCP server's credential in the first vault that has one, so a long list is a mistake more often
-// than a need.
+// maxVaultIDs is the most vaults CMA_VAULT_IDS may name. The Managed Agents API documents no limit of its own; its
+// documentation says a session matches an MCP server's credential in the first vault that has one (not tested here),
+// so a long list is a mistake more often than a need. values.schema.json's maxItems for addons.cma.vaultIds is the same
+// number (test/chart holds it).
 const maxVaultIDs = 16
 
 // Vars are the adapter's own variables, in the order they are read (runtime.Addon.Settings).
@@ -56,9 +57,6 @@ func parseVaultIDs(v string, _ settings.Values) ([]string, error) {
 		return nil, nil
 	}
 	entries := strings.Split(v, ",")
-	if len(entries) > maxVaultIDs {
-		return nil, fmt.Errorf("CMA_VAULT_IDS names %d vaults, and a session may carry at most %d", len(entries), maxVaultIDs)
-	}
 	ids := make([]string, 0, len(entries))
 	seen := make(map[string]int, len(entries))
 	for i, e := range entries {
@@ -74,6 +72,10 @@ func parseVaultIDs(v string, _ settings.Values) ([]string, error) {
 		}
 		seen[id] = i + 1
 		ids = append(ids, id)
+	}
+	// After the loop, so that a trailing comma or a bad entry is named as such, not counted as one vault too many.
+	if len(ids) > maxVaultIDs {
+		return nil, fmt.Errorf("CMA_VAULT_IDS names %d vaults, and a session may carry at most %d", len(ids), maxVaultIDs)
 	}
 	return ids, nil
 }

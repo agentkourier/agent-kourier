@@ -122,6 +122,8 @@ var addOns = []addOn{
 			{"a timeout that is not a duration", []string{"--set", "addons.cma.toolResultTimeout=later"}, "/addons/cma/toolResultTimeout", nil},
 			{"a vault ID without its prefix", []string{"--set", "addons.cma.vaultIds={ghp_x}"}, "/addons/cma/vaultIds/0", nil},
 			{"a vault named twice", []string{"--set", "addons.cma.vaultIds={vlt_a,vlt_a}"}, "/addons/cma/vaultIds", nil},
+			// The add-on's own limit, which addons/cma/config's TestChartVaultLimit holds the schema to.
+			{"more vaults than the add-on takes", []string{"--set", "addons.cma.vaultIds={vlt_0,vlt_1,vlt_2,vlt_3,vlt_4,vlt_5,vlt_6,vlt_7,vlt_8,vlt_9,vlt_10,vlt_11,vlt_12,vlt_13,vlt_14,vlt_15,vlt_16}"}, "/addons/cma/vaultIds", nil},
 			{"a ServiceAccount setting, which the add-on has not", []string{"--set", "addons.cma.serviceAccount.annotations.a=b"}, "additional properties 'serviceAccount' not allowed", nil},
 		},
 		policies: []policyCase{

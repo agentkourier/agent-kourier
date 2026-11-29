@@ -259,7 +259,7 @@
             "anthropicApiKeySecret": {"$ref": "#/definitions/secretKey"},
             "sessionIdleTTL": {"$ref": "#/definitions/durationOrZero"},
             "toolResultTimeout": {"$ref": "#/definitions/durationOrZero"},
-            "vaultIds": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^vlt_[A-Za-z0-9]+$"}, "description": "the CMA vaults each new session is created with (CMA_VAULT_IDS), in order; the add-on refuses more than it allows"},
+            "vaultIds": {"type": "array", "uniqueItems": true, "maxItems": 16, "items": {"type": "string", "pattern": "^vlt_[A-Za-z0-9]+$"}, "description": "the CMA vaults each new session is created with (CMA_VAULT_IDS), in order; at most 16, the add-on's own limit"},
             "taskRetention": {"$ref": "#/definitions/durationOrZero"},
             "logLevel": {"enum": ["debug", "info", "warn", "error"]},
             "auth": {

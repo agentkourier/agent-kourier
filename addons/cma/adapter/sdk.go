@@ -17,8 +17,8 @@ type SDK struct {
 	AgentID       string
 	EnvironmentID string
 	// VaultIDs are the vaults a new session is created with, in order, which the API matches an MCP server's
-	// credential in (the first vault with a match wins). The API takes them at create only, so a session keeps the
-	// vaults it was created with.
+	// credential in (its documentation says the first vault with a match wins; not tested here). The API takes them at
+	// create only, so a session keeps the vaults it was created with.
 	VaultIDs []string
 }
 

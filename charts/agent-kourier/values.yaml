@@ -547,9 +547,9 @@ addons:
     # Empty is the add-on's default, 10m; "0" waits for ever.
     toolResultTimeout: ""
     # The CMA vaults each new session is created with (CMA_VAULT_IDS, joined with commas), such as [vlt_011CZkZDLs7fYzm1hXNPeRjv]: the
-    # credentials an MCP server of the agent needs. In order: the first vault with a credential for the server wins. Empty creates sessions
-    # with none. Each ID is vlt_ and then letters and digits, and none twice (the render refuses either); the add-on refuses to start with more
-    # IDs than its limit (the limits reference has it). A session keeps the vaults it was created with: a change reaches only the sessions
+    # credentials an MCP server of the agent needs. In order: the Claude Managed Agents documentation says the first vault with a credential
+    # for the server wins (not tested here). Empty creates sessions with none. Each ID is vlt_ and then letters and digits, none twice, and at
+    # most 16 of them, the add-on's own limit (the render refuses any of the three, and the add-on refuses more than 16 at start). A session keeps the vaults it was created with: a change reaches only the sessions
     # created after the add-on restarts, and a session it restores from its store keeps its own.
     vaultIds: []
     # How long the add-on keeps a settled task, and its message IDs, before it deletes them (TASK_RETENTION), a Go duration. Empty is the

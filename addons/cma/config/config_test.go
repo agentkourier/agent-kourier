@@ -112,6 +112,10 @@ func TestRefused(t *testing.T) {
 			"CMA_VAULT_IDS entry 3 repeats entry 1"},
 		{"over the cap", map[string]string{"CMA_VAULT_IDS": vaults(maxVaultIDs + 1)},
 			fmt.Sprintf("CMA_VAULT_IDS names %d vaults, and a session may carry at most %d", maxVaultIDs+1, maxVaultIDs)},
+		{"at the cap with a trailing comma", map[string]string{"CMA_VAULT_IDS": vaults(maxVaultIDs) + ","},
+			fmt.Sprintf("CMA_VAULT_IDS entry %d is empty: separate the vault IDs with single commas", maxVaultIDs+1)},
+		{"over the cap with a bad entry", map[string]string{"CMA_VAULT_IDS": vaults(maxVaultIDs) + ",ghp_fake"},
+			fmt.Sprintf("CMA_VAULT_IDS entry %d is not a vault ID: vlt_ and then letters and digits", maxVaultIDs+1)},
 		{"own before shared", map[string]string{"CMA_AGENT_ID": "", "LOG_LEVEL": "chatty"},
 			"CMA_AGENT_ID is required\n" + `LOG_LEVEL "chatty" is not debug, info, warn or error`},
 	} {
@@ -137,7 +141,7 @@ func vaults(n int) string {
 }
 
 // CMA_VAULT_IDS: unset is no vaults, and the IDs keep their order, which is the order the API matches credentials in
-// (the first vault with a match wins). Space around an ID is dropped.
+// (its documentation says the first vault with a match wins). Space around an ID is dropped.
 func TestVaultIDs(t *testing.T) {
 	for _, tc := range []struct {
 		name, v string
