@@ -210,3 +210,158 @@ func TestPauseAsksOnlyAboutCallsNeedingApproval(t *testing.T) {
 		t.Errorf("tool = %v", tool)
 	}
 }
+
+// In multi-agent self-hosted sessions, a trailing session.status_idle(requires_action) snapshot can arrive after
+// user.tool_result for one of the sandbox calls it names. That completed sandbox call is still a wait, not an
+// unanswerable approval pause.
+func TestTrailingIdleNamingCompletedSandboxToolIsIgnored(t *testing.T) {
+	fake := newFake(nil)
+	fake.respond = func(session string, _ Outbound) []Event {
+		go func() {
+			time.Sleep(50 * time.Millisecond)
+			fake.publish(session,
+				Event{Type: evUserToolResult, ToolUseID: "sevt_b", Content: []ContentBlock{{Type: "text", Text: "ok-b"}}},
+				running(), say("all done"), idle(stopEndTurn))
+		}()
+		return []Event{
+			{Type: evUserMessage, ProcessedAt: processed()}, running(),
+			toolUse("sevt_a", "bash", map[string]any{"command": "echo a"}, permissionAllow),
+			toolUse("sevt_b", "bash", map[string]any{"command": "echo b"}, permissionAllow),
+			{Type: evUserToolResult, ToolUseID: "sevt_a", Content: []ContentBlock{{Type: "text", Text: "ok-a"}}},
+			idle(stopRequiresAction, "sevt_a", "sevt_b"),
+		}
+	}
+	task, _ := turn(t, newStallHandler(t, fake, time.Second), userText("", "fan out"))
+	if task.Status.State != a2a.TaskStateCompleted {
+		t.Fatalf("state = %s (%q), want completed", task.Status.State, statusText(task))
+	}
+	if !strings.Contains(artifactText(task), "all done") {
+		t.Errorf("text = %q", artifactText(task))
+	}
+}
+
+// A trailing idle naming a just-completed sandbox call alongside a pending approval asks only about the approval.
+func TestTrailingIdleWithCompletedSandboxToolAsksOnlyApproval(t *testing.T) {
+	fake := newFake(script(
+		toolUse("sevt_done", "bash", map[string]any{"command": "date"}, permissionAllow),
+		Event{Type: evUserToolResult, ToolUseID: "sevt_done", Content: []ContentBlock{{Type: "text", Text: "now"}}},
+		toolUse("sevt_ask", "bash", map[string]any{"command": "kubectl rollout restart"}, permissionAsk),
+		idle(stopRequiresAction, "sevt_done", "sevt_ask"),
+	))
+	task, _ := turn(t, newStallHandler(t, fake, time.Second), userText("", "remediate"))
+	if task.Status.State != a2a.TaskStateInputRequired {
+		t.Fatalf("state = %s (%q), want input-required", task.Status.State, statusText(task))
+	}
+	tools, _ := hitlRequest(t, task)["tools"].([]any)
+	if len(tools) != 1 {
+		t.Fatalf("tools = %v, want only sevt_ask", tools)
+	}
+	if tool, _ := tools[0].(map[string]any); tool["id"] != "sevt_ask" {
+		t.Errorf("tool = %v", tool)
+	}
+}
+
+// An ignored trailing idle that is never followed by the session resuming stays bounded by ToolResultTimeout.
+func TestTrailingIdleWithoutResumeTimesOut(t *testing.T) {
+	fake := newFake(script(
+		toolUse("sevt_a", "bash", map[string]any{"command": "echo a"}, permissionAllow),
+		Event{Type: evUserToolResult, ToolUseID: "sevt_a", Content: []ContentBlock{{Type: "text", Text: "ok-a"}}},
+		idle(stopRequiresAction, "sevt_a"),
+	))
+	task, _ := turn(t, newStallHandler(t, fake, 100*time.Millisecond), userText("", "fan out"))
+	if task.Status.State != a2a.TaskStateFailed {
+		t.Fatalf("state = %s, want failed", task.Status.State)
+	}
+	if !interrupted(fake) {
+		t.Error("the stalled session was not interrupted")
+	}
+	if code := task.Status.Message.Metadata["code"]; code != "timeout" {
+		t.Errorf("status metadata code = %v, want timeout", code)
+	}
+	if msg := statusText(task); !strings.Contains(msg, "did not resume") {
+		t.Errorf("status message = %q, want it to report the session did not resume", msg)
+	}
+}
+
+// A trailing idle that arrives after status_running must not arm the stall timer while the model thinks.
+func TestTrailingIdleAfterResumeDoesNotTimeOutModel(t *testing.T) {
+	fake := newFake(nil)
+	fake.respond = func(session string, _ Outbound) []Event {
+		go func() {
+			time.Sleep(300 * time.Millisecond)
+			fake.publish(session, say("Thought hard."), idle(stopEndTurn))
+		}()
+		return []Event{
+			{Type: evUserMessage, ProcessedAt: processed()}, running(),
+			toolUse("sevt_a", "bash", map[string]any{"command": "echo a"}, permissionAllow),
+			{Type: evUserToolResult, ToolUseID: "sevt_a", Content: []ContentBlock{{Type: "text", Text: "ok-a"}}},
+			running(),
+			idle(stopRequiresAction, "sevt_a"),
+		}
+	}
+	task, _ := turn(t, newStallHandler(t, fake, 100*time.Millisecond), userText("", "fan out"))
+	if task.Status.State != a2a.TaskStateCompleted {
+		t.Fatalf("state = %s (%q), want completed", task.Status.State, statusText(task))
+	}
+	if !strings.Contains(artifactText(task), "Thought hard.") {
+		t.Errorf("text = %q", artifactText(task))
+	}
+}
+
+// Once the session resumes after an ignored sandbox idle, a subsequent silent thinking phase is not timed.
+func TestAllowedSandboxToolResumesAndAllowsSilentModel(t *testing.T) {
+	fake := newFake(nil)
+	fake.respond = func(session string, _ Outbound) []Event {
+		go func() {
+			time.Sleep(30 * time.Millisecond)
+			fake.publish(session,
+				Event{Type: evUserToolResult, ToolUseID: "sevt_read", Content: []ContentBlock{{Type: "text", Text: "sesn-x"}}},
+				running())
+			time.Sleep(300 * time.Millisecond)
+			fake.publish(session, say("Done thinking."), idle(stopEndTurn))
+		}()
+		return []Event{
+			{Type: evUserMessage, ProcessedAt: processed()}, running(),
+			toolUse("sevt_read", "read", map[string]any{"file_path": "/etc/hostname"}, permissionAllow),
+			idle(stopRequiresAction, "sevt_read"),
+		}
+	}
+	task, _ := turn(t, newStallHandler(t, fake, 100*time.Millisecond), userText("", "read it"))
+	if task.Status.State != a2a.TaskStateCompleted {
+		t.Fatalf("state = %s (%q), want completed", task.Status.State, statusText(task))
+	}
+	if !strings.Contains(artifactText(task), "Done thinking.") {
+		t.Errorf("text = %q", artifactText(task))
+	}
+}
+
+// A trailing idle that still names a human-approved sandbox call after its result arrived is also ignored.
+func TestApprovedToolTrailingIdleIsIgnored(t *testing.T) {
+	fake := newFake(nil)
+	fake.respond = func(session string, out Outbound) []Event {
+		if out.Confirmation != nil && out.Confirmation.Allow {
+			go func() {
+				time.Sleep(30 * time.Millisecond)
+				fake.publish(session, running(), say("Restarted."), idle(stopEndTurn))
+			}()
+			return []Event{
+				running(),
+				{Type: evUserToolResult, ToolUseID: "sevt_ask", Content: []ContentBlock{{Type: "text", Text: "ok"}}},
+				idle(stopRequiresAction, "sevt_ask"),
+			}
+		}
+		return approvalScript(session, out)
+	}
+	h := newStallHandler(t, fake, time.Second)
+	paused, _ := turn(t, h, userText("", "clean up"))
+	if paused.Status.State != a2a.TaskStateInputRequired {
+		t.Fatalf("state = %s, want input-required", paused.Status.State)
+	}
+	done, _ := turn(t, h, approvalReply(paused, true, ""))
+	if done.Status.State != a2a.TaskStateCompleted {
+		t.Fatalf("state = %s (%q), want completed", done.Status.State, statusText(done))
+	}
+	if !strings.Contains(artifactText(done), "Restarted.") {
+		t.Errorf("text = %q", artifactText(done))
+	}
+}
