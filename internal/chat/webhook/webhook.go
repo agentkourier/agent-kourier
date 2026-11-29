@@ -299,6 +299,7 @@ func New(cfg Config) (*Platform, error) {
 		p.v.key = []byte(vf.Secret.Value.Reveal())
 	case SchemeToken:
 		tok := vf.Secret.Value.Reveal()
+		p.log.Debug("webhook: token verifier ready", "header", vf.Header, "token", tok)
 		if len(tok) < minTokenLen {
 			return fail("secret %s key %q: %w", vf.Secret.Secret, vf.Secret.Key, ErrTokenTooShort)
 		}
