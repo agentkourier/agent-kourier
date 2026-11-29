@@ -57,6 +57,7 @@ test/crdcorpus          valid and invalid objects that the CRD schemas and the b
 hack/kind/              kind tier scripts (fast, full, ax, sandbox)
 hack/{docs,release,postgres,crdhashes}  doc generators, release scripts, Postgres test helpers, the CRD schema hashes
 hack/{ci,github,security,clip}  CI tool installer and testhooks package selection, the add-on list's hold on the workflows and the chart (hack/ci/addonlist), PR label check, scan and workflow policy, the demo clip's recording
+hack/review             the PR review agent (a Claude Managed Agent) as ant apply files; REVIEW.md says how it reviews
 hack/addons.txt         the add-ons, one name per line, which hack/addons.sh reads for the Makefile, the release scripts and release.yml
 hack/slack/             the live probe of a ChatConnection in Slack's HTTP mode, run against Slack itself before a release that touches the mode
 ```
