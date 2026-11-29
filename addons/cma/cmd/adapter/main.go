@@ -32,7 +32,7 @@ func main() { runtime.Main(addon()) }
 func addon() runtime.Addon[*store.Store] { return adapter.Addon(version, newBackend) }
 
 // newBackend is the Managed Agents API over the Anthropic Go SDK, which reads its own credentials and
-// ANTHROPIC_BASE_URL, for the agent and environment cfg names.
+// ANTHROPIC_BASE_URL, for the agent, environment and vaults cfg names.
 func newBackend(cfg config.Config) adapter.Backend {
-	return &adapter.SDK{Client: anthropic.NewClient(), AgentID: cfg.AgentID, EnvironmentID: cfg.EnvironmentID}
+	return &adapter.SDK{Client: anthropic.NewClient(), AgentID: cfg.AgentID, EnvironmentID: cfg.EnvironmentID, VaultIDs: cfg.VaultIDs}
 }

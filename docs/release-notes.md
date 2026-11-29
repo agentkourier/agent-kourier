@@ -4,6 +4,36 @@ What changed in each release, newest first, and what you must do about it. The s
 [Upgrade](how-to/upgrade.md), which has a section for each change that needs one; this page says what changed and points to it.
 
 
+## Version 0.10.0
+
+The experimental Claude Managed Agents add-on can create its sessions with vaults, so an MCP server of the agent can get
+its credential from a vault. Nothing else changes: Agent Kourier itself, its CRDs, its metrics and the database schema
+are 0.9.0's. The AX add-on still builds on AX v0.4.0-rc.2.
+
+### Breaking changes
+
+- **None.** The one new value, `addons.cma.vaultIds`, is empty by default, and an empty list creates sessions as 0.9.0
+  did, with no vault. No upgrade step is needed.
+
+### Vaults for Claude Managed Agents sessions
+
+- **What it does.** `addons.cma.vaultIds` (`CMA_VAULT_IDS`, the IDs joined with commas) names the vaults the add-on
+  creates each new session with, in order. The Managed Agents API takes a session's vaults only when it creates the
+  session, so before this release an agent whose MCP server needs a credential, such as a token in a `static_bearer`,
+  ran with none ([Vaults](reference/claude-managed-agents.md#vaults)).
+- **What is checked.** Each ID is `vlt_` and then letters and digits, none twice, and at most 16 of them. The chart's
+  schema refuses a list that breaks any of the three, and the add-on refuses to start with one. Its error names the
+  variable and, for a bad entry, the entry's position, never its text. Whether a vault exists is the API's to say: a
+  message whose session it does not create fails with the API's error, and the context's next message tries again
+  ([Limits](reference/limits.md#claude-managed-agents-add-on)).
+- **Sessions keep their vaults.** A change to the list reaches only the sessions created after the add-on restarts. A
+  session it restores from its store, or adopts from the agent's sessions, keeps the vaults it was created with; the
+  reference page says how to move a thread to the new list.
+
+### Dependencies
+
+- **None changed.** The Go modules and the base images are 0.9.0's.
+
 ## Version 0.9.0
 
 A thread gets a **Stop** button for its agent's task, and a question the agent asks through a pause can notify the

@@ -94,10 +94,10 @@ var addOns = []addOn{
 		postgres: "addons.cma.store.type=postgres,addons.cma.store.postgres.dsnSecret.name=cma-pg,addons.cma.store.postgres.dsnSecret.key=dsn",
 		sqlite:   "cma",
 		pg:       "cma-postgres",
-		own:      []string{"agentId", "environmentId", "anthropicApiKeySecret", "toolResultTimeout", "networkPolicy.anthropic"},
+		own:      []string{"agentId", "environmentId", "anthropicApiKeySecret", "toolResultTimeout", "vaultIds", "networkPolicy.anthropic"},
 		contract: []string{
 			"CMA_AGENT_ID", "CMA_ENVIRONMENT_ID", "ANTHROPIC_API_KEY", "LISTEN_ADDR", "PUBLIC_URL", "SESSION_IDLE_TTL", "TOOL_RESULT_TIMEOUT",
-			"AUTH_TOKEN_FILE", "AUTH_HEADER", "STORE", "SQLITE_PATH", "POSTGRES_DSN", "TASK_RETENTION", "LEASE_DURATION", "LEASE_RENEW_DEADLINE",
+			"CMA_VAULT_IDS", "AUTH_TOKEN_FILE", "AUTH_HEADER", "STORE", "SQLITE_PATH", "POSTGRES_DSN", "TASK_RETENTION", "LEASE_DURATION", "LEASE_RENEW_DEADLINE",
 			"LEASE_RETRY_PERIOD", "ADVERTISE_URL", "POD_NAME", "LOG_LEVEL",
 			"POD_IP",     // the downward API's pod address, which ADVERTISE_URL refers to
 			"GOMEMLIMIT", // the Go runtime's, from the memory limit
@@ -108,7 +108,7 @@ var addOns = []addOn{
 			"STORE": "sqlite", "SQLITE_PATH": "/data/cma.db", "LOG_LEVEL": "info", "GOMEMLIMIT": "214748364",
 		},
 		pgEnv: map[string]string{
-			"STORE": "postgres", "AUTH_HEADER": "X-Cma-Token", "SESSION_IDLE_TTL": "720h", "TOOL_RESULT_TIMEOUT": "0", "TASK_RETENTION": "168h",
+			"STORE": "postgres", "AUTH_HEADER": "X-Cma-Token", "SESSION_IDLE_TTL": "720h", "TOOL_RESULT_TIMEOUT": "0", "CMA_VAULT_IDS": "vlt_0123456789,vlt_abcdef", "TASK_RETENTION": "168h",
 			"LEASE_DURATION": "20s", "LEASE_RENEW_DEADLINE": "12s", "LEASE_RETRY_PERIOD": "3s", "LOG_LEVEL": "debug", "ADVERTISE_URL": "http://$(POD_IP):8090",
 			"OTEL_TRACES_EXPORTER": "otlp",
 		},
@@ -120,6 +120,10 @@ var addOns = []addOn{
 			{"no API key Secret", []string{"--set", "addons.cma.anthropicApiKeySecret.name="}, "addons.cma.anthropicApiKeySecret.name and addons.cma.anthropicApiKeySecret.key", nil},
 			{"an API key Secret with no key", []string{"--set", "addons.cma.anthropicApiKeySecret.key="}, "addons.cma.anthropicApiKeySecret.name and addons.cma.anthropicApiKeySecret.key", nil},
 			{"a timeout that is not a duration", []string{"--set", "addons.cma.toolResultTimeout=later"}, "/addons/cma/toolResultTimeout", nil},
+			{"a vault ID without its prefix", []string{"--set", "addons.cma.vaultIds={ghp_x}"}, "/addons/cma/vaultIds/0", nil},
+			{"a vault named twice", []string{"--set", "addons.cma.vaultIds={vlt_a,vlt_a}"}, "/addons/cma/vaultIds", nil},
+			// The add-on's own limit, which addons/cma/config's TestChartVaultLimit holds the schema to.
+			{"more vaults than the add-on takes", []string{"--set", "addons.cma.vaultIds={vlt_0,vlt_1,vlt_2,vlt_3,vlt_4,vlt_5,vlt_6,vlt_7,vlt_8,vlt_9,vlt_10,vlt_11,vlt_12,vlt_13,vlt_14,vlt_15,vlt_16}"}, "/addons/cma/vaultIds", nil},
 			{"a ServiceAccount setting, which the add-on has not", []string{"--set", "addons.cma.serviceAccount.annotations.a=b"}, "additional properties 'serviceAccount' not allowed", nil},
 		},
 		policies: []policyCase{
