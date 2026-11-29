@@ -6,7 +6,8 @@ import (
 	"github.com/agentkourier/agent-kourier/addons/kit/telemetry"
 )
 
-// turnTimeout is a turn that waited ToolResultTimeout for a sandbox tool's result: an outcome of
+// turnTimeout is a turn that waited ToolResultTimeout for a sandbox tool's result, or for the session to resume after
+// an ignored trailing requires_action idle whose sandbox results had arrived: an outcome of
 // agentkourier_cma_turns_total that only this adapter has, which fails the turn's span.
 const turnTimeout telemetry.TurnOutcome = "timeout"
 
@@ -17,7 +18,7 @@ func TelemetrySpec() telemetry.Spec {
 	return telemetry.Spec{
 		Name:            "cma",
 		Calls:           "backend",
-		TurnsHelp:       "Turns of a CMA session the adapter ran, by how they ended: completed, input_required (paused on a tool approval), failed, canceled, timeout (no sandbox tool result for TOOL_RESULT_TIMEOUT) or interrupted (failed by the leader after a restart or a takeover).",
+		TurnsHelp:       "Turns of a CMA session the adapter ran, by how they ended: completed, input_required (paused on a tool approval), failed, canceled, timeout (no session event for TOOL_RESULT_TIMEOUT while the turn waited on a sandbox tool's result, or on the session to resume after one) or interrupted (failed by the leader after a restart or a takeover).",
 		OperationHelp:   "Duration of the adapter's calls to the Managed Agents API (create_session, stream (opening it), send, list_sessions, archive), by outcome: success, cancelled, timeout, the HTTP status the API answered, or error.",
 		AuthRefusedHelp: "A2A requests the caller check refused (401), by reason: missing (no token in the header) or invalid (not an accepted token, or an Authorization header that is not Bearer).",
 		ErrorTurns:      []telemetry.TurnOutcome{turnTimeout},

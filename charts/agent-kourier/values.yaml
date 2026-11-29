@@ -543,8 +543,8 @@ addons:
     # running, before the add-on archives its CMA session (SESSION_IDLE_TTL), a Go duration. Empty is the add-on's default, 2160h, which is
     # Agent Kourier's default session.threadTTL: set it to the Binding's. "0" never archives.
     sessionIdleTTL: ""
-    # How long a turn waits, with no session event, for the result of a tool that the sandbox runs (TOOL_RESULT_TIMEOUT), a Go duration.
-    # Empty is the add-on's default, 10m; "0" waits for ever.
+    # How long a turn waits, with no session event, for the result of a tool that the sandbox runs, or for the session to resume
+    # after that result (TOOL_RESULT_TIMEOUT), a Go duration. Empty is the add-on's default, 10m; "0" waits for ever.
     toolResultTimeout: ""
     # The CMA vaults each new session is created with (CMA_VAULT_IDS, joined with commas), such as [vlt_011CZkZDLs7fYzm1hXNPeRjv]: the
     # credentials an MCP server of the agent needs. In order: the Claude Managed Agents documentation says the first vault with a credential
