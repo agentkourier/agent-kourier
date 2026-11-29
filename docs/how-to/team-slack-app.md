@@ -461,7 +461,7 @@ What the broker does without an own connection:
 The same path on a kind cluster, with the
 [echo agent](https://github.com/agentkourier/agent-kourier/blob/main/examples/recipes/echo-agent/agent/README.md) as the team's agent and a
 Slack app that stands for the team's. It runs as a cluster administrator, so it leaves out step 1's Role (and the Role that lets the team write its Bindings and AgentBackends), and the namespace `team-a` exists before
-it starts. The wait for the Binding to turn Ready, about 25 seconds here, is cut.
+it starts. The wait for the Binding to turn Ready, about 15 seconds here, is cut.
 
 The platform team installs the broker with no app of its own. The values file holds comments only, so the chart sets no
 `config.chatConnection`, no `config.connectionNamespaces` and no `config.connectionNamespaceSelector`, and the broker serves the ChatConnections of every
@@ -493,7 +493,7 @@ To serve `team-a` alone, uncomment `config:` and `connectionNamespaces`. To admi
 
 ```sh
 kubectl create namespace agent-kourier
-helm install agent-kourier oci://ghcr.io/agentkourier/charts/agent-kourier --version 0.9.0 \
+helm install agent-kourier oci://ghcr.io/agentkourier/charts/agent-kourier --version 0.10.0 \
   -n agent-kourier -f my-values.yaml
 ```
 
