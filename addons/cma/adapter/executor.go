@@ -338,13 +338,14 @@ func (e *Executor) outbound(ec *a2asrv.ExecutorContext) (out []Outbound, known m
 
 // turnState is what one turn has seen of the session.
 type turnState struct {
-	ec      *a2asrv.ExecutorContext
-	session string
-	started bool              // the session has run since the send; an idle before that is stale
-	names   map[string]string // tool-use event ID -> tool name
-	asks    map[string]Event // tool uses waiting on a person, by event ID
-	running map[string]bool  // tool uses the session runs, waiting on their result, by event ID
-	sandbox map[string]bool  // built-in/approved sandbox tool uses seen this turn, kept past tool_result for trailing idles
+	ec       *a2asrv.ExecutorContext
+	session  string
+	started  bool              // the session has run since the send; an idle before that is stale
+	names    map[string]string // tool-use event ID -> tool name
+	asks     map[string]Event  // tool uses waiting on a person, by event ID
+	running  map[string]bool   // tool uses the session runs, waiting on their result, by event ID
+	sandbox  map[string]bool   // built-in/approved sandbox tool uses seen this turn, kept past tool_result for trailing idles
+	resuming bool              // an ignored requires_action idle is awaiting the session to resume; keeps stall timer armed
 	// canceled is set by Cancel before it interrupts the session; nil reads as not canceled.
 	canceled *atomic.Bool
 	log      *slog.Logger
@@ -385,7 +386,7 @@ func (e *Executor) follow(ctx context.Context, stream EventStream, t *turnState,
 				return
 			}
 		case <-stall:
-			if len(t.running) == 0 {
+			if len(t.running) == 0 && !t.resuming {
 				stallTimer.Reset(e.ToolResultTimeout)
 				continue
 			}
@@ -431,13 +432,16 @@ func (t *turnState) translate(ev Event) ([]a2a.Event, bool) {
 	switch ev.Type {
 	case evStatusRunning:
 		t.started = true
+		t.resuming = false
 	case evAgentMessage:
 		t.started = true
+		t.resuming = false
 		if text := blocksText(ev.Content); text != "" {
 			return []a2a.Event{a2a.NewArtifactEvent(t.ec, a2a.NewTextPart(text))}, false
 		}
 	case evAgentToolUse, evAgentMCPToolUse:
 		t.started = true
+		t.resuming = false
 		t.names[ev.ID] = ev.Name
 		switch {
 		case ev.EvaluatedPermission == permissionAsk:
@@ -485,6 +489,7 @@ func (t *turnState) translate(ev Event) ([]a2a.Event, bool) {
 				}
 			}
 			if len(ask) == 0 && len(ev.StopReason.EventIDs) > 0 {
+				t.resuming = true
 				return nil, false
 			}
 			pause, err := t.approvalRequest(ask)

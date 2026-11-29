@@ -227,7 +227,7 @@ func TestTrailingIdleNamingCompletedSandboxToolIsIgnored(t *testing.T) {
 			{Type: evUserMessage, ProcessedAt: processed()}, running(),
 			toolUse("sevt_a", "bash", map[string]any{"command": "echo a"}, permissionAllow),
 			toolUse("sevt_b", "bash", map[string]any{"command": "echo b"}, permissionAllow),
-			Event{Type: evUserToolResult, ToolUseID: "sevt_a", Content: []ContentBlock{{Type: "text", Text: "ok-a"}}},
+			{Type: evUserToolResult, ToolUseID: "sevt_a", Content: []ContentBlock{{Type: "text", Text: "ok-a"}}},
 			idle(stopRequiresAction, "sevt_a", "sevt_b"),
 		}
 	}
@@ -258,5 +258,24 @@ func TestTrailingIdleWithCompletedSandboxToolAsksOnlyApproval(t *testing.T) {
 	}
 	if tool, _ := tools[0].(map[string]any); tool["id"] != "sevt_ask" {
 		t.Errorf("tool = %v", tool)
+	}
+}
+
+// An ignored trailing idle that is never followed by the session resuming stays bounded by ToolResultTimeout.
+func TestTrailingIdleWithoutResumeTimesOut(t *testing.T) {
+	fake := newFake(script(
+		toolUse("sevt_a", "bash", map[string]any{"command": "echo a"}, permissionAllow),
+		Event{Type: evUserToolResult, ToolUseID: "sevt_a", Content: []ContentBlock{{Type: "text", Text: "ok-a"}}},
+		idle(stopRequiresAction, "sevt_a"),
+	))
+	task, _ := turn(t, newStallHandler(t, fake, 100*time.Millisecond), userText("", "fan out"))
+	if task.Status.State != a2a.TaskStateFailed {
+		t.Fatalf("state = %s, want failed", task.Status.State)
+	}
+	if !interrupted(fake) {
+		t.Error("the stalled session was not interrupted")
+	}
+	if code := task.Status.Message.Metadata["code"]; code != "timeout" {
+		t.Errorf("status metadata code = %v, want timeout", code)
 	}
 }
