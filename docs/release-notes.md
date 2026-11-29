@@ -4,6 +4,33 @@ What changed in each release, newest first, and what you must do about it. The s
 [Upgrade](how-to/upgrade.md), which has a section for each change that needs one; this page says what changed and points to it.
 
 
+## Version 0.10.1
+
+A fix to the experimental Claude Managed Agents add-on. Agent Kourier itself, its chart's values, its CRDs, its metrics
+and the database schema are 0.10.0's. The AX add-on still builds on AX v0.4.0-rc.2.
+
+### Breaking changes
+
+- **None.** No value, metric, label or CRD field changes, and no upgrade step is needed.
+
+### Claude Managed Agents: a trailing idle on a finished sandbox call
+
+- **What went wrong.** In a multi-agent session, a trailing `requires_action` idle can name a built-in tool call whose
+  result has already arrived on the stream. 0.10.0 read that idle as a question for a person, found no approval waiting
+  for the call, and failed the turn with "The agent is waiting on an action this adapter cannot answer."
+- **What it does now.** An idle that names only calls the sandbox ran in this turn, finished or not, is a wait, and the
+  turn goes on when the session resumes. A pause still asks only about the calls whose permission was `ask`
+  ([A turn with an approval](reference/claude-managed-agents.md#a-turn-with-an-approval)).
+- **A session that does not resume.** `TOOL_RESULT_TIMEOUT` (`addons.cma.toolResultTimeout`, `10m` by default) now
+  also times that wait when the idle follows the call's result. When the session then sends no event for that long, the
+  add-on interrupts it and fails the task with
+  `code: timeout`, so the thread shows Agent Kourier's timeout notice, as it does for a sandbox that never returns a
+  result ([A sandbox that never starts](reference/claude-managed-agents.md#a-sandbox-that-never-starts)).
+
+### Dependencies
+
+- **None changed.** The Go modules and the base images are 0.10.0's.
+
 ## Version 0.10.0
 
 The experimental Claude Managed Agents add-on can create its sessions with vaults, so an MCP server of the agent can get
