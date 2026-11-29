@@ -21,11 +21,11 @@ and the database schema are 0.10.0's. The AX add-on still builds on AX v0.4.0-rc
 - **What it does now.** An idle that names only calls the sandbox ran in this turn, finished or not, is a wait, and the
   turn goes on when the session resumes. A pause still asks only about the calls whose permission was `ask`
   ([A turn with an approval](reference/claude-managed-agents.md#a-turn-with-an-approval)).
-- **A session that does not resume.** `TOOL_RESULT_TIMEOUT` (`addons.cma.toolResultTimeout`, `10m` by default) now
-  also times that wait when the idle follows the call's result. When the session then sends no event for that long, the
-  add-on interrupts it and fails the task with
-  `code: timeout`, so the thread shows Agent Kourier's timeout notice, as it does for a sandbox that never returns a
-  result ([A sandbox that never starts](reference/claude-managed-agents.md#a-sandbox-that-never-starts)).
+- **A session that does not resume.** `TOOL_RESULT_TIMEOUT` (`addons.cma.toolResultTimeout`, `10m` by default) now also
+  times that wait when the idle follows the call's result. When the session then sends no event for that long, the
+  add-on interrupts it and fails the task with `code: timeout`, so the thread shows Agent Kourier's timeout notice and
+  `agentkourier_cma_turns_total` counts the turn as `timeout`, as for a sandbox that never returns a result ([A sandbox
+  that never starts](reference/claude-managed-agents.md#a-sandbox-that-never-starts)).
 
 ### Dependencies
 
