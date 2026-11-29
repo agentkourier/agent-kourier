@@ -59,7 +59,7 @@ What it does:
 
 - **On every push** (a pull request opened, reopened or pushed to), it reviews the head commit and posts one review,
   always of the event `COMMENT`. Marking a draft ready for review starts nothing: the draft was reviewed when it was
-  opened and on each push since. It never approves and never requests changes: whether a pull
+  opened and on each push since, unless a limit stopped one (below). It never approves and never requests changes: whether a pull
   request merges is decided by people and the branch's rules.
 - **Findings go inline**, on the lines of the diff. A finding on a line outside the diff goes in the review's summary.
 - **At most 10 inline comments a review, at most 3 of them nits.** Past that, it keeps the findings it ranks highest.
