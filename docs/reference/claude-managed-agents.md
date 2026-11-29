@@ -27,7 +27,7 @@ translates. Claude Managed Agents owns the agent: the model loop, its tools and 
 
 | A2A (what Agent Kourier sees) | Claude Managed Agents (what the add-on does) |
 |---|---|
-| A context (one thread) | One session of the agent, created on the context's first message, with the context ID in its `a2a_context_id` metadata and the title `A2A context <id>`. Sessions run the agent's latest version in the configured environment. |
+| A context (one thread) | One session of the agent, created on the context's first message, with the context ID in its `a2a_context_id` metadata and the title `A2A context <id>`. Sessions run the agent's latest version in the configured environment, with the [vaults](#vaults) of `CMA_VAULT_IDS`. |
 | A task | One turn of that session. |
 | A message's text and data parts | One `user.message`. Data parts are sent as JSON text, and the parts are joined with newlines. A message with any other part, or with no text, is refused as invalid. |
 | Artifact text | `agent.message` text. Content blocks that are not text are not shown. |
@@ -96,6 +96,28 @@ MCP tools do not run in the sandbox, and a model that is thinking is not waiting
 
 The add-on also sends a `working` update after each `60s`<!--addon-limit:cma.keepalive--> without a session event, so
 that Agent Kourier, which cuts a stream silent for 5 minutes, keeps a slow turn's stream open.
+
+## Vaults
+
+An MCP server that needs a credential, such as a token in a `static_bearer`, gets it from a vault. The Managed Agents API
+takes a session's vaults only when it creates the session. The add-on creates each session with the vaults that
+`CMA_VAULT_IDS` names, in its order, and with none when it is unset, which leaves its sessions no credential for such a
+server.
+
+At start the add-on checks each ID's shape only: `vlt_` and then letters and digits, none twice, and at most
+`16`<!--addon-limit:cma.vault-ids--> of them. Whether each vault exists is the API's to say when it creates a session. A
+message whose session the API does not create, for a vault it does not know or any other reason, fails with the API's
+error, and the context's next message tries to create the session again.
+
+A session keeps the vaults it was created with. After a change to `CMA_VAULT_IDS` and a restart, every session the add-on
+[restores](#restarts), from its store or adopted from the agent's sessions, keeps the vaults it had, and only a context
+that needs a new session gets the new list. To move a thread to the new vaults, archive its session in Claude Managed
+Agents and restart the add-on: when no other session of the agent carries the context, the restart forgets it, and its
+next message starts a new session, without the old history.
+
+The Claude Managed Agents documentation says that a vault's credentials are re-resolved periodically, in running sessions
+too, so a credential rotated in its vault reaches sessions that already carry the vault. The add-on plays no part in
+that, and it has not been tested here.
 
 ## Restarts
 
@@ -284,6 +306,7 @@ Every duration is a Go duration, such as `90s` or `720h`, of zero or more unless
 | `CMA_ENVIRONMENT_ID` | Required | The environment sessions run in. | `addons.cma.environmentId` |
 | `ANTHROPIC_API_KEY` | None | The API key, read by the Anthropic Go SDK. The SDK reads its other `ANTHROPIC_*` variables too, such as `ANTHROPIC_BASE_URL`. | `addons.cma.anthropicApiKeySecret`; the others through `addons.cma.extraEnv` |
 | `TOOL_RESULT_TIMEOUT` | `10m`<!--addon-limit:cma.tool-result-timeout--> | How long a turn waits, with no session event, on a tool the sandbox runs. `0` waits for ever. | `addons.cma.toolResultTimeout` |
+| `CMA_VAULT_IDS` | None | The [vaults](#vaults) each new session is created with, separated by commas, in order: the first vault with a credential for an MCP server wins. Space around an ID is dropped. Each ID is `vlt_` and then letters and digits, none twice, at most `16`<!--addon-limit:cma.vault-ids-->. A session keeps the vaults it was created with. | `addons.cma.vaultIds`, a list |
 
 ### Every add-on's
 

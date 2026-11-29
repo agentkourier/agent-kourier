@@ -94,6 +94,16 @@ rbac:
    `cma-token` in `identity.tokenSecretRef`, so grant it here. A Binding in `config.bindings` needs no entry: the chart
    grants the Secrets that `config.*` names.
 
+If an MCP server of the agent needs a credential, such as a token in a vault's `static_bearer`, name the vaults. The
+add-on creates each session with them, in order, and a session keeps the vaults it was created with
+([Vaults](../reference/claude-managed-agents.md#vaults)):
+
+```yaml
+addons:
+  cma:
+    vaultIds: [vlt_0123456789]
+```
+
 For more than one replica, keep the state in Postgres. The replicas elect a leader through the database, and a standby
 forwards what it receives to the leader:
 

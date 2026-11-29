@@ -176,7 +176,8 @@ NetworkPolicy in another namespace for instance, needs the real name, or you set
 - `service`, `serviceMonitor`, `networkPolicy`, `podDisruptionBudget`, `tokenRefresh`: off until you switch them on.
 - `chatListener.*` and `networkPolicy.chatFrom`: the chat listener, its Service and an optional Ingress; off until you switch it on (see Chat listener).
 - `addons.cma.*`: the Claude Managed Agents add-on, off until you switch it on. It needs `agentId`, `environmentId`, `anthropicApiKeySecret`
-  and `auth.tokenSecret` (the tokens it accepts; the chart offers no way to turn that check off). It has a store of its own
+  and `auth.tokenSecret` (the tokens it accepts; the chart offers no way to turn that check off). `vaultIds` names the vaults
+  its sessions are created with, for MCP servers that need a credential. It has a store of its own
   (`addons.cma.store.type`, SQLite at one replica or Postgres at one or more). Agent Kourier reaches it through an AgentBackend with
   dialect `a2a` and the url `http://<fullname>-cma.<namespace>.svc:8090/a2a`.
 - `addons.ax.*` enables the AX Task launcher. Set the private AX address, Task template ConfigMap, A2A token Secret, and HTTPS callback URL and Secret. The chart mounts the callback credential into the add-on. Agent Kourier reaches it through an AgentBackend with dialect `a2a` and URL `http://<fullname>-ax.<namespace>.svc:8090/a2a`. See [Connect the AX add-on](../../docs/how-to/connect-ax.md).

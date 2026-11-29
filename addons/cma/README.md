@@ -69,7 +69,9 @@ root.
    kubectl -n agent-kourier rollout status deployment/agent-kourier-cma
    ```
 
-   The add-on keeps its state in SQLite on the claim `agent-kourier-cma-data`.
+   The add-on keeps its state in SQLite on the claim `agent-kourier-cma-data`. If an MCP server of the agent needs a
+   vault's credential, add the vault's ID to `addons.cma.vaultIds` in `kind/values.yaml` before you install: a session
+   gets its vaults only when it is created.
 7. Mention the bot in the chat channel. Replies in the thread continue the same session.
 
 ## Test it

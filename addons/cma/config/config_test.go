@@ -1,7 +1,10 @@
 package config
 
 import (
+	"fmt"
 	"log/slog"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -51,7 +54,7 @@ func TestDefaults(t *testing.T) {
 		},
 		AgentID: "agent_test", EnvironmentID: "env_test", ToolResultTimeout: 10 * time.Minute,
 	}
-	if c != want {
+	if !reflect.DeepEqual(c, want) {
 		t.Fatalf("Parse =\n%+v\nwant\n%+v", c, want)
 	}
 }
@@ -59,7 +62,7 @@ func TestDefaults(t *testing.T) {
 func TestEverySetting(t *testing.T) {
 	c, err := parse(env(map[string]string{
 		"LISTEN_ADDR": ":9000", "PUBLIC_URL": "http://cma.agents.svc:9000/a2a",
-		"SESSION_IDLE_TTL": "0", "TOOL_RESULT_TIMEOUT": "90s",
+		"SESSION_IDLE_TTL": "0", "TOOL_RESULT_TIMEOUT": "90s", "CMA_VAULT_IDS": "vlt_011CZkZDLs7fYzm1hXNPeRjv,vlt_02b",
 		"AUTH_HEADER": "x-kourier-token",
 		"STORE":       "postgres", "POSTGRES_DSN": "postgres://u:fake-password@db/cma", "TASK_RETENTION": "0",
 		"LEASE_DURATION": "30s", "LEASE_RENEW_DEADLINE": "20s", "LEASE_RETRY_PERIOD": "4s",
@@ -77,8 +80,9 @@ func TestEverySetting(t *testing.T) {
 			AdvertiseURL: "http://10.0.0.7:9000", PodName: "cma-0", LogLevel: slog.LevelDebug,
 		},
 		AgentID: "agent_test", EnvironmentID: "env_test", ToolResultTimeout: 90 * time.Second,
+		VaultIDs: []string{"vlt_011CZkZDLs7fYzm1hXNPeRjv", "vlt_02b"},
 	}
-	if c != want {
+	if !reflect.DeepEqual(c, want) {
 		t.Fatalf("Parse =\n%+v\nwant\n%+v", c, want)
 	}
 }
@@ -94,6 +98,20 @@ func TestRefused(t *testing.T) {
 		{"no environment", map[string]string{"CMA_ENVIRONMENT_ID": ""}, "CMA_ENVIRONMENT_ID is required"},
 		{"tool timeout negative", map[string]string{"TOOL_RESULT_TIMEOUT": "-5s"}, `TOOL_RESULT_TIMEOUT "-5s" is not a duration of zero or more`},
 		{"tool timeout not a duration", map[string]string{"TOOL_RESULT_TIMEOUT": "10"}, `TOOL_RESULT_TIMEOUT "10" is not a Go duration such as 90s or 720h`},
+		{"vault ID without the prefix", map[string]string{"CMA_VAULT_IDS": "vlt_a,ghp_fake"},
+			"CMA_VAULT_IDS entry 2 is not a vault ID: vlt_ and then letters and digits"},
+		{"vault ID that is the prefix alone", map[string]string{"CMA_VAULT_IDS": "vlt_"},
+			"CMA_VAULT_IDS entry 1 is not a vault ID: vlt_ and then letters and digits"},
+		{"vault ID with another character", map[string]string{"CMA_VAULT_IDS": "vlt_a-b"},
+			"CMA_VAULT_IDS entry 1 is not a vault ID: vlt_ and then letters and digits"},
+		{"empty vault entry", map[string]string{"CMA_VAULT_IDS": "vlt_a,,vlt_b"},
+			"CMA_VAULT_IDS entry 2 is empty: separate the vault IDs with single commas"},
+		{"trailing comma", map[string]string{"CMA_VAULT_IDS": "vlt_a,"},
+			"CMA_VAULT_IDS entry 2 is empty: separate the vault IDs with single commas"},
+		{"vault named twice", map[string]string{"CMA_VAULT_IDS": "vlt_a,vlt_b,vlt_a"},
+			"CMA_VAULT_IDS entry 3 repeats entry 1"},
+		{"over the cap", map[string]string{"CMA_VAULT_IDS": vaults(maxVaultIDs + 1)},
+			fmt.Sprintf("CMA_VAULT_IDS names %d vaults, and a session may carry at most %d", maxVaultIDs+1, maxVaultIDs)},
 		{"own before shared", map[string]string{"CMA_AGENT_ID": "", "LOG_LEVEL": "chatty"},
 			"CMA_AGENT_ID is required\n" + `LOG_LEVEL "chatty" is not debug, info, warn or error`},
 	} {
@@ -106,6 +124,50 @@ func TestRefused(t *testing.T) {
 				t.Errorf("error =\n%s\nwant\n%s", err, tc.want)
 			}
 		})
+	}
+}
+
+// vaults is a CMA_VAULT_IDS of n well-formed IDs.
+func vaults(n int) string {
+	ids := make([]string, n)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("vlt_%d", i)
+	}
+	return strings.Join(ids, ",")
+}
+
+// CMA_VAULT_IDS: unset is no vaults, and the IDs keep their order, which is the order the API matches credentials in
+// (the first vault with a match wins). Space around an ID is dropped.
+func TestVaultIDs(t *testing.T) {
+	for _, tc := range []struct {
+		name, v string
+		want    []string
+	}{
+		{"unset", "", nil},
+		{"one", "vlt_011CZkZDLs7fYzm1hXNPeRjv", []string{"vlt_011CZkZDLs7fYzm1hXNPeRjv"}},
+		{"several, in order", "vlt_b,vlt_a,vlt_C9", []string{"vlt_b", "vlt_a", "vlt_C9"}},
+		{"spaces around the IDs", " vlt_a , vlt_b ", []string{"vlt_a", "vlt_b"}},
+		{"at the cap", vaults(maxVaultIDs), strings.Split(vaults(maxVaultIDs), ",")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, err := parse(env(map[string]string{"CMA_VAULT_IDS": tc.v}))
+			if err != nil {
+				t.Fatalf("Parse: %v", err)
+			}
+			if !reflect.DeepEqual(c.VaultIDs, tc.want) {
+				t.Errorf("VaultIDs = %q, want %q", c.VaultIDs, tc.want)
+			}
+		})
+	}
+}
+
+// A malformed entry is named by its position, never shown: a token pasted into the variable by mistake stays out of
+// the log.
+func TestVaultIDsRefusalHidesTheValue(t *testing.T) {
+	const pasted = "ghp_fakeTokenPastedByMistake"
+	_, err := parse(env(map[string]string{"CMA_VAULT_IDS": pasted}))
+	if err == nil || strings.Contains(err.Error(), pasted) {
+		t.Fatalf("error %v: want a refusal that does not show the value", err)
 	}
 }
 
@@ -164,8 +226,8 @@ func TestOwnVarsDeclared(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
-	if !agentID.Declared(own) || !environmentID.Declared(own) || !toolResultTimeout.Declared(own) {
-		t.Fatalf("declared: agent %v, environment %v, tool result timeout %v",
-			agentID.Declared(own), environmentID.Declared(own), toolResultTimeout.Declared(own))
+	if !agentID.Declared(own) || !environmentID.Declared(own) || !toolResultTimeout.Declared(own) || !vaultIDs.Declared(own) {
+		t.Fatalf("declared: agent %v, environment %v, tool result timeout %v, vault IDs %v",
+			agentID.Declared(own), environmentID.Declared(own), toolResultTimeout.Declared(own), vaultIDs.Declared(own))
 	}
 }

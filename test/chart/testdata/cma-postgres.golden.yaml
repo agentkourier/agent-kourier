@@ -245,6 +245,8 @@ spec:
           value: 720h
         - name: TOOL_RESULT_TIMEOUT
           value: "0"
+        - name: CMA_VAULT_IDS
+          value: vlt_0123456789,vlt_abcdef
         - name: TASK_RETENTION
           value: 168h
         - name: LOG_LEVEL

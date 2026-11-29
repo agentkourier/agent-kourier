@@ -10,11 +10,16 @@ import (
 	"github.com/anthropics/anthropic-sdk-go/v2/packages/ssestream"
 )
 
-// SDK is the Backend over the Anthropic Go SDK. Sessions run AgentID (its latest version) in EnvironmentID.
+// SDK is the Backend over the Anthropic Go SDK. Sessions run AgentID (its latest version) in EnvironmentID, with the
+// credentials of VaultIDs.
 type SDK struct {
 	Client        anthropic.Client
 	AgentID       string
 	EnvironmentID string
+	// VaultIDs are the vaults a new session is created with, in order, which the API matches an MCP server's
+	// credential in (the first vault with a match wins). The API takes them at create only, so a session keeps the
+	// vaults it was created with.
+	VaultIDs []string
 }
 
 var _ Backend = (*SDK)(nil)
@@ -26,6 +31,7 @@ func (s *SDK) CreateSession(ctx context.Context, title string, metadata map[stri
 		EnvironmentID: s.EnvironmentID,
 		Title:         anthropic.String(title),
 		Metadata:      metadata,
+		VaultIDs:      s.VaultIDs,
 	})
 	if err != nil {
 		return "", err
