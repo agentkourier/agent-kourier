@@ -38,16 +38,22 @@ Find where your last security look ended, from GitHub, not from memory (a restor
    `<!-- agent-kourier-review -->`, take the newest that either has the security marker `<!-- agent-kourier-security -->`
    or whose body has your own line `Security pass: ran on <areas>; no findings.` (a line of its own, not inside a quote of
    the pull request's text). Its `commit_id` is `<since>`.
-2. If there is none, or `git merge-base --is-ancestor "<since>" "<head_sha>"` fails (a force-push rewrote it), `<since>`
-   is `<base_sha>`.
+2. `<since>` is `<base_sha>` instead if there is none, if `git merge-base --is-ancestor "<since>" "<head_sha>"` fails (a
+   force-push rewrote it), or if `git rev-list --merges "<since>..<head_sha>"` lists a commit (the author merged a branch,
+   usually `main`, and the diff from `<since>` would carry that branch's changes as if they were the pull request's).
 
 Then `git diff --name-only "<since>...<head_sha>"` (three dots: what the pull request changed since `<since>`, not
 what `main` changed after the branch was cut). A path is on the surface when it matches a pattern on the list and no
-pattern off it (`**` is any number of directories, `*` stays within one). If none is, return **not run**.
+pattern off it (`**` is any number of directories, zero included; `*` stays within one). If none is, return **not run**.
+
+**Without git** (it is missing, or the clone failed, and the code-review skill fell back to the GitHub tools): `<since>`
+is `<base_sha>`. Take the changed paths from `pull_request_read` with `get_files`, the diff from `get_diff`, and whole
+files from `get_file_contents` with `ref` set to `<head_sha>` or `<base_sha>`, wherever this skill says `git`. Never return
+**not run** because git is missing.
 
 ## 3. Read the change as an attacker
 
-Read the diff of the surface paths, `git diff "<since>...<head_sha>" -- <paths>`, and for each changed function what calls
+Read the diff of the surface paths, `git diff "<since>...<head_sha>" -- <paths>` (without git, those files of `get_diff`), and for each changed function what calls
 it and what it calls, at the head. For each kind of path, ask:
 
 - **Inbound edges** (Slack events and Socket Mode, the Slack request signature, Microsoft Teams tokens, the webhook

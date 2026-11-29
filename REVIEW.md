@@ -56,7 +56,7 @@ introduces and nothing else. It does not replace the scanners in CI, which stay 
 review here it never approves or requests changes.
 
 **The surface.** A change is on it when a path it changes matches a pattern below and none of the patterns off it (`**`
-is any number of directories, none included; `*` stays within one directory):
+is any number of directories, zero included, so `**/go.mod` matches the root `go.mod`; `*` stays within one directory):
 
 ```text
 # The code of the broker, its API types and the add-ons: what runs on a trust boundary or holds a credential
@@ -83,10 +83,11 @@ hack/addons.sh
 hack/release/**
 Makefile
 
-# CI and its security checks: permissions, secrets, what a fork's run can reach
+# CI and its security checks: permissions, secrets, what a fork's run can reach, whether a scanner runs
 .github/workflows/**
 .github/zizmor.yml
 hack/security/**
+hack/ci/**
 
 # Dependencies, in every module
 **/go.mod
@@ -94,6 +95,7 @@ hack/security/**
 
 # Off the surface, even under a path above
 **/*_test.go
+**/*_test.sh
 **/testdata/**
 internal/testhooks/**
 ```

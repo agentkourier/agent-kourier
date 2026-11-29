@@ -37,7 +37,7 @@ Not in this directory, and deployed where the broker runs (the maintainer's clus
   `kourier-review[bot]`; the review trigger has no `exclude: {draft: '^true$'}`, so drafts are reviewed, and its `action`
   drops `ready_for_review` (`^(opened|reopened|synchronize)$`), since a draft was already reviewed at its head and marking
   it ready would review the same commit again; each prompt template names the App's login, since the agent counts its own
-  comments by it, and the review prompt does not limit a turn to one review, since a change on the security surface gets a
+  comments by it; the review prompt does not limit a turn to one review, since a change on the security surface gets a
   second. People mention it as `@kourier-review`.
 - **A token rotator.** An App's installation token expires after an hour (GitHub's documentation), and the vault holds it as
   a `static_bearer`, which nothing refreshes. A CronJob mints a new one every 30 minutes, so one missed run still leaves a
