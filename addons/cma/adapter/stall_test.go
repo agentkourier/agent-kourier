@@ -210,3 +210,53 @@ func TestPauseAsksOnlyAboutCallsNeedingApproval(t *testing.T) {
 		t.Errorf("tool = %v", tool)
 	}
 }
+
+// In multi-agent self-hosted sessions, a trailing session.status_idle(requires_action) snapshot can arrive after
+// user.tool_result for one of the sandbox calls it names. That completed sandbox call is still a wait, not an
+// unanswerable approval pause.
+func TestTrailingIdleNamingCompletedSandboxToolIsIgnored(t *testing.T) {
+	fake := newFake(nil)
+	fake.respond = func(session string, _ Outbound) []Event {
+		go func() {
+			time.Sleep(50 * time.Millisecond)
+			fake.publish(session,
+				Event{Type: evUserToolResult, ToolUseID: "sevt_b", Content: []ContentBlock{{Type: "text", Text: "ok-b"}}},
+				running(), say("all done"), idle(stopEndTurn))
+		}()
+		return []Event{
+			{Type: evUserMessage, ProcessedAt: processed()}, running(),
+			toolUse("sevt_a", "bash", map[string]any{"command": "echo a"}, permissionAllow),
+			toolUse("sevt_b", "bash", map[string]any{"command": "echo b"}, permissionAllow),
+			Event{Type: evUserToolResult, ToolUseID: "sevt_a", Content: []ContentBlock{{Type: "text", Text: "ok-a"}}},
+			idle(stopRequiresAction, "sevt_a", "sevt_b"),
+		}
+	}
+	task, _ := turn(t, newStallHandler(t, fake, time.Second), userText("", "fan out"))
+	if task.Status.State != a2a.TaskStateCompleted {
+		t.Fatalf("state = %s (%q), want completed", task.Status.State, statusText(task))
+	}
+	if !strings.Contains(artifactText(task), "all done") {
+		t.Errorf("text = %q", artifactText(task))
+	}
+}
+
+// A trailing idle naming a just-completed sandbox call alongside a pending approval asks only about the approval.
+func TestTrailingIdleWithCompletedSandboxToolAsksOnlyApproval(t *testing.T) {
+	fake := newFake(script(
+		toolUse("sevt_done", "bash", map[string]any{"command": "date"}, permissionAllow),
+		Event{Type: evUserToolResult, ToolUseID: "sevt_done", Content: []ContentBlock{{Type: "text", Text: "now"}}},
+		toolUse("sevt_ask", "bash", map[string]any{"command": "kubectl rollout restart"}, permissionAsk),
+		idle(stopRequiresAction, "sevt_done", "sevt_ask"),
+	))
+	task, _ := turn(t, newStallHandler(t, fake, time.Second), userText("", "remediate"))
+	if task.Status.State != a2a.TaskStateInputRequired {
+		t.Fatalf("state = %s (%q), want input-required", task.Status.State, statusText(task))
+	}
+	tools, _ := hitlRequest(t, task)["tools"].([]any)
+	if len(tools) != 1 {
+		t.Fatalf("tools = %v, want only sevt_ask", tools)
+	}
+	if tool, _ := tools[0].(map[string]any); tool["id"] != "sevt_ask" {
+		t.Errorf("tool = %v", tool)
+	}
+}

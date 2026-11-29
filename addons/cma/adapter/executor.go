@@ -115,10 +115,11 @@ func (e *Executor) Execute(ctx context.Context, ec *a2asrv.ExecutorContext) iter
 			return
 		}
 		t := &turnState{ec: ec, session: session, names: known, asks: map[string]Event{}, running: map[string]bool{},
-			canceled: canceled, log: e.logger().With("session", session, "task", ec.TaskID)}
+			sandbox: map[string]bool{}, canceled: canceled, log: e.logger().With("session", session, "task", ec.TaskID)}
 		for _, o := range out {
 			if c := o.Confirmation; c != nil && c.Allow {
 				t.running[c.ToolUseID] = true
+				t.sandbox[c.ToolUseID] = true
 			}
 		}
 		e.follow(ctx, stream, t, yield)
@@ -341,8 +342,9 @@ type turnState struct {
 	session string
 	started bool              // the session has run since the send; an idle before that is stale
 	names   map[string]string // tool-use event ID -> tool name
-	asks    map[string]Event  // tool uses waiting on a person, by event ID
-	running map[string]bool   // tool uses the session runs, waiting on their result, by event ID
+	asks    map[string]Event // tool uses waiting on a person, by event ID
+	running map[string]bool  // tool uses the session runs, waiting on their result, by event ID
+	sandbox map[string]bool  // built-in/approved sandbox tool uses seen this turn, kept past tool_result for trailing idles
 	// canceled is set by Cancel before it interrupts the session; nil reads as not canceled.
 	canceled *atomic.Bool
 	log      *slog.Logger
@@ -442,6 +444,7 @@ func (t *turnState) translate(ev Event) ([]a2a.Event, bool) {
 			t.asks[ev.ID] = ev
 		case ev.EvaluatedPermission != permissionDeny && ev.Type == evAgentToolUse:
 			t.running[ev.ID] = true // a built-in tool, run in the sandbox; an MCP tool runs elsewhere
+			t.sandbox[ev.ID] = true
 		}
 		return []a2a.Event{a2a.NewArtifactEvent(t.ec, functionCall(ev))}, false
 	case evAgentToolResult, evUserToolResult, evAgentMCPResult:
@@ -472,10 +475,12 @@ func (t *turnState) translate(ev Event) ([]a2a.Event, bool) {
 			return []a2a.Event{a2a.NewStatusUpdateEvent(t.ec, a2a.TaskStateCompleted, nil)}, true
 		case stopRequiresAction:
 			// On a self-hosted environment the session also idles on the calls its sandbox runs, until the worker
-			// posts their results: those are waits, not questions for a person.
+			// posts their results: those are waits, not questions for a person. In multi-agent sessions a trailing
+			// idle can still name a sandbox call whose tool result just arrived on the stream, so match every
+			// sandbox call of the turn, not only those still in running.
 			var ask []string
 			for _, id := range ev.StopReason.EventIDs {
-				if !t.running[id] {
+				if !t.sandbox[id] {
 					ask = append(ask, id)
 				}
 			}
