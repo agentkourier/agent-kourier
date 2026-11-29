@@ -24,16 +24,17 @@ GitHub App webhook ──► Agent Kourier (platform: webhook, one session per p
 The sandbox holds no GitHub credential: Anthropic adds the vault's token to the MCP calls. Agent Kourier posts nothing on
 GitHub; the agent posts with its tools, as the GitHub App.
 
-Not in this directory, and needed before the agent reviews anything:
+Not in this directory, and deployed where the broker runs (the maintainer's cluster configuration):
 
-- **The CMA add-on must attach the vault** to the sessions it creates. Today it sets no `vault_ids`, so the MCP calls go out
-  unauthenticated.
-- **Agent Kourier's ChatConnection, Binding and AgentBackend** for the App's webhook, and the CMA add-on, deployed where the
-  broker runs. They follow the [GitHub webhook guide](../../docs/how-to/webhooks/github.md), with three changes: the
-  identity is the App's `<app-slug>[bot]`; the review trigger has no `exclude: {draft: '^true$'}`, so drafts are reviewed;
-  each prompt template names the App's login, since the agent counts its own comments by it.
+- **The CMA add-on, with the vault attached** to the sessions it creates (`addons.cma.vaultIds`). Without it the MCP calls go
+  out unauthenticated.
+- **Agent Kourier's ChatConnection, Binding and AgentBackend** for the App's webhook. They follow the
+  [GitHub webhook guide](../../docs/how-to/webhooks/github.md), with three changes: the identity is the App's login,
+  `kourier-review[bot]`; the review trigger has no `exclude: {draft: '^true$'}`, so drafts are reviewed; each prompt
+  template names the App's login, since the agent counts its own comments by it. People mention it as `@kourier-review`.
 - **A token rotator.** An App's installation token expires after an hour (GitHub's documentation), and the vault holds it as
-  a `static_bearer`, which nothing refreshes. A job mints a new one every 45 minutes and updates the credential (below).
+  a `static_bearer`, which nothing refreshes. A CronJob mints a new one every 30 minutes, so one missed run still leaves a
+  valid token, and updates the credential (below).
 
 ## Apply
 
@@ -86,8 +87,9 @@ auth:
 YAML
 ```
 
-A session that is running picks up the new token on its next operation (Anthropic's documentation; not run here).
+Run on 2026-11-28: the update replaces the token (the credential's `updated_at` moves); GitHub's remote MCP server takes
+an App installation token as its bearer; and with it, as the App, `pull_request_read`, `pull_request_review_write`
+(`create`, then `delete_pending`) and `add_comment_to_pending_review` all succeed.
 
-Not verified here: that GitHub's remote MCP server takes an App installation token (`ghs_...`) as a bearer, and that
-`add_comment_to_pending_review` works for an App (its description says it adds to "the requester's latest pending
-pull request review").
+Not run here: that a session that is running picks up the new token on its next operation (Anthropic's documentation
+says so).
