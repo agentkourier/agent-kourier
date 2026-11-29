@@ -1,6 +1,6 @@
 // Package webhook is the webhook chat platform: a connection takes signed JSON webhooks (GitHub, Jira Cloud, Bitbucket Cloud,
 // Linear, or any sender that signs its body with a shared secret or sends a fixed token) on the broker's chat listener
-// (chat.HTTPReceiver), and maps each onto an event by JSON Pointers. It sends nothing: the agent replies on the source itself.
+// (chat.HTTPReceiver), and maps each onto an event by JSON Pointers. It sends nothing back: the agent replies on the source itself.
 //
 // A request goes through these steps, each with the answer, outcome and reason it gives when it ends there; no step runs after one
 // that ends it:
