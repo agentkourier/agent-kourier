@@ -45,9 +45,10 @@ type Executor struct {
 	// when a context is idle.
 	IdleTTL time.Duration
 	// ToolResultTimeout is how long a turn waits, with no session event, for the result of a tool call the session
-	// runs in its sandbox (one the agent may run, or one a person approved). Past it the adapter interrupts the
-	// session and fails the turn: a sandbox that cannot start sends nothing at all. A tool that runs silently for
-	// longer is cut off the same way. Zero waits for ever.
+	// runs in its sandbox (one the agent may run, or one a person approved), or for the session to resume after an
+	// ignored requires_action idle naming only sandbox calls whose results already arrived. Past it the adapter
+	// interrupts the session and fails the turn: a sandbox that cannot start sends nothing at all. A tool that runs
+	// silently for longer is cut off the same way. Zero waits for ever.
 	ToolResultTimeout time.Duration
 	// Log receives what the adapter cannot tell the client. Nil is slog.Default().
 	Log *slog.Logger
@@ -338,14 +339,15 @@ func (e *Executor) outbound(ec *a2asrv.ExecutorContext) (out []Outbound, known m
 
 // turnState is what one turn has seen of the session.
 type turnState struct {
-	ec       *a2asrv.ExecutorContext
-	session  string
-	started  bool              // the session has run since the send; an idle before that is stale
-	names    map[string]string // tool-use event ID -> tool name
-	asks     map[string]Event  // tool uses waiting on a person, by event ID
-	running  map[string]bool   // tool uses the session runs, waiting on their result, by event ID
-	sandbox  map[string]bool   // built-in/approved sandbox tool uses seen this turn, kept past tool_result for trailing idles
-	resuming bool              // an ignored requires_action idle is awaiting the session to resume; keeps stall timer armed
+	ec                 *a2asrv.ExecutorContext
+	session            string
+	started            bool              // the session has run since the send; an idle before that is stale
+	names              map[string]string // tool-use event ID -> tool name
+	asks               map[string]Event  // tool uses waiting on a person, by event ID
+	running            map[string]bool   // tool uses the session runs, waiting on their result, by event ID
+	sandbox            map[string]bool   // tool uses the sandbox runs this turn, kept after their results: a later idle may still name them
+	resuming           bool              // an ignored requires_action idle is awaiting the session to resume; keeps stall timer armed
+	resumedSinceResult bool              // status_running arrived after the last tool result, so a trailing idle does not re-arm resuming
 	// canceled is set by Cancel before it interrupts the session; nil reads as not canceled.
 	canceled *atomic.Bool
 	log      *slog.Logger
@@ -369,7 +371,8 @@ func (e *Executor) follow(ctx context.Context, stream EventStream, t *turnState,
 	}()
 	tick := time.NewTicker(e.keepalive())
 	defer tick.Stop()
-	// stall fires ToolResultTimeout after the last event; it ends the turn only while a tool result is awaited.
+	// stall fires ToolResultTimeout after the last event; it ends the turn while a sandbox tool result is awaited or
+	// an ignored trailing requires_action idle is waiting for the session to resume.
 	var stall <-chan time.Time
 	var stallTimer *time.Timer
 	if e.ToolResultTimeout > 0 {
@@ -390,12 +393,20 @@ func (e *Executor) follow(ctx context.Context, stream EventStream, t *turnState,
 				stallTimer.Reset(e.ToolResultTimeout)
 				continue
 			}
-			t.log.Warn("no tool result; interrupting the session", "timeout", e.ToolResultTimeout, "tool_uses", len(t.running))
+			var msg string
+			if len(t.running) == 0 {
+				t.log.Warn("session did not resume after sandbox tool results; interrupting the session", "timeout", e.ToolResultTimeout)
+				msg = fmt.Sprintf("The session did not resume for %s after its sandbox tool results arrived, "+
+					"so the adapter interrupted it.", e.ToolResultTimeout)
+			} else {
+				t.log.Warn("no tool result; interrupting the session", "timeout", e.ToolResultTimeout, "tool_uses", len(t.running))
+				msg = fmt.Sprintf("No result from the agent's sandbox for %s, so the adapter "+
+					"interrupted the session. The sandbox may not have started: check the environment's capacity.", e.ToolResultTimeout)
+			}
 			if err := e.Backend.Send(context.WithoutCancel(ctx), t.session, Outbound{Interrupt: true}); err != nil {
 				t.log.Warn("interrupt a stalled session", "error", err)
 			}
-			failed := t.status(a2a.TaskStateFailed, fmt.Sprintf("No result from the agent's sandbox for %s, so the adapter "+
-				"interrupted the session. The sandbox may not have started: check the environment's capacity.", e.ToolResultTimeout))
+			failed := t.status(a2a.TaskStateFailed, msg)
 			// Agent Kourier shows a backend's failure only as a fixed notice; this code selects its timeout notice.
 			failed.Status.Message.Metadata = map[string]any{"code": "timeout"}
 			yield(failed, nil)
@@ -433,6 +444,7 @@ func (t *turnState) translate(ev Event) ([]a2a.Event, bool) {
 	case evStatusRunning:
 		t.started = true
 		t.resuming = false
+		t.resumedSinceResult = true
 	case evAgentMessage:
 		t.started = true
 		t.resuming = false
@@ -458,6 +470,7 @@ func (t *turnState) translate(ev Event) ([]a2a.Event, bool) {
 		}
 		delete(t.asks, id)
 		delete(t.running, id)
+		t.resumedSinceResult = false
 		return []a2a.Event{a2a.NewArtifactEvent(t.ec, functionResponse(id, t.names[id], ev))}, false
 	case evSessionError:
 		if ev.Error != nil {
@@ -489,7 +502,9 @@ func (t *turnState) translate(ev Event) ([]a2a.Event, bool) {
 				}
 			}
 			if len(ask) == 0 && len(ev.StopReason.EventIDs) > 0 {
-				t.resuming = true
+				if !t.resumedSinceResult {
+					t.resuming = true
+				}
 				return nil, false
 			}
 			pause, err := t.approvalRequest(ask)

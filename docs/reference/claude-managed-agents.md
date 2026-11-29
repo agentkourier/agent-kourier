@@ -77,8 +77,9 @@ Agent Kourier sends one from the Approve and Deny buttons. If nobody decides bef
 `interactions.timeout`, it denies the calls ([Agent contract](agent-contract.md#structured-questions-and-tool-approvals)).
 
 On a self-hosted environment, a built-in tool's result comes from the worker as `user.tool_result`. A call the agent may
-run without asking also idles the session with `requires_action` until that result arrives. The add-on treats both as
-waits, not as questions: a pause asks only about the calls whose permission was `ask`.
+run without asking also idles the session with `requires_action` until that result arrives, and in multi-agent sessions
+a trailing `requires_action` idle can still name a sandbox call whose result just arrived on the stream. The add-on
+treats all of these as waits, not as questions: a pause asks only about the calls whose permission was `ask`.
 
 A pause on anything else, such as a custom tool, or a call the turn did not see ask for approval, fails the turn with
 "The agent is waiting on an action this adapter cannot answer."
@@ -87,12 +88,14 @@ A pause on anything else, such as a custom tool, or a call the turn did not see 
 
 A self-hosted sandbox that cannot be scheduled sends no event at all, and the session waits.
 
-When a turn waits on a built-in tool that the sandbox runs (one the agent may run, or one a person approved) and no
-session event arrives for `TOOL_RESULT_TIMEOUT`, the add-on sends the session `user.interrupt`. It fails the task with
-the status metadata `code: timeout`, which selects Agent Kourier's timeout notice in the thread. A tool that runs
+When a turn waits on a built-in tool that the sandbox runs (one the agent may run, or one a person approved) — or waits
+for the session to resume after an ignored trailing `requires_action` idle whose sandbox tool results already arrived —
+and no session event arrives for `TOOL_RESULT_TIMEOUT`, the add-on sends the session `user.interrupt`. It fails the task
+with the status metadata `code: timeout`, which selects Agent Kourier's timeout notice in the thread. A tool that runs
 silently for longer is cut off the same way.
 
-MCP tools do not run in the sandbox, and a model that is thinking is not waiting on a tool, so neither is timed.
+MCP tools do not run in the sandbox, and a model that is thinking after the session has resumed is not waiting on a
+tool, so neither is timed.
 
 The add-on also sends a `working` update after each `60s`<!--addon-limit:cma.keepalive--> without a session event, so
 that Agent Kourier, which cuts a stream silent for 5 minutes, keeps a slow turn's stream open.
