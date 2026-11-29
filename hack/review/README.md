@@ -27,7 +27,9 @@ GitHub; the agent posts with its tools, as the GitHub App.
 Not in this directory, and deployed where the broker runs (the maintainer's cluster configuration):
 
 - **The CMA add-on, with the vault attached** to the sessions it creates (`addons.cma.vaultIds`). Without it the MCP calls go
-  out unauthenticated.
+  out unauthenticated. A session keeps the vaults it was created with: a pull request whose session began before the vault
+  was attached stays without the token after `vaultIds` is set and the add-on restarts, until its session is archived
+  ([Vaults](../../docs/reference/claude-managed-agents.md#vaults) says how).
 - **Agent Kourier's ChatConnection, Binding and AgentBackend** for the App's webhook. They follow the
   [GitHub webhook guide](../../docs/how-to/webhooks/github.md), with three changes: the identity is the App's login,
   `kourier-review[bot]`; the review trigger has no `exclude: {draft: '^true$'}`, so drafts are reviewed, and its `action`
