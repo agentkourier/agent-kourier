@@ -1,0 +1,99 @@
+# PR review agent
+
+The Claude Managed Agent that reviews this repository's pull requests, kept as files and synced with
+[`ant apply`](https://platform.claude.com/docs/en/cli-sdks-libraries/cli/apply). What it looks for and how it behaves is
+[REVIEW.md](../../REVIEW.md); this directory is how it is built.
+
+| File | What it is |
+|---|---|
+| `agents/pr-reviewer.yaml` | The agent: model, system prompt, tools (the agent toolset and GitHub's remote MCP server, both allowlisted), skill. |
+| `skills/code-review/SKILL.md` | How a turn reviews a pull request or answers a mention, including the 2-reply cap per thread. |
+| `vaults/github.yaml` | The vault the sessions attach. The container only: its credential is added by hand (below). |
+| `claude-lock.json` | Written by `ant apply`: the IDs of the three resources, and the Anthropic organization and workspace. Not committed (below). |
+
+## How a review runs
+
+```text
+GitHub App webhook ──► Agent Kourier (platform: webhook, one session per pull request, output: none)
+                          ──► CMA add-on ──► this agent, in a self-hosted environment (one sandbox per session)
+                                                ├─ bash/read/glob/grep in its sandbox: git clone of the public repository
+                                                └─ GitHub MCP server (https://api.githubcopilot.com/mcp/), authenticated
+                                                   by the vault's credential: reads the pull request, posts the review
+```
+
+The sandbox holds no GitHub credential: Anthropic adds the vault's token to the MCP calls. Agent Kourier posts nothing on
+GitHub; the agent posts with its tools, as the GitHub App.
+
+Not in this directory, and deployed where the broker runs (the maintainer's cluster configuration):
+
+- **The CMA add-on, with the vault attached** to the sessions it creates (`addons.cma.vaultIds`). Without it the MCP calls go
+  out unauthenticated. A session keeps the vaults it was created with: a pull request whose session began before the vault
+  was attached stays without the token after `vaultIds` is set and the add-on restarts, until its session is archived
+  ([Vaults](../../docs/reference/claude-managed-agents.md#vaults) says how).
+- **Agent Kourier's ChatConnection, Binding and AgentBackend** for the App's webhook. They follow the
+  [GitHub webhook guide](../../docs/how-to/webhooks/github.md), with three changes: the identity is the App's login,
+  `kourier-review[bot]`; the review trigger has no `exclude: {draft: '^true$'}`, so drafts are reviewed, and its `action`
+  drops `ready_for_review` (`^(opened|reopened|synchronize)$`), since a draft was already reviewed at its head and marking
+  it ready would review the same commit again; each prompt template names the App's login, since the agent counts its own
+  comments by it. People mention it as `@kourier-review`.
+- **A token rotator.** An App's installation token expires after an hour (GitHub's documentation), and the vault holds it as
+  a `static_bearer`, which nothing refreshes. A CronJob mints a new one every 30 minutes, so one missed run still leaves a
+  valid token, and updates the credential (below).
+
+## Apply
+
+Needs `ant` 1.34.0 or later (vault files) and credentials for the organization that owns the environment.
+
+The lockfile is not in git: it names the Anthropic organization and workspace, which this public repository does not
+publish. The maintainer keeps it in the internal repository and links it in, as `tasks/` is linked; its keys are paths
+relative to this directory, so it must be reached as `hack/review/claude-lock.json` (`--lock-file` with another path
+plans every resource as new). Without it, `ant apply` creates a second agent, vault and skill instead of updating these.
+
+```sh
+ln -s <internal checkout>/review/claude-lock.json hack/review/claude-lock.json
+```
+
+After an apply, check that `claude-lock.json` is still the link (`ls -l`); if `ant` wrote a file in its place, move that
+file over the internal copy and link it again. From this directory, name the files rather than `.`:
+
+```sh
+cd hack/review
+ant apply --dry-run -v agents/pr-reviewer.yaml vaults/github.yaml   # the plan; changes nothing
+ant apply agents/pr-reviewer.yaml vaults/github.yaml                # asks before it applies; --yes without a terminal
+```
+
+The skill is applied with the agent, which references it by path. To change the agent, the skill or the vault's name,
+edit the file and apply again: the agent gets a new version, and new sessions use it. A change made in the Console instead
+makes the next `ant apply` refuse to run.
+
+## The vault's credential
+
+One `static_bearer` credential, keyed by the MCP server's URL. Make it once, with a token minted for the App's installation
+on this repository; the token goes on stdin, never on the command line:
+
+```sh
+VAULT_ID=$(jq -r '.resources["./vaults/github.yaml"].id' claude-lock.json)   # from this directory
+ant beta:vaults:credentials create --vault-id "$VAULT_ID" --display-name "GitHub App installation token" <<YAML
+auth:
+  type: static_bearer
+  mcp_server_url: https://api.githubcopilot.com/mcp/
+  token: "$(cat /path/to/installation-token)"
+YAML
+```
+
+The rotator replaces only the token, with the credential's ID from the create:
+
+```sh
+ant beta:vaults:credentials update --vault-id "$VAULT_ID" --credential-id "$CREDENTIAL_ID" <<YAML
+auth:
+  type: static_bearer
+  token: "$NEW_TOKEN"
+YAML
+```
+
+Run on 2026-11-28: the update replaces the token (the credential's `updated_at` moves); GitHub's remote MCP server takes
+an App installation token as its bearer; and with it, as the App, `pull_request_read`, `pull_request_review_write`
+(`create`, then `delete_pending`) and `add_comment_to_pending_review` all succeed.
+
+Not run here: that a session that is running picks up the new token on its next operation (Anthropic's documentation
+says so).

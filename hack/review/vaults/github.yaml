@@ -1,0 +1,8 @@
+# yaml-language-server: $schema=https://platform.claude.com/schemas/ant/beta/vault.json
+#
+# The vault the PR reviewer's sessions attach. ant apply manages the container only: its one credential, a static_bearer
+# for https://api.githubcopilot.com/mcp/ holding the GitHub App's installation token, is added and rotated outside these
+# files (see ../README.md), and no secret belongs here.
+display_name: agent-kourier PR reviewer (GitHub)
+metadata:
+  repository: agentkourier/agent-kourier
