@@ -1,7 +1,7 @@
 # The Claude Managed Agents add-on on Postgres at two replicas, which elect a leader and forward to it, beside the minimal install: the
 # token in a header of the AgentBackend's (X-Cma-Token) rather than the Binding's Authorization, the add-on's image by digest, its election
-# timings and durations set, OpenTelemetry through extraEnv, metrics scraped by prometheus-operator, and the NetworkPolicies with the add-on's
-# database.
+# timings, durations and vaults set, OpenTelemetry through extraEnv, metrics scraped by prometheus-operator, and the NetworkPolicies with
+# the add-on's database.
 image:
   repository: registry.example.test/agent-kourier
   tag: v0.1.0
@@ -69,6 +69,7 @@ addons:
     anthropicApiKeySecret: {name: anthropic, key: apiKey}
     sessionIdleTTL: 720h
     toolResultTimeout: "0"
+    vaultIds: [vlt_0123456789, vlt_abcdef]
     taskRetention: 168h
     logLevel: debug
     auth:

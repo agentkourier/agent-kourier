@@ -1,5 +1,6 @@
 {{/*
-What is the Claude Managed Agents add-on's own (addons.cma): the CMA agent and environment it serves, and its Anthropic API key. Everything
+What is the Claude Managed Agents add-on's own (addons.cma): the CMA agent and environment it serves, the vaults its sessions carry, and its
+Anthropic API key. Everything
 else it renders is the add-ons' common templates, in templates/addons/_addon.tpl, which says what each define here is for.
 */}}
 
@@ -34,7 +35,13 @@ egress:
 {{- end -}}
 
 {{- define "agentkourier.addon.cma.settingsEnv" -}}
-{{- with .ctx.Values.addons.cma.toolResultTimeout -}}
-- {name: TOOL_RESULT_TIMEOUT, value: {{ . | quote }}}
+{{- $cma := .ctx.Values.addons.cma -}}
+{{- $env := list -}}
+{{- with $cma.toolResultTimeout -}}
+{{- $env = append $env (printf "- {name: TOOL_RESULT_TIMEOUT, value: %s}" (quote .)) -}}
 {{- end -}}
+{{- with $cma.vaultIds -}}
+{{- $env = append $env (printf "- {name: CMA_VAULT_IDS, value: %s}" (join "," . | quote)) -}}
+{{- end -}}
+{{- join "\n" $env -}}
 {{- end -}}
