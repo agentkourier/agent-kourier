@@ -6,9 +6,9 @@ What changed in each release, newest first, and what you must do about it. The s
 
 ## Version 0.10.0
 
-The Claude Managed Agents add-on can create its sessions with vaults, so an MCP server of the agent that needs a
-credential gets one. Nothing else changes: Agent Kourier itself, its CRDs, its metrics and the database schema are
-0.9.0's. The AX add-on still builds on AX v0.4.0-rc.2.
+The experimental Claude Managed Agents add-on can create its sessions with vaults, so an MCP server of the agent can get
+its credential from a vault. Nothing else changes: Agent Kourier itself, its CRDs, its metrics and the database schema
+are 0.9.0's. The AX add-on still builds on AX v0.4.0-rc.2.
 
 ### Breaking changes
 
@@ -25,7 +25,7 @@ credential gets one. Nothing else changes: Agent Kourier itself, its CRDs, its m
   schema refuses a list that breaks any of the three, and the add-on refuses to start with one. Its error names the
   variable and, for a bad entry, the entry's position, never its text. Whether a vault exists is the API's to say: a
   message whose session it does not create fails with the API's error, and the context's next message tries again
-  ([Limits](reference/limits.md)).
+  ([Limits](reference/limits.md#claude-managed-agents-add-on)).
 - **Sessions keep their vaults.** A change to the list reaches only the sessions created after the add-on restarts. A
   session it restores from its store, or adopts from the agent's sessions, keeps the vaults it was created with; the
   reference page says how to move a thread to the new list.
