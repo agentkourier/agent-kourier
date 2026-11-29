@@ -37,7 +37,7 @@ type Config struct {
 	// AgentID and EnvironmentID name the CMA agent the adapter runs and the environment its sessions run in.
 	AgentID, EnvironmentID string
 	// ToolResultTimeout is how long a turn waits, with no session event, for a sandbox tool's result, or for the session
-	// to resume after a requires_action idle that followed it; zero waits for ever.
+	// to resume after a requires_action idle that came straight after it; zero waits for ever.
 	ToolResultTimeout time.Duration
 	// VaultIDs are the vaults each new session is created with, in order; none when nil. A session keeps the vaults it
 	// was created with: the API takes them at create only.

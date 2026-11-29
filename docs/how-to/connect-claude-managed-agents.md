@@ -240,9 +240,9 @@ Keep the two equal:
 stays resumable.
 
 Set `toolResultTimeout` above your slowest command. A turn that waits on a tool the sandbox runs, or for the session to
-resume after a `requires_action` idle that followed its result, with no event from the session for that long, is
-interrupted and fails with Agent Kourier's timeout notice. That is how a sandbox that cannot be scheduled shows up, and a
-command that runs silently for longer is cut off the same way.
+resume after a `requires_action` idle that came straight after its result, with no event from the session for that long,
+is interrupted and fails with Agent Kourier's timeout notice. That is how a sandbox that cannot be scheduled shows up,
+and a command that runs silently for longer is cut off the same way.
 
 ## Check it
 

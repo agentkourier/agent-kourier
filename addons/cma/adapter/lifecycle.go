@@ -235,7 +235,7 @@ func (e *Executor) ValidateMessage(_ context.Context, msg *a2a.Message, paused *
 }
 
 // FailedOutcome names a turn that failed waiting for a sandbox tool's result, or for the session to resume after a
-// requires_action idle that followed it, whose status message carries the code timeout, turnTimeout
+// requires_action idle that came straight after it, whose status message carries the code timeout, turnTimeout
 // (runtime.TurnClassifier). Any other failed turn is the runtime's failed.
 func (e *Executor) FailedOutcome(status a2a.TaskStatus) telemetry.TurnOutcome {
 	if status.Message != nil && status.Message.Metadata["code"] == "timeout" {
