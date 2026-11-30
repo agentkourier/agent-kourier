@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
+	"unicode/utf8"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
@@ -16,9 +18,49 @@ import (
 //   - maxVaultIDs 16: the cap that CMA_VAULT_IDS has for the add-on's legacy single agent (addons/cma/config). The
 //     Managed Agents API documents no limit of its own.
 //   - MaxIDLength, below.
+//
+// The caps of spec.agent:
+//
+//   - The Agents API's own, as the Anthropic Go SDK (v2.15.0) states them in its doc comments: maxMCPServers 20, with
+//     unique names; maxMCPServerName 255 characters; maxToolName 128 characters, an MCP tool's name; maxDomains 64, the
+//     domains of a web tool.
+//   - The Agents API's own, as the Managed Agents API reference states them (the SDK states none): maxName 256,
+//     maxDescription 2048 and maxSystem 100000 characters.
+//   - The add-on's, each sized so that one object stays far below what an apiserver stores: MaxModelIDLength, below;
+//     maxURL 2048 characters; maxMCPToolConfigs 64 for one mcp_toolset (the API's own cap is 256 tools across every
+//     toolset).
+//   - Those that the other rules make: maxTools 21, one agent_toolset_20260401 and one mcp_toolset for each of
+//     maxMCPServers servers; maxAgentToolConfigs 8, one for each of agentToolNames, which the schema holds by naming
+//     them and keeping the configs' names unique; maxDomainLength 253, the most a DNS name has.
 const (
 	maxDigests  = 4
 	maxVaultIDs = 16
+
+	maxName             = 256
+	maxDescription      = 2048
+	maxSystem           = 100000
+	maxMCPServers       = 20
+	maxMCPServerName    = 255
+	maxURL              = 2048
+	maxTools            = 21
+	maxAgentToolConfigs = 8
+	maxMCPToolConfigs   = 64
+	maxToolName         = 128
+	maxDomains          = 64
+	maxDomainLength     = 253
+)
+
+// The types of an entry of spec.agent.tools: the Agents API's built-in toolset, and the tools of one MCP server.
+const (
+	AgentToolsetType = "agent_toolset_20260401"
+	MCPToolsetType   = "mcp_toolset"
+)
+
+// agentToolNames are the tools of AgentToolsetType, which its configs may name; webToolNames are those of them that
+// take allowedDomains or blockedDomains.
+var (
+	agentToolNames = []string{"bash", "edit", "read", "write", "glob", "grep", "web_fetch", "web_search"}
+	webToolNames   = []string{"web_fetch", "web_search"}
 )
 
 // MaxIDLength is the most bytes of an agent, environment or vault ID, 128: the IDs in the Anthropic Go SDK's tests are
@@ -37,6 +79,15 @@ const (
 	VaultIDPattern       = `^vlt_[A-Za-z0-9]+$`
 )
 
+// MaxModelIDLength is the most characters of spec.agent.model.id, 128, as an ID: the Anthropic Go SDK states no cap.
+// ModelIDPattern is the literal of modelIDPattern below, the shape of the Agents API's model IDs, such as
+// claude-opus-5-5. Both are exported for the operator's allowlist (package config), which holds the models it lets a
+// namespace use to the same cap and shape, so that it cannot name a model no ClaudeManagedAgent may carry.
+const (
+	MaxModelIDLength = 128
+	ModelIDPattern   = `^[a-z0-9][a-z0-9.-]*$`
+)
+
 // The shapes of the IDs and digests; each literal equals the Pattern marker of its field. The ID prefixes are those of
 // the Managed Agents API, as the Anthropic Go SDK (github.com/anthropics/anthropic-sdk-go/v2 v2.15.0) shows them: its
 // test of session creation names the agent agent_011CZkYpogX7uDKUyvBTophP and the environment
@@ -49,6 +100,23 @@ var (
 	environmentIDPattern = regexp.MustCompile(EnvironmentIDPattern)
 	vaultIDPattern       = regexp.MustCompile(VaultIDPattern)
 	digestPattern        = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+)
+
+// The shapes of spec.agent's fields; each literal equals the Pattern marker of its field. Where a field has a few
+// values, the pattern lists them, and one that may be left out also takes the empty string, which reads as left out. A
+// name is one or more characters on one line. A model ID is ModelIDPattern. An MCP server's URL is https:// and then a
+// host, which may carry a port, with no user information, which would be a credential in the resource, and no white
+// space. A domain is a lower-case DNS name, the shape that k8s.io/apimachinery's IsDNS1123Subdomain checks.
+var (
+	namePattern       = regexp.MustCompile(`^.+$`)
+	modelIDPattern    = regexp.MustCompile(ModelIDPattern)
+	effortPattern     = regexp.MustCompile(`^(low|medium|high|xhigh|max)?$`)
+	speedPattern      = regexp.MustCompile(`^(standard|fast)?$`)
+	serverTypePattern = regexp.MustCompile(`^(url)?$`)
+	urlPattern        = regexp.MustCompile(`^https://[^\s/?#@]+([/?#]\S*)?$`)
+	toolTypePattern   = regexp.MustCompile(`^(agent_toolset_20260401|mcp_toolset)$`)
+	policyPattern     = regexp.MustCompile(`^(always_allow|always_ask|auto)$`)
+	domainPattern     = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?(\.[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)*$`)
 )
 
 // problems collects validation failures, each prefixed with the path of the field. A problem is fixed text that
@@ -117,13 +185,168 @@ func (p *problems) list(path string, l []string, minItems, maxItems, maxLen int,
 	}
 }
 
+// text checks a string of at most maxLen characters (runes, as the schema counts them; 0: no cap but the shape's) and,
+// when shape is not nil, of that shape, described by what. A required one must not be empty.
+func (p *problems) text(path, v string, required bool, maxLen int, shape *regexp.Regexp, what string) {
+	switch {
+	case v == "" && required:
+		p.add(path, "required")
+	case maxLen > 0 && utf8.RuneCountInString(v) > maxLen:
+		p.add(path, "is longer than %d characters", maxLen)
+	case shape != nil && !shape.MatchString(v):
+		p.add(path, "must be %s", what)
+	}
+}
+
+// policy checks a permission policy, which may be left out.
+func (p *problems) policy(path string, pp *PermissionPolicy) {
+	if pp != nil {
+		p.text(path+".type", pp.Type, true, 0, policyPattern, "always_allow, always_ask or auto")
+	}
+}
+
+// agent checks spec.agent at path, as the CRD's schema and CEL rules do. A list over its cap is reported once and its
+// entries not checked, and the rules across lists (the servers that the mcp_toolset tools name) are checked only when
+// both lists are within their caps.
+func (p *problems) agent(path string, d *AgentDefinition) {
+	p.text(path+".name", d.Name, false, maxName, nil, "")
+	p.text(path+".description", d.Description, false, maxDescription, nil, "")
+	p.text(path+".system", d.System, false, maxSystem, nil, "")
+	if d.Model == nil {
+		p.add(path+".model", "required")
+	} else {
+		p.text(path+".model.id", d.Model.ID, true, MaxModelIDLength, modelIDPattern,
+			"lower-case letters, digits, '.' or '-', starting with a letter or digit")
+		p.text(path+".model.effort", d.Model.Effort, false, 0, effortPattern, "low, medium, high, xhigh or max")
+		p.text(path+".model.speed", d.Model.Speed, false, 0, speedPattern, "standard or fast")
+	}
+	serversOK := p.servers(path+".mcpServers", d.MCPServers)
+	toolsOK := p.tools(path+".tools", d.Tools)
+	if !serversOK || !toolsOK {
+		return
+	}
+	declared := make(map[string]bool, len(d.MCPServers))
+	for _, s := range d.MCPServers {
+		declared[s.Name] = true
+	}
+	named := map[string]int{}
+	for i, t := range d.Tools {
+		if t.Type != MCPToolsetType {
+			continue
+		}
+		named[t.MCPServerName]++
+		if !declared[t.MCPServerName] {
+			p.add(path, "tools[%d] is an mcp_toolset tool that names no server of mcpServers", i)
+		}
+	}
+	for i, s := range d.MCPServers {
+		if named[s.Name] != 1 {
+			p.add(path, "mcpServers[%d] is named by %d mcp_toolset tools, and must be by exactly one", i, named[s.Name])
+		}
+	}
+}
+
+// servers checks spec.agent.mcpServers, and reports whether it is within its cap.
+func (p *problems) servers(path string, l []MCPServer) bool {
+	if len(l) > maxMCPServers {
+		p.add(path, "lists more than %d", maxMCPServers)
+		return false
+	}
+	seen := make(map[string]int, len(l))
+	for i, s := range l {
+		entry := fmt.Sprintf("%s[%d]", path, i)
+		p.text(entry+".type", s.Type, false, 0, serverTypePattern, "url")
+		p.text(entry+".name", s.Name, true, maxMCPServerName, namePattern, "one or more characters on one line")
+		p.text(entry+".url", s.URL, true, maxURL, urlPattern, "https:// and then a host, with no user information and no white space")
+		if first, repeated := seen[s.Name]; repeated {
+			p.add(entry, "repeats the name of %s[%d]", path, first)
+		} else {
+			seen[s.Name] = i
+		}
+	}
+	return true
+}
+
+// tools checks spec.agent.tools, and reports whether it is within its cap.
+func (p *problems) tools(path string, l []AgentTool) bool {
+	if len(l) > maxTools {
+		p.add(path, "lists more than %d", maxTools)
+		return false
+	}
+	toolsets := 0
+	for i, t := range l {
+		entry := fmt.Sprintf("%s[%d]", path, i)
+		p.text(entry+".type", t.Type, true, 0, toolTypePattern, AgentToolsetType+" or "+MCPToolsetType)
+		p.text(entry+".mcpServerName", t.MCPServerName, false, maxMCPServerName, nil, "")
+		if (t.Type == MCPToolsetType) != (t.MCPServerName != "") {
+			p.add(entry, "mcpServerName is required with type mcp_toolset and not allowed with any other type")
+		}
+		if t.DefaultConfig != nil {
+			p.policy(entry+".defaultConfig.permissionPolicy", t.DefaultConfig.PermissionPolicy)
+		}
+		p.configs(entry, t)
+		if t.Type == AgentToolsetType {
+			toolsets++
+		}
+	}
+	if toolsets > 1 {
+		p.add(path, "has %d tools of type agent_toolset_20260401, and may have at most one", toolsets)
+	}
+	return true
+}
+
+// configs checks the configs of the tool at path.
+func (p *problems) configs(path string, t AgentTool) {
+	list := path + ".configs"
+	if len(t.Configs) > maxMCPToolConfigs {
+		p.add(list, "lists more than %d", maxMCPToolConfigs)
+		return
+	}
+	seen := make(map[string]int, len(t.Configs))
+	for j, c := range t.Configs {
+		entry := fmt.Sprintf("%s[%d]", list, j)
+		p.text(entry+".name", c.Name, true, maxToolName, namePattern, "one or more characters on one line")
+		if first, repeated := seen[c.Name]; repeated {
+			p.add(entry, "repeats the name of %s[%d]", list, first)
+		} else {
+			seen[c.Name] = j
+		}
+		p.policy(entry+".permissionPolicy", c.PermissionPolicy)
+		const domain = "a lower-case DNS name"
+		if c.AllowedDomains != nil {
+			p.list(entry+".allowedDomains", c.AllowedDomains, 1, maxDomains, maxDomainLength, domainPattern, domain)
+		}
+		if c.BlockedDomains != nil {
+			p.list(entry+".blockedDomains", c.BlockedDomains, 1, maxDomains, maxDomainLength, domainPattern, domain)
+		}
+		if c.AllowedDomains != nil && c.BlockedDomains != nil {
+			p.add(entry, "set at most one of allowedDomains and blockedDomains")
+		}
+		if t.Type == AgentToolsetType && !slices.Contains(agentToolNames, c.Name) {
+			p.add(path, "configs[%d] must name bash, edit, read, write, glob, grep, web_fetch or web_search", j)
+		}
+		webTool := t.Type == AgentToolsetType && slices.Contains(webToolNames, c.Name)
+		if (c.AllowedDomains != nil || c.BlockedDomains != nil) && !webTool {
+			p.add(path, "configs[%d]: allowedDomains and blockedDomains are allowed only on the web_fetch and web_search configs of an agent_toolset_20260401 tool", j)
+		}
+	}
+}
+
 // Validate reports every rule of a single object that the agent breaks, joined, each naming the field path and never
 // a value. Call Default first. It does not read the allowlist or other objects.
 func (a *ClaudeManagedAgent) Validate() error {
 	var p problems
 	p.meta(a.ObjectMeta)
 	s := &a.Spec
-	p.id("spec.agentId", s.AgentID, agentIDPattern, "agent_")
+	if (s.AgentID != "") == (s.Agent != nil) {
+		p.add("spec.agentId", "set exactly one of agentId and agent")
+	}
+	if s.AgentID != "" {
+		p.id("spec.agentId", s.AgentID, agentIDPattern, "agent_")
+	}
+	if s.Agent != nil {
+		p.agent("spec.agent", s.Agent)
+	}
 	p.id("spec.environmentId", s.EnvironmentID, environmentIDPattern, "env_")
 	p.list("spec.vaultIds", s.VaultIDs, 0, maxVaultIDs, MaxIDLength, vaultIDPattern, "vlt_ and then letters and digits")
 	p.list("spec.callerTokenDigests", s.CallerTokenDigests, 1, maxDigests, 0, digestPattern, "sha256: and then 64 lower-case hex digits")
