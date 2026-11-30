@@ -20,7 +20,8 @@ import (
 // The reasons of a ClaudeManagedAgent's Accepted condition when it is False, and the states of the agents gauge they
 // map to. An agent is refused for the first of them that it meets, in this order.
 const (
-	// ReasonInvalidSpec: the object fails Default and Validate, or does not decode.
+	// ReasonInvalidSpec: the object fails Default and Validate, or does not decode, or defines its agent (spec.agent),
+	// which the add-on does not serve yet.
 	ReasonInvalidSpec = "InvalidSpec"
 	// ReasonIDNotAllowed: the operator's allowlist does not name the namespace, or does not let it name an ID the spec
 	// names.
@@ -140,6 +141,12 @@ func decide(obj *unstructured.Unstructured, allow config.Entries) verdict {
 	cma.Default()
 	if err := cma.Validate(); err != nil {
 		v.reason, v.message = ReasonInvalidSpec, problemText(err)
+		return v
+	}
+	// The add-on does not make the agents that resources define yet: one is refused, so that none is served on an
+	// empty agent ID.
+	if cma.Spec.Agent != nil {
+		v.reason, v.message = ReasonInvalidSpec, problemText(errors.New("spec.agent: defined agents are not served yet"))
 		return v
 	}
 	if text := notAllowed(cma, allow); text != "" {

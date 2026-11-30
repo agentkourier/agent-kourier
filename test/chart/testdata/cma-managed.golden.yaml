@@ -158,6 +158,9 @@ spec:
     - jsonPath: .status.conditions[?(@.type=="Ready")].status
       name: Ready
       type: string
+    - jsonPath: .status.conditions[?(@.type=="Synced")].status
+      name: Synced
+      type: string
     - jsonPath: .status.url
       name: URL
       type: string
@@ -166,8 +169,9 @@ spec:
       openAPIV3Schema:
         description: |-
           ClaudeManagedAgent declares one Claude Managed Agents agent for the CMA add-on to serve as an A2A agent of its own,
-          at /a2a/agents/<namespace>/<name>, to the callers whose token digests it lists. The add-on serves it only when the
-          operator's allowlist lets its namespace use every ID it names, and writes the outcome to its status.
+          at /a2a/agents/<namespace>/<name>, to the callers whose token digests it lists. It names an agent made in the
+          workspace (agentId) or defines one (agent). The add-on serves it only when the operator's allowlist lets its
+          namespace use every ID it names, and writes the outcome to its status.
         properties:
           apiVersion:
             description: |-
@@ -188,13 +192,245 @@ spec:
             type: object
           spec:
             description: |-
-              ClaudeManagedAgentSpec is the desired state of a ClaudeManagedAgent: the Managed Agents IDs each new session of the
-              agent is created with, and who may call it.
+              ClaudeManagedAgentSpec is the desired state of a ClaudeManagedAgent: the Managed Agents agent each new session runs,
+              named or defined, the IDs each new session is created with, and who may call it. Set exactly one of agentId and
+              agent.
             properties:
+              agent:
+                description: |-
+                  Agent defines the Managed Agents agent that each new session runs, in the structure of the Agents API's create
+                  request with its names in camelCase. The add-on makes the agent in the workspace and keeps it as this field says.
+                  Set it or agentId, not both.
+                properties:
+                  description:
+                    description: 'Description says what the agent does: at most 2048
+                      characters.'
+                    maxLength: 2048
+                    type: string
+                  mcpServers:
+                    description: |-
+                      MCPServers are the MCP servers the agent connects to: at most 20, each with a name of its own. Anthropic
+                      connects to them, not the agent's environment, so each must be reachable from Anthropic. A vault of spec.vaultIds
+                      supplies a server's credential.
+                    items:
+                      description: MCPServer is an MCP server an agent connects to,
+                        by URL.
+                      properties:
+                        name:
+                          description: 'Name is the server''s name, which an mcp_toolset
+                            tool names: 1 to 255 characters, on one line.'
+                          maxLength: 255
+                          pattern: ^.+$
+                          type: string
+                        type:
+                          description: Type is url, the only type. Left out, url.
+                          pattern: ^(url)?$
+                          type: string
+                        url:
+                          description: |-
+                            URL is the server's endpoint: https:// and then a host, with no user information and no white space, at most
+                            2048 characters.
+                          maxLength: 2048
+                          pattern: ^https://[^\s/?#@]+([/?#]\S*)?$
+                          type: string
+                      required:
+                      - name
+                      - url
+                      type: object
+                    maxItems: 20
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - name
+                    x-kubernetes-list-type: map
+                  model:
+                    description: Model is the model that runs the agent, and how.
+                    properties:
+                      effort:
+                        description: 'Effort is how hard the model works on each call:
+                          low, medium, high, xhigh or max. Left out, the model''s
+                          default.'
+                        pattern: ^(low|medium|high|xhigh|max)?$
+                        type: string
+                      id:
+                        description: |-
+                          ID is the model's ID, such as claude-opus-5-5: lower-case letters, digits, '.' and '-', starting with a letter or
+                          digit, at most 128 characters.
+                        maxLength: 128
+                        pattern: ^[a-z0-9][a-z0-9.-]*$
+                        type: string
+                      speed:
+                        description: Speed is standard or fast; not every model has
+                          fast. Left out, standard.
+                        pattern: ^(standard|fast)?$
+                        type: string
+                    required:
+                    - id
+                    type: object
+                  name:
+                    description: |-
+                      Name is the agent's name in the workspace: at most 256 characters. Left out, the add-on names the agent
+                      <namespace>/<name> of this resource, cut to 256 characters.
+                    maxLength: 256
+                    type: string
+                  system:
+                    description: 'System is the agent''s system prompt: at most 100000
+                      characters.'
+                    maxLength: 100000
+                    type: string
+                  tools:
+                    description: |-
+                      Tools are the agent's tools, at most 21: at most one agent_toolset_20260401, the built-in tools, and one
+                      mcp_toolset for each server of mcpServers. Left out, the agent has no tools.
+                    items:
+                      description: |-
+                        AgentTool is one entry of an agent's tools, told apart by its type: agent_toolset_20260401, the built-in tools
+                        (bash, edit, read, write, glob, grep, web_fetch and web_search), or mcp_toolset, the tools of the server of
+                        mcpServers that mcpServerName names.
+                      properties:
+                        configs:
+                          description: |-
+                            Configs set single tools of the set apart from defaultConfig, each named once: for agent_toolset_20260401, one of
+                            the eight built-in tools; for mcp_toolset, at most 64 of the server's tools.
+                          items:
+                            description: ToolConfig is the configuration of one tool
+                              of a set.
+                            properties:
+                              allowedDomains:
+                                description: |-
+                                  AllowedDomains are the only domains web_fetch or web_search reaches, and their subdomains: 1 to 64 lower-case DNS
+                                  names of at most 253 characters, with no repeat. Only on web_fetch and web_search of agent_toolset_20260401, and
+                                  not with blockedDomains.
+                                items:
+                                  maxLength: 253
+                                  pattern: ^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?(\.[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)*$
+                                  type: string
+                                maxItems: 64
+                                minItems: 1
+                                type: array
+                                x-kubernetes-list-type: set
+                              blockedDomains:
+                                description: |-
+                                  BlockedDomains are domains web_fetch or web_search never reaches, nor their subdomains: 1 to 64 lower-case DNS
+                                  names of at most 253 characters, with no repeat. Only on web_fetch and web_search of agent_toolset_20260401, and
+                                  not with allowedDomains.
+                                items:
+                                  maxLength: 253
+                                  pattern: ^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?(\.[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)*$
+                                  type: string
+                                maxItems: 64
+                                minItems: 1
+                                type: array
+                                x-kubernetes-list-type: set
+                              enabled:
+                                description: Enabled says whether the tool is available
+                                  to the agent. Left out, defaultConfig says.
+                                type: boolean
+                              name:
+                                description: |-
+                                  Name is the tool's name: 1 to 128 characters, on one line. In agent_toolset_20260401 it is bash, edit, read, write,
+                                  glob, grep, web_fetch or web_search.
+                                maxLength: 128
+                                pattern: ^.+$
+                                type: string
+                              permissionPolicy:
+                                description: PermissionPolicy says whether a call
+                                  of the tool runs at once or waits for approval.
+                                  Left out, defaultConfig says.
+                                properties:
+                                  type:
+                                    description: Type is always_allow, always_ask
+                                      or auto.
+                                    pattern: ^(always_allow|always_ask|auto)$
+                                    type: string
+                                required:
+                                - type
+                                type: object
+                            required:
+                            - name
+                            type: object
+                            x-kubernetes-validations:
+                            - message: set at most one of allowedDomains and blockedDomains
+                              rule: '!has(self.allowedDomains) || !has(self.blockedDomains)'
+                          maxItems: 64
+                          type: array
+                          x-kubernetes-list-map-keys:
+                          - name
+                          x-kubernetes-list-type: map
+                        defaultConfig:
+                          description: DefaultConfig applies to every tool of the
+                            set that configs does not name.
+                          properties:
+                            enabled:
+                              description: Enabled says whether the tools are available
+                                to the agent. Left out, they are.
+                              type: boolean
+                            permissionPolicy:
+                              description: |-
+                                PermissionPolicy says whether a call of the tools runs at once or waits for approval. Left out, the API's default:
+                                always_allow for agent_toolset_20260401, always_ask for mcp_toolset.
+                              properties:
+                                type:
+                                  description: Type is always_allow, always_ask or
+                                    auto.
+                                  pattern: ^(always_allow|always_ask|auto)$
+                                  type: string
+                              required:
+                              - type
+                              type: object
+                          type: object
+                        mcpServerName:
+                          description: |-
+                            MCPServerName names the server of mcpServers whose tools an mcp_toolset tool gives the agent: at most 255
+                            characters. Required with type mcp_toolset, and not allowed with agent_toolset_20260401.
+                          maxLength: 255
+                          type: string
+                        type:
+                          description: Type is agent_toolset_20260401 or mcp_toolset.
+                          pattern: ^(agent_toolset_20260401|mcp_toolset)$
+                          type: string
+                      required:
+                      - type
+                      type: object
+                      x-kubernetes-validations:
+                      - message: mcpServerName is required with type mcp_toolset and
+                          not allowed with any other type
+                        rule: (self.type == 'mcp_toolset') == (has(self.mcpServerName)
+                          && self.mcpServerName != "")
+                      - message: each config of an agent_toolset_20260401 tool must
+                          name bash, edit, read, write, glob, grep, web_fetch or web_search
+                        rule: self.type != 'agent_toolset_20260401' || !has(self.configs)
+                          || self.configs.all(c, c.name in ['bash', 'edit', 'read',
+                          'write', 'glob', 'grep', 'web_fetch', 'web_search'])
+                      - message: allowedDomains and blockedDomains are allowed only
+                          on the web_fetch and web_search configs of an agent_toolset_20260401
+                          tool
+                        rule: '!has(self.configs) || self.configs.all(c, !(has(c.allowedDomains)
+                          || has(c.blockedDomains)) || (self.type == ''agent_toolset_20260401''
+                          && c.name in [''web_fetch'', ''web_search'']))'
+                    maxItems: 21
+                    type: array
+                    x-kubernetes-list-type: atomic
+                    x-kubernetes-validations:
+                    - message: must have at most one tool of type agent_toolset_20260401
+                      rule: size(self.filter(t, t.type == 'agent_toolset_20260401'))
+                        <= 1
+                required:
+                - model
+                type: object
+                x-kubernetes-validations:
+                - message: every mcp_toolset tool must name a server of mcpServers
+                  rule: '!has(self.tools) || self.tools.all(t, t.type != ''mcp_toolset''
+                    || (has(t.mcpServerName) && has(self.mcpServers) && self.mcpServers.exists(s,
+                    s.name == t.mcpServerName)))'
+                - message: every server of mcpServers must be named by exactly one
+                    mcp_toolset tool
+                  rule: '!has(self.mcpServers) || self.mcpServers.all(s, has(self.tools)
+                    && self.tools.exists_one(t, t.type == ''mcp_toolset'' && has(t.mcpServerName)
+                    && t.mcpServerName == s.name))'
               agentId:
                 description: |-
-                  AgentID is the Managed Agents agent that each new session runs: agent_ and then letters and digits, at most 128
-                  characters.
+                  AgentID is the Managed Agents agent, made in the workspace, that each new session runs: agent_ and then letters
+                  and digits, at most 128 characters. Set it or agent, not both.
                 maxLength: 128
                 pattern: ^agent_[A-Za-z0-9]+$
                 type: string
@@ -234,18 +470,31 @@ spec:
                 - message: must not repeat a vault ID
                   rule: self.all(v, self.exists_one(w, w == v))
             required:
-            - agentId
             - callerTokenDigests
             - environmentId
             type: object
+            x-kubernetes-validations:
+            - fieldPath: .agentId
+              message: set exactly one of agentId and agent
+              rule: has(self.agentId) != has(self.agent)
           status:
             description: Status is the observed state of the agent, written by the
               add-on through the status subresource.
             properties:
+              agentId:
+                description: |-
+                  AgentID is the Managed Agents agent the resource is served on: spec.agentId, or the agent the add-on made for
+                  spec.agent.
+                type: string
+              agentVersion:
+                description: AgentVersion is the version of the defined agent that
+                  the add-on last wrote; absent for a named agent.
+                format: int64
+                type: integer
               conditions:
                 description: |-
-                  Conditions are the agent's states, one per type: Accepted and Ready. The observedGeneration of a condition is the
-                  generation of the object it describes.
+                  Conditions are the agent's states, one per type: Accepted, Ready and, for a defined agent, Synced. The
+                  observedGeneration of a condition is the generation of the object it describes.
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.
