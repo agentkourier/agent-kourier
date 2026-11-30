@@ -33,7 +33,8 @@ const HITLExtension = "https://kagent.dev/extensions/hitl/v1"
 const DefaultKeepalive = 60 * time.Second
 
 // DefaultMaxRunningTurns is how many turns of one agent run at once when Executor.MaxRunningTurns is not set. A message
-// that would start one more is answered busy (A2A -32004), which Agent Kourier queues and resends when a turn ends.
+// that would start one more is answered busy (A2A -32004): Agent Kourier keeps its turn queued and sends it again after
+// a backoff.
 const DefaultMaxRunningTurns = 8
 
 // ErrAgentNotServed is what a message, or a turn, of an owner the executor does not serve fails with: one that reached
@@ -75,12 +76,15 @@ type Executor struct {
 	// time and trace the calls to the API.
 	Metrics *Metrics
 
-	now      func() time.Time // nil is time.Now
+	now func() time.Time // nil is time.Now
+	// stopping is the add-on's stop: once it returns an error, the add-on is stopping. Nil never stops.
+	stopping func() error
 	mu       sync.Mutex
 	agents   map[string]*agentEntry         // the owners served, by owner
 	sessions map[sessionKey]*contextSession // Store's map, plus the turns running here
 	creating map[sessionKey]chan struct{}   // a session being created, closed once that is over
 	running  map[a2a.TaskID]*runningTurn    // the turns running here, by task
+	leaving  map[string]*contextSession     // sessions removed or retired from under their turns, by ID, until the last ends
 }
 
 // Agent is an owner's CMA agent: the agent and environment its sessions run, and what creates them.
@@ -110,9 +114,11 @@ type contextSession struct {
 	id         string
 	lastActive time.Time // when a turn of it last started or ended, as TouchSession stored it
 	turns      int       // turns running now; a session with one is never archived
-	// retired is set when the owner's agent or environment changed while a turn ran in the session: the session is
-	// archived when its last turn ends, and the context's next turn starts a new one.
-	retired bool
+	// removed and retired are set when the owner was removed, or its agent or environment changed, while a turn ran in
+	// the session, or while CMA created it. Such a session is out of the map, so that no other turn joins it, even one
+	// of the owner served again: the turns that hold it archive it when the last of them ends, and the context's next
+	// turn starts a new one.
+	removed, retired bool
 }
 
 // runningTurn is a turn running here.
@@ -123,6 +129,9 @@ type runningTurn struct {
 	// abort is closed when the owner is removed: the turn ends failed.
 	abort     chan struct{}
 	abortOnce sync.Once
+	// session is the session the turn holds, once acquire has given it one; Cancel interrupts it. Guarded by the
+	// executor's mu.
+	session *contextSession
 }
 
 func (r *runningTurn) stop() { r.abortOnce.Do(func() { close(r.abort) }) }
@@ -259,12 +268,17 @@ func (e *Executor) Execute(ctx context.Context, ec *a2asrv.ExecutorContext) iter
 			yield(nil, err)
 			return
 		}
-		session, err := e.acquire(ctx, owner, ec.ContextID)
+		key := sessionKey{owner, ec.ContextID}
+		cs, err := e.acquire(ctx, owner, ec.ContextID)
 		if err != nil {
 			yield(nil, fmt.Errorf("start session: %w", err))
 			return
 		}
-		defer e.release(ctx, owner, ec.ContextID, session)
+		defer e.release(ctx, key, cs)
+		e.mu.Lock()
+		turn.session = cs
+		e.mu.Unlock()
+		session := cs.id
 		// Open the stream before sending: it delivers only what happens after it opens.
 		stream, err := e.Sessions.Stream(ctx, session)
 		if err != nil {
@@ -320,8 +334,12 @@ func (e *Executor) endTurn(task a2a.TaskID, turn *runningTurn) {
 
 // turnOutcome follows what a turn yields, to count it under its agent as the kit's runtime counts every turn under
 // agentkourier_cma_turns_total: a cancel wins, a turn that settled or paused is its state, a failed one is
-// FailedOutcome's to name, one that ended on an error failed, and one whose consumer stopped was canceled. A turn the
-// add-on's stop cut short (its context ended before it settled) is not counted: the next leader counts it interrupted.
+// FailedOutcome's to name, one that ended on an error failed, and one whose consumer stopped, or whose context ended,
+// before it settled was canceled. A turn the add-on's stop cut short is not counted, but for one that completed or
+// paused: the next leader counts it interrupted. The kit drops such a turn once its turns' lifetime has ended, after
+// the drain; the executor sees the stop from its start (Executor.stopping), so it drops only a turn whose own context
+// ended too, as the end of that lifetime ends each turn's. The two differ only for a turn whose context ended
+// otherwise during the drain: the kit counts it canceled, and this does not count it.
 type turnOutcome struct {
 	state            a2a.TaskState
 	status           a2a.TaskStatus
@@ -348,27 +366,36 @@ func (o *turnOutcome) pass(yield func(a2a.Event, error) bool) func(a2a.Event, er
 }
 
 func (o *turnOutcome) count(ctx context.Context, e *Executor, owner string, canceled bool) {
-	var got telemetry.TurnOutcome
-	switch {
-	case canceled, o.state == a2a.TaskStateCanceled:
-		got = telemetry.TurnCanceled
-	case o.state == a2a.TaskStateCompleted && !o.errored:
-		got = telemetry.TurnCompleted
-	case o.state == a2a.TaskStateInputRequired && !o.errored:
-		got = telemetry.TurnInputRequired
-	case ctx.Err() != nil && o.state != a2a.TaskStateFailed:
+	got := o.of(ctx, e, canceled)
+	if ctx.Err() != nil && e.isStopping() && got != telemetry.TurnCompleted && got != telemetry.TurnInputRequired {
 		return
-	case o.state == a2a.TaskStateFailed:
-		if got = e.FailedOutcome(o.status); got == "" {
-			got = telemetry.TurnFailed
-		}
-	case o.stopped:
-		got = telemetry.TurnCanceled
-	default:
-		got = telemetry.TurnFailed
 	}
 	e.Metrics.Turn(owner, got)
 }
+
+// of is how the turn ended, by the kit's rule.
+func (o *turnOutcome) of(ctx context.Context, e *Executor, canceled bool) telemetry.TurnOutcome {
+	switch {
+	case canceled, o.state == a2a.TaskStateCanceled:
+		return telemetry.TurnCanceled
+	case o.state == a2a.TaskStateCompleted && !o.errored:
+		return telemetry.TurnCompleted
+	case o.state == a2a.TaskStateInputRequired && !o.errored:
+		return telemetry.TurnInputRequired
+	case o.state == a2a.TaskStateFailed:
+		if named := e.FailedOutcome(o.status); named != "" {
+			return named
+		}
+		return telemetry.TurnFailed
+	case o.errored:
+		return telemetry.TurnFailed
+	case o.stopped || ctx.Err() != nil:
+		return telemetry.TurnCanceled
+	}
+	return telemetry.TurnFailed
+}
+
+func (e *Executor) isStopping() bool { return e.stopping != nil && e.stopping() != nil }
 
 // Contexts is how many contexts have a session in the executor's map, for the sessions gauge.
 func (e *Executor) Contexts() int {
@@ -377,11 +404,15 @@ func (e *Executor) Contexts() int {
 	return len(e.sessions)
 }
 
-// agentContexts is how many contexts of each owner have a session in the executor's map, by agent label.
+// agentContexts is how many contexts of each owner have a session in the executor's map, by agent label: each owner
+// served, with none too, and each other owner the map still has.
 func (e *Executor) agentContexts() map[string]int {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	out := map[string]int{}
+	for owner := range e.agents {
+		out[agentLabel(owner)] = 0
+	}
 	for key := range e.sessions {
 		out[agentLabel(key.owner)]++
 	}
@@ -395,7 +426,8 @@ func (e *Executor) servedCount() int {
 	return len(e.agents)
 }
 
-// Cancel interrupts the context's session. The session stops at its next safe point.
+// Cancel interrupts the session of the task's turn, or the context's mapped session when no turn of the task runs here.
+// The session stops at its next safe point.
 func (e *Executor) Cancel(ctx context.Context, ec *a2asrv.ExecutorContext) iter.Seq2[a2a.Event, error] {
 	return func(yield func(a2a.Event, error) bool) {
 		owner, err := userOwner(ec.User)
@@ -407,6 +439,9 @@ func (e *Executor) Cancel(ctx context.Context, ec *a2asrv.ExecutorContext) iter.
 		cs, ok := e.sessions[sessionKey{owner, ec.ContextID}]
 		if turn := e.running[ec.TaskID]; turn != nil && turn.owner == owner {
 			turn.canceled.Store(true)
+			if turn.session != nil {
+				cs, ok = turn.session, true // the turn's own, which a removal or retirement took out of the map
+			}
 		}
 		e.mu.Unlock()
 		if ok {
@@ -435,27 +470,28 @@ func (e *Executor) keepalive() time.Duration {
 
 // acquire returns the owner's context's session, creating and storing it on first use, and counts a turn on it until
 // release. A session it fails to store is still used: Restore finds it again by its metadata after a restart. An owner
-// the executor does not serve (one removed since its message was admitted) gets ErrAgentNotServed, and no session.
+// the executor does not serve (one removed since its message was admitted) gets ErrAgentNotServed, and no session. A
+// session removed or retired from under its turns is never given out: it has left the map.
 //
 // The creation runs outside e.mu, so a slow CreateSession holds back no other context. Another turn of the same
 // context waits for it, and finds the session in the map and the store; if the creation failed, the turn tries one
 // of its own.
-func (e *Executor) acquire(ctx context.Context, owner, contextID string) (string, error) {
+func (e *Executor) acquire(ctx context.Context, owner, contextID string) (*contextSession, error) {
 	key := sessionKey{owner, contextID}
 	for {
 		e.mu.Lock()
 		entry := e.agents[owner]
 		if entry == nil {
 			e.mu.Unlock()
-			return "", ErrAgentNotServed
+			return nil, ErrAgentNotServed
 		}
 		if cs, ok := e.sessions[key]; ok {
 			cs.turns++
 			cs.lastActive = e.clock()
-			id, at := cs.id, cs.lastActive
+			at := cs.lastActive
 			e.mu.Unlock()
-			e.touch(ctx, key, id, at)
-			return id, nil
+			e.touch(ctx, key, cs.id, at)
+			return cs, nil
 		}
 		if pending, ok := e.creating[key]; ok {
 			e.mu.Unlock()
@@ -463,7 +499,7 @@ func (e *Executor) acquire(ctx context.Context, owner, contextID string) (string
 			case <-pending:
 				continue
 			case <-ctx.Done():
-				return "", ctx.Err()
+				return nil, ctx.Err()
 			}
 		}
 		done := make(chan struct{})
@@ -479,16 +515,17 @@ func (e *Executor) acquire(ctx context.Context, owner, contextID string) (string
 
 // create makes the owner's context's session with creator, stores it, and puts it in the map with one turn counted.
 // done, the context's entry in e.creating, is closed once the map has the session or the creation has failed. A session
-// whose owner was removed while CMA created it is archived and forgotten instead, and the turn gets ErrAgentNotServed;
-// one whose owner was retired meanwhile is marked retired, for its turn's end to archive.
-func (e *Executor) create(ctx context.Context, key sessionKey, entry *agentEntry, creator Creator, generation int, done chan struct{}) (string, error) {
+// whose owner was removed while CMA created it (and perhaps served again since) is archived and forgotten instead, and
+// the turn gets ErrAgentNotServed; one whose owner was retired meanwhile is marked retired and kept out of the map, for
+// its turn's end to archive.
+func (e *Executor) create(ctx context.Context, key sessionKey, entry *agentEntry, creator Creator, generation int, done chan struct{}) (*contextSession, error) {
 	defer close(done)
 	id, err := creator.CreateSession(ctx, "A2A context "+key.contextID, e.sessionMetadata(key))
 	if err != nil {
 		e.mu.Lock()
 		delete(e.creating, key)
 		e.mu.Unlock()
-		return "", err
+		return nil, err
 	}
 	cs := &contextSession{id: id, lastActive: e.clock(), turns: 1}
 	// Stored before the map has it, so that no other turn of the context can run before the store knows its session.
@@ -500,17 +537,21 @@ func (e *Executor) create(ctx context.Context, key sessionKey, entry *agentEntry
 	removed := e.agents[key.owner] != entry
 	if !removed {
 		cs.retired = entry.generation != generation
-		if e.sessions == nil {
-			e.sessions = map[sessionKey]*contextSession{}
+		if cs.retired {
+			e.leave(cs)
+		} else {
+			if e.sessions == nil {
+				e.sessions = map[sessionKey]*contextSession{}
+			}
+			e.sessions[key] = cs
 		}
-		e.sessions[key] = cs
 	}
 	e.mu.Unlock()
 	if removed {
 		e.letGo(context.WithoutCancel(ctx), key, id, ArchiveRemoved)
-		return "", ErrAgentNotServed
+		return nil, ErrAgentNotServed
 	}
-	return id, nil
+	return cs, nil
 }
 
 // sessionMetadata is the metadata of the owner's context's new session: the context ID, and the owner of any agent but
@@ -523,37 +564,43 @@ func (e *Executor) sessionMetadata(key sessionKey) map[string]string {
 	return md
 }
 
-// release ends a turn that acquire counted. The last turn of a session whose owner was removed, or retired, since the
-// session was created archives it and forgets the context.
-func (e *Executor) release(ctx context.Context, owner, contextID, session string) {
-	key := sessionKey{owner, contextID}
+// release ends a turn that acquire counted on cs, the session of key. The last turn of a session whose owner was
+// removed, or retired, while it ran archives the session and forgets the context, if the store still names the
+// session. A session the map no longer holds otherwise (a restore rebuilt the map) has its activity left as it is.
+func (e *Executor) release(ctx context.Context, key sessionKey, cs *contextSession) {
 	e.mu.Lock()
-	cs, ok := e.sessions[key]
-	if !ok || cs.id != session {
-		e.mu.Unlock()
-		return
-	}
 	cs.turns--
 	cs.lastActive = e.clock()
 	at := cs.lastActive
 	var reason ArchiveReason
 	if cs.turns == 0 {
 		switch {
-		case e.agents[owner] == nil:
+		case cs.removed:
 			reason = ArchiveRemoved
 		case cs.retired:
 			reason = ArchiveRetired
 		}
 		if reason != "" {
-			delete(e.sessions, key)
+			delete(e.leaving, cs.id)
 		}
 	}
+	mapped := e.sessions[key] == cs
 	e.mu.Unlock()
-	if reason != "" {
-		e.letGo(context.WithoutCancel(ctx), key, session, reason)
-		return
+	switch {
+	case reason != "":
+		e.letGo(context.WithoutCancel(ctx), key, cs.id, reason)
+	case mapped:
+		e.touch(context.WithoutCancel(ctx), key, cs.id, at)
 	}
-	e.touch(context.WithoutCancel(ctx), key, session, at)
+}
+
+// leave records cs, which its turns hold and the map no longer does, until the last of them ends: the upkeep must not
+// archive it under them. The caller holds e.mu.
+func (e *Executor) leave(cs *contextSession) {
+	if e.leaving == nil {
+		e.leaving = map[string]*contextSession{}
+	}
+	e.leaving[cs.id] = cs
 }
 
 // touch stores a session's last activity, which the runtime's upkeep counts the idle time from.

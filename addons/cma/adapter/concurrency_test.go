@@ -192,15 +192,24 @@ func TestResendAfterTheFirstSenderHungUpSendsOnce(t *testing.T) {
 func acquireAsync(ctx context.Context, e *Executor, contextID string) <-chan sentSession {
 	done := make(chan sentSession, 1)
 	go func() {
-		id, err := e.acquire(ctx, auth.Caller, contextID)
-		done <- sentSession{id: id, err: err}
+		cs, err := e.acquire(ctx, auth.Caller, contextID)
+		done <- sentOf(cs, err)
 	}()
 	return done
 }
 
 type sentSession struct {
 	id  string
+	cs  *contextSession
 	err error
+}
+
+// sentOf is what an acquire returned.
+func sentOf(cs *contextSession, err error) sentSession {
+	if cs == nil {
+		return sentSession{err: err}
+	}
+	return sentSession{id: cs.id, cs: cs, err: err}
 }
 
 func acquired(t *testing.T, done <-chan sentSession, what string) sentSession {

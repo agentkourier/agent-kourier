@@ -19,11 +19,25 @@ import (
 
 // clock is a settable time for the executor.
 type clock struct {
-	mu sync.Mutex
-	t  time.Time
+	mu   sync.Mutex
+	t    time.Time
+	tick time.Duration // added after each reading: zero is a frozen clock
 }
 
-func (c *clock) now() time.Time { c.mu.Lock(); defer c.mu.Unlock(); return c.t }
+func (c *clock) now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	at := c.t
+	c.t = c.t.Add(c.tick)
+	return at
+}
+
+// ticking moves the clock on by d after each reading from now on.
+func (c *clock) ticking(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.tick = d
+}
 func (c *clock) advance(d time.Duration) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -241,7 +255,8 @@ func TestRestoredSessionAgesFromItsLastActivity(t *testing.T) {
 func TestATurnThatBeganSinceTheListingKeepsItsSession(t *testing.T) {
 	fake := newFake(script(say("thinking")))
 	exec, clk, _ := newClockedExec(t, fake, time.Hour)
-	if _, err := exec.acquire(t.Context(), auth.Caller, "c1"); err != nil {
+	cs, err := exec.acquire(t.Context(), auth.Caller, "c1")
+	if err != nil {
 		t.Fatal(err)
 	}
 	listed := kitstore.Context{Owner: auth.Caller, ContextID: "c1", Ref: "sesn_1"}
@@ -251,7 +266,7 @@ func TestATurnThatBeganSinceTheListingKeepsItsSession(t *testing.T) {
 	if got := fake.archivedSessions(); len(got) != 0 || exec.Contexts() != 1 {
 		t.Fatalf("archived %v, %d contexts mapped; want the session kept", got, exec.Contexts())
 	}
-	exec.release(t.Context(), auth.Caller, "c1", "sesn_1")
+	exec.release(t.Context(), sessionKey{auth.Caller, "c1"}, cs)
 	if err := exec.ReleaseContext(t.Context(), listed); !errors.Is(err, runtime.ErrContextBusy) {
 		t.Fatalf("ReleaseContext of the old listing once the turn has ended = %v, want ErrContextBusy: the turn ended after it", err)
 	}

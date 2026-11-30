@@ -12,12 +12,14 @@ import (
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/a2aproject/a2a-go/v2/a2aclient"
+	"github.com/a2aproject/a2a-go/v2/a2asrv"
 	"github.com/anthropics/anthropic-sdk-go/v2"
 	"go.opentelemetry.io/otel/codes"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"go.opentelemetry.io/otel/trace"
 
+	"github.com/agentkourier/agent-kourier/addons/kit/auth"
 	"github.com/agentkourier/agent-kourier/addons/kit/telemetry"
 )
 
@@ -83,11 +85,16 @@ func TestTurnOutcomesAreCounted(t *testing.T) {
 		{"input required", approvalScript, telemetry.TurnInputRequired},
 		{"failed", script(idle("retries_exhausted")), telemetry.TurnFailed},
 		{"timeout", script(toolUse("sevt_read", "read", nil, permissionAllow)), turnTimeout},
+		{"canceled", kitScript, telemetry.TurnCanceled},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tel := newTelemetry(t, nil)
 			_, h := observedHandler(t, newFake(tc.respond), tel, 100*time.Millisecond)
-			turn(t, h, userText("", "go"))
+			if tc.want == telemetry.TurnCanceled {
+				cancelHeld(t, h)
+			} else {
+				turn(t, h, userText("", "go"))
+			}
 			wantSeries(t, tel, map[string]string{
 				`agentkourier_cma_turns_total{outcome="` + string(tc.want) + `"}`:                                 "1",
 				`agentkourier_cma_agent_turns_total{agent="legacy",outcome="` + string(tc.want) + `"}`:            "1",
@@ -100,6 +107,66 @@ func TestTurnOutcomesAreCounted(t *testing.T) {
 				t.Error("the send is not timed")
 			}
 		})
+	}
+	// A turn whose context ended before it settled counted canceled, as the kit counts it, unless the add-on is
+	// stopping: then neither counts it, and the next leader counts it interrupted.
+	for _, tc := range []struct {
+		name     string
+		stopping bool
+		want     string
+	}{
+		{"cut", false, "1"},
+		{"cut by the stop", true, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tel := newTelemetry(t, nil)
+			fake := newFake(kitScript)
+			exec, _ := observedHandler(t, fake, tel, 0)
+			if tc.stopping {
+				exec.stopping = func() error { return context.Canceled }
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			ec := &a2asrv.ExecutorContext{TaskID: "task-cut", ContextID: "c-cut", Message: userText("c-cut", "hold"),
+				User: &a2asrv.User{Name: auth.Caller, Authenticated: true}}
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				for _, err := range exec.Execute(ctx, ec) {
+					_ = err // a cut turn may end on its context's error; only its count is checked
+				}
+			}()
+			waitUntil(t, "the message to be sent", func() bool { return len(fake.sentEvents()) == 1 })
+			cancel()
+			select {
+			case <-done:
+			case <-time.After(waitLimit):
+				t.Fatal("the cut turn did not end")
+			}
+			if got := series(t, tel, `agentkourier_cma_agent_turns_total{agent="legacy",outcome="canceled"}`); got != tc.want {
+				t.Fatalf("canceled turns of the legacy agent = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// cancelHeld starts a turn kitScript holds and cancels its task.
+func cancelHeld(t *testing.T, h *a2aclient.Client) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), waitLimit)
+	defer cancel()
+	var id a2a.TaskID
+	for ev, err := range h.SendStreamingMessage(ctx, &a2a.SendMessageRequest{Message: userText("", "hold")}) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := ev.(*a2a.TaskArtifactUpdateEvent); ok {
+			id = ev.TaskInfo().TaskID
+			break
+		}
+	}
+	if _, err := h.CancelTask(ctx, &a2a.CancelTaskRequest{ID: id}); err != nil {
+		t.Fatal(err)
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 
 	"github.com/agentkourier/agent-kourier/addons/cma/store"
 	"github.com/agentkourier/agent-kourier/addons/kit/auth"
+	"github.com/agentkourier/agent-kourier/addons/kit/runtime"
 	kitstore "github.com/agentkourier/agent-kourier/addons/kit/store"
 	"github.com/agentkourier/agent-kourier/addons/kit/telemetry"
 )
@@ -601,8 +603,8 @@ func TestASessionCreatedDuringARetirementIsRetired(t *testing.T) {
 	o := newOwnersExec(t, fake)
 	done := make(chan sentSession, 1)
 	go func() {
-		id, err := o.acquire(context.Background(), ownerA, "c1")
-		done <- sentSession{id: id, err: err}
+		cs, err := o.acquire(context.Background(), ownerA, "c1")
+		done <- sentOf(cs, err)
 	}()
 	g.reached(t)
 	if err := o.RetireOwner(t.Context(), ownerA, fake.agent("agent_a2", "env_a")); err != nil {
@@ -613,7 +615,7 @@ func TestASessionCreatedDuringARetirementIsRetired(t *testing.T) {
 	if got.err != nil {
 		t.Fatal(got.err)
 	}
-	o.release(t.Context(), ownerA, "c1", got.id)
+	o.release(t.Context(), sessionKey{ownerA, "c1"}, got.cs)
 	if archived := fake.archivedSessions(); !slices.Equal(archived, []string{got.id}) {
 		t.Fatalf("archived %v, want %s once its turn ended", archived, got.id)
 	}
@@ -683,4 +685,165 @@ func TestAFailedRemovalArchiveIsLeftForTheUpkeep(t *testing.T) {
 	if got := fake.archivedSessions(); !slices.Equal(got, []string{session}) {
 		t.Fatalf("archived %v, want %s", got, session)
 	}
+}
+
+// An owner removed while its turn's interrupt is still being sent, and served again on another agent before that turn
+// ends, gets none of the removed agent's sessions: the old session is archived when the turn ends, and the context's
+// next turn, whether it starts before then or after, runs a new session on the new agent. A turn that starts after
+// finds the old context forgotten.
+func TestAnOwnerServedAgainDuringItsRemovalGetsANewSession(t *testing.T) {
+	for _, during := range []bool{false, true} {
+		name := "next turn after the abort"
+		if during {
+			name = "next turn during the abort"
+		}
+		t.Run(name, func(t *testing.T) {
+			fake := newFake(kitScript)
+			g := newGate(t)
+			fake.beforeSend = func(_ string, events []Outbound) {
+				if len(events) == 1 && events[0].Interrupt {
+					g.hold()
+				}
+			}
+			o := newOwnersExec(t, fake)
+			ctx, cancel := context.WithTimeout(t.Context(), 4*waitLimit)
+			defer cancel()
+			a := o.client(t, ownerA)
+			held := streamAsync(ctx, a, userText("c1", "hold"))
+			waitUntil(t, "the held turn to start", func() bool { return o.turnsOf(ownerA) == 1 && o.sessionOf(t, ownerA, "c1") != "" })
+			old := o.sessionOf(t, ownerA, "c1")
+
+			if err := o.RemoveOwner(t.Context(), ownerA); err != nil {
+				t.Fatalf("RemoveOwner: %v", err)
+			}
+			g.reached(t)
+			stored := o.contextsOf(t, ownerA)["c1"]
+			if err := o.ReleaseContext(t.Context(), stored); !errors.Is(err, runtime.ErrContextBusy) {
+				t.Fatalf("the upkeep's release of the held session = %v, want ErrContextBusy", err)
+			}
+			o.ServeOwner(ownerA, fake.agent("agent_a2", "env_a"))
+			if during {
+				if task, _ := turn(t, a, userText("c1", "hello")); task.Status.State != a2a.TaskStateCompleted {
+					t.Fatalf("the turn during the abort = %s, want completed", task.Status.State)
+				}
+			}
+			g.release()
+			if r := ended(t, held, "the aborted turn"); r.err != nil || r.status == nil || r.status.Status.State != a2a.TaskStateFailed {
+				t.Fatalf("the aborted turn ended %v (status %+v), want failed", r.err, r.status)
+			}
+			waitUntil(t, "the old session to be archived", func() bool { return slices.Contains(fake.archivedSessions(), old) })
+			if !during {
+				waitUntil(t, "the old context to be forgotten", func() bool { _, ok := o.contextsOf(t, ownerA)["c1"]; return !ok })
+				if task, _ := turn(t, a, userText("c1", "hello")); task.Status.State != a2a.TaskStateCompleted {
+					t.Fatalf("the turn after the abort = %s, want completed", task.Status.State)
+				}
+			}
+			s := o.sessionOf(t, ownerA, "c1")
+			if s == "" || s == old || fake.created(t, s).agentID != "agent_a2" {
+				t.Fatalf("c1's session = %q, want a new one on agent_a2", s)
+			}
+			if got := fake.archivedSessions(); !slices.Equal(got, []string{old}) {
+				t.Fatalf("archived %v, want the old session %s alone", got, old)
+			}
+			o.mu.Lock()
+			mapped := o.sessions[sessionKey{ownerA, "c1"}]
+			o.mu.Unlock()
+			if mapped == nil || mapped.id != s {
+				t.Fatalf("the map's session of c1 = %+v, want %s", mapped, s)
+			}
+		})
+	}
+}
+
+// The task the last turn of a removed or retired owner's session ran outlives the archive of the session, with the
+// status the turn ended on, however long after the task's last write the archive comes.
+func TestTheLastTurnOfALetGoSessionKeepsItsTask(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		letGo func(t *testing.T, o *ownersExec, fake *fakeBackend, session string)
+		want  a2a.TaskState
+	}{
+		{"removed", func(t *testing.T, o *ownersExec, _ *fakeBackend, _ string) {
+			if err := o.RemoveOwner(t.Context(), ownerA); err != nil {
+				t.Fatal(err)
+			}
+		}, a2a.TaskStateFailed},
+		{"retired", func(t *testing.T, o *ownersExec, fake *fakeBackend, session string) {
+			if err := o.RetireOwner(t.Context(), ownerA, fake.agent("agent_a2", "env_a")); err != nil {
+				t.Fatal(err)
+			}
+			fake.publish(session, idle(stopEndTurn))
+		}, a2a.TaskStateCompleted},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := newFake(kitScript)
+			o := newOwnersExec(t, fake)
+			ctx, cancel := context.WithTimeout(t.Context(), 4*waitLimit)
+			defer cancel()
+			held := streamAsync(ctx, o.client(t, ownerA), userText("c1", "hold"))
+			waitUntil(t, "the held turn to start", func() bool { return o.turnsOf(ownerA) == 1 && o.sessionOf(t, ownerA, "c1") != "" })
+			session := o.sessionOf(t, ownerA, "c1")
+			o.clk.ticking(time.Millisecond) // each later write, and the archive's forget, comes after the one before
+
+			tc.letGo(t, o, fake, session)
+			r := ended(t, held, "the held turn")
+			if r.err != nil || r.status == nil || r.status.Status.State != tc.want {
+				t.Fatalf("the held turn ended %v (status %+v), want %s", r.err, r.status, tc.want)
+			}
+			waitUntil(t, "the session to be archived", func() bool { return slices.Contains(fake.archivedSessions(), session) })
+			waitUntil(t, "the context to be forgotten", func() bool { _, ok := o.contextsOf(t, ownerA)["c1"]; return !ok })
+			got, err := o.st.Get(as(t.Context(), ownerA), r.status.TaskID)
+			if err != nil {
+				t.Fatalf("the turn's task: %v, want it kept", err)
+			}
+			if got.Task.Status.State != tc.want {
+				t.Fatalf("the kept task = %s, want %s", got.Task.Status.State, tc.want)
+			}
+		})
+	}
+}
+
+// forgetFails is the executor's store with the forget of one context refused.
+type forgetFails struct {
+	Store
+	contextID string
+}
+
+func (f forgetFails) ForgetSession(ctx context.Context, owner, contextID, sessionID string, cutoff time.Time) error {
+	if contextID == f.contextID {
+		return errors.New("database is locked")
+	}
+	return f.Store.ForgetSession(ctx, owner, contextID, sessionID, cutoff)
+}
+
+// A context RetireOwner fails to forget is named in its error, and every other idle context is still let go of.
+func TestRetireOwnerGoesOnPastAFailedForget(t *testing.T) {
+	fake := newFake(script(say("ok"), idle(stopEndTurn)))
+	o := newOwnersExec(t, fake)
+	a := o.client(t, ownerA)
+	for _, contextID := range []string{"c1", "c2", "c3"} {
+		turn(t, a, userText(contextID, "hello"))
+	}
+	o.Store = forgetFails{Store: o.st, contextID: "c2"}
+	err := o.RetireOwner(t.Context(), ownerA, fake.agent("agent_a2", "env_a"))
+	if err == nil || !strings.Contains(err.Error(), "forget context c2") {
+		t.Fatalf("RetireOwner = %v, want the failed forget of c2 named", err)
+	}
+	if n := len(fake.archivedSessions()); n != 3 {
+		t.Fatalf("archived %d sessions, want all 3", n)
+	}
+	if c := o.contextsOf(t, ownerA); len(c) != 1 || c["c2"].Ref == "" {
+		t.Fatalf("ownerA's contexts = %+v, want c2 alone kept", c)
+	}
+}
+
+// Each agent served is in the sessions gauge, one with no session at 0.
+func TestAServedAgentWithNoSessionsIsCountedZero(t *testing.T) {
+	o := newOwnersExec(t, newFake(script(say("ok"), idle(stopEndTurn))))
+	turn(t, o.client(t, ownerA), userText("c1", "hello"))
+	wantSeries(t, o.tel, map[string]string{
+		`agentkourier_cma_agent_sessions{agent="team-a/reviewer"}`: "1",
+		`agentkourier_cma_agent_sessions{agent="team-b/reviewer"}`: "0",
+		`agentkourier_cma_agent_sessions{agent="legacy"}`:          "0",
+	})
 }

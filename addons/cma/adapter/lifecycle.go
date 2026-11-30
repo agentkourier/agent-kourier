@@ -310,6 +310,10 @@ func (e *Executor) ReleaseContext(ctx context.Context, c kitstore.Context) error
 	if id == "" && mapped {
 		id = cs.id
 	}
+	if e.leaving[id] != nil {
+		e.mu.Unlock()
+		return fmt.Errorf("context %s: a turn of a removed or retired agent runs in session %s: %w", c.ContextID, id, runtime.ErrContextBusy)
+	}
 	if mapped && cs.id == id && cs.lastActive.After(c.LastActive) {
 		at := cs.lastActive
 		e.mu.Unlock()
@@ -380,12 +384,14 @@ func (e *Executor) RemoveOwner(ctx context.Context, owner string) error {
 		if key.owner != owner {
 			continue
 		}
+		delete(e.sessions, key)
 		if cs.turns > 0 {
+			cs.removed = true
+			e.leave(cs)
 			held[key.contextID] = true
 			continue
 		}
 		mapped[key.contextID] = cs
-		delete(e.sessions, key)
 	}
 	for key := range e.creating {
 		if key.owner == owner {
@@ -451,8 +457,10 @@ func (e *Executor) RemoveOwner(ctx context.Context, owner string) error {
 // lets go of its sessions on the old one: each session no turn holds is archived at once, and its context forgotten
 // with its tasks, a context paused on a question too, whose answer then finds no task; each session a turn holds is
 // archived when its last turn ends, keeping the task that turn ran. The context's next turn then starts a new session
-// on agent, under the same A2A context ID. A session that fails to archive is logged, and its context's next turn
-// starts a new session all the same; the next restore archives the old one as superseded.
+// on agent, under the same A2A context ID, and so does a turn that starts while the old session's turns still run. A
+// session that fails to archive is logged, and its context's next turn starts a new session all the same; the next
+// restore archives the old one as superseded. A context that fails to be forgotten does not stop the others: the
+// error names each.
 func (e *Executor) RetireOwner(ctx context.Context, owner string, agent Agent) error {
 	e.mu.Lock()
 	entry := e.agents[owner]
@@ -468,24 +476,29 @@ func (e *Executor) RetireOwner(ctx context.Context, owner string, agent Agent) e
 		if key.owner != owner {
 			continue
 		}
+		delete(e.sessions, key)
 		if cs.turns > 0 {
 			cs.retired = true
+			e.leave(cs)
 			retiring++
 			continue
 		}
 		idle[key] = cs.id
-		delete(e.sessions, key)
 	}
 	e.mu.Unlock()
 	archived := 0
+	var errs []error
 	for key, session := range idle {
 		if !e.archive(ctx, owner, session, ArchiveRetired) {
 			continue
 		}
 		archived++
 		if err := e.Store.ForgetSession(ctx, owner, key.contextID, session, e.clock()); err != nil {
-			return fmt.Errorf("retire agent %s: forget context %s: %w", agentLabel(owner), key.contextID, err)
+			errs = append(errs, fmt.Errorf("forget context %s: %w", key.contextID, err))
 		}
+	}
+	if err := errors.Join(errs...); err != nil {
+		return fmt.Errorf("retire agent %s: %w", agentLabel(owner), err)
 	}
 	e.logger().Info("retired an agent's sessions", "agent", agentLabel(owner), "archived", archived, "running", retiring)
 	return nil

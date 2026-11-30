@@ -37,14 +37,15 @@ func Addon(version string, newBackend NewBackend) runtime.Addon[*store.Store] {
 			}
 			return store.OpenSQLite(ctx, cfg.SQLitePath, o)
 		},
-		Build: func(_ context.Context, env runtime.Env[*store.Store]) (runtime.Backend, error) {
+		Build: func(ctx context.Context, env runtime.Env[*store.Store]) (runtime.Backend, error) {
 			if newBackend == nil {
 				return nil, errors.New("the adapter has no Managed Agents API")
 			}
 			cfg := config.From(env.Config, env.Settings)
 			api := Observe(newBackend(cfg), env.Telemetry)
+			// Build's context is the add-on's run, which its stop cancels (runtime.Run).
 			exec := &Executor{Sessions: api, Store: env.Store, IdleTTL: cfg.SessionIdleTTL,
-				ToolResultTimeout: cfg.ToolResultTimeout, Log: env.Log}
+				ToolResultTimeout: cfg.ToolResultTimeout, Log: env.Log, stopping: ctx.Err}
 			exec.ServeOwner(auth.Caller, Agent{AgentID: cfg.AgentID, EnvironmentID: cfg.EnvironmentID, Creator: api})
 			var err error
 			if exec.Metrics, err = NewMetrics(env.Telemetry, exec); err != nil {
