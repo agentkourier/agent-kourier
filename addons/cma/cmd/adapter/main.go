@@ -15,6 +15,8 @@
 package main
 
 import (
+	"context"
+
 	"github.com/anthropics/anthropic-sdk-go/v2"
 
 	"github.com/agentkourier/agent-kourier/addons/cma/adapter"
@@ -28,8 +30,17 @@ var version = "dev"
 
 func main() { runtime.Main(addon()) }
 
-// addon is the adapter at version, over the Managed Agents API.
-func addon() runtime.Addon[*store.Store] { return adapter.Addon(version, newBackend) }
+// addon is the adapter at version, over the Managed Agents API. Its build warns, once at start, that the single agent
+// is deprecated when the settings name it.
+func addon() runtime.Addon[*store.Store] {
+	a := adapter.Addon(version, newBackend)
+	build := a.Build
+	a.Build = func(ctx context.Context, env runtime.Env[*store.Store]) (runtime.Backend, error) {
+		config.From(env.Config, env.Settings).WarnDeprecated(env.Log)
+		return build(ctx, env)
+	}
+	return a
+}
 
 // newBackend is the Managed Agents API over the Anthropic Go SDK, which reads its own credentials and
 // ANTHROPIC_BASE_URL, for the agent, environment and vaults cfg names.
