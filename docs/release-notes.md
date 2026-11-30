@@ -4,6 +4,77 @@ What changed in each release, newest first, and what you must do about it. The s
 [Upgrade](how-to/upgrade.md), which has a section for each change that needs one; this page says what changed and points to it.
 
 
+## Claude Managed Agents: one add-on, many agents
+
+The experimental Claude Managed Agents add-on serves many agents. A team declares its agent as a `ClaudeManagedAgent` in
+its own namespace, the operator's allowlist says which agent, environment and vault IDs each namespace may name, and the
+add-on serves each accepted one at a path of its own, to the callers whose token digests it lists. The single agent of
+`addons.cma.agentId` is deprecated. Agent Kourier itself, its CRDs and its database schema do not change.
+
+### Breaking changes
+
+- **The single agent runs at most 8 turns at once.** Each agent the add-on serves, the single agent included, now has a
+  bound on its running turns: `CMA_MAX_RUNNING_TURNS_PER_AGENT`, `8` by default, from 1 to 100. A message past it is
+  answered busy (`-32004`): Agent Kourier sends a new message again after a backoff, and for an answer to an approval
+  reopens the approval so the person answers again. Raise it with `addons.cma.managedAgents.maxRunningTurnsPerAgent`
+  when managed agents are on, or with `CMA_MAX_RUNNING_TURNS_PER_AGENT` in `addons.cma.extraEnv` when they are off
+  ([Limits](reference/limits.md#claude-managed-agents-add-on)).
+- **None other.** With `addons.cma.managedAgents.enabled` off, the chart renders the objects 0.10.1 rendered, apart from
+  the version labels, the release's image digests and the words of one comment, and the single agent keeps its store,
+  its sessions and its threads.
+
+### Managed agents (experimental)
+
+- **The resource.** `ClaudeManagedAgent`, group `cma.agentkourier.dev`, in a team's namespace, names an agent, an
+  environment, optional vaults, and one to four caller token digests. The add-on serves an accepted one at
+  `/a2a/agents/<namespace>/<name>` and writes that URL to `status.url`, with the conditions `Accepted` and `Ready`. A
+  refusal names its reason (`InvalidSpec`, `IDNotAllowed` or `AgentLimitReached`) and the fields, never an ID
+  ([The ClaudeManagedAgent resource](reference/claude-managed-agents.md#the-claudemanagedagent-resource)).
+- **Turning it on.** `addons.cma.managedAgents.enabled`, with `allowlist`, `maxAgents` (100 by default) and
+  `maxRunningTurnsPerAgent` (8). The chart then renders the CRD (unless `crds.install` is `false`), a ClusterRole that
+  lets the add-on `list` and `watch` the resources, `patch` their status and `get` the CRD, and the allowlist's ConfigMap,
+  and mounts the ServiceAccount's token. The add-on reads no Secret. Turn it on in one release per cluster: two add-ons
+  would serve the same resources and both write their status
+  ([Connect Claude Managed Agents](how-to/connect-claude-managed-agents.md)).
+- **Kept apart.** Each agent is a caller of its own: a token of one agent is refused at another's path, and an agent's
+  tasks, contexts and sessions are its own. A resource deleted and made again under its name is a new agent, with none
+  of the old one's sessions.
+- **Changes without a restart.** A new resource, a change of digests, vaults, agent or environment, a deletion, or an
+  allowlist edit applies while the add-on runs and cuts no other agent's turns. A new agent or environment ID moves the
+  agent's threads to new sessions, with no notice in the thread; a deletion fails the agent's running turns and archives
+  its sessions ([Changes while it is served](reference/claude-managed-agents.md#changes-while-it-is-served)).
+- **Places at the cap are kept.** An agent already served keeps its place, across restarts and a change of leader, as its
+  `Accepted` condition says; a free place goes to the oldest waiting agent. After the cap is lowered, the oldest of
+  those served keep their places ([Places at the cap](reference/claude-managed-agents.md#places-at-the-cap)).
+- **Use long random caller tokens.** A digest in a resource can be read by anyone who can read the resource, and a short
+  or guessable token can be found from it offline. The add-on cannot tell a weak token from its digest. Make each token
+  at least 32 random bytes, such as `openssl rand -hex 32`.
+- **One workspace.** Every agent runs on the add-on's one Anthropic API key, so the teams on one add-on share that
+  workspace's billing and rate limits.
+- **New metrics.** `agentkourier_cma_agent_turns_total`, `agentkourier_cma_agent_sessions`,
+  `agentkourier_cma_agent_sessions_archived_total`, `agentkourier_cma_agent_busy_total` and
+  `agentkourier_cma_agent_auth_refused_total`, each with an `agent` label (`legacy` for the single agent, or
+  `<namespace>/<name>`), and `agentkourier_cma_agents{state}`. The existing families keep their names and labels, and
+  the archive reasons gain `removed` and `retired` ([Telemetry](reference/claude-managed-agents.md#telemetry)).
+
+### Deprecated: the single agent
+
+- **What is deprecated.** The single agent that `CMA_AGENT_ID` and `CMA_ENVIRONMENT_ID` name, served at `/a2a`, and what
+  only it reads: `CMA_VAULT_IDS` and, in this add-on, `AUTH_TOKEN_FILE`. In the chart, `addons.cma.agentId`,
+  `environmentId`, `vaultIds` and `auth.tokenSecret`.
+- **What happens now.** It keeps working, beside managed agents or alone, with its store and sessions. The add-on logs a
+  WARN at start while it is set, and `helm install` and `helm upgrade` print a note.
+- **When it goes.** No earlier than two minor releases after this one. The release notes of the release that removes it
+  will say so.
+- **Moving.** Declare the agent as a `ClaudeManagedAgent` and point its AgentBackend at the resource's `status.url`. A
+  thread whose AgentBackend moves from `/a2a` to that URL starts a new session, without the old history
+  ([Move from the single agent](how-to/connect-claude-managed-agents.md#move-from-the-single-agent)).
+
+### Dependencies
+
+- **The Claude Managed Agents add-on** adds `k8s.io/client-go` and `k8s.io/apimachinery` to its module, at the versions
+  Agent Kourier's module pins. Agent Kourier's own modules and images do not change for this.
+
 ## Version 0.10.1
 
 A fix to the experimental Claude Managed Agents add-on. Agent Kourier itself, its chart's values, its CRDs, its metrics

@@ -150,7 +150,10 @@ The rest are the kind tiers' Agent Kourier, which `hack/kind` installs with this
 | NetworkPolicy | `networkPolicy.enabled` | see below |
 | PodDisruptionBudget | `podDisruptionBudget.enabled` | off; `minAvailable: 1` keeps a drain from taking both replicas at `replicaCount: 2`. The render refuses a budget that keeps every pod (`minAvailable` >= replicas, 100%, `maxUnavailable: 0`), since it would block every node drain |
 | CronJob, ServiceAccount, Role, RoleBinding `<fullname>-token-refresh` | `tokenRefresh.enabled` | keeps a Binding's Dex ID token fresh |
-| Deployment, Service, ServiceAccount `<fullname>-cma` | `addons.cma.enabled` | the Claude Managed Agents add-on, an A2A server in front of one CMA agent. Its pods are labelled `app.kubernetes.io/name: agent-kourier-cma`, which none of the broker's selectors match. The Service is ClusterIP on port 8090. The ServiceAccount mounts no token and is granted nothing. With `addons.cma.store.type: sqlite` (strategy Recreate), also the PersistentVolumeClaim `<fullname>-cma-data`, kept on `helm uninstall`. With `postgres` (strategy RollingUpdate) and two replicas or more, a PodDisruptionBudget with `maxUnavailable: 1`. With `networkPolicy.enabled` a NetworkPolicy, and with `serviceMonitor.enabled` a ServiceMonitor, of its own |
+| Deployment, Service, ServiceAccount `<fullname>-cma` | `addons.cma.enabled` | the Claude Managed Agents add-on, an A2A server in front of CMA agents: the `ClaudeManagedAgent`s it accepts, with `addons.cma.managedAgents.enabled`, and the single agent of `addons.cma.agentId` (deprecated). Its pods are labelled `app.kubernetes.io/name: agent-kourier-cma`, which none of the broker's selectors match. The Service is ClusterIP on port 8090. The pod mounts the ServiceAccount's token only with `managedAgents.enabled`, and the chart grants the ServiceAccount nothing but the ClusterRole below. With `addons.cma.store.type: sqlite` (strategy Recreate), also the PersistentVolumeClaim `<fullname>-cma-data`, kept on `helm uninstall`. With `postgres` (strategy RollingUpdate) and two replicas or more, a PodDisruptionBudget with `maxUnavailable: 1`. With `networkPolicy.enabled` a NetworkPolicy, and with `serviceMonitor.enabled` a ServiceMonitor, of its own |
+| CustomResourceDefinition `claudemanagedagents` of `cma.agentkourier.dev` | `addons.cma.managedAgents.enabled`, unless `crds.install` is `false` | the generated file of `files/addons/cma/crds`; kept on `helm uninstall` and when managed agents are turned off (`helm.sh/resource-policy: keep`). Render it from one release only |
+| ClusterRole and ClusterRoleBinding `<fullname>-cma-<namespace>` | `addons.cma.managedAgents.enabled` (`rbac.create`) | bound to the add-on's ServiceAccount: `list` and `watch` on `claudemanagedagents` and `patch` on `claudemanagedagents/status` in every namespace, and `get` on that one CRD by name. No Secret |
+| ConfigMap `<fullname>-cma-allowlist` | `addons.cma.managedAgents.enabled` | the allowlist, `addons.cma.managedAgents.allowlist`, as JSON, mounted as the file `CMA_ALLOWLIST_FILE` names; the pod is not rolled on a change, since the add-on reads the file again |
 | Deployment, Service, ServiceAccount `<fullname>-ax` | `addons.ax.enabled` | The AX Task launcher. Its Service listens on port 8090 and serves A2A and the authenticated callback routes. SQLite uses the claim `<fullname>-ax-data`. Postgres supports standby replicas. An optional Ingress exposes the two exact callback routes. |
 
 `<fullname>` is the release name, or `<release>-agent-kourier` when the name does not contain "agent-kourier" (`fullnameOverride` sets it).
@@ -175,11 +178,17 @@ NetworkPolicy in another namespace for instance, needs the real name, or you set
 - `logLevel`, `syncTimeout`, `auditRetention` (empty keeps the audit log for ever; a duration of at least 24h purges older entries), `extraEnv` (OpenTelemetry settings go here), `resources`, `persistence.*` (SQLite's volume).
 - `service`, `serviceMonitor`, `networkPolicy`, `podDisruptionBudget`, `tokenRefresh`: off until you switch them on.
 - `chatListener.*` and `networkPolicy.chatFrom`: the chat listener, its Service and an optional Ingress; off until you switch it on (see Chat listener).
-- `addons.cma.*`: the Claude Managed Agents add-on, off until you switch it on. It needs `agentId`, `environmentId`, `anthropicApiKeySecret`
-  and `auth.tokenSecret` (the tokens it accepts; the chart offers no way to turn that check off). `vaultIds` names the vaults
-  its sessions are created with, for MCP servers that need a credential. It has a store of its own
-  (`addons.cma.store.type`, SQLite at one replica or Postgres at one or more). Agent Kourier reaches it through an AgentBackend with
-  dialect `a2a` and the url `http://<fullname>-cma.<namespace>.svc:8090/a2a`.
+- `addons.cma.*`: the Claude Managed Agents add-on, off until you switch it on. It needs `anthropicApiKeySecret`. With
+  `managedAgents.enabled` and `managedAgents.allowlist` it serves each `ClaudeManagedAgent` that a team applies in its own
+  namespace and the allowlist lets in, at `/a2a/agents/<namespace>/<name>`, to the callers whose token digests the
+  resource lists; `managedAgents.maxAgents` and `managedAgents.maxRunningTurnsPerAgent` bound the agents and each one's
+  running turns. Turn managed agents on in one release per cluster. The single agent, deprecated, takes `agentId`,
+  `environmentId`, `vaultIds` and `auth.tokenSecret` (the tokens it accepts; the chart offers no way to turn that check
+  off), and is required without managed agents. It has a store of its own (`addons.cma.store.type`, SQLite at one replica
+  or Postgres at one or more). Agent Kourier reaches an agent through an AgentBackend with dialect `a2a` and the url in
+  the resource's `status.url`, `http://<fullname>-cma.<namespace>.svc:8090/a2a/agents/<its namespace>/<its name>`, or
+  `http://<fullname>-cma.<namespace>.svc:8090/a2a` for the single agent. See
+  [Connect Claude Managed Agents](../../docs/how-to/connect-claude-managed-agents.md).
 - `addons.ax.*` enables the AX Task launcher. Set the private AX address, Task template ConfigMap, A2A token Secret, and HTTPS callback URL and Secret. The chart mounts the callback credential into the add-on. Agent Kourier reaches it through an AgentBackend with dialect `a2a` and URL `http://<fullname>-ax.<namespace>.svc:8090/a2a`. See [Connect the AX add-on](../../docs/how-to/connect-ax.md).
 
 With the files route a config change rolls the pod (a `checksum/config` annotation). Turn the roll off with `config.rollOnChange: false`.
