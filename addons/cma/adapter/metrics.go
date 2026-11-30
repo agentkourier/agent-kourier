@@ -21,7 +21,7 @@ func TelemetrySpec() telemetry.Spec {
 		Name:            "cma",
 		Calls:           "backend",
 		TurnsHelp:       "Turns of a CMA session the adapter ran, by how they ended: completed, input_required (paused on a tool approval), failed, canceled, timeout (no session event for TOOL_RESULT_TIMEOUT while the turn waited on a sandbox tool's result, or on the session to resume after a requires_action idle that came straight after one) or interrupted (failed by the leader after a restart or a takeover).",
-		OperationHelp:   "Duration of the adapter's calls to the Managed Agents API (create_session, stream (opening it), send, list_sessions, archive), by outcome: success, cancelled, timeout, the HTTP status the API answered, or error.",
+		OperationHelp:   "Duration of the adapter's calls to the Managed Agents API (create_session, stream (opening it), send, list_sessions, archive; and, for the agents it defines, create_agent, update_agent, list_agents, archive_agent), by outcome: success, cancelled, timeout, the HTTP status the API answered, or error.",
 		AuthRefusedHelp: "A2A requests the caller check refused (401), by reason: missing (no token in the header) or invalid (not an accepted token, or an Authorization header that is not Bearer).",
 		ErrorTurns:      []telemetry.TurnOutcome{turnTimeout},
 	}

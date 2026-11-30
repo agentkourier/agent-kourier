@@ -1,12 +1,14 @@
 // Package fakecma is a Managed Agents API in memory, over HTTP, for tests: the calls the adapter makes through the
 // Anthropic Go SDK (adapter.SDK) to create a session, open its event stream, send it events, list the workspace's
-// sessions and archive one. A test points the SDK at it with ANTHROPIC_BASE_URL (or option.WithBaseURL); a later
+// sessions and archive one; and those it makes to define agents (adapter.SDKAgents): create, get, list, update and
+// archive an agent (agents.go). A test points the SDK at it with ANTHROPIC_BASE_URL (or option.WithBaseURL); a later
 // binary may wrap it for a kind cluster.
 //
-// It holds sessions and nothing else: no agents, environments or vaults, whose IDs it records as a session names them
-// and never checks. An event stream delivers only the events published after it opened, as the real one does. The
-// agent is a Script, which answers each event the client sends with the events the session then publishes. It checks
-// no API key and logs nothing.
+// It holds sessions and agents and nothing else: no environments or vaults, whose IDs it records as a session names
+// them and never checks. A session may name an agent the fake does not hold, but not one it holds archived. An event
+// stream delivers only the events published after it opened, as the real one does. What runs a session is a Script,
+// which answers each event the client sends with the events the session then publishes. It checks no API key and logs
+// nothing.
 package fakecma
 
 import (
@@ -147,13 +149,17 @@ type Server struct {
 	streams  map[string][]*stream
 	seq      int
 	now      func() time.Time
+
+	agentOrder   []string // agent IDs, oldest first
+	agents       map[string]*Agent
+	refuseAgents func(model string) bool
 }
 
 // New is a fake with no session, whose agent is Echo.
 func New() *Server {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Server{ctx: ctx, cancel: cancel, script: Echo, pageSize: DefaultPageSize, sessions: map[string]*Session{},
-		received: map[string][]Received{}, streams: map[string][]*stream{}, now: time.Now}
+		received: map[string][]Received{}, streams: map[string][]*stream{}, now: time.Now, agents: map[string]*Agent{}}
 }
 
 // SetScript makes script the agent from the next event sent on; nil is Echo.
@@ -277,10 +283,15 @@ func (s *Server) Publish(id string, events ...Event) {
 	}
 }
 
-// ServeHTTP answers the API's session calls under /v1/sessions, and 404 for any other path.
+// ServeHTTP answers the API's session calls under /v1/sessions, its agent calls under /v1/agents, and 404 for any
+// other path.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if s.ctx.Err() != nil {
 		apiError(w, http.StatusServiceUnavailable, "overloaded_error", "the fake is closed")
+		return
+	}
+	if rest, ok := strings.CutPrefix(r.URL.Path, "/v1/agents"); ok && (rest == "" || strings.HasPrefix(rest, "/")) {
+		s.serveAgents(w, r, rest)
 		return
 	}
 	rest, ok := strings.CutPrefix(r.URL.Path, "/v1/sessions")
@@ -331,6 +342,11 @@ func (s *Server) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.mu.Lock()
+	if s.agentArchived(agent) {
+		s.mu.Unlock()
+		apiError(w, http.StatusBadRequest, "invalid_request_error", "the agent is archived")
+		return
+	}
 	id := s.add(Session{AgentID: agent, EnvironmentID: body.EnvironmentID, Title: body.Title, Metadata: body.Metadata,
 		VaultIDs: body.VaultIDs})
 	out := wire(*s.sessions[id])
