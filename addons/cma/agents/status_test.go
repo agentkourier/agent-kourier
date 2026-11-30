@@ -36,7 +36,7 @@ func newStatusRig(t *testing.T) *statusRig {
 		r.calls++
 		return true, r.obj, r.fail
 	})
-	sel := selectServed([]*unstructured.Unstructured{r.obj}, allowlist(t, teamAAllowlist).Current(), false, 100)
+	sel := selectServed([]*unstructured.Unstructured{r.obj}, allowlist(t, teamAAllowlist).Current(), false, 100, nil)
 	r.snap = &snapshot{verdicts: sel.verdicts, routed: map[string]bool{"team-a/one": true}, url: func(k string) string { return "http://x/a2a/agents/" + k }}
 	r.w = newStatusWriter(dyn, func(string) *unstructured.Unstructured { return r.obj }, func() *snapshot { return r.snap }, nil,
 		Timings{StatusGap: 10 * time.Second, Now: func() time.Time { return r.now }}, slog.New(slog.NewTextHandler(io.Discard, nil)))

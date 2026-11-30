@@ -25,7 +25,7 @@ const (
 	// ReasonIDNotAllowed: the operator's allowlist does not name the namespace, or does not let it name an ID the spec
 	// names.
 	ReasonIDNotAllowed = "IDNotAllowed"
-	// ReasonAgentLimitReached: older agents hold every place CMA_MAX_AGENTS gives.
+	// ReasonAgentLimitReached: the agents already served, then the oldest, hold every place CMA_MAX_AGENTS gives.
 	ReasonAgentLimitReached = "AgentLimitReached"
 )
 
@@ -74,14 +74,19 @@ type selection struct {
 }
 
 // selectServed decides which of objs, the ClaudeManagedAgents of the cluster, are served: each must decode, pass Default
-// and Validate (else InvalidSpec), and name only IDs that allow lets its namespace name (else IDNotAllowed); of those,
-// the oldest by creationTimestamp (then namespace and name, as creationTimestamp has a resolution of a second) are
-// served, maxAgents in all with the single agent, which takes the first place when legacy is set, and the rest are
-// AgentLimitReached. One object's refusal changes nothing for another.
-func selectServed(objs []*unstructured.Unstructured, allow config.Entries, legacy bool, maxAgents int) selection {
+// and Validate (else InvalidSpec), and name only IDs that allow lets its namespace name (else IDNotAllowed). Of those,
+// maxAgents in all with the single agent, which takes the first place when legacy is set, are served, and the rest are
+// AgentLimitReached. An agent served keeps its place: holding are the agents served now, by key and uid, and each of
+// them still accepted is served first. The places left go to the oldest by creationTimestamp (then namespace and name,
+// as creationTimestamp has a resolution of a second). One object's refusal changes nothing for another. An object being
+// deleted is left out, as if it were gone: it has no verdict, and no status is written to it.
+func selectServed(objs []*unstructured.Unstructured, allow config.Entries, legacy bool, maxAgents int, holding map[string]types.UID) selection {
 	sel := selection{served: map[string]Agent{}, verdicts: make(map[string]verdict, len(objs))}
 	var accepted []verdict
 	for _, obj := range objs {
+		if obj.GetDeletionTimestamp() != nil {
+			continue
+		}
 		v := decide(obj, allow)
 		if v.reason == "" {
 			accepted = append(accepted, v)
@@ -89,8 +94,10 @@ func selectServed(objs []*unstructured.Unstructured, allow config.Entries, legac
 		}
 		sel.verdicts[v.key()] = v
 	}
-	slices.SortFunc(accepted, func(a, b verdict) int {
-		return cmp.Or(a.created.Compare(b.created), cmp.Compare(a.namespace, b.namespace), cmp.Compare(a.name, b.name))
+	held := func(v verdict) bool { uid, ok := holding[v.key()]; return ok && uid == v.uid }
+	slices.SortStableFunc(accepted, func(a, b verdict) int {
+		return cmp.Or(compareBool(held(b), held(a)), a.created.Compare(b.created), cmp.Compare(a.namespace, b.namespace),
+			cmp.Compare(a.name, b.name))
 	})
 	places := maxAgents
 	if legacy {
@@ -100,13 +107,24 @@ func selectServed(objs []*unstructured.Unstructured, allow config.Entries, legac
 		if i >= places {
 			v.agent = nil
 			v.reason = ReasonAgentLimitReached
-			v.message = fmt.Sprintf("The add-on serves at most %d agents, the single agent included, and older ClaudeManagedAgents hold every place.", maxAgents)
+			v.message = fmt.Sprintf("The add-on serves at most %d agents, the single agent included, and the agents already served, then the oldest, hold every place.", maxAgents)
 		} else {
 			sel.served[v.key()] = *v.agent
 		}
 		sel.verdicts[v.key()] = v
 	}
 	return sel
+}
+
+// compareBool orders false before true.
+func compareBool(a, b bool) int {
+	switch {
+	case a == b:
+		return 0
+	case a:
+		return 1
+	}
+	return -1
 }
 
 // decide decodes obj and checks it against allow, alone.

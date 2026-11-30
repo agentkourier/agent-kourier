@@ -183,12 +183,19 @@ func (o managedOwners) RestoreAgents(ctx context.Context, legacy bool, as ...age
 	return o.exec.RestoreOwners(ctx, owners...)
 }
 
+// Remove removes a's owner, and then forgets its series by agent, once its removal's archives are counted.
 func (o managedOwners) Remove(ctx context.Context, a agents.Agent) error {
-	return o.exec.RemoveOwner(ctx, owner(a))
+	err := o.exec.RemoveOwner(ctx, owner(a))
+	o.exec.Metrics.ForgetAgent(owner(a))
+	return err
 }
 
 func (o managedOwners) Retire(ctx context.Context, a agents.Agent) error {
 	return o.exec.RetireOwner(ctx, owner(a), o.agent(a))
+}
+
+func (o managedOwners) Purge(ctx context.Context, a agents.Agent) error {
+	return o.exec.PurgeOwner(ctx, owner(a))
 }
 
 // addonBackend is the executor as the runtime runs it, with the ClaudeManagedAgents it serves when

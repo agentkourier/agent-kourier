@@ -262,8 +262,19 @@ type managed struct {
 // newCMA serves a fake Managed Agents API for the SDK, until the test ends.
 func newCMA(t *testing.T) *fakecma.Server {
 	t.Helper()
+	return newCMABehind(t, nil)
+}
+
+// newCMABehind serves a fake Managed Agents API for the SDK behind front, which answers a request itself when it
+// returns true; nil answers none.
+func newCMABehind(t *testing.T, front func(w http.ResponseWriter, r *http.Request) bool) *fakecma.Server {
+	t.Helper()
 	fake := fakecma.New()
-	srv := httptest.NewServer(fake)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if front == nil || !front(w, r) {
+			fake.ServeHTTP(w, r)
+		}
+	}))
 	t.Cleanup(srv.Close)
 	t.Cleanup(fake.Close) // first: it ends the streams the server waits for
 	t.Setenv("ANTHROPIC_BASE_URL", srv.URL)
@@ -301,8 +312,14 @@ func runManaged(t *testing.T, env map[string]string, cma *fakecma.Server, cluste
 // startManaged runs the adapter, and returns at once.
 func startManaged(t *testing.T, env map[string]string, cluster *fakeCluster, log io.Writer) {
 	t.Helper()
+	startManagedWith(t, env, cluster, log, testTimings)
+}
+
+// startManagedWith runs the adapter with the managed agents' timings, and returns at once.
+func startManagedWith(t *testing.T, env map[string]string, cluster *fakeCluster, log io.Writer, timings agents.Timings) {
+	t.Helper()
 	getenv := func(k string) string { return env[k] }
-	a := addon(getenv, adapter.API{NewBackend: newBackend, Kubernetes: cluster.kubernetes, Timings: testTimings})
+	a := addon(getenv, adapter.API{NewBackend: newBackend, Kubernetes: cluster.kubernetes, Timings: timings})
 	cfg, own, err := runtime.Parse(a, getenv)
 	if err != nil {
 		t.Fatal(err)
@@ -819,8 +836,8 @@ func TestRestoreWaitsForTheSync(t *testing.T) {
 	}
 }
 
-// When the informer does not sync in time, the takeover restores the single agent alone and serves it; each
-// ClaudeManagedAgent is restored once it is read, before its path is routed, and keeps its session.
+// When the informer does not sync in time, the takeover restores the single agent alone and serves it, with its
+// session; each ClaudeManagedAgent is restored once it is read, before its path is routed, and keeps its session.
 func TestRestoreTimeoutServesTheSingleAgentAlone(t *testing.T) {
 	cma := newCMA(t)
 	cluster := newFakeCluster(t, cmaObject("team-a", "one", t0, "agent_a1", "env_a", tokenA))
@@ -829,6 +846,7 @@ func TestRestoreTimeoutServesTheSingleAgentAlone(t *testing.T) {
 	maps.Copy(env, map[string]string{"CMA_AGENT_ID": "agent_legacy", "CMA_ENVIRONMENT_ID": "env_legacy", "AUTH_DISABLED": "true"})
 	owner := adapter.ManagedOwner("team-a", "one")
 	seedSession(t, env["SQLITE_PATH"], cma, owner, "c1", "sesn_kept", "agent_a1", "env_a")
+	seedSession(t, env["SQLITE_PATH"], cma, auth.Caller, "c-legacy", "sesn_legacy", "agent_legacy", "env_legacy")
 
 	getenv := func(k string) string { return env[k] }
 	timings := testTimings
@@ -854,10 +872,13 @@ func TestRestoreTimeoutServesTheSingleAgentAlone(t *testing.T) {
 	m := &managed{base: "http://" + env["LISTEN_ADDR"], cma: cma, cluster: cluster, log: log}
 	newProber().waitFor(t, m.base+"/readyz", http.StatusOK)
 
-	// The single agent is served, before any ClaudeManagedAgent is read.
+	// The single agent is served, before any ClaudeManagedAgent is read, and keeps its session.
 	legacy := agentClientAt(t, m.base+runtime.A2APath)
 	if got := wait(t, send(legacy, "c-legacy", "hello")); got.state != a2a.TaskStateCompleted {
 		t.Fatalf("the single agent's turn = %+v, want completed", got)
+	}
+	if got := cma.Received("sesn_legacy"); len(got) == 0 {
+		t.Fatal("the single agent's turn did not run in its restored session")
 	}
 	if code, _ := m.card(t, "team-a/one", tokenA); code != http.StatusNotFound {
 		t.Fatalf("the unread agent's card = %d, want 404", code)

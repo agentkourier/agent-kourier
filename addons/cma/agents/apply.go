@@ -8,8 +8,9 @@
 // agent added gets an endpoint, which it keeps for its life; a change of digests is the endpoint's (SetDigests); one
 // removed, or re-made under its name, leaves the dispatcher and has its endpoint closed. Only the leader acts on the
 // add-on's executor (Owners): it serves each agent, restores its sessions before the agent is routed, swaps an agent's
-// creator when its vaults change, retires its sessions when its agent or environment does, and lets go of everything
-// an agent removed has. A standby only keeps its dispatcher, so that it serves at once if it takes over; a standby
+// creator when its vaults change, retires its sessions when its agent or environment does, lets go of everything an
+// agent removed has, and lets go of what is left of it again (Owners.Purge) before it serves an agent re-made under its
+// name, which so adopts none of its sessions. A standby only keeps its dispatcher, so that it serves at once if it takes over; a standby
 // forwards every request to the leader meanwhile. Only the leader writes each object's status (status.go).
 //
 // Nothing here reads a Secret: a ClaudeManagedAgent holds the digests of its callers' tokens, never a token.
@@ -27,6 +28,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
 
 	"github.com/agentkourier/agent-kourier/addons/cma/config"
@@ -49,6 +51,18 @@ type Owners interface {
 	Remove(ctx context.Context, agent Agent) error
 	// Retire serves agent, whose agent or environment changed, and lets go of its sessions on the old ones.
 	Retire(ctx context.Context, agent Agent) error
+	// Purge archives every session CMA lists for agent's owner, and every one the store holds for it, and forgets each
+	// stored context, before an agent re-made under the name of one removed is served: it adopts none of them. The
+	// owner must not be served. It fails while a session of the owner is held (a turn of it runs, its creation, or the
+	// upkeep's release of it), and when a session fails to archive; the agent is served once a later try succeeds.
+	Purge(ctx context.Context, agent Agent) error
+}
+
+// endpoint is an agent's endpoint, runtime.AgentEndpoint: its caller check, its card and its A2A server.
+type endpoint interface {
+	http.Handler
+	SetDigests(auth.Digests)
+	Close()
 }
 
 // Timings are the Manager's waits. A zero field is its default; a test's are shorter.
@@ -111,17 +125,20 @@ type Manager struct {
 	watch *watcher
 	wake  chan struct{} // a change the loop has not seen
 	reqs  chan func()   // work for the loop: a takeover, a deposition
-	build func(runtime.EndpointSpec) (*runtime.AgentEndpoint, error)
+	build func(runtime.EndpointSpec) (endpoint, error)
 
-	routes      atomic.Pointer[map[string]*runtime.AgentEndpoint] // the dispatcher's, by key
-	snap        atomic.Pointer[snapshot]                          // what the loop last made, for the status writer and the gauge
+	routes      atomic.Pointer[map[string]endpoint] // the dispatcher's, by key
+	snap        atomic.Pointer[snapshot]            // what the loop last made, for the status writer and the gauge
 	statusWake  chan struct{}
 	allowEpoch  atomic.Uint64 // counts the allowlist's changes
 	mountedOnce sync.Once
 
 	// The loop's own.
-	entries   map[string]*entry
-	leader    bool // the takeover is done: the loop acts on the executor
+	entries map[string]*entry
+	// lead is the context of this replica's lead, from the end of its takeover to its deposition, and nil otherwise:
+	// while it has not ended the loop acts on the executor, with it (leading).
+	lead      context.Context
+	removed   map[string]bool // the keys of the agents removed during the lead: one re-made under its key is purged first
 	lastFP    string
 	lastEpoch uint64
 	retry     bool // something failed that a later pass must try again
@@ -130,7 +147,7 @@ type Manager struct {
 // entry is an agent of the served set, as the loop keeps it.
 type entry struct {
 	agent    Agent
-	endpoint *runtime.AgentEndpoint
+	endpoint endpoint
 	owned    bool // the executor serves it (Owners.Serve): the leader's alone
 	routed   bool // the dispatcher routes to it
 }
@@ -153,9 +170,9 @@ func New(opts Options) (*Manager, error) {
 		t.Now = time.Now
 	}
 	m := &Manager{opts: opts, log: opts.Log, wake: make(chan struct{}, 1), reqs: make(chan func()), statusWake: make(chan struct{}, 1),
-		entries: map[string]*entry{}}
+		entries: map[string]*entry{}, removed: map[string]bool{}}
 	m.ctx, m.cancel = context.WithCancel(context.Background())
-	m.routes.Store(&map[string]*runtime.AgentEndpoint{})
+	m.routes.Store(&map[string]endpoint{})
 	return m, nil
 }
 
@@ -211,10 +228,20 @@ func (m *Manager) Start(ctx context.Context) error {
 // loop that applies the served set. It is runtime.AgentEndpoints' MountAgents, which the runtime calls once.
 func (m *Manager) Mount(mount func(prefix string, h http.Handler), build func(runtime.EndpointSpec) (*runtime.AgentEndpoint, error)) {
 	m.mountedOnce.Do(func() {
-		m.build = build
-		mount(runtime.AgentsPath, http.HandlerFunc(m.dispatch))
-		m.wg.Go(m.loop)
+		m.mount(mount, func(spec runtime.EndpointSpec) (endpoint, error) {
+			ep, err := build(spec)
+			if err != nil {
+				return nil, err
+			}
+			return ep, nil
+		})
 	})
+}
+
+func (m *Manager) mount(mount func(prefix string, h http.Handler), build func(runtime.EndpointSpec) (endpoint, error)) {
+	m.build = build
+	mount(runtime.AgentsPath, http.HandlerFunc(m.dispatch))
+	m.wg.Go(m.loop)
 }
 
 // dispatch routes a request under AgentsPath to the endpoint of the agent its path names, /a2a/agents/<namespace>/
@@ -233,8 +260,15 @@ func (m *Manager) dispatch(w http.ResponseWriter, r *http.Request) {
 
 // Restore is the takeover's (runtime.Restorer): it waits for the informer's first sync, up to SyncWait, then serves
 // every agent of the served set on the executor and restores them all (Owners.Restore). If the informer has not
-// synced by then it restores the single agent alone, and each ClaudeManagedAgent is served and restored once the
-// informer has it, before its path is routed. From then on the loop acts on the executor.
+// synced by then it restores the single agent alone, if there is one, and each ClaudeManagedAgent is served and restored
+// once the informer has it, before its path is routed. From then on the loop acts on the executor, with ctx, the lead's
+// context, until it ends.
+//
+// A takeover before the sync leaves two things undone that a synced one does. The sessions of the turns a restart cut
+// off are interrupted at the takeover (runtime.Interrupter) only for the agents restored then: a ClaudeManagedAgent
+// restored later has its cut-off turns failed, but its session is not interrupted, and runs on until it idles. And the
+// stored contexts of a ClaudeManagedAgent deleted while no replica led are not let go of by any restore: the upkeep
+// archives and forgets each once it has been idle for SESSION_IDLE_TTL.
 func (m *Manager) Restore(ctx context.Context) error {
 	synced := m.waitSynced(ctx)
 	if err := ctx.Err(); err != nil {
@@ -357,22 +391,26 @@ func (m *Manager) loop() {
 		case <-m.ctx.Done():
 			return
 		case <-m.wake:
-			m.pass(m.ctx, false)
+			m.pass(false)
 		case f := <-m.reqs:
 			f()
 		case <-tick.C:
 			if m.retry {
-				m.pass(m.ctx, true)
+				m.pass(true)
 			}
 		}
 	}
 }
 
-// takeOver serves every agent of the served set on the executor and restores them, or, when the informer has not
-// synced, restores the single agent alone. The served set is applied first, as a standby applies it.
-func (m *Manager) takeOver(ctx context.Context, synced bool) error {
+// takeOver serves every agent of the served set on the executor and restores them, with lead, the context of the lead
+// that the takeover starts; or, when the informer has not synced, restores the single agent alone. The served set is
+// applied first, as a standby applies it: its agents are routed before they are served and restored, which is safe,
+// as no request reaches an agent's endpoint before the takeover is done (the kit's router serves locally only once
+// its status is serving, which the runtime sets after Restore returns). From then on the loop acts on the executor
+// with lead, until lead ends or the lead is deposed.
+func (m *Manager) takeOver(lead context.Context, synced bool) error {
 	if synced {
-		m.pass(ctx, true)
+		m.pass(true)
 	}
 	var agents []Agent
 	for _, key := range slices.Sorted(maps.Keys(m.entries)) {
@@ -382,15 +420,16 @@ func (m *Manager) takeOver(ctx context.Context, synced bool) error {
 		agents = append(agents, e.agent)
 	}
 	var err error
-	if synced {
-		err = m.opts.Owners.Restore(ctx)
-	} else {
-		err = m.opts.Owners.RestoreAgents(ctx, m.opts.Legacy, agents...)
+	switch {
+	case synced:
+		err = m.opts.Owners.Restore(lead)
+	case len(agents) > 0 || m.opts.Legacy:
+		err = m.opts.Owners.RestoreAgents(lead, m.opts.Legacy, agents...)
 	}
 	if err != nil {
 		return err
 	}
-	m.leader = true
+	m.lead = lead
 	for _, e := range m.entries {
 		m.route(e)
 	}
@@ -398,10 +437,14 @@ func (m *Manager) takeOver(ctx context.Context, synced bool) error {
 	return nil
 }
 
+// leading reports whether the loop acts on the executor: the takeover is done, and the lead has not ended. It is
+// checked before each owner call, so that a pass stops acting on the executor as soon as the lead ends.
+func (m *Manager) leading() bool { return m.lead != nil && m.lead.Err() == nil }
+
 // pass recomputes the served set and applies what changed, unless nothing it reads has changed since the last pass
 // and force is unset. It does nothing while the informer has not synced: an empty cache would read as every agent
 // removed.
-func (m *Manager) pass(ctx context.Context, force bool) {
+func (m *Manager) pass(force bool) {
 	if m.watch == nil || !m.watch.synced() {
 		return
 	}
@@ -410,20 +453,32 @@ func (m *Manager) pass(ctx context.Context, force bool) {
 	if !force && fp == m.lastFP && epoch == m.lastEpoch {
 		return
 	}
-	sel := selectServed(objs, m.opts.Allowlist.Current(), m.opts.Legacy, m.opts.MaxAgents)
+	holding := make(map[string]types.UID, len(m.entries))
+	for key, e := range m.entries {
+		holding[key] = e.agent.UID
+	}
+	sel := selectServed(objs, m.opts.Allowlist.Current(), m.opts.Legacy, m.opts.MaxAgents, holding)
 	m.lastFP, m.lastEpoch, m.retry = fp, epoch, false
-	m.apply(ctx, sel)
+	m.apply(sel)
 	m.publish(&sel)
 }
 
-// apply makes the entries the served set sel: first it removes each agent no longer served, or re-made under its name
-// (another uid), then it updates each one still served and adds each new one. The leader restores the agents it adds,
-// in one listing, before it routes them.
-func (m *Manager) apply(ctx context.Context, sel selection) {
+// apply makes the entries the served set sel: first it applies each change of digests of an agent still served, then
+// it removes each agent no longer served, or re-made under its name (another uid), then it updates each one still
+// served and adds each new one. The leader restores the agents it adds, in one listing, before it routes them; one
+// re-made under the key of an agent removed during the lead is purged before it is served.
+func (m *Manager) apply(sel selection) {
+	for key, e := range m.entries {
+		if a, ok := sel.served[key]; ok && a.UID == e.agent.UID && !slices.Equal(a.Digests, e.agent.Digests) {
+			e.endpoint.SetDigests(digestSet(a.Digests))
+			e.agent.Digests = a.Digests
+			m.log.Info("an agent's caller digests changed", "agent", key, "digests", len(a.Digests))
+		}
+	}
 	for _, key := range slices.Sorted(maps.Keys(m.entries)) {
 		e := m.entries[key]
 		if a, ok := sel.served[key]; !ok || a.UID != e.agent.UID {
-			m.remove(ctx, key, e)
+			m.remove(key, e)
 		}
 	}
 	var restore []*entry
@@ -432,38 +487,63 @@ func (m *Manager) apply(ctx context.Context, sel selection) {
 		e, ok := m.entries[key]
 		switch {
 		case ok:
-			m.update(ctx, e, a)
+			m.update(e, a)
 		default:
 			if e = m.add(a); e == nil {
 				continue
 			}
 		}
 		if !e.routed {
-			if !m.leader {
+			if !m.leading() {
 				m.route(e)
 				continue
 			}
 			restore = append(restore, e)
 		}
 	}
-	if len(restore) == 0 {
-		return
-	}
+	m.restore(restore)
+}
+
+// restore serves the agents of restore on the executor, purging first each one re-made under the key of an agent
+// removed during the lead, restores them in one listing, and routes them. An agent whose purge, or the restore, fails
+// is not routed until a later try succeeds.
+func (m *Manager) restore(restore []*entry) {
 	agents := make([]Agent, 0, len(restore))
+	ready := restore[:0:0]
 	for _, e := range restore {
+		key := e.agent.Key()
+		if m.removed[key] && !e.owned {
+			if !m.leading() {
+				return
+			}
+			if err := m.opts.Owners.Purge(m.lead, e.agent); err != nil {
+				m.log.Warn("let go of the sessions of the agent removed under the name of one added; it is not routed until a later try succeeds",
+					"agent", key, "retry", m.opts.Timings.Retry, "error", err)
+				m.retry = true
+				continue
+			}
+			delete(m.removed, key)
+		}
 		if !e.owned {
+			if !m.leading() {
+				return
+			}
 			m.opts.Owners.Serve(e.agent)
 			e.owned = true
 		}
 		agents = append(agents, e.agent)
+		ready = append(ready, e)
 	}
-	if err := m.opts.Owners.RestoreAgents(ctx, false, agents...); err != nil {
+	if len(ready) == 0 || !m.leading() {
+		return
+	}
+	if err := m.opts.Owners.RestoreAgents(m.lead, false, agents...); err != nil {
 		m.log.Warn("restore the sessions of agents added; they are not routed until a later try succeeds", "agents", len(agents),
 			"retry", m.opts.Timings.Retry, "error", err)
 		m.retry = true
 		return
 	}
-	for _, e := range restore {
+	for _, e := range ready {
 		m.route(e)
 	}
 }
@@ -489,17 +569,13 @@ func (m *Manager) add(a Agent) *entry {
 	return e
 }
 
-// update applies to e what changed in a, the same object's newer spec: its digests from the next request, and on the
-// leader its vaults (the creator of its new sessions) or its agent or environment (a retirement).
-func (m *Manager) update(ctx context.Context, e *entry, a Agent) {
-	if !slices.Equal(e.agent.Digests, a.Digests) {
-		e.endpoint.SetDigests(digestSet(a.Digests))
-		m.log.Info("an agent's caller digests changed", "agent", a.Key(), "digests", len(a.Digests))
-	}
-	if m.leader && e.owned {
+// update applies to e, on the leader, what changed in a, the same object's newer spec, beside its digests (apply):
+// its vaults (the creator of its new sessions) or its agent or environment (a retirement).
+func (m *Manager) update(e *entry, a Agent) {
+	if e.owned && m.leading() {
 		switch {
 		case a.AgentID != e.agent.AgentID || a.EnvironmentID != e.agent.EnvironmentID:
-			if err := m.opts.Owners.Retire(ctx, a); err != nil {
+			if err := m.opts.Owners.Retire(m.lead, a); err != nil {
 				m.log.Warn("retire an agent's sessions", "agent", a.Key(), "error", err)
 			}
 		case !slices.Equal(a.VaultIDs, e.agent.VaultIDs):
@@ -509,17 +585,21 @@ func (m *Manager) update(ctx context.Context, e *entry, a Agent) {
 	e.agent = a
 }
 
-// remove takes e out of the dispatcher, so that no new request reaches it; on the leader lets go of everything it has
-// (its running turns fail); and closes its endpoint, which frees its caller for an agent re-made under its name.
-func (m *Manager) remove(ctx context.Context, key string, e *entry) {
+// remove takes e out of the dispatcher, so that no new request reaches it, and closes its endpoint, which frees its
+// caller for an agent re-made under its name; then, on the leader, lets go of everything it has (its running turns
+// fail), and remembers its key for the lead (removed).
+func (m *Manager) remove(key string, e *entry) {
 	m.unroute(key)
-	if e.owned {
-		if err := m.opts.Owners.Remove(ctx, e.agent); err != nil {
-			m.log.Warn("let go of a removed agent's sessions", "agent", key, "error", err)
-		}
-	}
 	e.endpoint.Close()
 	delete(m.entries, key)
+	if m.leading() {
+		m.removed[key] = true
+		if e.owned {
+			if err := m.opts.Owners.Remove(m.lead, e.agent); err != nil {
+				m.log.Warn("let go of a removed agent's sessions", "agent", key, "error", err)
+			}
+		}
+	}
 	m.log.Info("stopped serving an agent", "agent", key)
 }
 
@@ -528,15 +608,15 @@ func (m *Manager) route(e *entry) {
 		return
 	}
 	e.routed = true
-	m.swap(func(routes map[string]*runtime.AgentEndpoint) { routes[e.agent.Key()] = e.endpoint })
+	m.swap(func(routes map[string]endpoint) { routes[e.agent.Key()] = e.endpoint })
 }
 
 func (m *Manager) unroute(key string) {
-	m.swap(func(routes map[string]*runtime.AgentEndpoint) { delete(routes, key) })
+	m.swap(func(routes map[string]endpoint) { delete(routes, key) })
 }
 
 // swap replaces the dispatcher's map with a copy that change has changed.
-func (m *Manager) swap(change func(map[string]*runtime.AgentEndpoint)) {
+func (m *Manager) swap(change func(map[string]endpoint)) {
 	routes := maps.Clone(*m.routes.Load())
 	change(routes)
 	m.routes.Store(&routes)
@@ -550,14 +630,13 @@ func (m *Manager) url(key string) string { return m.opts.PublicBase + runtime.Ag
 type snapshot struct {
 	verdicts map[string]verdict
 	routed   map[string]bool
-	leader   bool
 	url      func(key string) string
 }
 
 // publish publishes the verdicts of sel, or the last ones when sel is nil, with the routes as they are now, and wakes
 // the status writer.
 func (m *Manager) publish(sel *selection) {
-	s := &snapshot{routed: map[string]bool{}, leader: m.leader, url: m.url}
+	s := &snapshot{routed: map[string]bool{}, url: m.url}
 	switch {
 	case sel != nil:
 		s.verdicts = sel.verdicts
@@ -590,7 +669,8 @@ func digestSet(digests []string) auth.Digests {
 // depose is the end of the lead: the loop no longer acts on the executor, and a later takeover serves every agent
 // anew.
 func (m *Manager) depose() {
-	m.leader = false
+	m.lead = nil
+	clear(m.removed)
 	for _, e := range m.entries {
 		e.owned = false
 	}

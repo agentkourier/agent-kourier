@@ -91,7 +91,7 @@ func TestSelectServedDecidesEachObjectAlone(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			good := object("team-a", "neighbour", t0.Add(time.Hour), spec("agent_a1", "env_a"))
-			sel := selectServed([]*unstructured.Unstructured{tc.obj, good}, allow, false, 100)
+			sel := selectServed([]*unstructured.Unstructured{tc.obj, good}, allow, false, 100, nil)
 			key := tc.obj.GetNamespace() + "/" + tc.obj.GetName()
 			v := sel.verdicts[key]
 			if v.reason != tc.reason || !strings.Contains(v.message, tc.text) {
@@ -116,7 +116,7 @@ func TestSelectServedDecidesEachObjectAlone(t *testing.T) {
 func TestSelectServedKeepsTheSpec(t *testing.T) {
 	obj := object("team-a", "one", t0, spec("agent_a1", "env_a", "vlt_a1"))
 	obj.Object["spec"].(map[string]any)["callerTokenDigests"] = []any{digestB, digestA}
-	sel := selectServed([]*unstructured.Unstructured{obj}, allowlist(t, teamAAllowlist).Current(), false, 100)
+	sel := selectServed([]*unstructured.Unstructured{obj}, allowlist(t, teamAAllowlist).Current(), false, 100, nil)
 	got := sel.served["team-a/one"]
 	if got.AgentID != "agent_a1" || got.EnvironmentID != "env_a" || len(got.VaultIDs) != 1 || got.UID != obj.GetUID() ||
 		len(got.Digests) != 2 || got.Digests[0] != digestA || got.Key() != "team-a/one" {
@@ -136,7 +136,7 @@ func TestSelectServedServesTheOldestUpToTheCap(t *testing.T) {
 		legacy bool
 		served int
 	}{{false, 100}, {true, 99}} {
-		sel := selectServed(objs, allow, tc.legacy, 100)
+		sel := selectServed(objs, allow, tc.legacy, 100, nil)
 		if len(sel.served) != tc.served {
 			t.Fatalf("legacy %v: served %d, want %d", tc.legacy, len(sel.served), tc.served)
 		}
@@ -150,7 +150,7 @@ func TestSelectServedServesTheOldestUpToTheCap(t *testing.T) {
 	}
 	// An invalid object takes no place.
 	objs = append(objs[:100], object("team-a", "zz-invalid", t0, map[string]any{}))
-	if sel := selectServed(objs, allow, false, 100); len(sel.served) != 100 {
+	if sel := selectServed(objs, allow, false, 100, nil); len(sel.served) != 100 {
 		t.Fatalf("served %d with an invalid object, want 100", len(sel.served))
 	}
 }
@@ -164,5 +164,78 @@ func TestCutKeepsRunesWhole(t *testing.T) {
 	}
 	if short := "spec.agentId: required."; cut(short) != short {
 		t.Fatal("a short message was changed")
+	}
+}
+
+// An agent served keeps its place at the cap: an older object accepted later, such as one the allowlist now allows,
+// waits with AgentLimitReached, and takes the first place that frees.
+func TestServedAgentsKeepTheirPlaces(t *testing.T) {
+	allow := allowlist(t, teamAAllowlist).Current()
+	older := object("team-a", "older", t0, spec("agent_a1", "env_a"))
+	newer := object("team-a", "newer", t0.Add(time.Hour), spec("agent_a1", "env_a"))
+	newest := object("team-a", "newest", t0.Add(2*time.Hour), spec("agent_a1", "env_a"))
+	holding := map[string]types.UID{"team-a/newer": newer.GetUID(), "team-a/newest": newest.GetUID()}
+	sel := selectServed([]*unstructured.Unstructured{older, newer, newest}, allow, false, 2, holding)
+	if _, ok := sel.served["team-a/older"]; ok || sel.verdicts["team-a/older"].reason != ReasonAgentLimitReached {
+		t.Fatalf("the older agent accepted later = %q, want it to wait with AgentLimitReached", sel.verdicts["team-a/older"].reason)
+	}
+	for _, key := range []string{"team-a/newer", "team-a/newest"} {
+		if _, ok := sel.served[key]; !ok {
+			t.Fatalf("%s lost its place", key)
+		}
+	}
+	// A place held under another uid is not held: the object was re-made.
+	holding["team-a/newest"] = "uid-of-an-earlier-object"
+	if sel := selectServed([]*unstructured.Unstructured{older, newer, newest}, allow, false, 2, holding); sel.verdicts["team-a/newest"].reason != ReasonAgentLimitReached {
+		t.Fatalf("a re-made agent kept its predecessor's place: %q", sel.verdicts["team-a/newest"].reason)
+	}
+	// The newest leaves: its place goes to the oldest that waits.
+	delete(holding, "team-a/newest")
+	sel = selectServed([]*unstructured.Unstructured{older, newer}, allow, false, 2, holding)
+	if len(sel.served) != 2 {
+		t.Fatalf("served %d, want the free place taken", len(sel.served))
+	}
+}
+
+// An object being deleted is as good as gone: it is not served, and has no verdict, so no status is written to it.
+func TestADeletedObjectIsGone(t *testing.T) {
+	obj := object("team-a", "one", t0, spec("agent_a1", "env_a"))
+	now := metav1.NewTime(t0.Add(time.Minute))
+	obj.SetDeletionTimestamp(&now)
+	sel := selectServed([]*unstructured.Unstructured{obj}, allowlist(t, teamAAllowlist).Current(), false, 100,
+		map[string]types.UID{"team-a/one": obj.GetUID()})
+	if _, ok := sel.served["team-a/one"]; ok {
+		t.Fatal("an object being deleted is served")
+	}
+	if _, ok := sel.verdicts["team-a/one"]; ok {
+		t.Fatal("an object being deleted has a verdict")
+	}
+}
+
+// A message past the length is cut, at a rune boundary, before it reaches the status; one within it is whole.
+func TestALongMessageIsCutInTheStatus(t *testing.T) {
+	routed := &snapshot{routed: map[string]bool{}, url: func(string) string { return "" }}
+	for _, tc := range []struct {
+		name, message string
+		whole         bool
+	}{
+		{"within", strings.Repeat("a", maxMessage), true},
+		{"two-byte runes across the cut", strings.Repeat("é", maxMessage), false},
+		{"one byte past", strings.Repeat("a", maxMessage+1), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := verdict{namespace: "team-a", name: "one", reason: ReasonInvalidSpec, message: tc.message}
+			got := desired(v, routed, status{}, metav1.NewTime(t0))
+			msg := byType(got.conditions)[ConditionAccepted].Message
+			if len(msg) > maxMessage || !utf8.ValidString(msg) {
+				t.Fatalf("message of %d bytes, valid UTF-8 %v; want at most %d, whole runes", len(msg), utf8.ValidString(msg), maxMessage)
+			}
+			if whole := msg == tc.message; whole != tc.whole {
+				t.Fatalf("message whole = %v, want %v", whole, tc.whole)
+			}
+			if !tc.whole && !strings.HasSuffix(msg, ellipsis) {
+				t.Fatalf("a cut message does not end with %q", ellipsis)
+			}
+		})
 	}
 }
