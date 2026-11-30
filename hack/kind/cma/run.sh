@@ -13,9 +13,16 @@
 #      path refused with 401, team-b's path 404, and /a2a 404 with no single agent (probe.sh team-a);
 #   5. the platform team allows team-b with a helm upgrade (allow-team-b-values.yaml): without a restart of the add-on's
 #      pod, team-b's agent is Accepted and answers (probe.sh both);
-#   6. team-a deletes its agent: team-a's path answers 404, its sessions in the fake are archived, and team-b's still
-#      answers (probe.sh team-a-gone);
-#   7. TestAPIServerAgreesWithValidate (addons/cma/api/v1alpha1) sends the Validate table, the corpus and the probes to the
+#   6. team-a, which the allowlist lets define its agents, applies a ClaudeManagedAgent that defines one (spec.agent)
+#      beside its referenced one: Synced, served on the agent the add-on made in the fake, tagged with the object and
+#      the CRD's UID, and answering (probe.sh defined);
+#   7. team-a changes the defined agent's prompt: the same agent, at version 2 in the fake and in status.agentVersion,
+#      still answering (probe.sh defined-edited);
+#   8. team-a deletes its referenced agent: team-a's path answers 404, its sessions in the fake are archived, and team-b's
+#      still answers (probe.sh team-a-gone);
+#   9. team-a deletes its defined agent: its path answers 404 at once and its sessions are archived, but the agent in the
+#      fake is archived only after the sweep gap, 60 seconds, which no setting shortens (probe.sh defined-gone);
+#   10. TestAPIServerAgreesWithValidate (addons/cma/api/v1alpha1) sends the Validate table, the corpus and the probes to the
 #      API server as dry-run creates: Go and the CRD's schema, CEL included, agree.
 # A run starts by deleting both teams' agents, putting the allowlist back and restarting the add-on and the fake, so a
 # second run on the same cluster starts where the first did.
@@ -97,6 +104,33 @@ spec:
 YAML
 }
 
+# defined NAMESPACE NAME DIGEST SYSTEM: apply the team's ClaudeManagedAgent that defines its agent, with the system
+# prompt SYSTEM, an MCP server on a host the allowlist names, and bash set to ask first.
+defined() {
+  "${K[@]}" apply -f - >/dev/null <<YAML
+apiVersion: cma.agentkourier.dev/v1alpha1
+kind: ClaudeManagedAgent
+metadata: {name: $2, namespace: $1}
+spec:
+  agent:
+    model: {id: claude-kind-model, effort: low}
+    system: "$4"
+    mcpServers:
+      - {name: runbooks, url: "https://mcp.kind.example/mcp"}
+    tools:
+      - type: agent_toolset_20260401
+        configs:
+          - {name: bash, permissionPolicy: {type: always_ask}}
+          - {name: web_fetch, allowedDomains: [docs.kind.example]}
+      - {type: mcp_toolset, mcpServerName: runbooks}
+  environmentId: env_kindTeamA
+  callerTokenDigests: ["$3"]
+YAML
+}
+
+# status NAMESPACE NAME JSONPATH: a field of the ClaudeManagedAgent.
+status() { "${K[@]}" -n "$1" get claudemanagedagent "$2" -o "jsonpath=$3"; }
+
 # condition NAMESPACE NAME FIELD: the Accepted condition's FIELD (status or reason).
 condition() {
   "${K[@]}" -n "$1" get claudemanagedagent "$2" -o "jsonpath={.status.conditions[?(@.type==\"Accepted\")].$3}"
@@ -109,6 +143,8 @@ addon_pod() {
 
 # probe PHASE: run probe.sh PHASE as the Job cma-probe in namespace e2e, print its log, and die unless it succeeds.
 probe() {
+  local args
+  args=$(printf ', "%s"' "$@")
   "${K[@]}" -n e2e delete job cma-probe --ignore-not-found --wait=true >/dev/null
   "${K[@]}" apply -f - >/dev/null <<YAML
 apiVersion: batch/v1
@@ -125,7 +161,7 @@ spec:
       containers:
         - name: probe
           image: ${CURL_IMAGE}
-          command: [sh, /probe/probe.sh, "$1"]
+          command: [sh, /probe/probe.sh${args}]
           env:
             - {name: CALLER_TOKEN_A, valueFrom: {secretKeyRef: {name: cma-callers, key: team-a}}}
             - {name: CALLER_TOKEN_B, valueFrom: {secretKeyRef: {name: cma-callers, key: team-b}}}
@@ -226,12 +262,43 @@ assert "the add-on's pod is the same one, with no restart (${pod_before})" [ "$(
 assert "the add-on's Deployment did not change" [ "$("${K[@]}" -n agent-kourier get deploy/agent-kourier-cma -o 'jsonpath={.metadata.generation}')" = "${generation_before}" ]
 probe both
 
-echo "==> 6. team-a deletes its agent; team-b still answers"
+echo "==> 6. team-a defines an agent beside its referenced one; the add-on makes it in the fake and serves it"
+crd_uid=$("${K[@]}" get crd claudemanagedagents.cma.agentkourier.dev -o 'jsonpath={.metadata.uid}')
+defined team-a reviewer "$(digest "${CALLER_TOKEN_A}")" "You triage team-a's alerts."
+"${K[@]}" -n team-a wait --for=condition=Accepted=True claudemanagedagent/reviewer --timeout=60s
+"${K[@]}" -n team-a wait --for=condition=Synced=True claudemanagedagent/reviewer --timeout=120s
+"${K[@]}" -n team-a wait --for=condition=Ready=True claudemanagedagent/reviewer --timeout=60s
+defined_id=$(status team-a reviewer '{.status.agentId}')
+assert "the defined agent has an agent ID (got ${defined_id:-none})" [ -n "${defined_id}" ]
+assert "the defined agent's ID is the one the add-on made, not the referenced agent's" [ "${defined_id}" != agent_kindTeamA ]
+assert "the defined agent is at version 1" [ "$(status team-a reviewer '{.status.agentVersion}')" = 1 ]
+assert "the referenced agent has its spec's ID in status.agentId and no version" \
+  [ "$(status team-a triage '{.status.agentId}/{.status.agentVersion}')" = agent_kindTeamA/ ]
+probe defined "${defined_id}" "team-a/reviewer/$(status team-a reviewer '{.metadata.uid}')" "${crd_uid}"
+
+echo "==> 7. team-a changes its defined agent's prompt; the add-on writes version 2 to the same agent"
+defined team-a reviewer "$(digest "${CALLER_TOKEN_A}")" "You triage team-a's alerts, and page no one."
+"${K[@]}" -n team-a wait --for=jsonpath='{.status.agentVersion}'=2 claudemanagedagent/reviewer --timeout=60s
+"${K[@]}" -n team-a wait --for=jsonpath='{.status.conditions[?(@.type=="Synced")].observedGeneration}'=2 claudemanagedagent/reviewer --timeout=60s
+"${K[@]}" -n team-a wait --for=condition=Synced=True claudemanagedagent/reviewer --timeout=30s
+assert "the edit kept the agent (${defined_id})" [ "$(status team-a reviewer '{.status.agentId}')" = "${defined_id}" ]
+probe defined-edited "${defined_id}"
+
+echo "==> 8. team-a deletes its referenced agent; team-b still answers"
 "${K[@]}" -n team-a delete claudemanagedagent triage --wait=true --timeout=60s >/dev/null
 probe team-a-gone
 assert "the add-on's pod is still the same one" [ "$(addon_pod)" = "${pod_before}" ]
 
-echo "==> 7. the API types' validation corpus on the API server: Go and the CRD's schema agree"
+echo "==> 9. team-a deletes its defined agent; the fake archives it only after the sweep gap"
+deleted=${SECONDS}
+"${K[@]}" -n team-a delete claudemanagedagent reviewer --wait=true --timeout=60s >/dev/null
+probe defined-gone "${defined_id}"
+archived_after=$((SECONDS - deleted))
+echo "the defined agent was archived within ${archived_after}s of the delete (sweep gap 60s)"
+assert "the archive waited for the sweep gap (${archived_after}s after the delete)" [ "${archived_after}" -ge 60 ]
+assert "the add-on's pod is still the same one" [ "$(addon_pod)" = "${pod_before}" ]
+
+echo "==> 10. the API types' validation corpus on the API server: Go and the CRD's schema agree"
 kind get kubeconfig --name "${CLUSTER}" >"${scratch}/kubeconfig"
 # -run names one test, and a name that matches nothing makes go test exit 0, as does a skip: the PASS line is required.
 # The lines of the subtests that pass are dropped; a failure prints its lines, and pipefail keeps go test's status.
