@@ -2,6 +2,7 @@ package v1alpha1
 
 import (
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -38,6 +39,128 @@ func vaults(n int) []string {
 		out[i] = fmt.Sprintf("vlt_%d", i)
 	}
 	return out
+}
+
+// prReviewer is the agent that the PR reviewer of the change's examples defines: every field of spec.agent, both kinds
+// of tool, and a domain list. Its tools[0] is the agent toolset, whose configs are bash, web_search and web_fetch, and
+// its tools[1] the mcp_toolset of its one server, github.
+func prReviewer() *AgentDefinition {
+	return &AgentDefinition{
+		Name:        "team-a PR reviewer",
+		Description: "Reviews pull requests for team-a's services.",
+		Model:       &AgentModel{ID: "claude-sonnet-5-5", Effort: "high"},
+		System:      "You review pull requests for team-a.\nRead the diff, run the tests with bash, and reply with a verdict.\n",
+		MCPServers:  []MCPServer{{Type: "url", Name: "github", URL: "https://mcp.github.example.com/mcp"}},
+		Tools: []AgentTool{
+			{
+				Type:          AgentToolsetType,
+				DefaultConfig: &ToolDefaultConfig{PermissionPolicy: &PermissionPolicy{Type: "always_allow"}},
+				Configs: []ToolConfig{
+					{Name: "bash", PermissionPolicy: &PermissionPolicy{Type: "always_ask"}},
+					{Name: "web_search", Enabled: ptr(false)},
+					{Name: "web_fetch", AllowedDomains: []string{"docs.example.com", "pkg.go.dev"}},
+				},
+			},
+			{
+				Type:          MCPToolsetType,
+				MCPServerName: "github",
+				DefaultConfig: &ToolDefaultConfig{PermissionPolicy: &PermissionPolicy{Type: "always_ask"}},
+				Configs:       []ToolConfig{{Name: "get_pull_request", PermissionPolicy: &PermissionPolicy{Type: "always_allow"}}},
+			},
+		},
+	}
+}
+
+// codingAssistant is Anthropic's example agent, as a spec.agent.
+func codingAssistant() *AgentDefinition {
+	return &AgentDefinition{
+		Name:   "Coding Assistant",
+		Model:  &AgentModel{ID: "claude-opus-5-5"},
+		System: "You are a helpful coding assistant. Write clean, well-documented code.",
+		Tools: []AgentTool{{Type: AgentToolsetType, Configs: []ToolConfig{
+			{Name: "web_search", Enabled: ptr(false)},
+			{Name: "web_fetch", Enabled: ptr(false)},
+		}}},
+	}
+}
+
+func ptr[T any](v T) *T { return &v }
+
+// defined returns a change to valid() that defines prReviewer() in place of agentId, and then makes change to it.
+func defined(change func(*AgentDefinition)) func(*ClaudeManagedAgent) {
+	return func(a *ClaudeManagedAgent) {
+		a.Spec.AgentID, a.Spec.Agent = "", prReviewer()
+		change(a.Spec.Agent)
+	}
+}
+
+// servers returns n MCP servers, s0 to s<n-1>, and an mcp_toolset tool for each, which names it.
+func servers(n int) ([]MCPServer, []AgentTool) {
+	s := make([]MCPServer, n)
+	t := make([]AgentTool, n)
+	for i := range n {
+		name := fmt.Sprintf("s%d", i)
+		s[i] = MCPServer{Name: name, URL: "https://mcp.example.com/" + name}
+		t[i] = AgentTool{Type: MCPToolsetType, MCPServerName: name}
+	}
+	return s, t
+}
+
+// toolConfigs returns n configs of MCP tools, t0 to t<n-1>.
+func toolConfigs(n int) []ToolConfig {
+	c := make([]ToolConfig, n)
+	for i := range c {
+		c[i] = ToolConfig{Name: fmt.Sprintf("t%d", i)}
+	}
+	return c
+}
+
+// domains returns n distinct domains, each of length characters (at least 7).
+func domains(n, length int) []string {
+	out := make([]string, n)
+	for i := range out {
+		d := fmt.Sprintf("d%03d", i)
+		for len(d) < length {
+			label := min(63, length-len(d)-1)
+			if label < 1 {
+				d += "a"
+				continue
+			}
+			d += "." + strings.Repeat("a", label)
+		}
+		out[i] = d
+	}
+	return out
+}
+
+// atEveryCap returns an agent definition at every cap of spec.agent: each text at its most characters (in a letter of
+// two bytes, as the schema counts characters), the most servers and tools, the most configs of each toolset, and the
+// most domains, each as long as it may be.
+func atEveryCap() *AgentDefinition {
+	long := func(n int) string { return strings.Repeat("é", n) }
+	d := &AgentDefinition{
+		Name:        long(maxName),
+		Description: long(maxDescription),
+		Model:       &AgentModel{ID: "claude-" + strings.Repeat("a", maxModelID-len("claude-")), Effort: "max", Speed: "fast"},
+		System:      long(maxSystem),
+	}
+	d.MCPServers, d.Tools = servers(maxMCPServers)
+	for i := range d.MCPServers {
+		name := fmt.Sprintf("%02d", i) + long(maxMCPServerName-2)
+		d.MCPServers[i].Name, d.Tools[i].MCPServerName = name, name
+		url := "https://mcp.example.com/"
+		d.MCPServers[i].URL = url + strings.Repeat("a", maxURL-len(url))
+	}
+	d.Tools[0].Configs = toolConfigs(maxMCPToolConfigs)
+	d.Tools[0].Configs[0].Name = long(maxToolName)
+	agentConfigs := make([]ToolConfig, len(agentToolNames))
+	for i, name := range agentToolNames {
+		agentConfigs[i] = ToolConfig{Name: name, Enabled: ptr(true), PermissionPolicy: &PermissionPolicy{Type: "auto"}}
+	}
+	agentConfigs[6].AllowedDomains = domains(maxDomains, maxDomainLength)
+	agentConfigs[7].BlockedDomains = domains(maxDomains, maxDomainLength)
+	d.Tools = append(d.Tools, AgentTool{Type: AgentToolsetType, Configs: agentConfigs})
+	return d
 }
 
 // validateCase is a change to valid() and the paths of the problems Validate reports of the result, in order; none for
@@ -107,6 +230,112 @@ var validateCases = []validateCase{
 	{"a token where its digest goes", func(a *ClaudeManagedAgent) { a.Spec.CallerTokenDigests = []string{"test-token-team-a"} }, []string{"spec.callerTokenDigests[0]"}},
 	{"a repeated digest", func(a *ClaudeManagedAgent) { a.Spec.CallerTokenDigests = []string{digestA, digestB, digestA} }, []string{"spec.callerTokenDigests[2]"}},
 
+	{"a defined agent", defined(func(*AgentDefinition) {}), nil},
+	{"Anthropic's example agent", defined(func(d *AgentDefinition) { *d = *codingAssistant() }), nil},
+	{"a defined agent with only a model", defined(func(d *AgentDefinition) { *d = AgentDefinition{Model: &AgentModel{ID: "claude-opus-5-5"}} }), nil},
+	{"a defined agent at every cap", defined(func(d *AgentDefinition) { *d = *atEveryCap() }), nil},
+	{"a defined agent with blocked domains", defined(func(d *AgentDefinition) {
+		d.Tools[0].Configs[2].AllowedDomains, d.Tools[0].Configs[2].BlockedDomains = nil, []string{"ads.example.com"}
+	}), nil},
+
+	{"agentId and agent both", func(a *ClaudeManagedAgent) {
+		defined(func(*AgentDefinition) {})(a)
+		a.Spec.AgentID = "agent_1"
+	}, []string{"spec.agentId"}},
+	{"no model", defined(func(d *AgentDefinition) { d.Model = nil }), []string{"spec.agent.model"}},
+	{"a model with no ID", defined(func(d *AgentDefinition) { d.Model.ID = "" }), []string{"spec.agent.model.id"}},
+	{"a model ID past the cap", defined(func(d *AgentDefinition) { d.Model.ID = strings.Repeat("a", maxModelID+1) }), []string{"spec.agent.model.id"}},
+	{"a model ID in upper case", defined(func(d *AgentDefinition) { d.Model.ID = "Claude-opus-5-5" }), []string{"spec.agent.model.id"}},
+	{"an effort the API has not", defined(func(d *AgentDefinition) { d.Model.Effort = "extreme" }), []string{"spec.agent.model.effort"}},
+	{"a speed the API has not", defined(func(d *AgentDefinition) { d.Model.Speed = "slow" }), []string{"spec.agent.model.speed"}},
+	{"a name past the cap", defined(func(d *AgentDefinition) { d.Name = strings.Repeat("é", maxName+1) }), []string{"spec.agent.name"}},
+	{"a description past the cap", defined(func(d *AgentDefinition) { d.Description = strings.Repeat("é", maxDescription+1) }), []string{"spec.agent.description"}},
+	{"a system prompt past the cap", defined(func(d *AgentDefinition) { d.System = strings.Repeat("é", maxSystem+1) }), []string{"spec.agent.system"}},
+
+	{"21 MCP servers", defined(func(d *AgentDefinition) { d.MCPServers, d.Tools = servers(maxMCPServers + 1) }), []string{"spec.agent.mcpServers"}},
+	{"an MCP server of another type", defined(func(d *AgentDefinition) { d.MCPServers[0].Type = "sse" }), []string{"spec.agent.mcpServers[0].type"}},
+	{"an MCP server name past the cap", defined(func(d *AgentDefinition) {
+		d.MCPServers[0].Name = strings.Repeat("a", maxMCPServerName+1)
+		d.Tools[1].MCPServerName = d.MCPServers[0].Name
+	}), []string{"spec.agent.mcpServers[0].name", "spec.agent.tools[1].mcpServerName"}},
+	{"an MCP server name on two lines", defined(func(d *AgentDefinition) {
+		d.MCPServers[0].Name = "git\nhub"
+		d.Tools[1].MCPServerName = d.MCPServers[0].Name
+	}), []string{"spec.agent.mcpServers[0].name"}},
+	{"an MCP server with no URL", defined(func(d *AgentDefinition) { d.MCPServers[0].URL = "" }), []string{"spec.agent.mcpServers[0].url"}},
+	{"an MCP server over http", defined(func(d *AgentDefinition) { d.MCPServers[0].URL = "http://mcp.github.example.com/mcp" }), []string{"spec.agent.mcpServers[0].url"}},
+	{"an MCP server URL with user information", defined(func(d *AgentDefinition) {
+		d.MCPServers[0].URL = "https://user:fake-password@mcp.github.example.com/mcp"
+	}), []string{"spec.agent.mcpServers[0].url"}},
+	{"an MCP server URL with no host", defined(func(d *AgentDefinition) { d.MCPServers[0].URL = "https:///mcp" }), []string{"spec.agent.mcpServers[0].url"}},
+	{"an MCP server URL past the cap", defined(func(d *AgentDefinition) {
+		d.MCPServers[0].URL = "https://mcp.example.com/" + strings.Repeat("a", maxURL)
+	}), []string{"spec.agent.mcpServers[0].url"}},
+	{"two MCP servers of one name", defined(func(d *AgentDefinition) { d.MCPServers = append(d.MCPServers, d.MCPServers[0]) }), []string{"spec.agent.mcpServers[1]"}},
+
+	{"22 tools", defined(func(d *AgentDefinition) {
+		d.MCPServers, d.Tools = nil, make([]AgentTool, maxTools+1)
+		for i := range d.Tools {
+			d.Tools[i].Type = AgentToolsetType
+		}
+	}), []string{"spec.agent.tools"}},
+	{"a tool with no type", defined(func(d *AgentDefinition) { d.Tools[0] = AgentTool{} }), []string{"spec.agent.tools[0].type"}},
+	{"a custom tool", defined(func(d *AgentDefinition) { d.Tools[0] = AgentTool{Type: "custom"} }), []string{"spec.agent.tools[0].type"}},
+	{"two agent toolsets", defined(func(d *AgentDefinition) { d.Tools = append(d.Tools, AgentTool{Type: AgentToolsetType}) }), []string{"spec.agent.tools"}},
+	{"an mcp_toolset with no mcpServerName", defined(func(d *AgentDefinition) { d.Tools[1].MCPServerName = "" }),
+		[]string{"spec.agent.tools[1]", "spec.agent", "spec.agent"}},
+	{"an agent toolset with an mcpServerName", defined(func(d *AgentDefinition) { d.Tools[0].MCPServerName = "github" }), []string{"spec.agent.tools[0]"}},
+	{"an mcpServerName past the cap", defined(func(d *AgentDefinition) {
+		d.Tools = append(d.Tools, AgentTool{Type: MCPToolsetType, MCPServerName: strings.Repeat("a", maxMCPServerName+1)})
+	}), []string{"spec.agent.tools[2].mcpServerName", "spec.agent"}},
+	{"an mcp_toolset that names a server mcpServers does not declare", defined(func(d *AgentDefinition) {
+		d.Tools = append(d.Tools, AgentTool{Type: MCPToolsetType, MCPServerName: "gitlab"})
+	}), []string{"spec.agent"}},
+	{"a server that no mcp_toolset names", defined(func(d *AgentDefinition) {
+		d.MCPServers = append(d.MCPServers, MCPServer{Name: "gitlab", URL: "https://mcp.gitlab.example.com/mcp"})
+	}), []string{"spec.agent"}},
+	{"a server that two mcp_toolsets name", defined(func(d *AgentDefinition) { d.Tools = append(d.Tools, d.Tools[1]) }), []string{"spec.agent"}},
+
+	{"an agent toolset config that names another tool", defined(func(d *AgentDefinition) { d.Tools[0].Configs[0].Name = "browser" }), []string{"spec.agent.tools[0]"}},
+	{"an agent toolset config named twice", defined(func(d *AgentDefinition) {
+		d.Tools[0].Configs = append(d.Tools[0].Configs, ToolConfig{Name: "bash"})
+	}), []string{"spec.agent.tools[0].configs[3]"}},
+	{"an MCP tool config named twice", defined(func(d *AgentDefinition) {
+		d.Tools[1].Configs = append(d.Tools[1].Configs, ToolConfig{Name: "get_pull_request"})
+	}), []string{"spec.agent.tools[1].configs[1]"}},
+	{"65 MCP tool configs", defined(func(d *AgentDefinition) { d.Tools[1].Configs = toolConfigs(maxMCPToolConfigs + 1) }), []string{"spec.agent.tools[1].configs"}},
+	{"an MCP tool config with no name", defined(func(d *AgentDefinition) { d.Tools[1].Configs[0].Name = "" }), []string{"spec.agent.tools[1].configs[0].name"}},
+	{"an MCP tool name past the cap", defined(func(d *AgentDefinition) { d.Tools[1].Configs[0].Name = strings.Repeat("é", maxToolName+1) }),
+		[]string{"spec.agent.tools[1].configs[0].name"}},
+	{"a permission policy the API has not", defined(func(d *AgentDefinition) { d.Tools[0].DefaultConfig.PermissionPolicy.Type = "never" }),
+		[]string{"spec.agent.tools[0].defaultConfig.permissionPolicy.type"}},
+	{"a permission policy with no type", defined(func(d *AgentDefinition) { d.Tools[1].Configs[0].PermissionPolicy = &PermissionPolicy{} }),
+		[]string{"spec.agent.tools[1].configs[0].permissionPolicy.type"}},
+
+	{"allowedDomains and blockedDomains both", defined(func(d *AgentDefinition) { d.Tools[0].Configs[2].BlockedDomains = []string{"ads.example.com"} }),
+		[]string{"spec.agent.tools[0].configs[2]"}},
+	{"an empty allowedDomains", defined(func(d *AgentDefinition) { d.Tools[0].Configs[2].AllowedDomains = []string{} }),
+		[]string{"spec.agent.tools[0].configs[2].allowedDomains"}},
+	{"65 allowed domains", defined(func(d *AgentDefinition) { d.Tools[0].Configs[2].AllowedDomains = domains(maxDomains+1, 12) }),
+		[]string{"spec.agent.tools[0].configs[2].allowedDomains"}},
+	{"a domain past the cap", defined(func(d *AgentDefinition) { d.Tools[0].Configs[2].AllowedDomains = domains(1, maxDomainLength+1) }),
+		[]string{"spec.agent.tools[0].configs[2].allowedDomains[0]"}},
+	{"a domain with a scheme", defined(func(d *AgentDefinition) { d.Tools[0].Configs[2].AllowedDomains = []string{"https://docs.example.com"} }),
+		[]string{"spec.agent.tools[0].configs[2].allowedDomains[0]"}},
+	{"a domain in upper case", defined(func(d *AgentDefinition) {
+		d.Tools[0].Configs[2].BlockedDomains, d.Tools[0].Configs[2].AllowedDomains = []string{"Ads.example.com"}, nil
+	}),
+		[]string{"spec.agent.tools[0].configs[2].blockedDomains[0]"}},
+	{"a wildcard domain", defined(func(d *AgentDefinition) { d.Tools[0].Configs[2].AllowedDomains = []string{"*.example.com"} }),
+		[]string{"spec.agent.tools[0].configs[2].allowedDomains[0]"}},
+	{"a repeated domain", defined(func(d *AgentDefinition) { d.Tools[0].Configs[2].AllowedDomains = []string{"pkg.go.dev", "pkg.go.dev"} }),
+		[]string{"spec.agent.tools[0].configs[2].allowedDomains[1]"}},
+	{"blockedDomains on bash", defined(func(d *AgentDefinition) { d.Tools[0].Configs[0].BlockedDomains = []string{"ads.example.com"} }),
+		[]string{"spec.agent.tools[0]"}},
+	{"allowedDomains on an MCP tool named web_fetch", defined(func(d *AgentDefinition) {
+		d.Tools[1].Configs[0] = ToolConfig{Name: "web_fetch", AllowedDomains: []string{"docs.example.com"}}
+	}), []string{"spec.agent.tools[1]"}},
+
 	{"no name", func(a *ClaudeManagedAgent) { a.Name = "" }, []string{"metadata.name"}},
 	{"a name that is not a DNS subdomain", func(a *ClaudeManagedAgent) { a.Name = "PR_Reviewer" }, []string{"metadata.name"}},
 	{"no namespace", func(a *ClaudeManagedAgent) { a.Namespace = "" }, []string{"metadata.namespace"}},
@@ -156,6 +385,24 @@ func TestValidateNeverQuotesAValue(t *testing.T) {
 		VaultIDs:           []string{"vlt-" + marker, "vlt-" + marker},
 		CallerTokenDigests: []string{"test-token-" + marker, "test-token-" + marker},
 	}
+	a.Spec.Agent = &AgentDefinition{
+		Name:  strings.Repeat(marker, maxName),
+		Model: &AgentModel{ID: marker, Effort: marker, Speed: marker},
+		MCPServers: []MCPServer{
+			{Type: marker, Name: marker + "\n", URL: "http://" + marker},
+			{Name: marker + "\n", URL: "https://" + marker + "@" + marker},
+		},
+		Tools: []AgentTool{
+			{Type: marker, MCPServerName: marker},
+			{Type: AgentToolsetType, MCPServerName: marker, DefaultConfig: &ToolDefaultConfig{PermissionPolicy: &PermissionPolicy{Type: marker}},
+				Configs: []ToolConfig{
+					{Name: marker, AllowedDomains: []string{marker, marker}, BlockedDomains: []string{marker}},
+					{Name: marker},
+				}},
+			{Type: AgentToolsetType},
+			{Type: MCPToolsetType, MCPServerName: marker + "x"},
+		},
+	}
 	a.Default()
 	err := a.Validate()
 	if err == nil {
@@ -176,5 +423,16 @@ func TestDefaultChangesNothing(t *testing.T) {
 	b.Default()
 	if b.Spec.VaultIDs != nil || b.Spec.CallerTokenDigests != nil {
 		t.Errorf("Default filled lists left empty: %+v", b.Spec)
+	}
+	// A defined agent's fields left out stay left out: the add-on, not Default, names an agent with no name, and the
+	// API fills the rest.
+	for _, d := range []*AgentDefinition{prReviewer(), {Model: &AgentModel{ID: "claude-opus-5-5"}, MCPServers: []MCPServer{{Name: "s", URL: "https://s"}}}} {
+		c := valid()
+		c.Spec.AgentID, c.Spec.Agent = "", d
+		want := *d
+		c.Default()
+		if !reflect.DeepEqual(*c.Spec.Agent, want) {
+			t.Errorf("Default changed a defined agent: %+v, want %+v", *c.Spec.Agent, want)
+		}
 	}
 }

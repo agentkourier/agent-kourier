@@ -6,11 +6,25 @@ import (
 	"github.com/agentkourier/agent-kourier/addons/kit/limitsdoc"
 )
 
-// TestLimitsPage holds the caps of a ClaudeManagedAgent's spec to docs/reference/limits.md. The vaults' cap is the
-// one CMA_VAULT_IDS has (the config package holds that one to the same row), so an agent declared by a resource and
-// one set by the legacy settings may name as many.
+// TestLimitsPage holds the caps of a ClaudeManagedAgent's spec, spec.agent's included, to docs/reference/limits.md. The
+// vaults' cap is the one CMA_VAULT_IDS has (the config package holds that one to the same row), so an agent declared by
+// a resource and one set by the legacy settings may name as many.
 func TestLimitsPage(t *testing.T) {
 	limitsdoc.Count(t, "cma.caller-digests", maxDigests)
 	limitsdoc.Count(t, "cma.vault-ids", maxVaultIDs)
 	limitsdoc.Count(t, "cma.id-length", MaxIDLength)
+
+	limitsdoc.Count(t, "cma.agent-name", maxName)
+	limitsdoc.Count(t, "cma.agent-description", maxDescription)
+	limitsdoc.Count(t, "cma.agent-system", maxSystem)
+	limitsdoc.Count(t, "cma.agent-model-id", maxModelID)
+	limitsdoc.Count(t, "cma.agent-mcp-servers", maxMCPServers)
+	limitsdoc.Count(t, "cma.agent-mcp-server-name", maxMCPServerName)
+	limitsdoc.Count(t, "cma.agent-mcp-server-url", maxURL)
+	limitsdoc.Count(t, "cma.agent-tools", maxTools)
+	limitsdoc.Count(t, "cma.agent-toolset-configs", maxAgentToolConfigs)
+	limitsdoc.Count(t, "cma.agent-mcp-toolset-configs", maxMCPToolConfigs)
+	limitsdoc.Count(t, "cma.agent-tool-name", maxToolName)
+	limitsdoc.Count(t, "cma.agent-domains", maxDomains)
+	limitsdoc.Count(t, "cma.agent-domain-length", maxDomainLength)
 }

@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode"
 	"unicode/utf8"
 
 	"k8s.io/apimachinery/pkg/util/yaml"
@@ -173,6 +174,7 @@ func TestCRDNamesTheResource(t *testing.T) {
 	want := []string{
 		`Accepted=.status.conditions[?(@.type=="Accepted")].status`,
 		`Ready=.status.conditions[?(@.type=="Ready")].status`,
+		`Synced=.status.conditions[?(@.type=="Synced")].status`,
 		`URL=.status.url`,
 	}
 	if !slices.Equal(columns, want) {
@@ -252,13 +254,80 @@ func TestSchemaCopiesTheGoRules(t *testing.T) {
 		{"spec.vaultIds", "x-kubernetes-list-type", root.at(t, "spec.vaultIds").str("x-kubernetes-list-type"), "atomic"},
 		{"spec.vaultIds", "x-kubernetes-validations", fmt.Sprint(root.at(t, "spec.vaultIds").rules()), fmt.Sprint([]celRule{{Rule: uniqueRule, Message: "must not repeat a vault ID"}})},
 		{"spec.callerTokenDigests", "x-kubernetes-list-type", root.at(t, "spec.callerTokenDigests").str("x-kubernetes-list-type"), "set"},
-		{"spec", "required", fmt.Sprint(root.at(t, "spec").strings("required")), "[agentId callerTokenDigests environmentId]"},
+		{"spec", "required", fmt.Sprint(root.at(t, "spec").strings("required")), "[callerTokenDigests environmentId]"},
+		{"spec", "x-kubernetes-validations", fmt.Sprint(root.at(t, "spec").rules()), fmt.Sprint([]celRule{
+			{Rule: ruleOneOf, Message: "set exactly one of agentId and agent", FieldPath: ".agentId"}})},
+
+		{"spec.agent", "required", fmt.Sprint(root.at(t, "spec.agent").strings("required")), "[model]"},
+		{"spec.agent", "x-kubernetes-validations", fmt.Sprint(root.at(t, "spec.agent").rules()), fmt.Sprint([]celRule{
+			{Rule: ruleDeclared, Message: "every mcp_toolset tool must name a server of mcpServers"},
+			{Rule: ruleNamedOnce, Message: "every server of mcpServers must be named by exactly one mcp_toolset tool"}})},
+		{"spec.agent.name", "maxLength", root.at(t, "spec.agent.name").num("maxLength"), maxName},
+		{"spec.agent.description", "maxLength", root.at(t, "spec.agent.description").num("maxLength"), maxDescription},
+		{"spec.agent.system", "maxLength", root.at(t, "spec.agent.system").num("maxLength"), maxSystem},
+		{"spec.agent.model", "required", fmt.Sprint(root.at(t, "spec.agent.model").strings("required")), "[id]"},
+		{"spec.agent.model.id", "maxLength", root.at(t, "spec.agent.model.id").num("maxLength"), maxModelID},
+		{"spec.agent.model.id", "pattern", root.at(t, "spec.agent.model.id").str("pattern"), modelIDPattern.String()},
+		{"spec.agent.model.effort", "pattern", root.at(t, "spec.agent.model.effort").str("pattern"), effortPattern.String()},
+		{"spec.agent.model.speed", "pattern", root.at(t, "spec.agent.model.speed").str("pattern"), speedPattern.String()},
+
+		{"spec.agent.mcpServers", "maxItems", root.at(t, "spec.agent.mcpServers").num("maxItems"), maxMCPServers},
+		{"spec.agent.mcpServers", "x-kubernetes-list-type", root.at(t, "spec.agent.mcpServers").str("x-kubernetes-list-type"), "map"},
+		{"spec.agent.mcpServers", "x-kubernetes-list-map-keys", fmt.Sprint(root.at(t, "spec.agent.mcpServers").strings("x-kubernetes-list-map-keys")), "[name]"},
+		{"spec.agent.mcpServers[]", "required", fmt.Sprint(root.at(t, "spec.agent.mcpServers[]").strings("required")), "[name url]"},
+		{"spec.agent.mcpServers[].type", "pattern", root.at(t, "spec.agent.mcpServers[].type").str("pattern"), serverTypePattern.String()},
+		{"spec.agent.mcpServers[].name", "maxLength", root.at(t, "spec.agent.mcpServers[].name").num("maxLength"), maxMCPServerName},
+		{"spec.agent.mcpServers[].name", "pattern", root.at(t, "spec.agent.mcpServers[].name").str("pattern"), namePattern.String()},
+		{"spec.agent.mcpServers[].url", "maxLength", root.at(t, "spec.agent.mcpServers[].url").num("maxLength"), maxURL},
+		{"spec.agent.mcpServers[].url", "pattern", root.at(t, "spec.agent.mcpServers[].url").str("pattern"), urlPattern.String()},
+
+		{"spec.agent.tools", "maxItems", root.at(t, "spec.agent.tools").num("maxItems"), maxTools},
+		{"spec.agent.tools", "x-kubernetes-list-type", root.at(t, "spec.agent.tools").str("x-kubernetes-list-type"), "atomic"},
+		{"spec.agent.tools", "x-kubernetes-validations", fmt.Sprint(root.at(t, "spec.agent.tools").rules()), fmt.Sprint([]celRule{
+			{Rule: ruleOneToolset, Message: "must have at most one tool of type agent_toolset_20260401"}})},
+		{"spec.agent.tools[]", "required", fmt.Sprint(root.at(t, "spec.agent.tools[]").strings("required")), "[type]"},
+		{"spec.agent.tools[]", "x-kubernetes-validations", fmt.Sprint(root.at(t, "spec.agent.tools[]").rules()), fmt.Sprint([]celRule{
+			{Rule: ruleServerName, Message: "mcpServerName is required with type mcp_toolset and not allowed with any other type"},
+			{Rule: ruleAgentToolNames, Message: "each config of an agent_toolset_20260401 tool must name bash, edit, read, write, glob, grep, web_fetch or web_search"},
+			{Rule: ruleWebDomains, Message: "allowedDomains and blockedDomains are allowed only on the web_fetch and web_search configs of an agent_toolset_20260401 tool"}})},
+		{"spec.agent.tools[].type", "pattern", root.at(t, "spec.agent.tools[].type").str("pattern"), toolTypePattern.String()},
+		{"spec.agent.tools[].mcpServerName", "maxLength", root.at(t, "spec.agent.tools[].mcpServerName").num("maxLength"), maxMCPServerName},
+		{"spec.agent.tools[].defaultConfig.permissionPolicy", "required", fmt.Sprint(root.at(t, "spec.agent.tools[].defaultConfig.permissionPolicy").strings("required")), "[type]"},
+		{"spec.agent.tools[].defaultConfig.permissionPolicy.type", "pattern", root.at(t, "spec.agent.tools[].defaultConfig.permissionPolicy.type").str("pattern"), policyPattern.String()},
+		{"spec.agent.tools[].configs", "maxItems", root.at(t, "spec.agent.tools[].configs").num("maxItems"), maxMCPToolConfigs},
+		{"spec.agent.tools[].configs", "x-kubernetes-list-type", root.at(t, "spec.agent.tools[].configs").str("x-kubernetes-list-type"), "map"},
+		{"spec.agent.tools[].configs", "x-kubernetes-list-map-keys", fmt.Sprint(root.at(t, "spec.agent.tools[].configs").strings("x-kubernetes-list-map-keys")), "[name]"},
+		{"spec.agent.tools[].configs[]", "required", fmt.Sprint(root.at(t, "spec.agent.tools[].configs[]").strings("required")), "[name]"},
+		{"spec.agent.tools[].configs[]", "x-kubernetes-validations", fmt.Sprint(root.at(t, "spec.agent.tools[].configs[]").rules()), fmt.Sprint([]celRule{
+			{Rule: ruleOneDomainList, Message: "set at most one of allowedDomains and blockedDomains"}})},
+		{"spec.agent.tools[].configs[].name", "maxLength", root.at(t, "spec.agent.tools[].configs[].name").num("maxLength"), maxToolName},
+		{"spec.agent.tools[].configs[].name", "pattern", root.at(t, "spec.agent.tools[].configs[].name").str("pattern"), namePattern.String()},
+		{"spec.agent.tools[].configs[].permissionPolicy.type", "pattern", root.at(t, "spec.agent.tools[].configs[].permissionPolicy.type").str("pattern"), policyPattern.String()},
+		{"status.agentId", "type", root.at(t, "status.agentId").str("type"), "string"},
+		{"status.agentVersion", "type", root.at(t, "status.agentVersion").str("type"), "integer"},
 		{"status.conditions", "maxItems", root.at(t, "status.conditions").num("maxItems"), 16},
 		{"status.conditions", "x-kubernetes-list-type", root.at(t, "status.conditions").str("x-kubernetes-list-type"), "map"},
 		{"status.conditions", "x-kubernetes-list-map-keys", fmt.Sprint(root.at(t, "status.conditions").strings("x-kubernetes-list-map-keys")), "[type]"},
 	} {
 		if tc.got != tc.want {
 			t.Errorf("schema %s %s = %v, want %v", tc.path, tc.key, tc.got, tc.want)
+		}
+	}
+	for _, list := range []string{"spec.agent.tools[].configs[].allowedDomains", "spec.agent.tools[].configs[].blockedDomains"} {
+		l, items := root.at(t, list), root.at(t, list+"[]")
+		for _, tc := range []struct {
+			key       string
+			got, want any
+		}{
+			{"minItems", l.num("minItems"), 1},
+			{"maxItems", l.num("maxItems"), maxDomains},
+			{"x-kubernetes-list-type", l.str("x-kubernetes-list-type"), "set"},
+			{"items.maxLength", items.num("maxLength"), maxDomainLength},
+			{"items.pattern", items.str("pattern"), domainPattern.String()},
+		} {
+			if tc.got != tc.want {
+				t.Errorf("schema %s %s = %v, want %v", list, tc.key, tc.got, tc.want)
+			}
 		}
 	}
 	if s := root.child(t, "", "properties").child(t, "", "status"); len(s.strings("required")) != 0 {
@@ -271,15 +340,39 @@ func TestSchemaCopiesTheGoRules(t *testing.T) {
 var evaluated = map[string]bool{
 	"type": true, "description": true, "properties": true, "required": true, "items": true,
 	"pattern": true, "maxLength": true, "minItems": true, "maxItems": true, "x-kubernetes-list-type": true,
-	"x-kubernetes-validations": true,
+	"x-kubernetes-list-map-keys": true, "x-kubernetes-validations": true,
 }
 
 // uniqueRule is the CEL rule that keeps the entries of an atomic list unique.
 const uniqueRule = "self.all(v, self.exists_one(w, w == v))"
 
+// The CEL rules of spec.agent, by their text. Each literal a rule names (a tool type, the names of the agent toolset's
+// tools) is built from the Go value that Validate reads, so a rule whose marker in types.go names another value is in
+// the schema under a text that celRules does not have, and TestSchemaHasOnlyEvaluatedKeywords fails.
+var (
+	ruleOneOf          = "has(self.agentId) != has(self.agent)"
+	ruleDeclared       = "!has(self.tools) || self.tools.all(t, t.type != '" + MCPToolsetType + "' || (has(t.mcpServerName) && has(self.mcpServers) && self.mcpServers.exists(s, s.name == t.mcpServerName)))"
+	ruleNamedOnce      = "!has(self.mcpServers) || self.mcpServers.all(s, has(self.tools) && self.tools.exists_one(t, t.type == '" + MCPToolsetType + "' && has(t.mcpServerName) && t.mcpServerName == s.name))"
+	ruleOneToolset     = "size(self.filter(t, t.type == '" + AgentToolsetType + "')) <= 1"
+	ruleServerName     = "(self.type == '" + MCPToolsetType + `') == (has(self.mcpServerName) && self.mcpServerName != "")`
+	ruleAgentToolNames = "self.type != '" + AgentToolsetType + "' || !has(self.configs) || self.configs.all(c, c.name in " + celList(agentToolNames) + ")"
+	ruleWebDomains     = "!has(self.configs) || self.configs.all(c, !(has(c.allowedDomains) || has(c.blockedDomains)) || (self.type == '" + AgentToolsetType + "' && c.name in " + celList(webToolNames) + "))"
+	ruleOneDomainList  = "!has(self.allowedDomains) || !has(self.blockedDomains)"
+)
+
+// celList is l as a CEL list literal of strings.
+func celList(l []string) string {
+	quoted := make([]string, len(l))
+	for i, v := range l {
+		quoted[i] = "'" + v + "'"
+	}
+	return "[" + strings.Join(quoted, ", ") + "]"
+}
+
 // celRules are the CEL rules that schemaProblems applies, by their text, each with a Go copy of what it holds: the
 // value is the node's, decoded from JSON. The copy is this test's reading of the rule; the corpus's run on a real
-// apiserver is what evaluates the rule itself.
+// apiserver is what evaluates the rule itself. As in CEL, has() is false for a field left out (a null is one, since
+// an apiserver drops it), and reading a field that is not there fails the rule.
 var celRules = map[string]func(v any) bool{
 	uniqueRule: func(v any) bool {
 		l, _ := v.([]any)
@@ -290,6 +383,88 @@ var celRules = map[string]func(v any) bool{
 		}
 		return true
 	},
+	ruleOneOf: func(v any) bool { spec := object(v); return has(spec, "agentId") != has(spec, "agent") },
+	ruleDeclared: func(v any) bool {
+		agent := object(v)
+		return !has(agent, "tools") || all(agent["tools"], func(t map[string]any) bool {
+			return t["type"] != MCPToolsetType || (has(t, "mcpServerName") && has(agent, "mcpServers") &&
+				count(agent["mcpServers"], func(s map[string]any) bool { return s["name"] == t["mcpServerName"] }) > 0)
+		})
+	},
+	ruleNamedOnce: func(v any) bool {
+		agent := object(v)
+		return !has(agent, "mcpServers") || all(agent["mcpServers"], func(s map[string]any) bool {
+			return has(agent, "tools") && count(agent["tools"], func(t map[string]any) bool {
+				return t["type"] == MCPToolsetType && has(t, "mcpServerName") && t["mcpServerName"] == s["name"]
+			}) == 1
+		})
+	},
+	ruleOneToolset: func(v any) bool {
+		return count(v, func(t map[string]any) bool { return t["type"] == AgentToolsetType }) <= 1
+	},
+	ruleServerName: func(v any) bool {
+		tool := object(v)
+		return (tool["type"] == MCPToolsetType) == (has(tool, "mcpServerName") && tool["mcpServerName"] != "")
+	},
+	ruleAgentToolNames: func(v any) bool {
+		tool := object(v)
+		return tool["type"] != AgentToolsetType || !has(tool, "configs") || all(tool["configs"], func(c map[string]any) bool {
+			return in(c["name"], agentToolNames)
+		})
+	},
+	ruleWebDomains: func(v any) bool {
+		tool := object(v)
+		return !has(tool, "configs") || all(tool["configs"], func(c map[string]any) bool {
+			noDomains := !has(c, "allowedDomains") && !has(c, "blockedDomains")
+			return noDomains || (tool["type"] == AgentToolsetType && in(c["name"], webToolNames))
+		})
+	},
+	ruleOneDomainList: func(v any) bool { c := object(v); return !has(c, "allowedDomains") || !has(c, "blockedDomains") },
+}
+
+// object is v as a JSON object; nil when it is not one.
+func object(v any) map[string]any { m, _ := v.(map[string]any); return m }
+
+// has is CEL's has(): the field is there, and not null.
+func has(m map[string]any, field string) bool { return m[field] != nil }
+
+// all is CEL's all() over a list of objects; an entry that is not an object fails it.
+func all(list any, f func(map[string]any) bool) bool {
+	l, _ := list.([]any)
+	for _, e := range l {
+		if m := object(e); m == nil || !f(m) {
+			return false
+		}
+	}
+	return true
+}
+
+// count is how many entries of a list of objects f holds for.
+func count(list any, f func(map[string]any) bool) int {
+	l, _ := list.([]any)
+	n := 0
+	for _, e := range l {
+		if m := object(e); m != nil && f(m) {
+			n++
+		}
+	}
+	return n
+}
+
+// in is CEL's in on a list of strings; a value that is not a string is in none.
+func in(v any, l []string) bool { s, ok := v.(string); return ok && slices.Contains(l, s) }
+
+// TestTheAgentToolsetLimitsAreItsTools holds the cap on an agent toolset's configs, which the schema bounds by naming
+// the tools and keeping the configs' names unique, to the tools it names, and the web tools to tools of the set.
+func TestTheAgentToolsetLimitsAreItsTools(t *testing.T) {
+	if len(agentToolNames) != maxAgentToolConfigs || len(slices.Compact(slices.Sorted(slices.Values(agentToolNames)))) != maxAgentToolConfigs {
+		t.Errorf("agentToolNames has %d distinct names, and maxAgentToolConfigs is %d", len(agentToolNames), maxAgentToolConfigs)
+	}
+	for _, name := range webToolNames {
+		if !slices.Contains(agentToolNames, name) {
+			t.Errorf("the web tool %s is not a tool of %s", name, AgentToolsetType)
+		}
+	}
 }
 
 // celRule is one entry of a node's x-kubernetes-validations.
@@ -311,7 +486,9 @@ func (s schema) rules() []celRule {
 // celRules (a rule on the kind's type lands on the root): the agreement tests below would then skip it in silence.
 // Apply it in schemaProblems, or leave the corpus's run on a real apiserver to hold it, and pin any literal it copies in
 // TestSchemaCopiesTheGoRules. A rule must also be safe to ship: a fixed message (a messageExpression could print a value
-// beyond the object), and no transition rule, which an object stored before the rule would fail on every update.
+// beyond the object) in ASCII, a fieldPath, if any, to a property of the node it is on, and no transition rule, which an
+// object stored before the rule would fail on every update. gofmt rewrites two apostrophes in a doc comment, where a
+// marker on a type sits, into a typographic quote, and a rule with one does not compile.
 func TestSchemaHasOnlyEvaluatedKeywords(t *testing.T) {
 	var walk func(path string, s schema)
 	walk = func(path string, s schema) {
@@ -334,12 +511,18 @@ func TestSchemaHasOnlyEvaluatedKeywords(t *testing.T) {
 				walk(path+"[]", sub)
 			}
 		}
+		props, _ := s["properties"].(map[string]any)
 		for _, r := range s.rules() {
 			if celRules[r.Rule] == nil {
 				t.Errorf("schema %s has the CEL rule %q, which schemaProblems does not apply", path, r.Rule)
 			}
-			if r.Message == "" || r.MessageExpression != "" || r.FieldPath != "" || strings.Contains(r.Rule, "oldSelf") {
-				t.Errorf("schema %s rule %q: want a fixed message, no fieldPath and no oldSelf, got %+v", path, r.Rule, r)
+			_, fieldOK := props[strings.TrimPrefix(r.FieldPath, ".")]
+			if r.Message == "" || r.MessageExpression != "" || strings.Contains(r.Rule, "oldSelf") ||
+				(r.FieldPath != "" && (!strings.HasPrefix(r.FieldPath, ".") || !fieldOK)) {
+				t.Errorf("schema %s rule %q: want a fixed message, no fieldPath or one to a property of the node, and no oldSelf, got %+v", path, r.Rule, r)
+			}
+			if i := strings.IndexFunc(r.Rule+r.Message, func(c rune) bool { return c > unicode.MaxASCII }); i >= 0 {
+				t.Errorf("schema %s rule %q: a character that is not ASCII at byte %d of the rule and its message", path, r.Rule, i)
 			}
 		}
 	}
@@ -358,7 +541,7 @@ func schemaProblems(t *testing.T, s schema, path string, v any) []string {
 			t.Fatalf("schema %s has the CEL rule %q, which schemaProblems does not apply", path, r.Rule)
 		}
 		if !holds(v) {
-			out = append(out, path)
+			out = append(out, path+r.FieldPath)
 		}
 	}
 	switch s.str("type") {
@@ -390,9 +573,18 @@ func schemaProblems(t *testing.T, s schema, path string, v any) []string {
 			out = append(out, path)
 		}
 		items, _ := s["items"].(map[string]any)
+		keys := s.strings("x-kubernetes-list-map-keys")
+		seen := map[string]bool{}
 		for i, e := range l {
 			if s.str("x-kubernetes-list-type") == "set" && slices.Index(l, e) < i {
 				out = append(out, fmt.Sprintf("%s[%d]", path, i))
+			}
+			if s.str("x-kubernetes-list-type") == "map" {
+				key := fmt.Sprint(mapKey(object(e), keys))
+				if seen[key] {
+					out = append(out, fmt.Sprintf("%s[%d]", path, i))
+				}
+				seen[key] = true
 			}
 			out = append(out, schemaProblems(t, items, fmt.Sprintf("%s[%d]", path, i), e)...)
 		}
@@ -407,14 +599,38 @@ func schemaProblems(t *testing.T, s schema, path string, v any) []string {
 		if p := s.str("pattern"); p != "" && !regexp.MustCompile(p).MatchString(str) {
 			out = append(out, path)
 		}
+	case "boolean":
+		if _, ok := v.(bool); !ok {
+			return []string{path}
+		}
 	default:
 		t.Fatalf("schema %s has type %q, which schemaProblems does not apply", path, s.str("type"))
 	}
 	return out
 }
 
-// verdicts returns the paths at which the schema refuses the agent's spec, and what Validate says of the agent.
-func verdicts(t *testing.T, a *ClaudeManagedAgent) (schemaRefusals []string, goErr error) {
+// mapKey is the values of the keys of an entry of a list of type map, which an apiserver keeps unique.
+func mapKey(entry map[string]any, keys []string) []any {
+	out := make([]any, len(keys))
+	for i, k := range keys {
+		out[i] = entry[k]
+	}
+	return out
+}
+
+// specText is a's spec as JSON, to name a probe.
+func specText(t *testing.T, a *ClaudeManagedAgent) string {
+	t.Helper()
+	raw, err := json.Marshal(a.Spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+// verdicts returns the paths at which specSchema, the CRD's schema of the spec, refuses the agent's spec, and what
+// Validate says of the agent.
+func verdicts(t *testing.T, specSchema schema, a *ClaudeManagedAgent) (schemaRefusals []string, goErr error) {
 	t.Helper()
 	raw, err := json.Marshal(a.Spec)
 	if err != nil {
@@ -424,21 +640,29 @@ func verdicts(t *testing.T, a *ClaudeManagedAgent) (schemaRefusals []string, goE
 	if err := json.Unmarshal(raw, &spec); err != nil {
 		t.Fatal(err)
 	}
-	refusals := schemaProblems(t, crdSchema(t).at(t, "spec"), "spec", spec)
+	refusals := schemaProblems(t, specSchema, "spec", spec)
 	a.Default()
 	return refusals, a.Validate()
 }
 
-// TestSchemaAgreesWithValidate holds the schema to Validate on probes at the edges of each rule, both ways: the schema
-// must refuse nothing Validate accepts (an apiserver would then refuse an object the add-on serves), and since it
-// copies each rule whole, it must accept nothing Validate refuses.
+// TestSchemaAgreesWithValidate holds the schema to Validate on probes at the edges of each rule, and on the cases of
+// TestValidate but those of the metadata, both ways: the schema must refuse nothing Validate accepts (an apiserver would then refuse an object the
+// add-on serves), and since it copies each rule whole, it must accept nothing Validate refuses.
 func TestSchemaAgreesWithValidate(t *testing.T) {
 	var accepted, refused int
-	for i, probe := range agreementProbes() {
+	probes := agreementProbes()
+	for _, tc := range validateCases {
+		// The schema is the spec's: a problem of the metadata is the apiserver's own to find.
+		if !slices.ContainsFunc(tc.want, func(p string) bool { return strings.HasPrefix(p, "metadata.") }) {
+			probes = append(probes, tc.mutate)
+		}
+	}
+	specSchema := crdSchema(t).at(t, "spec")
+	for i, probe := range probes {
 		a := valid()
 		probe(a)
-		spec := fmt.Sprintf("%q", a.Spec)
-		schemaRefusals, goErr := verdicts(t, a)
+		spec := specText(t, a)
+		schemaRefusals, goErr := verdicts(t, specSchema, a)
 		switch {
 		case goErr == nil && len(schemaRefusals) > 0:
 			t.Errorf("probe %d %s: the schema refuses it at %v, and Validate accepts it", i, spec, schemaRefusals)
@@ -499,7 +723,161 @@ func agreementProbes() []func(*ClaudeManagedAgent) {
 			func(a *ClaudeManagedAgent) { a.Spec.VaultIDs = vaults(n) },
 			func(a *ClaudeManagedAgent) { a.Spec.VaultIDs = append(vaults(n), "vlt_0") })
 	}
-	return append(probes, func(a *ClaudeManagedAgent) { a.Spec.VaultIDs = []string{} })
+	probes = append(probes, func(a *ClaudeManagedAgent) { a.Spec.VaultIDs = []string{} })
+	return append(probes, agentProbes()...)
+}
+
+// agentProbes are changes to valid() at the edges of each rule of spec.agent: each one defines prReviewer() in place of
+// agentId and changes one thing.
+func agentProbes() []func(*ClaudeManagedAgent) {
+	var probes []func(*ClaudeManagedAgent)
+	add := func(change func(*AgentDefinition)) { probes = append(probes, defined(change)) }
+	long := strings.Repeat
+
+	// Which of agentId and agent are set.
+	probes = append(probes,
+		func(a *ClaudeManagedAgent) { a.Spec.AgentID = "" },
+		func(a *ClaudeManagedAgent) { a.Spec.Agent = prReviewer() },
+		func(a *ClaudeManagedAgent) { a.Spec.AgentID, a.Spec.Agent = "", &AgentDefinition{} },
+		func(a *ClaudeManagedAgent) { a.Spec.Agent = &AgentDefinition{} })
+
+	// Texts, at and past their caps, counted in characters of one and two bytes.
+	for _, c := range []string{"a", "é", "\n"} {
+		for _, n := range []int{0, 1, maxName - 1, maxName, maxName + 1} {
+			add(func(d *AgentDefinition) { d.Name = long(c, n) })
+		}
+		for _, n := range []int{maxDescription, maxDescription + 1} {
+			add(func(d *AgentDefinition) { d.Description = long(c, n) })
+		}
+	}
+	for _, n := range []int{0, maxSystem, maxSystem + 1} {
+		add(func(d *AgentDefinition) { d.System = long("é", n) })
+	}
+
+	// The model.
+	add(func(d *AgentDefinition) { d.Model = nil })
+	add(func(d *AgentDefinition) { d.Model = &AgentModel{} })
+	for _, id := range every([]string{"a", "Z", "0", ".", "-", "_", " ", "\n"}, 2) {
+		add(func(d *AgentDefinition) { d.Model.ID = id })
+	}
+	for _, n := range []int{maxModelID - 1, maxModelID, maxModelID + 1, 600} {
+		add(func(d *AgentDefinition) { d.Model.ID = long("a", n) })
+	}
+	for _, effort := range []string{"", "low", "medium", "high", "xhigh", "max", "LOW", "none", " high", "high\n", "highmax"} {
+		add(func(d *AgentDefinition) { d.Model.Effort = effort })
+	}
+	for _, speed := range []string{"", "standard", "fast", "Fast", "slow", "fast "} {
+		add(func(d *AgentDefinition) { d.Model.Speed = speed })
+	}
+
+	// The MCP servers: their type, name and URL, how many, and the mcp_toolset tools that name them.
+	for _, typ := range []string{"", "url", "URL", "sse", "url "} {
+		add(func(d *AgentDefinition) { d.MCPServers[0].Type = typ })
+	}
+	for _, name := range []string{"", "g", " ", "é", "a\nb", "a\n", long("a", maxMCPServerName), long("é", maxMCPServerName), long("a", maxMCPServerName+1)} {
+		add(func(d *AgentDefinition) { d.MCPServers[0].Name, d.Tools[1].MCPServerName = name, name })
+	}
+	for _, url := range []string{
+		"https://h", "https://h/", "https://h:8443/mcp?x=1#f", "https://[::1]/mcp", "https://h/@scope/mcp", "http://h", "https://",
+		"https:///mcp", "https://u@h/mcp", "https://h/a b", " https://h", "https://h\n", "HTTPS://h", "h/mcp", "",
+		"https://h/" + long("a", maxURL-len("https://h/")), "https://h/" + long("a", maxURL-len("https://h/")+1),
+	} {
+		add(func(d *AgentDefinition) { d.MCPServers[0].URL = url })
+	}
+	for _, n := range []int{0, 1, maxMCPServers - 1, maxMCPServers, maxMCPServers + 1} {
+		add(func(d *AgentDefinition) { d.MCPServers, d.Tools = servers(n) })
+		add(func(d *AgentDefinition) {
+			d.MCPServers, d.Tools = servers(n)
+			d.Tools = append(d.Tools, AgentTool{Type: AgentToolsetType})
+		})
+	}
+	add(func(d *AgentDefinition) { d.MCPServers = nil })
+	add(func(d *AgentDefinition) { d.MCPServers = []MCPServer{} })
+	add(func(d *AgentDefinition) { d.MCPServers, d.Tools = nil, d.Tools[:1] })
+	add(func(d *AgentDefinition) { d.Tools = d.Tools[:1] })
+	add(func(d *AgentDefinition) { d.Tools = nil })
+	add(func(d *AgentDefinition) { d.Tools = append(d.Tools, d.Tools[1]) })
+	add(func(d *AgentDefinition) { d.MCPServers = append(d.MCPServers, d.MCPServers[0]) })
+	add(func(d *AgentDefinition) { d.Tools[1].MCPServerName = "gitlab" })
+	add(func(d *AgentDefinition) { d.Tools[1].MCPServerName = "" })
+	add(func(d *AgentDefinition) { d.Tools[0].MCPServerName = "github" })
+
+	// The tools: their type, how many agent toolsets, and the names of an agent toolset's configs.
+	for _, typ := range []string{"", AgentToolsetType, MCPToolsetType, "custom", "agent_toolset_20250101", "Mcp_toolset", AgentToolsetType + " "} {
+		add(func(d *AgentDefinition) { d.Tools[0].Type = typ })
+	}
+	for _, n := range []int{0, 1, 2, maxTools + 1} {
+		add(func(d *AgentDefinition) {
+			d.MCPServers, d.Tools = nil, nil
+			for range n {
+				d.Tools = append(d.Tools, AgentTool{Type: AgentToolsetType})
+			}
+		})
+	}
+	for _, name := range append(slices.Clone(agentToolNames), "", "Bash", "browser", "get_pull_request", "web_fetch ") {
+		add(func(d *AgentDefinition) { d.Tools[0].Configs = []ToolConfig{{Name: name}} })
+		add(func(d *AgentDefinition) { d.Tools[1].Configs = []ToolConfig{{Name: name}} })
+	}
+	add(func(d *AgentDefinition) {
+		d.Tools[0].Configs = nil
+		for _, name := range agentToolNames {
+			d.Tools[0].Configs = append(d.Tools[0].Configs, ToolConfig{Name: name})
+		}
+	})
+	add(func(d *AgentDefinition) { d.Tools[0].Configs = append(d.Tools[0].Configs, d.Tools[0].Configs[0]) })
+
+	// An MCP toolset's configs: how many, and their names.
+	for _, n := range []int{0, 1, maxMCPToolConfigs - 1, maxMCPToolConfigs, maxMCPToolConfigs + 1} {
+		add(func(d *AgentDefinition) { d.Tools[1].Configs = toolConfigs(n) })
+		add(func(d *AgentDefinition) { d.Tools[1].Configs = append(toolConfigs(n), ToolConfig{Name: "t0"}) })
+	}
+	for _, name := range []string{"x", " ", "a\nb", long("a", maxToolName), long("é", maxToolName), long("a", maxToolName+1)} {
+		add(func(d *AgentDefinition) { d.Tools[1].Configs[0].Name = name })
+	}
+
+	// Permission policies and enabled, on a default config and on a config.
+	for _, policy := range []string{"always_allow", "always_ask", "auto", "", "never", "Auto", "auto "} {
+		add(func(d *AgentDefinition) { d.Tools[0].DefaultConfig.PermissionPolicy.Type = policy })
+		add(func(d *AgentDefinition) { d.Tools[1].Configs[0].PermissionPolicy = &PermissionPolicy{Type: policy} })
+	}
+	add(func(d *AgentDefinition) { d.Tools[1].DefaultConfig = &ToolDefaultConfig{} })
+	add(func(d *AgentDefinition) { d.Tools[1].DefaultConfig = &ToolDefaultConfig{Enabled: ptr(false)} })
+
+	// Domain lists: their entries, how many, which list, and on which tool.
+	for _, domain := range []string{
+		"docs.example.com", "a", "a.b", "0.a", "a-b.c", "-a.com", "a-.com", "A.com", "*.a.com", "a..com", "a.com.", ".a.com",
+		"https://a.com", "a.com/x", "a_b.com", "a.com:443", "é.com", "a.com\n", long("a", 63) + ".com", long("a", 64) + ".com",
+	} {
+		add(func(d *AgentDefinition) { d.Tools[0].Configs[2].AllowedDomains = []string{domain} })
+	}
+	for _, n := range []int{maxDomainLength - 1, maxDomainLength, maxDomainLength + 1} {
+		add(func(d *AgentDefinition) { d.Tools[0].Configs[2].AllowedDomains = domains(1, n) })
+	}
+	for _, n := range []int{0, 1, maxDomains - 1, maxDomains, maxDomains + 1} {
+		add(func(d *AgentDefinition) { d.Tools[0].Configs[2].AllowedDomains = domains(n, 12) })
+		add(func(d *AgentDefinition) {
+			d.Tools[0].Configs[2].AllowedDomains = append(domains(n, 12), "d000.aaaaaaa")
+		})
+		add(func(d *AgentDefinition) {
+			d.Tools[0].Configs[2].AllowedDomains, d.Tools[0].Configs[2].BlockedDomains = nil, domains(n, 12)
+		})
+	}
+	add(func(d *AgentDefinition) { d.Tools[0].Configs[2].BlockedDomains = []string{"ads.example.com"} })
+	add(func(d *AgentDefinition) {
+		d.Tools[0].Configs[2].AllowedDomains, d.Tools[0].Configs[2].BlockedDomains = nil, []string{}
+	})
+	for _, name := range agentToolNames {
+		add(func(d *AgentDefinition) {
+			d.Tools[0].Configs = []ToolConfig{{Name: name, AllowedDomains: []string{"a.com"}}}
+		})
+		add(func(d *AgentDefinition) {
+			d.Tools[0].Configs = []ToolConfig{{Name: name, BlockedDomains: []string{"a.com"}}}
+		})
+		add(func(d *AgentDefinition) {
+			d.Tools[1].Configs = []ToolConfig{{Name: name, AllowedDomains: []string{"a.com"}}}
+		})
+	}
+	return probes
 }
 
 // every is the strings of a small alphabet up to length n, the empty one included.
@@ -530,6 +908,7 @@ const corpusDir = "testdata/corpus"
 var refusedAt = regexp.MustCompile(`\A# refused at: (\S+)\n`)
 
 func TestCorpus(t *testing.T) {
+	specSchema := crdSchema(t).at(t, "spec")
 	for _, dir := range []string{"accepted", "refused"} {
 		files := yamlFiles(t, filepath.Join(corpusDir, dir))
 		if len(files) < 4 {
@@ -542,7 +921,7 @@ func TestCorpus(t *testing.T) {
 				if a.APIVersion != APIVersion || a.Kind != Kind || a.Namespace != "team-a" {
 					t.Fatalf("want a %s %s in the namespace team-a, got %s %s in %q", APIVersion, Kind, a.APIVersion, a.Kind, a.Namespace)
 				}
-				schemaRefusals, goErr := verdicts(t, a)
+				schemaRefusals, goErr := verdicts(t, specSchema, a)
 				if dir == "accepted" {
 					if goErr != nil || len(schemaRefusals) > 0 {
 						t.Errorf("want it accepted; Validate: %v; the schema refuses it at %v", goErr, schemaRefusals)

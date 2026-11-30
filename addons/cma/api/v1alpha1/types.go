@@ -5,14 +5,16 @@ import (
 )
 
 // ClaudeManagedAgent declares one Claude Managed Agents agent for the CMA add-on to serve as an A2A agent of its own,
-// at /a2a/agents/<namespace>/<name>, to the callers whose token digests it lists. The add-on serves it only when the
-// operator's allowlist lets its namespace use every ID it names, and writes the outcome to its status.
+// at /a2a/agents/<namespace>/<name>, to the callers whose token digests it lists. It names an agent made in the
+// workspace (agentId) or defines one (agent). The add-on serves it only when the operator's allowlist lets its
+// namespace use every ID it names, and writes the outcome to its status.
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:resource:scope=Namespaced
 // +kubebuilder:subresource:status
 // +kubebuilder:printcolumn:name="Accepted",type=string,JSONPath=`.status.conditions[?(@.type=="Accepted")].status`
 // +kubebuilder:printcolumn:name="Ready",type=string,JSONPath=`.status.conditions[?(@.type=="Ready")].status`
+// +kubebuilder:printcolumn:name="Synced",type=string,JSONPath=`.status.conditions[?(@.type=="Synced")].status`
 // +kubebuilder:printcolumn:name="URL",type=string,JSONPath=`.status.url`
 type ClaudeManagedAgent struct {
 	metav1.TypeMeta   `json:",inline"`
@@ -34,14 +36,23 @@ type ClaudeManagedAgentList struct {
 	Items []ClaudeManagedAgent `json:"items"`
 }
 
-// ClaudeManagedAgentSpec is the desired state of a ClaudeManagedAgent: the Managed Agents IDs each new session of the
-// agent is created with, and who may call it.
+// ClaudeManagedAgentSpec is the desired state of a ClaudeManagedAgent: the Managed Agents agent each new session runs,
+// named or defined, the IDs each new session is created with, and who may call it. Set exactly one of agentId and
+// agent.
+//
+// +kubebuilder:validation:XValidation:rule="has(self.agentId) != has(self.agent)",message="set exactly one of agentId and agent",fieldPath=".agentId"
 type ClaudeManagedAgentSpec struct {
-	// AgentID is the Managed Agents agent that each new session runs: agent_ and then letters and digits, at most 128
-	// characters.
+	// AgentID is the Managed Agents agent, made in the workspace, that each new session runs: agent_ and then letters
+	// and digits, at most 128 characters. Set it or agent, not both.
 	// +kubebuilder:validation:MaxLength=128
 	// +kubebuilder:validation:Pattern=`^agent_[A-Za-z0-9]+$`
-	AgentID string `json:"agentId"`
+	// +optional
+	AgentID string `json:"agentId,omitempty"`
+	// Agent defines the Managed Agents agent that each new session runs, in the structure of the Agents API's create
+	// request with its names in camelCase. The add-on makes the agent in the workspace and keeps it as this field says.
+	// Set it or agentId, not both.
+	// +optional
+	Agent *AgentDefinition `json:"agent,omitempty"`
 	// EnvironmentID is the Managed Agents environment that each new session runs in: env_ and then letters and digits,
 	// at most 128 characters.
 	// +kubebuilder:validation:MaxLength=128
@@ -73,13 +84,186 @@ type ClaudeManagedAgentStatus struct {
 	// URL is the agent's A2A URL, for the url of an a2a AgentBackend, set once the agent is accepted.
 	// +optional
 	URL string `json:"url,omitempty"`
-	// Conditions are the agent's states, one per type: Accepted and Ready. The observedGeneration of a condition is the
-	// generation of the object it describes.
+	// AgentID is the Managed Agents agent the resource is served on: spec.agentId, or the agent the add-on made for
+	// spec.agent.
+	// +optional
+	AgentID string `json:"agentId,omitempty"`
+	// AgentVersion is the version of the defined agent that the add-on last wrote; absent for a named agent.
+	// +optional
+	AgentVersion int64 `json:"agentVersion,omitempty"`
+	// Conditions are the agent's states, one per type: Accepted, Ready and, for a defined agent, Synced. The
+	// observedGeneration of a condition is the generation of the object it describes.
 	// +kubebuilder:validation:MaxItems=16
 	// +listType=map
 	// +listMapKey=type
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
+}
+
+// The CEL rules of an agent definition copy rules of Validate and refuse nothing that Validate accepts. A string that
+// Validate reads as unset counts as unset here too: a missing field, or an empty string where the rule says so. Each
+// rule walks bounded lists only (the tools, their configs and the MCP servers) and none reads system, so the cost an
+// apiserver estimates for them stays small. A tool's type, an MCP server's type, an effort, a speed and a permission
+// policy are written as patterns and not as enums, and a name's least length as a pattern and not as minLength, so that
+// crd_test.go's evaluation of the schema needs no keyword beyond those it applies. (Not in the doc comments below,
+// which kubectl explain prints.)
+
+// AgentDefinition is a Managed Agents agent as a ClaudeManagedAgent defines it: the Agents API's create request, field
+// for field, with its names in camelCase (mcp_servers is mcpServers, default_config is defaultConfig). The API's other
+// fields (skills, multiagent, executionIdentity, metadata, the model's inferenceGeo, the web tools' other settings)
+// are not taken. Each mcp_toolset tool names a server of mcpServers, and each server is named by exactly one.
+//
+// +kubebuilder:validation:XValidation:rule="!has(self.tools) || self.tools.all(t, t.type != 'mcp_toolset' || (has(t.mcpServerName) && has(self.mcpServers) && self.mcpServers.exists(s, s.name == t.mcpServerName)))",message="every mcp_toolset tool must name a server of mcpServers"
+// +kubebuilder:validation:XValidation:rule="!has(self.mcpServers) || self.mcpServers.all(s, has(self.tools) && self.tools.exists_one(t, t.type == 'mcp_toolset' && has(t.mcpServerName) && t.mcpServerName == s.name))",message="every server of mcpServers must be named by exactly one mcp_toolset tool"
+type AgentDefinition struct {
+	// Name is the agent's name in the workspace: at most 256 characters. Left out, the add-on names the agent
+	// <namespace>/<name> of this resource.
+	// +kubebuilder:validation:MaxLength=256
+	// +optional
+	Name string `json:"name,omitempty"`
+	// Description says what the agent does: at most 2048 characters.
+	// +kubebuilder:validation:MaxLength=2048
+	// +optional
+	Description string `json:"description,omitempty"`
+	// Model is the model that runs the agent, and how.
+	Model *AgentModel `json:"model"`
+	// System is the agent's system prompt: at most 100000 characters.
+	// +kubebuilder:validation:MaxLength=100000
+	// +optional
+	System string `json:"system,omitempty"`
+	// MCPServers are the MCP servers the agent connects to: at most 20, each with a name of its own. Anthropic
+	// connects to them, not the agent's environment, so each must be reachable from Anthropic. A vault of spec.vaultIds
+	// supplies a server's credential.
+	// +kubebuilder:validation:MaxItems=20
+	// +listType=map
+	// +listMapKey=name
+	// +optional
+	MCPServers []MCPServer `json:"mcpServers,omitempty"`
+	// Tools are the agent's tools, at most 21: at most one agent_toolset_20260401, the built-in tools, and one
+	// mcp_toolset for each server of mcpServers. Left out, the agent has no tools.
+	// +kubebuilder:validation:MaxItems=21
+	// +kubebuilder:validation:XValidation:rule="size(self.filter(t, t.type == 'agent_toolset_20260401')) <= 1",message="must have at most one tool of type agent_toolset_20260401"
+	// +listType=atomic
+	// +optional
+	Tools []AgentTool `json:"tools,omitempty"`
+}
+
+// AgentModel is the model that runs an agent, in the object form of the Agents API's model.
+type AgentModel struct {
+	// ID is the model's ID, such as claude-opus-5-5: lower-case letters, digits, '.' and '-', starting with a letter or
+	// digit, at most 128 characters.
+	// +kubebuilder:validation:MaxLength=128
+	// +kubebuilder:validation:Pattern=`^[a-z0-9][a-z0-9.-]*$`
+	ID string `json:"id"`
+	// Effort is how hard the model works on each call: low, medium, high, xhigh or max. Left out, the model's default.
+	// +kubebuilder:validation:Pattern=`^(low|medium|high|xhigh|max)?$`
+	// +optional
+	Effort string `json:"effort,omitempty"`
+	// Speed is standard or fast; not every model has fast. Left out, standard.
+	// +kubebuilder:validation:Pattern=`^(standard|fast)?$`
+	// +optional
+	Speed string `json:"speed,omitempty"`
+}
+
+// MCPServer is an MCP server an agent connects to, by URL.
+type MCPServer struct {
+	// Type is url, the only type. Left out, url.
+	// +kubebuilder:validation:Pattern=`^(url)?$`
+	// +optional
+	Type string `json:"type,omitempty"`
+	// Name is the server's name, which an mcp_toolset tool names: 1 to 255 characters, on one line.
+	// +kubebuilder:validation:MaxLength=255
+	// +kubebuilder:validation:Pattern=`^.+$`
+	Name string `json:"name"`
+	// URL is the server's endpoint: https:// and then a host, with no user information and no white space, at most
+	// 2048 characters.
+	// +kubebuilder:validation:MaxLength=2048
+	// +kubebuilder:validation:Pattern=`^https://[^\s/?#@]+([/?#]\S*)?$`
+	URL string `json:"url"`
+}
+
+// AgentTool is one entry of an agent's tools, told apart by its type: agent_toolset_20260401, the built-in tools
+// (bash, edit, read, write, glob, grep, web_fetch and web_search), or mcp_toolset, the tools of the server of
+// mcpServers that mcpServerName names.
+//
+// +kubebuilder:validation:XValidation:rule=`(self.type == 'mcp_toolset') == (has(self.mcpServerName) && self.mcpServerName != "")`,message="mcpServerName is required with type mcp_toolset and not allowed with any other type"
+// +kubebuilder:validation:XValidation:rule="self.type != 'agent_toolset_20260401' || !has(self.configs) || self.configs.all(c, c.name in ['bash', 'edit', 'read', 'write', 'glob', 'grep', 'web_fetch', 'web_search'])",message="each config of an agent_toolset_20260401 tool must name bash, edit, read, write, glob, grep, web_fetch or web_search"
+// +kubebuilder:validation:XValidation:rule="!has(self.configs) || self.configs.all(c, !(has(c.allowedDomains) || has(c.blockedDomains)) || (self.type == 'agent_toolset_20260401' && c.name in ['web_fetch', 'web_search']))",message="allowedDomains and blockedDomains are allowed only on the web_fetch and web_search configs of an agent_toolset_20260401 tool"
+type AgentTool struct {
+	// Type is agent_toolset_20260401 or mcp_toolset.
+	// +kubebuilder:validation:Pattern=`^(agent_toolset_20260401|mcp_toolset)$`
+	Type string `json:"type"`
+	// MCPServerName names the server of mcpServers whose tools an mcp_toolset tool gives the agent: at most 255
+	// characters. Required with type mcp_toolset, and not allowed with agent_toolset_20260401.
+	// +kubebuilder:validation:MaxLength=255
+	// +optional
+	MCPServerName string `json:"mcpServerName,omitempty"`
+	// DefaultConfig applies to every tool of the set that configs does not name.
+	// +optional
+	DefaultConfig *ToolDefaultConfig `json:"defaultConfig,omitempty"`
+	// Configs set single tools of the set apart from defaultConfig, each named once: for agent_toolset_20260401, one of
+	// the eight built-in tools; for mcp_toolset, at most 64 of the server's tools.
+	// +kubebuilder:validation:MaxItems=64
+	// +listType=map
+	// +listMapKey=name
+	// +optional
+	Configs []ToolConfig `json:"configs,omitempty"`
+}
+
+// ToolDefaultConfig is what applies to the tools of a set that no config names.
+type ToolDefaultConfig struct {
+	// Enabled says whether the tools are available to the agent. Left out, they are.
+	// +optional
+	Enabled *bool `json:"enabled,omitempty"`
+	// PermissionPolicy says whether a call of the tools runs at once or waits for approval. Left out, the API's default:
+	// always_allow for agent_toolset_20260401, always_ask for mcp_toolset.
+	// +optional
+	PermissionPolicy *PermissionPolicy `json:"permissionPolicy,omitempty"`
+}
+
+// ToolConfig is the configuration of one tool of a set.
+//
+// +kubebuilder:validation:XValidation:rule="!has(self.allowedDomains) || !has(self.blockedDomains)",message="set at most one of allowedDomains and blockedDomains"
+type ToolConfig struct {
+	// Name is the tool's name: 1 to 128 characters, on one line. In agent_toolset_20260401 it is bash, edit, read, write,
+	// glob, grep, web_fetch or web_search.
+	// +kubebuilder:validation:MaxLength=128
+	// +kubebuilder:validation:Pattern=`^.+$`
+	Name string `json:"name"`
+	// Enabled says whether the tool is available to the agent. Left out, defaultConfig says.
+	// +optional
+	Enabled *bool `json:"enabled,omitempty"`
+	// PermissionPolicy says whether a call of the tool runs at once or waits for approval. Left out, defaultConfig says.
+	// +optional
+	PermissionPolicy *PermissionPolicy `json:"permissionPolicy,omitempty"`
+	// AllowedDomains are the only domains web_fetch or web_search reaches, and their subdomains: 1 to 64 lower-case DNS
+	// names of at most 253 characters, with no repeat. Only on web_fetch and web_search of agent_toolset_20260401, and
+	// not with blockedDomains.
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=64
+	// +kubebuilder:validation:items:MaxLength=253
+	// +kubebuilder:validation:items:Pattern=`^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?(\.[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)*$`
+	// +listType=set
+	// +optional
+	AllowedDomains []string `json:"allowedDomains,omitzero"`
+	// BlockedDomains are domains web_fetch or web_search never reaches, nor their subdomains: 1 to 64 lower-case DNS
+	// names of at most 253 characters, with no repeat. Only on web_fetch and web_search of agent_toolset_20260401, and
+	// not with allowedDomains.
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=64
+	// +kubebuilder:validation:items:MaxLength=253
+	// +kubebuilder:validation:items:Pattern=`^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?(\.[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)*$`
+	// +listType=set
+	// +optional
+	BlockedDomains []string `json:"blockedDomains,omitzero"`
+}
+
+// PermissionPolicy says whether a tool's call runs at once or waits for approval, in the object form of the Agents
+// API's permission_policy.
+type PermissionPolicy struct {
+	// Type is always_allow, always_ask or auto.
+	// +kubebuilder:validation:Pattern=`^(always_allow|always_ask|auto)$`
+	Type string `json:"type"`
 }
 
 // Default fills the fields left empty. A ClaudeManagedAgent has none to fill; the method keeps the shape that the

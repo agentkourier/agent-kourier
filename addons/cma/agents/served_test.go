@@ -90,6 +90,12 @@ func TestSelectServedDecidesEachObjectAlone(t *testing.T) {
 			ReasonInvalidSpec, "spec.callerTokenDigests: required"},
 		{"a field of the wrong type", object("team-a", "four", t0, map[string]any{"agentId": 7, "environmentId": "env_a",
 			"callerTokenDigests": []any{digestA}}), ReasonInvalidSpec, "a field holds a value of the wrong type"},
+		// Until the add-on makes the agents that resources define, a defined agent is refused, so that none is served on
+		// an empty agent ID.
+		{"a defined agent", object("team-a", "five", t0, map[string]any{"agent": map[string]any{"model": map[string]any{"id": "claude-opus-5-5"}},
+			"environmentId": "env_a", "callerTokenDigests": []any{digestA}}), ReasonInvalidSpec, "spec.agent: defined agents are not served yet."},
+		{"a defined agent that is not valid", object("team-a", "six", t0, map[string]any{"agent": map[string]any{},
+			"environmentId": "env_a", "callerTokenDigests": []any{digestA}}), ReasonInvalidSpec, "spec.agent.model: required."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			good := object("team-a", "neighbour", t0.Add(time.Hour), spec("agent_a1", "env_a"))

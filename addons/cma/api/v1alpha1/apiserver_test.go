@@ -91,7 +91,7 @@ func TestAPIServerAgreesWithValidate(t *testing.T) {
 		a := valid()
 		probe(a)
 		a.Default()
-		samples = append(samples, sample{name: fmt.Sprintf("probe %d %q", i, a.Spec), object: toObject(t, a), goErr: a.Validate()})
+		samples = append(samples, sample{name: fmt.Sprintf("probe %d %s", i, specText(t, a)), object: toObject(t, a), goErr: a.Validate()})
 	}
 
 	errs := createAll(ctx, client, samples)

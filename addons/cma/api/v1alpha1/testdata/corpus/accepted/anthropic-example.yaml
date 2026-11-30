@@ -1,0 +1,21 @@
+# Anthropic's example agent, as a spec.agent: its frontmatter field for field, its Markdown body as system
+apiVersion: cma.agentkourier.dev/v1alpha1
+kind: ClaudeManagedAgent
+metadata:
+  name: anthropic-example
+  namespace: team-a
+spec:
+  agent:
+    name: Coding Assistant
+    model: {id: claude-opus-5-5}
+    system: You are a helpful coding assistant. Write clean, well-documented code.
+    tools:
+      - type: agent_toolset_20260401
+        configs:
+          - name: web_search
+            enabled: false
+          - name: web_fetch
+            enabled: false
+  environmentId: env_011CZkZ9X2dpNyB7HsEFoRfW
+  callerTokenDigests:
+    - sha256:de7b3ff4fe2c0d2f03e9077723f14a24911c1e6a4a849da8c49ac54699ab8d25
