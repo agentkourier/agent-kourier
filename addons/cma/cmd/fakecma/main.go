@@ -1,8 +1,8 @@
 // Command fakecma serves the in-memory Managed Agents API of package fakecma over HTTP, for the CMA add-on's kind proof
 // (hack/kind/cma): the add-on reaches it through ANTHROPIC_BASE_URL, as it would reach the real API. It is a test
-// double: it checks no API key, keeps its sessions in memory only, and answers each message with the fake's Echo agent
-// ("echo: " and the text). It goes into a test image that nothing pushes, never into the add-on's image, which builds
-// ./cmd/adapter alone.
+// double: it checks no API key, keeps its sessions and agents in memory only, and answers each message with the fake's
+// Echo agent ("echo: " and the text). It goes into a test image that nothing pushes, never into the add-on's image,
+// which builds ./cmd/adapter alone.
 //
 // It listens on LISTEN_ADDR (default :8080), answers GET /healthz with 200 and every other path as the fake does, logs
 // each request's method and path (never a header, so never the API key), and stops on SIGINT or SIGTERM.

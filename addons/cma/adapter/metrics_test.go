@@ -3,13 +3,15 @@ package adapter
 import (
 	"testing"
 
+	"github.com/agentkourier/agent-kourier/addons/cma/agents"
 	"github.com/agentkourier/agent-kourier/addons/kit/auth"
 	"github.com/agentkourier/agent-kourier/addons/kit/telemetry"
 	"github.com/agentkourier/agent-kourier/addons/kit/telemetry/telemetrytest"
 )
 
 // The adapter's metric families are the ones it has always served, with the same names, types and label names, beside
-// the families by agent: the archive reasons gain removed and retired, and nothing else changes. The registry is built
+// the families by agent and those of the agents it defines: the archive reasons gain removed and retired, the
+// operations gain the four calls to the workspace's agents, and nothing else changes. The registry is built
 // as the adapter builds it, and every family it registers must count here.
 func TestMetricFamiliesAreUnchanged(t *testing.T) {
 	tel, err := telemetry.New(TelemetrySpec(), nil)
@@ -30,7 +32,8 @@ func TestMetricFamiliesAreUnchanged(t *testing.T) {
 	}
 	exec.Metrics.Turn(auth.Caller, telemetry.TurnInterrupted)
 	exec.Metrics.Busy(auth.Caller)
-	for _, op := range []telemetry.Operation{opCreateSession, opStream, opSend, opListSessions, opArchive} {
+	for _, op := range []telemetry.Operation{opCreateSession, opStream, opSend, opListSessions, opArchive, opCreateAgent,
+		opUpdateAgent, opListAgents, opArchiveAgent} {
 		_, call := tel.StartCall(t.Context(), op)
 		call.End("success")
 	}
@@ -42,6 +45,12 @@ func TestMetricFamiliesAreUnchanged(t *testing.T) {
 	for _, r := range []ArchiveReason{ArchiveIdle, ArchiveSuperseded, ArchiveGone, ArchiveRemoved, ArchiveRetired} {
 		exec.Metrics.SessionArchived(auth.Caller, r)
 	}
+	for _, op := range []string{agents.WriteCreate, agents.WriteUpdate, agents.WriteArchive} {
+		for _, outcome := range []string{agents.OutcomeOK, agents.OutcomeRefused, agents.OutcomeError} {
+			exec.Metrics.AgentWrite(op, outcome)
+		}
+	}
+	exec.Metrics.ForeignAgents(2)
 	tel.MessageReplay()
 	tel.TasksInterrupted(1)
 	tel.SetLeader(true)

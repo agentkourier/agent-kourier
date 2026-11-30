@@ -30,6 +30,10 @@ type API struct {
 	// Kubernetes is the client the adapter reads ClaudeManagedAgents with and writes their status with. The adapter
 	// calls it once, at start, when CMA_ALLOWLIST_FILE is set; it is required then.
 	Kubernetes func() (dynamic.Interface, error)
+	// NewWorkspace builds the Managed Agents workspace's agents, which the leader makes, writes and archives for the
+	// ClaudeManagedAgents that define their agent (spec.agent). The adapter calls it once, at start, when
+	// CMA_ALLOWLIST_FILE is set; it is required then.
+	NewWorkspace func() agents.Workspace
 	// Timings are the waits of the ClaudeManagedAgents' informer, restore and status writer; a zero field is its
 	// default. A test's are shorter.
 	Timings agents.Timings
@@ -128,9 +132,15 @@ func checkCallers(cfg config.Config) (string, error) {
 
 // startAgents starts the serving of the ClaudeManagedAgents: their informer, after a probe of the API server that
 // fails when the CRD is not installed or the add-on may not read them (agents.ErrCRDsAbsent, agents.ErrAccessDenied).
+// The workspace's agents, which the leader writes for the ClaudeManagedAgents that define theirs, are timed and traced
+// (ObserveWorkspace), and their writes and the agents of other installs are counted (Metrics.AgentWrite,
+// Metrics.ForeignAgents).
 func startAgents(ctx context.Context, env runtime.Env[*store.Store], cfg config.Config, api API, exec *Executor, publicBase string) (*agents.Manager, error) {
 	if api.Kubernetes == nil {
 		return nil, errors.New("CMA_ALLOWLIST_FILE is set, and the adapter has no Kubernetes client to read ClaudeManagedAgents with")
+	}
+	if api.NewWorkspace == nil {
+		return nil, errors.New("CMA_ALLOWLIST_FILE is set, and the adapter has no client of the workspace's agents")
 	}
 	client, err := api.Kubernetes()
 	if err != nil {
@@ -138,8 +148,11 @@ func startAgents(ctx context.Context, env runtime.Env[*store.Store], cfg config.
 	}
 	m, err := agents.New(agents.Options{Client: client, Allowlist: cfg.Allowlist, Legacy: cfg.Legacy(), MaxAgents: cfg.MaxAgents,
 		PublicBase: publicBase, Card: card, Owners: managedOwners{exec: exec, api: api, tel: env.Telemetry}, OwnerOf: owner,
-		Refused: func(owner string, reason auth.Reason) { exec.Metrics.AuthRefused(owner, reason) },
-		Log:     env.Log, Timings: api.Timings})
+		Workspace: ObserveWorkspace(api.NewWorkspace(), env.Telemetry),
+		Refused:   func(owner string, reason auth.Reason) { exec.Metrics.AuthRefused(owner, reason) },
+		Wrote:     func(op, outcome string) { exec.Metrics.AgentWrite(op, outcome) },
+		Foreign:   func(n int) { exec.Metrics.ForeignAgents(n) },
+		Log:       env.Log, Timings: api.Timings})
 	if err != nil {
 		return nil, err
 	}

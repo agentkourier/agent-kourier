@@ -36,7 +36,7 @@ func TestAllowlistLimitsPage(t *testing.T) {
 	limitsdoc.Bytes(t, "cma.allowlist-file-size", maxAllowlistBytes)
 	limitsdoc.Duration(t, "cma.allowlist-reload", AllowlistReloadInterval)
 	limitsdoc.Count(t, "cma.allowlist-models", maxAllowlistModels)
-	limitsdoc.Count(t, "cma.allowlist-model-id-length", maxModelIDLength)
+	limitsdoc.Count(t, "cma.allowlist-model-id-length", v1alpha1.MaxModelIDLength)
 	limitsdoc.Count(t, "cma.allowlist-mcp-hosts", maxAllowlistMCPHosts)
 	limitsdoc.Count(t, "cma.allowlist-host-length", maxHostLength)
 }
@@ -223,7 +223,7 @@ func chartDefinitionsLimits(t *testing.T, raw json.RawMessage) {
 		pattern              string
 		length               int
 	}{
-		{modelsKey, 1, maxAllowlistModels, "maxAllowlistModels", "maxModelIDLength", modelIDPattern, maxModelIDLength},
+		{modelsKey, 1, maxAllowlistModels, "maxAllowlistModels", "v1alpha1.MaxModelIDLength", v1alpha1.ModelIDPattern, v1alpha1.MaxModelIDLength},
 		{mcpServerHostsKey, 0, maxAllowlistMCPHosts, "maxAllowlistMCPHosts", "maxHostLength", hostPattern, maxHostLength},
 	} {
 		list, ok := d.Properties[tc.key]

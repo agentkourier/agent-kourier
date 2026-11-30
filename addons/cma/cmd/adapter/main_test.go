@@ -17,7 +17,9 @@ import (
 )
 
 // productionAPI is the API main runs the adapter over.
-func productionAPI() adapter.API { return adapter.API{NewBackend: newBackend, Kubernetes: inCluster} }
+func productionAPI() adapter.API {
+	return adapter.API{NewBackend: newBackend, Kubernetes: inCluster, NewWorkspace: newWorkspace}
+}
 
 // run is the command as main runs it, with args, the environment getenv reads, and the two outputs.
 func run(args []string, stdout, stderr io.Writer, getenv func(string) string) int {
