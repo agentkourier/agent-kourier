@@ -46,6 +46,23 @@ func ids(prefix string, n int) string {
 // long is an ID of n bytes: prefix and then letters.
 func long(prefix string, n int) string { return prefix + strings.Repeat("a", n-len(prefix)) }
 
+// longHost is a lower-case DNS name of n bytes: labels of at most 63 letters, joined by dots.
+func longHost(n int) string {
+	var b strings.Builder
+	for b.Len() < n {
+		if b.Len() > 0 {
+			b.WriteByte('.')
+		}
+		b.WriteString(strings.Repeat("a", min(63, n-b.Len())))
+	}
+	return b.String()
+}
+
+// defining is an allowlist of team-a alone, whose agentDefinitions is definitions.
+func defining(definitions string) string {
+	return `{"team-a": {"agentDefinitions": ` + definitions + `}}`
+}
+
 // namespaces is an allowlist of n namespaces, each with an empty entry.
 func namespaces(n int) string {
 	out := make([]string, n)
@@ -117,7 +134,11 @@ func TestEmptyAllowlist(t *testing.T) {
 
 // Each refusal is the whole error, so that none of them grows a copy of the file's contents.
 func TestAllowlistRefused(t *testing.T) {
-	const objectOf = "is not an object of agentIds, environmentIds and vaultIds"
+	const objectOf = "is not an object of agentIds, environmentIds, vaultIds and agentDefinitions"
+	const otherKey = "has a key other than agentIds, environmentIds, vaultIds and agentDefinitions"
+	const definitionsOf = "the allowlist's namespace 1: agentDefinitions is not an object of models and mcpServerHosts"
+	const modelShape = "is not a model ID: lower-case letters, digits, '.' and '-', starting with a letter or digit"
+	const hostShape = "is not a host name: a lower-case DNS name, with no scheme, port, path or wildcard"
 	for _, tc := range []struct {
 		name, content, want string
 	}{
@@ -145,9 +166,9 @@ func TestAllowlistRefused(t *testing.T) {
 		{"entry null", `{"team-a": null}`, "the allowlist's namespace 1 " + objectOf},
 		{"entry a string", `{"team-a": "agent_x"}`, "the allowlist's namespace 1 " + objectOf},
 		{"unknown key", `{"team-a": {"agentIds": [], "modelIds": []}}`,
-			"the allowlist's namespace 1 has a key other than agentIds, environmentIds and vaultIds"},
-		{"key in other case", `{"team-a": {"AgentIds": []}}`,
-			"the allowlist's namespace 1 has a key other than agentIds, environmentIds and vaultIds"},
+			"the allowlist's namespace 1 " + otherKey},
+		{"key in other case", `{"team-a": {"AgentIds": []}}`, "the allowlist's namespace 1 " + otherKey},
+		{"definitions key in other case", `{"team-a": {"AgentDefinitions": {"models": ["m"]}}}`, "the allowlist's namespace 1 " + otherKey},
 		{"IDs not a list", `{"team-a": {"agentIds": "agent_x"}}`, "the allowlist's namespace 1: agentIds is not a list of strings"},
 		{"IDs not strings", `{"team-a": {"environmentIds": [7]}}`, "the allowlist's namespace 1: environmentIds is not a list of strings"},
 		{"empty ID", `{"team-a": {"agentIds": ["agent_x", ""]}}`, "the allowlist's namespace 1: agentIds entry 2 is empty"},
@@ -172,6 +193,60 @@ func TestAllowlistRefused(t *testing.T) {
 			"the allowlist's namespace 1: environmentIds entry 1 is not an environment ID: env_ and then letters and digits"},
 		{"environment ID with an underscore", `{"team-a": {"environmentIds": ["env_a_b"]}}`,
 			"the allowlist's namespace 1: environmentIds entry 1 is not an environment ID: env_ and then letters and digits"},
+		{"definitions a list", defining(`[]`), definitionsOf},
+		{"definitions null", defining(`null`), definitionsOf},
+		{"definitions a string", defining(`"claude-sonnet-5-5"`), definitionsOf},
+		{"definitions with an unknown key", defining(`{"models": ["m"], "tools": []}`),
+			"the allowlist's namespace 1: agentDefinitions has a key other than models and mcpServerHosts"},
+		{"definitions key in other case", defining(`{"Models": ["m"]}`),
+			"the allowlist's namespace 1: agentDefinitions has a key other than models and mcpServerHosts"},
+		{"definitions without models", defining(`{"mcpServerHosts": ["mcp.example.com"]}`),
+			"the allowlist's namespace 1: agentDefinitions.models is empty: name at least one model ID"},
+		{"definitions empty", defining(`{}`), "the allowlist's namespace 1: agentDefinitions.models is empty: name at least one model ID"},
+		{"models empty", defining(`{"models": []}`), "the allowlist's namespace 1: agentDefinitions.models is empty: name at least one model ID"},
+		{"models null", defining(`{"models": null}`), "the allowlist's namespace 1: agentDefinitions.models is empty: name at least one model ID"},
+		{"models not a list", defining(`{"models": "claude-sonnet-5-5"}`),
+			"the allowlist's namespace 1: agentDefinitions.models is not a list of strings"},
+		{"models not strings", defining(`{"models": [7]}`), "the allowlist's namespace 1: agentDefinitions.models is not a list of strings"},
+		{"empty model", defining(`{"models": ["m", ""]}`), "the allowlist's namespace 1: agentDefinitions.models entry 2 is empty"},
+		{"model repeated", defining(`{"models": ["a", "b", "a"]}`), "the allowlist's namespace 1: agentDefinitions.models entry 3 repeats entry 1"},
+		{"model in capitals", defining(`{"models": ["Claude-sonnet-5-5"]}`), "the allowlist's namespace 1: agentDefinitions.models entry 1 " + modelShape},
+		{"model starting with a dash", defining(`{"models": ["-claude"]}`), "the allowlist's namespace 1: agentDefinitions.models entry 1 " + modelShape},
+		{"model starting with a dot", defining(`{"models": [".claude"]}`), "the allowlist's namespace 1: agentDefinitions.models entry 1 " + modelShape},
+		{"model with an underscore", defining(`{"models": ["claude_sonnet"]}`), "the allowlist's namespace 1: agentDefinitions.models entry 1 " + modelShape},
+		{"model with a wildcard", defining(`{"models": ["claude-*"]}`), "the allowlist's namespace 1: agentDefinitions.models entry 1 " + modelShape},
+		{"model with a trailing newline", defining(`{"models": ["claude\n"]}`), "the allowlist's namespace 1: agentDefinitions.models entry 1 " + modelShape},
+		{"hosts not a list", defining(`{"models": ["m"], "mcpServerHosts": "mcp.example.com"}`),
+			"the allowlist's namespace 1: agentDefinitions.mcpServerHosts is not a list of strings"},
+		{"hosts not strings", defining(`{"models": ["m"], "mcpServerHosts": [{}]}`),
+			"the allowlist's namespace 1: agentDefinitions.mcpServerHosts is not a list of strings"},
+		{"empty host", defining(`{"models": ["m"], "mcpServerHosts": [""]}`), "the allowlist's namespace 1: agentDefinitions.mcpServerHosts entry 1 is empty"},
+		{"host repeated", defining(`{"models": ["m"], "mcpServerHosts": ["a.example.com", "a.example.com"]}`),
+			"the allowlist's namespace 1: agentDefinitions.mcpServerHosts entry 2 repeats entry 1"},
+		{"host in capitals", defining(`{"models": ["m"], "mcpServerHosts": ["MCP.example.com"]}`),
+			"the allowlist's namespace 1: agentDefinitions.mcpServerHosts entry 1 " + hostShape},
+		{"host with a wildcard", defining(`{"models": ["m"], "mcpServerHosts": ["*.example.com"]}`),
+			"the allowlist's namespace 1: agentDefinitions.mcpServerHosts entry 1 " + hostShape},
+		{"host with a port", defining(`{"models": ["m"], "mcpServerHosts": ["mcp.example.com:443"]}`),
+			"the allowlist's namespace 1: agentDefinitions.mcpServerHosts entry 1 " + hostShape},
+		{"host with a scheme", defining(`{"models": ["m"], "mcpServerHosts": ["https://mcp.example.com"]}`),
+			"the allowlist's namespace 1: agentDefinitions.mcpServerHosts entry 1 " + hostShape},
+		{"host with a path", defining(`{"models": ["m"], "mcpServerHosts": ["mcp.example.com/mcp"]}`),
+			"the allowlist's namespace 1: agentDefinitions.mcpServerHosts entry 1 " + hostShape},
+		{"host with a trailing dot", defining(`{"models": ["m"], "mcpServerHosts": ["mcp.example.com."]}`),
+			"the allowlist's namespace 1: agentDefinitions.mcpServerHosts entry 1 " + hostShape},
+		{"host with an empty label", defining(`{"models": ["m"], "mcpServerHosts": ["mcp..example.com"]}`),
+			"the allowlist's namespace 1: agentDefinitions.mcpServerHosts entry 1 " + hostShape},
+		{"host label starting with a dash", defining(`{"models": ["m"], "mcpServerHosts": ["-mcp.example.com"]}`),
+			"the allowlist's namespace 1: agentDefinitions.mcpServerHosts entry 1 " + hostShape},
+		{"host label ending with a dash", defining(`{"models": ["m"], "mcpServerHosts": ["mcp-.example.com"]}`),
+			"the allowlist's namespace 1: agentDefinitions.mcpServerHosts entry 1 " + hostShape},
+		{"host label of 64", defining(`{"models": ["m"], "mcpServerHosts": ["` + strings.Repeat("a", 64) + `.example.com"]}`),
+			"the allowlist's namespace 1: agentDefinitions.mcpServerHosts entry 1 " + hostShape},
+		{"host with an underscore", defining(`{"models": ["m"], "mcpServerHosts": ["mcp_a.example.com"]}`),
+			"the allowlist's namespace 1: agentDefinitions.mcpServerHosts entry 1 " + hostShape},
+		{"definitions refused in the second namespace", `{"team-a": {}, "team-b": {"agentDefinitions": {"models": []}}}`,
+			"the allowlist's namespace 2: agentDefinitions.models is empty: name at least one model ID"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := LoadAllowlist(writeAllowlist(t, tc.content))
@@ -214,6 +289,21 @@ func TestAllowlistLimits(t *testing.T) {
 		{"vault ID at the length cap", `{"team-a": {"vaultIds": ["` + long("vlt_", v1alpha1.MaxIDLength) + `"]}}`, ""},
 		{"vault ID past the length cap", `{"team-a": {"vaultIds": ["` + long("vlt_", v1alpha1.MaxIDLength+1) + `"]}}`,
 			fmt.Sprintf("the allowlist's namespace 1: vaultIds entry 1 is longer than %d characters", v1alpha1.MaxIDLength)},
+		{"models at the cap", defining(`{"models": ` + ids("claude-", maxAllowlistModels) + `}`), ""},
+		{"models past the cap", defining(`{"models": ` + ids("claude-", maxAllowlistModels+1) + `}`),
+			fmt.Sprintf("the allowlist's namespace 1: agentDefinitions.models names %d model IDs, and a namespace may name at most %d", maxAllowlistModels+1, maxAllowlistModels)},
+		{"one model", defining(`{"models": ["m"]}`), ""},
+		{"model at the length cap", defining(`{"models": ["` + long("claude-", maxModelIDLength) + `"]}`), ""},
+		{"model past the length cap", defining(`{"models": ["` + long("claude-", maxModelIDLength+1) + `"]}`),
+			fmt.Sprintf("the allowlist's namespace 1: agentDefinitions.models entry 1 is longer than %d characters", maxModelIDLength)},
+		{"no hosts", defining(`{"models": ["m"], "mcpServerHosts": []}`), ""},
+		{"hosts at the cap", defining(`{"models": ["m"], "mcpServerHosts": ` + ids("mcp", maxAllowlistMCPHosts) + `}`), ""},
+		{"hosts past the cap", defining(`{"models": ["m"], "mcpServerHosts": ` + ids("mcp", maxAllowlistMCPHosts+1) + `}`),
+			fmt.Sprintf("the allowlist's namespace 1: agentDefinitions.mcpServerHosts names %d hosts, and a namespace may name at most %d", maxAllowlistMCPHosts+1, maxAllowlistMCPHosts)},
+		{"host at the length cap", defining(`{"models": ["m"], "mcpServerHosts": ["` + longHost(maxHostLength) + `"]}`), ""},
+		{"host past the length cap", defining(`{"models": ["m"], "mcpServerHosts": ["` + longHost(maxHostLength+1) + `"]}`),
+			fmt.Sprintf("the allowlist's namespace 1: agentDefinitions.mcpServerHosts entry 1 is longer than %d characters", maxHostLength)},
+		{"host label at 63", defining(`{"models": ["m"], "mcpServerHosts": ["` + strings.Repeat("a", 63) + `.example.com"]}`), ""},
 		{"file at the cap", padded(small, maxAllowlistBytes), ""},
 		{"file past the cap", padded(small, maxAllowlistBytes+1), "the allowlist is larger than 1 MiB"},
 	} {
@@ -244,9 +334,28 @@ func TestAllowlistRefusalHidesTheContents(t *testing.T) {
 		`{"team-a": {}} "` + canary + `"`,
 		`{"team-a": {}} ` + canary,
 		`"` + canary + `"`,
+		defining(`"` + canary + `"`),
+		defining(`{"` + canary + `": []}`),
+		defining(`{"models": ["` + canary + `"]}`),
+		defining(`{"models": "` + canary + `"}`),
+		defining(`{"models": ["m"], "mcpServerHosts": ["` + canary + `"]}`),
+		defining(`{"models": ["m"], "mcpServerHosts": ["` + strings.ToLower(canary) + `"]}`),
 	} {
 		_, err := LoadAllowlist(writeAllowlist(t, content))
 		if err == nil || strings.Contains(err.Error(), canary) || strings.Contains(strings.ToLower(err.Error()), strings.ToLower(canary)) {
+			t.Errorf("%s: error %v, want a refusal that does not show the contents", content, err)
+		}
+	}
+	// A model ID or a host of a valid shape is refused for another rule, and still not shown.
+	const shaped = "fake-canary-pasted-by-mistake"
+	for _, content := range []string{
+		defining(`{"models": ["` + shaped + `", "` + shaped + `"]}`),
+		defining(`{"models": ["` + shaped + `"], "mcpServerHosts": ["` + shaped + `", "` + shaped + `"]}`),
+		defining(`{"models": ["` + shaped + `"], "mcpServerHosts": ["` + shaped + `"], "extra": []}`),
+		`{"team-a": {"agentDefinitions": {"models": ["` + shaped + `"]}}, "team-a": {}}`,
+	} {
+		_, err := LoadAllowlist(writeAllowlist(t, content))
+		if err == nil || strings.Contains(err.Error(), shaped) {
 			t.Errorf("%s: error %v, want a refusal that does not show the contents", content, err)
 		}
 	}
@@ -392,5 +501,152 @@ func TestAllowlistWatchStops(t *testing.T) {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("Watch did not return within 5s of its context's end")
+	}
+}
+
+// agentDefinitions grants a namespace the right to define agents, bounded by the models and MCP server hosts it lists; a
+// namespace without it has no such right, and its models and hosts allow nothing.
+func TestAllowlistAgentDefinitions(t *testing.T) {
+	a, err := LoadAllowlist(writeAllowlist(t, `{
+		"team-a": {"environmentIds": ["env_011a"], "agentDefinitions": {
+			"models": ["claude-sonnet-5-5", "claude-haiku-5-5"], "mcpServerHosts": ["mcp.github.example.com"]}},
+		"team-b": {"agentIds": ["agent_011a"], "environmentIds": ["env_011a"]},
+		"team-c": {"agentDefinitions": {"models": ["claude-opus-5-5"]}},
+		"team-d": {"agentDefinitions": {"models": ["claude-opus-5-5"], "mcpServerHosts": []}}
+	}`))
+	if err != nil {
+		t.Fatalf("LoadAllowlist: %v", err)
+	}
+	ns := func(name string) Namespace {
+		t.Helper()
+		n, ok := a.Current().Namespace(name)
+		if !ok {
+			t.Fatalf("%s is not in the allowlist", name)
+		}
+		return n
+	}
+	teamA, teamB, teamC, teamD := ns("team-a"), ns("team-b"), ns("team-c"), ns("team-d")
+	for _, tc := range []struct {
+		name string
+		got  bool
+		want bool
+	}{
+		{"team-a may define", teamA.AllowsDefinition(), true},
+		{"team-a claude-sonnet-5-5", teamA.AllowsModel("claude-sonnet-5-5"), true},
+		{"team-a claude-haiku-5-5", teamA.AllowsModel("claude-haiku-5-5"), true},
+		{"team-a claude-opus-5-5, team-c's", teamA.AllowsModel("claude-opus-5-5"), false},
+		{"team-a a model in other case", teamA.AllowsModel("Claude-sonnet-5-5"), false},
+		{"team-a a model's prefix", teamA.AllowsModel("claude-sonnet"), false},
+		{"team-a an empty model", teamA.AllowsModel(""), false},
+		{"team-a mcp.github.example.com", teamA.AllowsMCPHost("mcp.github.example.com"), true},
+		{"team-a the host in other case", teamA.AllowsMCPHost("MCP.GitHub.example.com"), true},
+		{"team-a a subdomain of the host", teamA.AllowsMCPHost("x.mcp.github.example.com"), false},
+		{"team-a the host's parent", teamA.AllowsMCPHost("github.example.com"), false},
+		{"team-a the host with a port", teamA.AllowsMCPHost("mcp.github.example.com:443"), false},
+		{"team-a an empty host", teamA.AllowsMCPHost(""), false},
+		{"team-a still its environment", teamA.AllowsEnvironment("env_011a"), true},
+		{"team-b may not define", teamB.AllowsDefinition(), false},
+		{"team-b no model", teamB.AllowsModel("claude-sonnet-5-5"), false},
+		{"team-b no host", teamB.AllowsMCPHost("mcp.github.example.com"), false},
+		{"team-c may define", teamC.AllowsDefinition(), true},
+		{"team-c claude-opus-5-5", teamC.AllowsModel("claude-opus-5-5"), true},
+		{"team-c no host, none listed", teamC.AllowsMCPHost("mcp.github.example.com"), false},
+		{"team-d may define, with an empty host list", teamD.AllowsDefinition(), true},
+		{"team-d no host", teamD.AllowsMCPHost("mcp.github.example.com"), false},
+	} {
+		if tc.got != tc.want {
+			t.Errorf("%s: allowed %v, want %v", tc.name, tc.got, tc.want)
+		}
+	}
+}
+
+// A reload that changes agentDefinitions changes the allowlist: Changed closes. One that changes only the order of its
+// models or hosts, or writes an empty host list for none, does not.
+func TestAllowlistChangedByDefinitions(t *testing.T) {
+	const base = `{"team-a": {"agentIds": ["agent_a"], "agentDefinitions": {"models": ["m1", "m2"], "mcpServerHosts": ["h1.example.com"]}}}`
+	for _, tc := range []struct {
+		name, content string
+		changed       bool
+	}{
+		{"models in another order", `{"team-a": {"agentIds": ["agent_a"], "agentDefinitions": {"mcpServerHosts": ["h1.example.com"], "models": ["m2", "m1"]}}}`, false},
+		{"definitions removed", `{"team-a": {"agentIds": ["agent_a"]}}`, true},
+		{"a model added", `{"team-a": {"agentIds": ["agent_a"], "agentDefinitions": {"models": ["m1", "m2", "m3"], "mcpServerHosts": ["h1.example.com"]}}}`, true},
+		{"a model removed", `{"team-a": {"agentIds": ["agent_a"], "agentDefinitions": {"models": ["m1"], "mcpServerHosts": ["h1.example.com"]}}}`, true},
+		{"a model replaced", `{"team-a": {"agentIds": ["agent_a"], "agentDefinitions": {"models": ["m1", "m3"], "mcpServerHosts": ["h1.example.com"]}}}`, true},
+		{"a host added", `{"team-a": {"agentIds": ["agent_a"], "agentDefinitions": {"models": ["m1", "m2"], "mcpServerHosts": ["h1.example.com", "h2.example.com"]}}}`, true},
+		{"the hosts removed", `{"team-a": {"agentIds": ["agent_a"], "agentDefinitions": {"models": ["m1", "m2"]}}}`, true},
+		{"definitions moved to another namespace", `{"team-a": {"agentIds": ["agent_a"]}, "team-b": {"agentDefinitions": {"models": ["m1", "m2"], "mcpServerHosts": ["h1.example.com"]}}}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := writeAllowlist(t, base)
+			a, err := LoadAllowlist(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			changed := a.Changed()
+			rewrite(t, path, tc.content)
+			a.reload(slog.New(slog.DiscardHandler))
+			select {
+			case <-changed:
+				if !tc.changed {
+					t.Fatal("Changed closed after an edit that changes nothing")
+				}
+			default:
+				if tc.changed {
+					t.Fatal("Changed did not close")
+				}
+			}
+		})
+	}
+
+	// From no agentDefinitions to some, and from an absent host list to an empty one.
+	path := writeAllowlist(t, `{"team-a": {"agentDefinitions": {"models": ["m1"]}}, "team-b": {}}`)
+	a, err := LoadAllowlist(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := a.Changed()
+	rewrite(t, path, `{"team-a": {"agentDefinitions": {"models": ["m1"], "mcpServerHosts": []}}, "team-b": {}}`)
+	a.reload(slog.New(slog.DiscardHandler))
+	select {
+	case <-changed:
+		t.Fatal("Changed closed after an empty host list replaced an absent one")
+	default:
+	}
+	rewrite(t, path, `{"team-a": {"agentDefinitions": {"models": ["m1"]}}, "team-b": {"agentDefinitions": {"models": ["m1"]}}}`)
+	a.reload(slog.New(slog.DiscardHandler))
+	select {
+	case <-changed:
+	default:
+		t.Fatal("Changed did not close after a namespace gained agentDefinitions")
+	}
+}
+
+// A reload whose agentDefinitions breaks a rule keeps the last good allowlist, definitions included.
+func TestAllowlistReloadKeepsTheLastGoodDefinitions(t *testing.T) {
+	path := writeAllowlist(t, defining(`{"models": ["m1"], "mcpServerHosts": ["h1.example.com"]}`))
+	a, err := LoadAllowlist(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := a.Changed()
+	for _, content := range []string{
+		defining(`{"models": []}`),
+		defining(`{"models": ["m1"], "mcpServerHosts": ["*.example.com"]}`),
+		defining(`{"models": ["M1"]}`),
+		defining(`{"models": ["m1"], "hosts": ["h1.example.com"]}`),
+		defining(`null`),
+	} {
+		rewrite(t, path, content)
+		a.reload(slog.New(slog.DiscardHandler))
+		teamA, ok := a.Current().Namespace("team-a")
+		if !ok || !teamA.AllowsDefinition() || !teamA.AllowsModel("m1") || !teamA.AllowsMCPHost("h1.example.com") {
+			t.Fatalf("after %s: team-a = %+v, %v; want the last good entry", content, teamA, ok)
+		}
+		select {
+		case <-changed:
+			t.Fatalf("after %s: Changed closed", content)
+		default:
+		}
 	}
 }

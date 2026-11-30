@@ -569,14 +569,23 @@ addons:
       # vaultIds are in that namespace's lists. A namespace left out may still create one, which is not served. Required, with at least
       # one namespace, when enabled. A key is a namespace name; each list is optional and names an ID once, at most 64 of them, each ID
       # of the shape a ClaudeManagedAgent's must have (agent_, env_ or vlt_ and then letters and digits, at most 128 characters); at most
-      # 500 namespaces; no other key (the values schema refuses each of these, as the add-on does at start). No wildcards. The file is
-      # this map as JSON, at most 1 MiB, which no setting changes: past it the add-on does not start, and Kubernetes refuses a ConfigMap
-      # whose data passes 1 MiB (a Kubernetes rule, not checked here against Kubernetes). IDs of 30 characters make about 6.2 KiB of
-      # JSON for a namespace that names 64 of each kind, so about 160 such namespaces reach 1 MiB. An edit needs no restart, and takes
-      # effect in two steps: the kubelet first updates the mounted file in place, after a sync delay of its own, and the add-on's next
-      # read of the file, every 5 seconds, then picks it up: about a minute on the repository's kind tier (the Claude Managed Agents
-      # add-on reference, under The allowlist, has the measurement). On such a reload, a file it cannot read or that breaks a rule
-      # above leaves the last good allowlist in place.
+      # 500 namespaces; no other key but agentDefinitions, below (the values schema refuses each of these, as the add-on does at
+      # start). No wildcards.
+      # An entry may also carry agentDefinitions, which lets that namespace's ClaudeManagedAgents define their agent in the resource
+      # (spec.agent) rather than name one made in the Claude console (spec.agentId), within two bounds:
+      #   team-a: {environmentIds: [env_011...], agentDefinitions: {models: [claude-sonnet-5-5], mcpServerHosts: [mcp.example.com]}}
+      # models are the model IDs such an agent may run on: required, 1 to 64, each named once, at most 128 characters of lower-case
+      # letters, digits, '.' and '-', starting with a letter or digit. mcpServerHosts are the hosts its MCP server URLs may name:
+      # optional, at most 64, each named once, a lower-case DNS name of at most 253 characters, matched exactly (no wildcard, port or
+      # subdomain); with none, it may name no MCP server. A defined agent needs no agentIds; its environmentId and vaultIds are checked
+      # against the entry's lists as any other's. An entry without agentDefinitions may not define agents.
+      # The file is this map as JSON, at most 1 MiB, which no setting changes: past it the add-on does not start, and Kubernetes
+      # refuses a ConfigMap whose data passes 1 MiB (a Kubernetes rule, not checked here against Kubernetes). IDs of 30 characters
+      # make about 6.2 KiB of JSON for a namespace that names 64 of each kind, so about 160 such namespaces reach 1 MiB. An edit needs
+      # no restart, and takes effect in two steps: the kubelet first updates the mounted file in place, after a sync delay of its own,
+      # and the add-on's next read of the file, every 5 seconds, then picks it up: about a minute on the repository's kind tier (the
+      # Claude Managed Agents add-on reference, under The allowlist, has the measurement). On such a reload, a file it cannot read or
+      # that breaks a rule above leaves the last good allowlist in place.
       allowlist: {}
       # The most agents the add-on serves, the single agent included (CMA_MAX_AGENTS), from 1 to 500: the values schema refuses others,
       # as the add-on does. The single agent takes the first place. An agent already served keeps its place, and a free place goes to
