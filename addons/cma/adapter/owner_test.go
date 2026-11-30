@@ -29,6 +29,10 @@ func TestAManagedOwnerNamesTheObjectsUID(t *testing.T) {
 	}
 }
 
+// maxMetadataValue is the most characters of a session's metadata value, as the Managed Agents API documents it (the
+// SDK's BetaSessionNewParams.Metadata: "values up to 512 chars").
+const maxMetadataValue = 512
+
 // The longest owner Kubernetes allows (a namespace of 63 characters, a name of 253 and a uid of 36) fits a session's
 // metadata value, which the Managed Agents API bounds.
 func TestTheLongestOwnerFitsASessionsMetadata(t *testing.T) {

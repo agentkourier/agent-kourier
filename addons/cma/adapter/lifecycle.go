@@ -627,7 +627,7 @@ var ErrOwnerBusy = errors.New("a session of the agent is still being let go of")
 
 // PurgeOwner archives every session CMA lists for owner, and forgets each of the owner's stored contexts with its
 // tasks, those paused on a question included; a context whose stored session CMA no longer lists (archived, or gone)
-// is forgotten without an archive, and counted as gone, as a restore does. It is for an owner the executor does not
+// is forgotten without an archive, and counted as gone, as the restore of a served owner does. It is for an owner the executor does not
 // serve, before it is served again: a ClaudeManagedAgent removed and then accepted again with the same uid (the
 // allowlist allowed it again, or its spec turned valid again) adopts none of the sessions its removal may have left (a
 // session that failed to archive, or one a turn held). It fails, and archives nothing, when the owner is served or a
