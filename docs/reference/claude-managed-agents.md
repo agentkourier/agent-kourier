@@ -166,14 +166,15 @@ has an example with every field.
 | `model.speed` | No | `standard` or `fast`. Left out, `standard`. |
 | `system` | No | The system prompt, at most `100000`<!--addon-limit:cma.agent-system--> characters. |
 | `mcpServers` | No | At most `20`<!--addon-limit:cma.agent-mcp-servers--> servers, each `type: url` (the only type, and the default), a `name` of 1 to `255`<!--addon-limit:cma.agent-mcp-server-name--> characters on one line that no other server has, and a `url` of `https://` and then a host, with no user information and no white space, at most `2048`<!--addon-limit:cma.agent-mcp-server-url--> characters. Anthropic connects to them ([MCP servers](#mcp-servers)). |
-| `tools` | No | At most `21`<!--addon-limit:cma.agent-tools--> entries, told apart by `type`. Left out, the agent has no tools. |
+| `tools` | No | At most `21`<!--addon-limit:cma.agent-tools--> entries, told apart by `type`. Left out, the agent has no tools. The agent may have at most 256 tools in all, its built-in tools and every tool its MCP servers expose: a limit of the Managed Agents API that the Anthropic Go SDK's documentation states, not yet tested here. Past it the workspace refuses the write, and `Synced` is `False` with the reason `AgentRefused` ([Limits](limits.md#claude-managed-agents-add-on)). |
 | `tools[].type: agent_toolset_20260401` | | The built-in tools, at most one entry: `defaultConfig` (`enabled`, `permissionPolicy`) and `configs`, which name each of the `8`<!--addon-limit:cma.agent-toolset-configs--> tools (`bash`, `edit`, `read`, `write`, `glob`, `grep`, `web_fetch`, `web_search`) at most once, each with `enabled` and `permissionPolicy`. The `web_fetch` and `web_search` configs may carry `allowedDomains` or `blockedDomains`, not both: 1 to `64`<!--addon-limit:cma.agent-domains--> lower-case DNS names each, of at most `253`<!--addon-limit:cma.agent-domain-length--> characters, with no repeat. |
 | `tools[].type: mcp_toolset` | | The tools of the server of `mcpServers` that `mcpServerName` names, with `defaultConfig` and at most `64`<!--addon-limit:cma.agent-mcp-toolset-configs--> `configs`, each with a `name` of 1 to `128`<!--addon-limit:cma.agent-tool-name--> characters that no other config of the set has. Each server is named by exactly one `mcp_toolset`. |
 | `permissionPolicy` | No | `{type: always_allow}`, `{type: always_ask}` or `{type: auto}`. Left out, the API's default: `always_allow` for the built-in tools, `always_ask` for an MCP server's. A call whose evaluated permission is `ask` pauses the turn for Approve and Deny ([A turn with an approval](#a-turn-with-an-approval)). |
 
 A tool of any other `type`, `custom` included, is refused. The schema has no field for the API's other settings
 (`skills`, `multiagent`, `executionIdentity`, `metadata`, the model's `inferenceGeo`, the web tools' other settings):
-`kubectl apply` refuses them under its default strict field validation, and the API server prunes them otherwise.
+`kubectl apply` refuses them under its default [strict field validation](https://kubernetes.io/docs/reference/using-api/api-concepts/#setting-the-field-validation-level), and the API server
+[prunes](https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definitions/#field-pruning) them otherwise.
 
 ### Conditions
 
@@ -290,8 +291,9 @@ refused, or held out by `AgentLimitReached`, gets no agent until it is accepted.
 The leader creates the agent with two metadata keys: `kourier_owner`, the resource's `<namespace>/<name>/<uid>`, and
 `kourier_install`, the UID of the `ClaudeManagedAgent` CRD, which the add-on reads at start, and again when its leader
 could not read it then. Only an agent that carries this install's tag and an owner is read as the add-on's own. Until the
-install is known nothing is written and nothing archived. The add-on sets 2 of the 16 metadata keys the Anthropic Go SDK
-documents for an agent, and leaves the others alone: the API merges metadata key by key.
+install is known nothing is written and nothing archived. The add-on sets 2 of the 16 metadata keys that the Anthropic Go
+SDK's documentation allows an agent, and leaves the others alone: the same documentation says the API merges metadata
+key by key. Neither has been tested here.
 
 Until the create succeeds the resource is not served: `Ready=False` with the reason `Pending`, `Synced=False`, and its
 path answers 404. Once it succeeds the leader serves the resource on the new agent's ID and writes `status.agentId` and
@@ -310,8 +312,8 @@ path answers 404. Once it succeeds the leader serves the resource on the new age
   `10s`<!--addon-limit:cma.workspace-timeout-->. The first failure of a run is logged at WARN.
 - **A refused update** keeps the resource served on the version its agent has, with `Synced=False`. A refused create
   leaves it not served.
-- **Versions and sessions.** Each session is created with the agent's ID, which the Anthropic Go SDK documents as running
-  the agent's latest version at that moment, and keeps it. A definition change retires no session: a thread with a
+- **Versions and sessions.** Each session is created with the agent's ID. The Anthropic Go SDK's documentation says such
+  a session runs the agent's latest version at that moment, and keeps it; this has not been tested here. A definition change retires no session: a thread with a
   session goes on with the version it started on, and a new one gets the latest.
 
 ### What a write sets
@@ -324,8 +326,8 @@ Every create and update sends the whole definition, so the resource wins over an
 - `model.speed`, `standard` when left out;
 - no skills, and the default execution identity (the service account), on every write; and, on an update, no multiagent.
 
-`model.effort` is the exception: an update without it keeps the agent's last effort, and the API documents no way to
-clear it. Set another level instead of removing it.
+`model.effort` is the exception: the Anthropic Go SDK's documentation says that an update without it keeps the agent's
+last effort, and gives no way to clear it; this has not been tested here. Set another level instead of removing it.
 
 ### Archiving: sweeps
 
@@ -347,8 +349,10 @@ The guards:
 - An object refused by the allowlist or held out by the cap still defines its agent, so neither ever archives it: allowed
   again, the resource is served on the same agent.
 - An agent that carries no owner tag is never touched. One that carries an owner tag and another install's tag, or no
-  install tag, is never touched either, and is counted in `agentkourier_cma_foreign_agents{state="orphaned"}`: an agent of an add-on in another cluster on the
-  same workspace, or of this one before its CRD was made again. Re-creating the CRD deletes every `ClaudeManagedAgent`
+  install tag, is never touched either, and is counted in
+  `agentkourier_cma_foreign_agents{state="orphaned"}`: an agent of an add-on in another cluster on the same workspace,
+  or of this one before its CRD was made again. Re-creating the CRD
+  [deletes every `ClaudeManagedAgent`](https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definitions/#delete-a-customresourcedefinition)
   with it, and leaves their agents, under the old UID, counted there.
 - An archive is final: the Claude Managed Agents documentation says an archived agent takes no update and no new session.
   An archive that fails is tried at the next sweep. A leader whose lead has ended sends none.
@@ -826,7 +830,8 @@ attribute `agentkourier.cma.agent` (the `agent` label's value), and each call to
 - **One workspace.** Every agent shares the add-on's API key.
 - **One replica on SQLite.**
 - **Self-hosted environments only.** Cloud environments are untested.
-- **A defined agent's effort cannot be cleared.** Once `model.effort` is set, an update without it keeps it.
+- **A defined agent's effort cannot be cleared.** Once `model.effort` is set, an update without it keeps it, as the
+  Anthropic Go SDK's documentation says; this has not been tested here.
 - **A console edit of a defined agent lasts until the next write**, at most `5m`<!--addon-limit:cma.agent-resync-->.
 - **A deleted defined agent is archived after two sweeps** at least `60s`<!--addon-limit:cma.agent-sweep-gap--> apart, and
   the archive is final.

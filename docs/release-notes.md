@@ -74,14 +74,15 @@ add-on serves each accepted one at a path of its own, to the callers whose token
   `Synced`, `Pending`, `AgentRefused` and `WorkspaceError`, whose messages never quote the definition or the workspace's
   answer. `kubectl get claudemanagedagents` gains the Synced column.
 - **The operator decides who may define.** An allowlist entry's `agentDefinitions` lists the models (1 to 64) and the MCP
-  server hosts (up to 64) the namespace's defined agents may use. Without it a namespace may only reference agents. A
-  namespace that loses the right stops being served, and its agents are kept in the workspace
-  ([The allowlist](reference/claude-managed-agents.md#the-allowlist)).
+  server hosts (up to 64) the namespace's defined agents may use. Without it a namespace may only reference agents. When a
+  namespace loses the right, its defined agents stop being served and are kept in the workspace, while the agents it
+  references go on being served ([The allowlist](reference/claude-managed-agents.md#the-allowlist)).
 - **The API key writes agents.** With the same key, the add-on now creates, updates and archives the agents it defines,
   and only those: an agent without its install's tag is never touched.
 - **What the resource cannot hold.** Skills, multiagent, an execution identity, custom tools, metadata and the model's
-  `inferenceGeo`. Every write resets the agent's skills and execution identity to the API's defaults, and every update
-  clears its multiagent setting. A `model.effort`, once set, cannot be cleared.
+  `inferenceGeo`. Every write sends the agent's skills and execution identity empty, and every update its multiagent
+  setting; the Anthropic Go SDK's documentation says the API then resets them to its defaults. The same documentation says
+  a `model.effort`, once set, cannot be cleared. Neither has been tested here.
 - **MCP servers are reached by Anthropic**, not by the environment's worker, so a server only the cluster can reach is
   not reached ([MCP servers](reference/claude-managed-agents.md#mcp-servers)).
 - **New metrics.** `agentkourier_cma_agent_writes_total{op,outcome}` and `agentkourier_cma_foreign_agents{state}`, and

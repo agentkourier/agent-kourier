@@ -496,7 +496,7 @@ spec:
 The CRD's schema refuses a resource that breaks one of these rules, or that sets both `agentId` and `agent`, or neither.
 It has no field for the API's other settings (`skills`, `multiagent`, `executionIdentity`, `metadata`, the model's
 `inferenceGeo`, the web tools' other settings), nor for a `custom` tool: `kubectl apply` refuses an unknown field with its
-default strict field validation. [Limits](../reference/limits.md#claude-managed-agents-add-on) has every bound of the
+default [strict field validation](https://kubernetes.io/docs/reference/using-api/api-concepts/#setting-the-field-validation-level). [Limits](../reference/limits.md#claude-managed-agents-add-on) has every bound of the
 field.
 
 ### 5. Apply it, and watch Synced
@@ -509,7 +509,7 @@ kubectl -n team-a get claudemanagedagent pr-reviewer -o jsonpath='{.status.agent
 ```
 
 The leader makes the agent only once the resource is accepted: valid, allowed and within the cap. A resource refused
-gets no agent, and `Accepted=False` says why, as for an agent you reference. `IDNotAllowed` names the fields the
+gets no agent, and [`Accepted=False` says why](#4-read-its-status), as for an agent you reference. `IDNotAllowed` names the fields the
 allowlist does not let you use: `define agents (spec.agent)` when your namespace has no `agentDefinitions`,
 `spec.agent.model.id`, `spec.agent.mcpServers[<i>].url`, `spec.environmentId` or `spec.vaultIds[<i>]`. Change the field,
 or ask the platform team.
@@ -555,17 +555,19 @@ team: connect its agent, unchanged.
 Change the resource and apply it. The leader writes the new generation to the agent: `status.agentVersion` moves to the
 agent's new version, and `Synced` comes back to `True` with the new `observedGeneration`.
 
-- **Threads keep their version.** An edit does not end any session. The Anthropic SDK documents that a session created
-  with an agent's ID runs the agent's latest version at that moment, and keeps it: a thread that already has a session
-  goes on with the old prompt and tools, and a new thread gets the new version.
-- **The resource wins.** Each write sends the whole definition. A field you remove is cleared in the workspace (the
-  description, the system prompt, the tools, the MCP servers), and the settings the resource has no field for are reset
-  to the API's defaults on every write: no skills, the default execution identity, and, on an update, no multiagent.
-- **Effort is the exception.** The API keeps the agent's last `model.effort` when an update leaves it out, and documents
-  no way to clear it. To change it, set another level.
+- **Threads keep their version.** An edit does not end any session. The Anthropic Go SDK's documentation says that a
+  session created with an agent's ID runs the agent's latest version at that moment, and keeps it (not yet tested here):
+  a thread that already has a session goes on with the old prompt and tools, and a new thread gets the new version.
+- **The resource wins.** Each write sends the whole definition: a field you remove is sent empty (the description, the
+  system prompt, the tools, the MCP servers), and so are the settings the resource has no field for, on every write: no
+  skills, the default execution identity, and, on an update, no multiagent. The Anthropic Go SDK's documentation says the
+  API then clears them, or resets them to its defaults; this has not been tested here.
+- **Effort is the exception.** The Anthropic Go SDK's documentation says that the API keeps the agent's last
+  `model.effort` when an update leaves it out, and gives no way to clear it; this has not been tested here. To change it,
+  set another level.
 - **An edit made in the Claude console** lasts until the next write: the leader writes every definition again every 5
   minutes, whether or not the resource changed. The Claude Managed Agents documentation says that an update that
-  changes nothing makes no new version.
+  changes nothing makes no new version; this has not been tested here.
 - **A refused edit** keeps the agent served on the version it has, with `Synced=False` and the reason `AgentRefused`.
   Fix the resource and apply.
 - **Moving between `agentId` and `agent`**, either way, changes the agent the resource is served on, and so archives its

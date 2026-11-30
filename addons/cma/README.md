@@ -124,7 +124,8 @@ agent, runs a turn of it, checks that a changed update makes a new version and a
 keeps its version while a new one gets the new version, and that an update without `model.effort` keeps the effort, then
 archives the agent and checks the workspace refuses its update. It archives what it made even when a check fails. It
 refuses to start, before any call, unless `ANTHROPIC_API_KEY`, `DEFINE_ENVIRONMENT_ID` and `DEFINE_MODEL` are all set,
-and spends model tokens and one sandbox session. Its offline test runs it against `internal/fakecma`.
+and spends model tokens and two sandbox sessions, one of which runs a turn; it archives both. Its offline test runs it
+against `internal/fakecma`.
 
 ```sh
 cd addons/cma/livecheck
