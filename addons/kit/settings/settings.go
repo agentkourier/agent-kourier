@@ -61,6 +61,10 @@ type Spec struct {
 	// OIDC reads OIDC_ISSUER, OIDC_AUDIENCE and OIDC_SUBJECT as a caller check of their own, besides AUTH_TOKEN_FILE.
 	// Without it they are not read, and AUTH_TOKEN_FILE is the only caller check.
 	OIDC bool
+	// CallerCheckOptional lets the add-on start with no caller check: no AUTH_TOKEN_FILE, and with OIDC none of the
+	// OIDC_* variables (Config.NoCallerCheck). AUTH_DISABLED is read, and refused, as without it, but turns no check
+	// off. Without it, an add-on with no caller check is refused, unless AUTH_DISABLED=true.
+	CallerCheckOptional bool
 	// Vars are the add-on's own variables, read in order before the shared ones. None may name a shared variable or
 	// another Var's.
 	Vars []Var
@@ -87,8 +91,12 @@ type Config struct {
 	// AuthHeader is the header that carries the token, in canonical form. Authorization carries "Bearer <token>"; any
 	// other header carries the token as its whole value. The OIDC check reads Authorization alone.
 	AuthHeader string
-	// AuthDisabled turns the caller check off. It is accepted only with a loopback ListenAddr.
+	// AuthDisabled turns the caller check off. It is accepted only with a loopback ListenAddr. With NoCallerCheck it
+	// turns nothing off.
 	AuthDisabled bool
+	// NoCallerCheck is set when Spec.CallerCheckOptional let the add-on start with no caller check: AuthTokenFile is
+	// empty and the OIDC check unset, whatever AuthDisabled is.
+	NoCallerCheck bool
 	// OIDCIssuer, OIDCAudience and OIDCSubject are the OIDC check (Spec.OIDC): a request carries an ID token from the
 	// issuer, for the audience, whose subject is OIDCSubject. All three are set for the OIDC check, none for another.
 	OIDCIssuer, OIDCAudience, OIDCSubject string
@@ -210,7 +218,7 @@ func (s Spec) checkVars() error {
 }
 
 // parseAuth reads the caller check: the token file, OIDC (with spec.OIDC), or none (AUTH_DISABLED, on a loopback
-// listenHost only). Exactly one of them.
+// listenHost only). Exactly one of them, or, with spec.CallerCheckOptional, neither the token file nor OIDC.
 func (c *Config) parseAuth(getenv func(string) string, listenHost string, spec Spec) error {
 	var errs []error
 	if v := getenv("AUTH_DISABLED"); v != "" {
@@ -235,12 +243,14 @@ func (c *Config) parseAuth(getenv func(string) string, listenHost string, spec S
 	case c.AuthTokenFile != "" && oidcSet:
 		errs = append(errs, errors.New("AUTH_TOKEN_FILE and OIDC_ISSUER, OIDC_AUDIENCE or OIDC_SUBJECT are both set: "+
 			"the caller check is the token file or OIDC, not both"))
+	case spec.CallerCheckOptional: // the add-on may start with no caller check
 	case !c.AuthDisabled && c.AuthTokenFile == "" && !oidcSet && spec.OIDC:
 		errs = append(errs, errors.New("a caller check is required: AUTH_TOKEN_FILE, or OIDC_ISSUER, OIDC_AUDIENCE and OIDC_SUBJECT "+
 			"(or AUTH_DISABLED=true on a loopback LISTEN_ADDR)"))
 	case !c.AuthDisabled && c.AuthTokenFile == "" && !oidcSet:
 		errs = append(errs, errors.New("AUTH_TOKEN_FILE is required (or AUTH_DISABLED=true on a loopback LISTEN_ADDR)"))
 	}
+	c.NoCallerCheck = spec.CallerCheckOptional && c.AuthTokenFile == "" && !oidcSet
 	header := getenv("AUTH_HEADER")
 	if header == "" {
 		header = "Authorization"

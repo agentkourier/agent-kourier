@@ -73,7 +73,8 @@ func Command[S Store](a Addon[S], args []string, stdout, stderr io.Writer, geten
 
 // Parse reads the add-on's settings through getenv: its own (Settings) and the shared ones.
 func Parse[S Store](a Addon[S], getenv func(string) string) (settings.Config, settings.Values, error) {
-	return settings.Parse(getenv, settings.Spec{Name: a.Name, Noun: a.Noun, OIDC: a.OIDC != nil, Vars: a.Settings})
+	return settings.Parse(getenv, settings.Spec{Name: a.Name, Noun: a.Noun, OIDC: a.OIDC != nil,
+		CallerCheckOptional: a.CallerCheckOptional, Vars: a.Settings})
 }
 
 // start builds the telemetry, its traces exported as traces says, and runs the add-on until ctx ends; the spans are

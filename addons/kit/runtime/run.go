@@ -147,7 +147,13 @@ func Run[S Store](ctx context.Context, a Addon[S], cfg settings.Config, own sett
 	if r, ok := backend.(Readiness); ok {
 		readyz = r.Readyz()
 	}
-	mux := newMux(router, readyz, func() bool { return !stopping.Load() && status.Ready() })
+	// With no caller check, the endpoint at A2APath and its card are not served: the kit answers 404 there, and a
+	// backend's route on either path panics as a duplicate, as it does with a check.
+	legacy := http.Handler(router)
+	if cfg.NoCallerCheck {
+		legacy = http.NotFoundHandler()
+	}
+	mux := newMux(legacy, readyz, func() bool { return !stopping.Load() && status.Ready() })
 	mux.Handle("/metrics", tel.Handler())
 	if r, ok := backend.(Routes); ok {
 		r.Routes(mux)
@@ -214,7 +220,10 @@ func Run[S Store](ctx context.Context, a Addon[S], cfg settings.Config, own sett
 	if opts.Listening != nil {
 		opts.Listening(ln.Addr())
 	}
-	attrs := []any{"version", a.Version, "addr", ln.Addr().String(), "card", cfg.PublicURL + CardPath}
+	attrs := []any{"version", a.Version, "addr", ln.Addr().String()}
+	if !cfg.NoCallerCheck {
+		attrs = append(attrs, "card", cfg.PublicURL+CardPath)
+	}
 	if d, ok := backend.(Describer); ok {
 		attrs = append(attrs, d.LogAttrs()...)
 	}
@@ -554,10 +563,19 @@ func newMux(a2a, readyz http.Handler, ready func() bool) *http.ServeMux {
 }
 
 // callerCheck builds the check the settings name, which counts each refusal in tel, and for the token file the watch
-// that keeps its tokens current.
+// that keeps its tokens current. With no caller check (cfg.NoCallerCheck) it is one that refuses every request: Run
+// does not serve the endpoint it guards, and the leader's own handler, which keeps it, lets nothing through it.
 func callerCheck[S Store](a Addon[S], cfg settings.Config, log *slog.Logger, tel *telemetry.Telemetry) (*auth.Check, func(context.Context), error) {
 	refused := refusedIn(tel)
 	switch {
+	case cfg.NoCallerCheck:
+		if cfg.AuthDisabled {
+			log.Warn("AUTH_DISABLED=true opens nothing: with no caller check configured, "+A2APath+" is not served, and each agent endpoint checks its digests",
+				"addr", cfg.ListenAddr)
+		}
+		// An empty set of digests accepts no token.
+		return &auth.Check{Verifier: auth.DigestVerifier{Header: cfg.AuthHeader}, Bearer: strings.EqualFold(cfg.AuthHeader, "Authorization"),
+			Header: cfg.AuthHeader, Log: log, Refused: refused}, nil, nil
 	case cfg.AuthDisabled:
 		log.Warn("the caller check is off (AUTH_DISABLED=true): anything that reaches the loopback address can run the agent", "addr", cfg.ListenAddr)
 		return &auth.Check{Verifier: auth.Open{}, Log: log, Refused: refused}, nil, nil
@@ -588,6 +606,8 @@ func refusedIn(tel *telemetry.Telemetry) func(auth.Reason) {
 
 func authMode(cfg settings.Config) string {
 	switch {
+	case cfg.NoCallerCheck:
+		return "none"
 	case cfg.AuthDisabled:
 		return "disabled"
 	case cfg.OIDC():
