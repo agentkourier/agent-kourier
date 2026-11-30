@@ -12,7 +12,12 @@ It serves two kinds of agent:
   digests of the tokens that may call it. The add-on serves it at `/a2a/agents/<namespace>/<name>` once the operator's
   allowlist lets that namespace use those IDs, and writes the URL to the resource's `status.url`. Each agent has its own
   callers, its own sessions and its own bound on running turns. The add-on watches the resource and writes its status; it
-  has no right to read Secrets through the Kubernetes API.
+  has no right to read Secrets through the Kubernetes API. A resource names an agent made in the Claude console
+  (`agentId`), or defines one (`agent`): the leader then creates the agent in the workspace, tagged with the resource and
+  the UID of the cluster's CRD, writes the definition to it on each change and every 5 minutes, and archives it once two
+  sweeps at least 60 seconds apart find no resource that defines it (`agents/define.go`, over the workspace client in
+  `adapter/agents_sdk.go`). The allowlist's `agentDefinitions` says which namespaces may define agents, with which
+  models and MCP server hosts.
 - **The single agent** (`addons.cma.agentId` and `environmentId`), served at `/a2a` behind the token in
   `addons.cma.auth.tokenSecret`. It is deprecated: it still works, the add-on logs a WARN at start and the chart prints a
   note, and it will be removed no earlier than two minor releases after the release that deprecated it.

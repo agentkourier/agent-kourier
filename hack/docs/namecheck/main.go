@@ -1,9 +1,9 @@
 // Command namecheck fails when the documentation site misspells the product's name. The name is always "Agent
 // Kourier": never "Kourier" alone (Knative's net-kourier) and never "courier" (courier.com, and the project's old
 // name). The identifiers agent-kourier and agentkourier are fine. The exceptions: the SQLite file courier.db, which an
-// install from before the rename keeps, the Postgres function courier_audit_purge, which migration 0024 dropped, a
-// lowercase "kourier/" that starts a path segment, as in a recipe's kourier/binding.yaml, which is a directory name,
-// and lines between <!-- name-check: off --> and <!-- name-check: on -->, for a historical note such as an upgrade
+// install from before the rename keeps, the Postgres function courier_audit_purge, which migration 0024 dropped, the
+// CMA add-on's agent metadata keys kourier_owner and kourier_install, a lowercase "kourier/" that starts a path
+// segment, as in a recipe's kourier/binding.yaml, which is a directory name, and lines between <!-- name-check: off --> and <!-- name-check: on -->, for a historical note such as an upgrade
 // from the old chart name.
 //
 // It reads the site's sources: docs/ (without the directories that mkdocs.yml's exclude_docs names, the brand kit and
@@ -45,8 +45,9 @@ var (
 	// fullName is what must come before kourier: "Agent " or "Agent" and a line break in prose, agent-, agentkourier or AGENTKOURIER_ in identifiers.
 	fullName = regexp.MustCompile(`(?i)agent[ \n_-]?$`)
 	allowed  = []string{"courier.db", "courier_audit_purge"}
-	// repos are repository paths whose name has kourier without "agent" before it; a link to one is not prose.
-	repos = []string{"agentkourier/kourier-incident-demo"}
+	// repos are repository paths whose name has kourier without "agent" before it; a link to one is not prose. So are
+	// the metadata keys the CMA add-on tags the agents it defines with, which the Managed Agents API shows as they are.
+	repos = []string{"agentkourier/kourier-incident-demo", "kourier_owner", "kourier_install"}
 )
 
 type finding struct {

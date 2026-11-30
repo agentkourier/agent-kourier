@@ -27,6 +27,8 @@ func TestFindings(t *testing.T) {
 		{"Courier capitalised", "Courier answers.\n", []int{1}},
 		{"the database file keeps its old name", "persistence.dbFile defaults to `courier.db`.\n", nil},
 		{"the purge function of the release before the rename", "`courier_audit_purge` of 0006 stays.\n", nil},
+		{"the CMA add-on's agent metadata keys", "The agent carries `kourier_owner` and `kourier_install`.\n", nil},
+		{"a metadata key does not excuse the rest of the line", "`kourier_owner`, set by Kourier\n", []int{1}},
 		{"a recipe's directory in a title", "```yaml title=\"kourier/binding.yaml\"\n", nil},
 		{"a recipe's directory after another", "--8<-- \"sre-triage/kourier/binding.yaml\"\n", nil},
 		{"the directory in prose", "Put the files in `kourier/` and the agent in agent/.\nThe kourier/ directory holds them.\n(kourier/binding.yaml)\nkourier/binding.yaml\n", nil},
