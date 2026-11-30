@@ -18,6 +18,8 @@ ROOT=$(cd "${HERE}/../.." && pwd)
 # shellcheck source-path=SCRIPTDIR source=lib.sh
 . "${HERE}/lib.sh"
 tier=${1:-}
+# The CMA tier has no Go E2E suite to run here: its scenario is hack/kind/cma/run.sh.
+[ "${tier}" != cma ] || die "the CMA tier runs its own scenario: use make e2e-cma, not e2e-run.sh cma"
 use_tier "${tier}"
 CTX=kind-${CLUSTER}
 K=(kubectl --context "${CTX}")

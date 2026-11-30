@@ -94,9 +94,12 @@ addons:
 
 1. Set it to the Bindings' `session.threadTTL` ([Match the session lifetimes](#match-the-session-lifetimes)).
 2. Each namespace whose `ClaudeManagedAgent`s the add-on may serve, with the IDs they may name. A namespace left out may
-   still create one, which is refused with `IDNotAllowed`. There are no wildcards. The add-on reads the list again every
-   few seconds, so an edit needs an upgrade of the release and no restart of the add-on. An edit that drops an agent's
-   namespace or ID stops serving it: its running turns fail and its sessions are archived.
+   still create one, which is refused with `IDNotAllowed`. There are no wildcards. An edit needs an upgrade of the
+   release and no restart of the add-on, and takes effect in two steps: the kubelet first updates the file mounted in
+   the add-on's pod, after a sync delay of its own, and the add-on's next read of the file, every 5 seconds, then picks
+   it up. On the repository's kind tier that took about a minute (67 to 83 seconds from the upgrade to the agent's
+   `Accepted` condition). An edit that drops an agent's namespace or ID stops serving it: its running turns fail and its
+   sessions are archived.
 3. The most agents the add-on serves. An agent already served keeps its place, and a free place goes to the oldest
    waiting one ([Places at the cap](../reference/claude-managed-agents.md#places-at-the-cap)).
 4. The most turns each agent runs at once. A message past it is answered busy; one agent at its bound holds back no
