@@ -1,0 +1,821 @@
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    app.kubernetes.io/component: cma-addon
+    app.kubernetes.io/instance: agent-kourier
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: agent-kourier-cma
+    app.kubernetes.io/part-of: agent-kourier
+    app.kubernetes.io/version: dev
+    helm.sh/chart: agent-kourier-0.10.1
+  name: agent-kourier-cma-agent-kourier
+rules:
+- apiGroups:
+  - cma.agentkourier.dev
+  resources:
+  - claudemanagedagents
+  verbs:
+  - list
+  - watch
+- apiGroups:
+  - cma.agentkourier.dev
+  resources:
+  - claudemanagedagents/status
+  verbs:
+  - patch
+- apiGroups:
+  - apiextensions.k8s.io
+  resourceNames:
+  - claudemanagedagents.cma.agentkourier.dev
+  resources:
+  - customresourcedefinitions
+  verbs:
+  - get
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  labels:
+    app.kubernetes.io/component: cma-addon
+    app.kubernetes.io/instance: agent-kourier
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: agent-kourier-cma
+    app.kubernetes.io/part-of: agent-kourier
+    app.kubernetes.io/version: dev
+    helm.sh/chart: agent-kourier-0.10.1
+  name: agent-kourier-cma-agent-kourier
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: agent-kourier-cma-agent-kourier
+subjects:
+- kind: ServiceAccount
+  name: agent-kourier-cma
+  namespace: agent-kourier
+---
+apiVersion: v1
+data:
+  allowlist.json: '{"team-a":{"agentIds":["agent_0123456789"],"environmentIds":["env_0123456789"],"vaultIds":["vlt_0123456789"]},"team-b":{"agentIds":["agent_abcdef","agent_fedcba"],"environmentIds":["env_abcdef"]}}'
+kind: ConfigMap
+metadata:
+  labels:
+    app.kubernetes.io/component: cma-addon
+    app.kubernetes.io/instance: agent-kourier
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: agent-kourier-cma
+    app.kubernetes.io/part-of: agent-kourier
+    app.kubernetes.io/version: dev
+    helm.sh/chart: agent-kourier-0.10.1
+  name: agent-kourier-cma-allowlist
+  namespace: agent-kourier
+---
+apiVersion: v1
+data:
+  agentbackend-pr-reviewer.yaml: |
+    apiVersion: agentkourier.dev/v1alpha1
+    kind: AgentBackend
+    metadata:
+      name: pr-reviewer
+      namespace: agent-kourier
+    spec:
+      dialect: a2a
+      url: http://agent-kourier-cma.agent-kourier.svc:8090/a2a/agents/team-a/pr-reviewer
+  binding-pr-review.yaml: |
+    apiVersion: agentkourier.dev/v1alpha1
+    kind: Binding
+    metadata:
+      name: pr-review
+      namespace: agent-kourier
+    spec:
+      agent:
+        backendRef:
+          name: pr-reviewer
+        name: pr-reviewer
+        namespace: team-a
+      chat:
+        channel: C0123456789
+        connectionRef:
+          name: slack-main
+        output: live
+        triggers:
+        - type: mention
+      identity:
+        tokenSecretRef:
+          name: pr-reviewer-token
+        userId: agent-kourier-cma
+  chatconnection-slack-main.yaml: |
+    apiVersion: agentkourier.dev/v1alpha1
+    kind: ChatConnection
+    metadata:
+      name: slack-main
+      namespace: agent-kourier
+    spec:
+      credentialsSecretRef:
+        name: slack-main
+      platform: slack
+kind: ConfigMap
+metadata:
+  labels:
+    app.kubernetes.io/instance: agent-kourier
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: agent-kourier
+    app.kubernetes.io/version: dev
+    helm.sh/chart: agent-kourier-0.10.1
+  name: agent-kourier-config
+  namespace: agent-kourier
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+    controller-gen.kubebuilder.io/version: v0.23.0
+    helm.sh/resource-policy: keep
+  labels:
+    app.kubernetes.io/component: cma-addon
+    app.kubernetes.io/instance: agent-kourier
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: agent-kourier-cma
+    app.kubernetes.io/part-of: agent-kourier
+    app.kubernetes.io/version: dev
+    helm.sh/chart: agent-kourier-0.10.1
+  name: claudemanagedagents.cma.agentkourier.dev
+spec:
+  group: cma.agentkourier.dev
+  names:
+    kind: ClaudeManagedAgent
+    listKind: ClaudeManagedAgentList
+    plural: claudemanagedagents
+    singular: claudemanagedagent
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .status.conditions[?(@.type=="Accepted")].status
+      name: Accepted
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="Ready")].status
+      name: Ready
+      type: string
+    - jsonPath: .status.url
+      name: URL
+      type: string
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          ClaudeManagedAgent declares one Claude Managed Agents agent for the CMA add-on to serve as an A2A agent of its own,
+          at /a2a/agents/<namespace>/<name>, to the callers whose token digests it lists. The add-on serves it only when the
+          operator's allowlist lets its namespace use every ID it names, and writes the outcome to its status.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: |-
+              ClaudeManagedAgentSpec is the desired state of a ClaudeManagedAgent: the Managed Agents IDs each new session of the
+              agent is created with, and who may call it.
+            properties:
+              agentId:
+                description: |-
+                  AgentID is the Managed Agents agent that each new session runs: agent_ and then letters and digits, at most 128
+                  characters.
+                maxLength: 128
+                pattern: ^agent_[A-Za-z0-9]+$
+                type: string
+              callerTokenDigests:
+                description: |-
+                  CallerTokenDigests are the SHA-256 digests of the tokens that may call the agent, each sha256: and then 64
+                  lower-case hex digits: 1 to 4 of them, with no repeat. A digest can be read by anyone who can read this object,
+                  so each token must be random and long (at least 32 random bytes): a short or guessable one can be found from its
+                  digest.
+                items:
+                  pattern: ^sha256:[0-9a-f]{64}$
+                  type: string
+                maxItems: 4
+                minItems: 1
+                type: array
+                x-kubernetes-list-type: set
+              environmentId:
+                description: |-
+                  EnvironmentID is the Managed Agents environment that each new session runs in: env_ and then letters and digits,
+                  at most 128 characters.
+                maxLength: 128
+                pattern: ^env_[A-Za-z0-9]+$
+                type: string
+              vaultIds:
+                description: |-
+                  VaultIDs are the vaults that each new session is created with, in order: each vlt_ and then letters and digits,
+                  at most 128 characters, at most 16 of them, with no repeat. A session keeps the vaults it was created with. The
+                  list is atomic, since its order matters: a writer replaces it whole.
+                items:
+                  maxLength: 128
+                  pattern: ^vlt_[A-Za-z0-9]+$
+                  type: string
+                maxItems: 16
+                type: array
+                x-kubernetes-list-type: atomic
+                x-kubernetes-validations:
+                - message: must not repeat a vault ID
+                  rule: self.all(v, self.exists_one(w, w == v))
+            required:
+            - agentId
+            - callerTokenDigests
+            - environmentId
+            type: object
+          status:
+            description: Status is the observed state of the agent, written by the
+              add-on through the status subresource.
+            properties:
+              conditions:
+                description: |-
+                  Conditions are the agent's states, one per type: Accepted and Ready. The observedGeneration of a condition is the
+                  generation of the object it describes.
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                maxItems: 16
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              url:
+                description: URL is the agent's A2A URL, for the url of an a2a AgentBackend,
+                  set once the agent is accepted.
+                type: string
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+    app.kubernetes.io/instance: agent-kourier
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: agent-kourier
+    app.kubernetes.io/version: dev
+    helm.sh/chart: agent-kourier-0.10.1
+  name: agent-kourier
+  namespace: agent-kourier
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: agent-kourier
+      app.kubernetes.io/name: agent-kourier
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      annotations:
+        checksum/config: 5fc488dee83f2cfb7707be73e891360b5dc19ebd117746948129b4067cfee6dd
+      labels:
+        app.kubernetes.io/instance: agent-kourier
+        app.kubernetes.io/name: agent-kourier
+    spec:
+      containers:
+      - env:
+        - name: AGENTKOURIER_CONFIG_DIR
+          value: /etc/agent-kourier
+        - name: AGENTKOURIER_STORE
+          value: sqlite
+        - name: AGENTKOURIER_DB_PATH
+          value: /data/agent-kourier.db
+        - name: AGENTKOURIER_LISTEN
+          value: :8080
+        - name: AGENTKOURIER_LOG_LEVEL
+          value: info
+        - name: AGENTKOURIER_KLOG_V
+          value: "0"
+        - name: GOMEMLIMIT
+          value: "214748364"
+        image: registry.example.test/agent-kourier:v0.1.0
+        imagePullPolicy: IfNotPresent
+        livenessProbe:
+          failureThreshold: 3
+          httpGet:
+            path: /healthz
+            port: http
+          periodSeconds: 10
+        name: agent-kourier
+        ports:
+        - containerPort: 8080
+          name: http
+        readinessProbe:
+          httpGet:
+            path: /readyz
+            port: http
+          periodSeconds: 5
+        resources:
+          limits:
+            memory: 256Mi
+          requests:
+            cpu: 50m
+            memory: 64Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+          readOnlyRootFilesystem: true
+        startupProbe:
+          failureThreshold: 40
+          httpGet:
+            path: /healthz
+            port: http
+          periodSeconds: 2
+        volumeMounts:
+        - mountPath: /etc/agent-kourier
+          name: config
+          readOnly: true
+        - mountPath: /data
+          name: data
+        - mountPath: /tmp
+          name: tmp
+      securityContext:
+        fsGroup: 65532
+        runAsGroup: 65532
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      serviceAccountName: agent-kourier
+      terminationGracePeriodSeconds: 40
+      volumes:
+      - configMap:
+          name: agent-kourier-config
+        name: config
+      - name: data
+        persistentVolumeClaim:
+          claimName: agent-kourier-data
+      - emptyDir: {}
+        name: tmp
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+    app.kubernetes.io/component: cma-addon
+    app.kubernetes.io/instance: agent-kourier
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: agent-kourier-cma
+    app.kubernetes.io/part-of: agent-kourier
+    app.kubernetes.io/version: dev
+    helm.sh/chart: agent-kourier-0.10.1
+  name: agent-kourier-cma
+  namespace: agent-kourier
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: agent-kourier
+      app.kubernetes.io/name: agent-kourier-cma
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/component: cma-addon
+        app.kubernetes.io/instance: agent-kourier
+        app.kubernetes.io/name: agent-kourier-cma
+    spec:
+      automountServiceAccountToken: true
+      containers:
+      - env:
+        - name: ANTHROPIC_API_KEY
+          valueFrom:
+            secretKeyRef:
+              key: apiKey
+              name: anthropic
+        - name: LISTEN_ADDR
+          value: :8090
+        - name: PUBLIC_URL
+          value: http://agent-kourier-cma.agent-kourier.svc:8090/a2a
+        - name: STORE
+          value: sqlite
+        - name: SQLITE_PATH
+          value: /data/cma.db
+        - name: CMA_ALLOWLIST_FILE
+          value: /etc/agent-kourier-cma/allowlist/allowlist.json
+        - name: CMA_MAX_AGENTS
+          value: "20"
+        - name: CMA_MAX_RUNNING_TURNS_PER_AGENT
+          value: "4"
+        - name: LOG_LEVEL
+          value: info
+        - name: GOMEMLIMIT
+          value: "214748364"
+        image: ghcr.io/agentkourier/agent-kourier-cma:v0.1.0
+        imagePullPolicy: IfNotPresent
+        livenessProbe:
+          failureThreshold: 3
+          httpGet:
+            path: /healthz
+            port: http
+          periodSeconds: 10
+        name: cma
+        ports:
+        - containerPort: 8090
+          name: http
+        readinessProbe:
+          httpGet:
+            path: /readyz
+            port: http
+          periodSeconds: 5
+        resources:
+          limits:
+            memory: 256Mi
+          requests:
+            cpu: 50m
+            memory: 64Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+          readOnlyRootFilesystem: true
+        startupProbe:
+          failureThreshold: 30
+          httpGet:
+            path: /readyz
+            port: http
+          periodSeconds: 2
+        volumeMounts:
+        - mountPath: /data
+          name: data
+        - mountPath: /etc/agent-kourier-cma/allowlist
+          name: allowlist
+          readOnly: true
+        - mountPath: /tmp
+          name: tmp
+      securityContext:
+        fsGroup: 65532
+        runAsGroup: 65532
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      serviceAccountName: agent-kourier-cma
+      volumes:
+      - name: data
+        persistentVolumeClaim:
+          claimName: agent-kourier-cma-data
+      - configMap:
+          items:
+          - key: allowlist.json
+            path: allowlist.json
+          name: agent-kourier-cma-allowlist
+        name: allowlist
+      - emptyDir: {}
+        name: tmp
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  labels:
+    app.kubernetes.io/instance: agent-kourier
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: agent-kourier
+    app.kubernetes.io/version: dev
+    helm.sh/chart: agent-kourier-0.10.1
+  name: agent-kourier
+  namespace: agent-kourier
+spec:
+  egress:
+  - ports:
+    - port: 53
+      protocol: UDP
+    - port: 53
+      protocol: TCP
+    to:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: kube-system
+      podSelector:
+        matchLabels:
+          k8s-app: kube-dns
+  - ports:
+    - port: 443
+      protocol: TCP
+    - port: 6443
+      protocol: TCP
+    to:
+    - ipBlock:
+        cidr: 10.0.0.1/32
+  - ports:
+    - port: 443
+      protocol: TCP
+    to:
+    - ipBlock:
+        cidr: 0.0.0.0/0
+        except:
+        - 10.0.0.0/8
+        - 172.16.0.0/12
+        - 192.168.0.0/16
+        - 100.64.0.0/10
+        - 169.254.0.0/16
+  - ports:
+    - port: 8090
+      protocol: TCP
+    to:
+    - podSelector:
+        matchLabels:
+          app.kubernetes.io/instance: agent-kourier
+          app.kubernetes.io/name: agent-kourier-cma
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: monitoring
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: prometheus
+    ports:
+    - port: 8080
+      protocol: TCP
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/instance: agent-kourier
+      app.kubernetes.io/name: agent-kourier
+  policyTypes:
+  - Ingress
+  - Egress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  labels:
+    app.kubernetes.io/component: cma-addon
+    app.kubernetes.io/instance: agent-kourier
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: agent-kourier-cma
+    app.kubernetes.io/part-of: agent-kourier
+    app.kubernetes.io/version: dev
+    helm.sh/chart: agent-kourier-0.10.1
+  name: agent-kourier-cma
+  namespace: agent-kourier
+spec:
+  egress:
+  - ports:
+    - port: 53
+      protocol: UDP
+    - port: 53
+      protocol: TCP
+    to:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: kube-system
+      podSelector:
+        matchLabels:
+          k8s-app: kube-dns
+  - ports:
+    - port: 443
+      protocol: TCP
+    to:
+    - ipBlock:
+        cidr: 0.0.0.0/0
+        except:
+        - 10.0.0.0/8
+        - 172.16.0.0/12
+        - 192.168.0.0/16
+        - 100.64.0.0/10
+        - 169.254.0.0/16
+  - ports:
+    - port: 443
+      protocol: TCP
+    - port: 6443
+      protocol: TCP
+    to:
+    - ipBlock:
+        cidr: 10.0.0.1/32
+  ingress:
+  - from:
+    - podSelector:
+        matchLabels:
+          app.kubernetes.io/instance: agent-kourier
+          app.kubernetes.io/name: agent-kourier
+    ports:
+    - port: 8090
+      protocol: TCP
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: monitoring
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: prometheus
+    ports:
+    - port: 8090
+      protocol: TCP
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/instance: agent-kourier
+      app.kubernetes.io/name: agent-kourier-cma
+  policyTypes:
+  - Ingress
+  - Egress
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  annotations:
+    helm.sh/resource-policy: keep
+  labels:
+    app.kubernetes.io/component: cma-addon
+    app.kubernetes.io/instance: agent-kourier
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: agent-kourier-cma
+    app.kubernetes.io/part-of: agent-kourier
+    app.kubernetes.io/version: dev
+    helm.sh/chart: agent-kourier-0.10.1
+  name: agent-kourier-cma-data
+  namespace: agent-kourier
+spec:
+  accessModes:
+  - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  annotations:
+    helm.sh/resource-policy: keep
+  labels:
+    app.kubernetes.io/instance: agent-kourier
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: agent-kourier
+    app.kubernetes.io/version: dev
+    helm.sh/chart: agent-kourier-0.10.1
+  name: agent-kourier-data
+  namespace: agent-kourier
+spec:
+  accessModes:
+  - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  labels:
+    app.kubernetes.io/instance: agent-kourier
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: agent-kourier
+    app.kubernetes.io/version: dev
+    helm.sh/chart: agent-kourier-0.10.1
+  name: agent-kourier-secrets
+  namespace: agent-kourier
+rules:
+- apiGroups:
+  - ""
+  resources:
+  - secrets
+  verbs:
+  - list
+  - watch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  labels:
+    app.kubernetes.io/instance: agent-kourier
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: agent-kourier
+    app.kubernetes.io/version: dev
+    helm.sh/chart: agent-kourier-0.10.1
+  name: agent-kourier-secrets
+  namespace: agent-kourier
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: agent-kourier-secrets
+subjects:
+- kind: ServiceAccount
+  name: agent-kourier
+  namespace: agent-kourier
+---
+apiVersion: v1
+kind: Service
+metadata:
+  labels:
+    app.kubernetes.io/component: cma-addon
+    app.kubernetes.io/instance: agent-kourier
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: agent-kourier-cma
+    app.kubernetes.io/part-of: agent-kourier
+    app.kubernetes.io/version: dev
+    helm.sh/chart: agent-kourier-0.10.1
+  name: agent-kourier-cma
+  namespace: agent-kourier
+spec:
+  ports:
+  - name: http
+    port: 8090
+    targetPort: http
+  selector:
+    app.kubernetes.io/instance: agent-kourier
+    app.kubernetes.io/name: agent-kourier-cma
+  type: ClusterIP
+---
+apiVersion: v1
+automountServiceAccountToken: true
+kind: ServiceAccount
+metadata:
+  labels:
+    app.kubernetes.io/instance: agent-kourier
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: agent-kourier
+    app.kubernetes.io/version: dev
+    helm.sh/chart: agent-kourier-0.10.1
+  name: agent-kourier
+  namespace: agent-kourier
+---
+apiVersion: v1
+automountServiceAccountToken: false
+kind: ServiceAccount
+metadata:
+  labels:
+    app.kubernetes.io/component: cma-addon
+    app.kubernetes.io/instance: agent-kourier
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: agent-kourier-cma
+    app.kubernetes.io/part-of: agent-kourier
+    app.kubernetes.io/version: dev
+    helm.sh/chart: agent-kourier-0.10.1
+  name: agent-kourier-cma
+  namespace: agent-kourier

@@ -35,6 +35,10 @@ type addOn struct {
 	pg       string     // its ci values file on Postgres with two replicas, and every optional setting
 	more     [][]string // more sets of arguments of its own, which must render
 
+	// api is its ci values file, if it has one, in which it calls the Kubernetes API and takes no caller tokens from a Secret (the
+	// CMA add-on's managed agents alone): its pod mounts its ServiceAccount token and no token file, and it is still granted no Role.
+	api string
+
 	// own are the add-on's own keys under addons.<name>, as dotted paths; every other key is one every add-on has.
 	own []string
 
@@ -83,7 +87,11 @@ func (a addOn) objectName() string { return "agent-kourier-" + a.name }
 
 // valueSets are every set of arguments of the add-on that the tests render, each of which must work.
 func (a addOn) valueSets() [][]string {
-	return append([][]string{a.on(), {"-f", values(a.sqlite)}, {"-f", values(a.pg)}}, a.more...)
+	sets := [][]string{a.on(), {"-f", values(a.sqlite)}, {"-f", values(a.pg)}}
+	if a.api != "" {
+		sets = append(sets, []string{"-f", values(a.api)})
+	}
+	return append(sets, a.more...)
 }
 
 var addOns = []addOn{
@@ -94,10 +102,13 @@ var addOns = []addOn{
 		postgres: "addons.cma.store.type=postgres,addons.cma.store.postgres.dsnSecret.name=cma-pg,addons.cma.store.postgres.dsnSecret.key=dsn",
 		sqlite:   "cma",
 		pg:       "cma-postgres",
-		own:      []string{"agentId", "environmentId", "anthropicApiKeySecret", "toolResultTimeout", "vaultIds", "networkPolicy.anthropic"},
+		api:      "cma-managed",
+		// The single agent beside the managed agents.
+		more: [][]string{{"-f", values("cma-managed"), "--set", cmaLegacy}},
+		own:  []string{"agentId", "environmentId", "anthropicApiKeySecret", "toolResultTimeout", "vaultIds", "managedAgents", "networkPolicy.anthropic"},
 		contract: []string{
 			"CMA_AGENT_ID", "CMA_ENVIRONMENT_ID", "ANTHROPIC_API_KEY", "LISTEN_ADDR", "PUBLIC_URL", "SESSION_IDLE_TTL", "TOOL_RESULT_TIMEOUT",
-			"CMA_VAULT_IDS", "AUTH_TOKEN_FILE", "AUTH_HEADER", "STORE", "SQLITE_PATH", "POSTGRES_DSN", "TASK_RETENTION", "LEASE_DURATION", "LEASE_RENEW_DEADLINE",
+			"CMA_VAULT_IDS", "CMA_ALLOWLIST_FILE", "CMA_MAX_AGENTS", "CMA_MAX_RUNNING_TURNS_PER_AGENT", "AUTH_TOKEN_FILE", "AUTH_HEADER", "STORE", "SQLITE_PATH", "POSTGRES_DSN", "TASK_RETENTION", "LEASE_DURATION", "LEASE_RENEW_DEADLINE",
 			"LEASE_RETRY_PERIOD", "ADVERTISE_URL", "POD_NAME", "LOG_LEVEL",
 			"POD_IP",     // the downward API's pod address, which ADVERTISE_URL refers to
 			"GOMEMLIMIT", // the Go runtime's, from the memory limit
@@ -113,8 +124,12 @@ var addOns = []addOn{
 			"OTEL_TRACES_EXPORTER": "otlp",
 		},
 		sqliteFrom: map[string]secretRef{"ANTHROPIC_API_KEY": {"anthropic", "apiKey"}},
-		ownOff:     [][]string{{"--set", "addons.cma.agentId=agent_x"}},
-		ownRefusals: []refusal{
+		ownOff: [][]string{
+			{"--set", "addons.cma.agentId=agent_x"},
+			{"--set", "addons.cma.managedAgents.enabled=true"},
+			{"--set", "addons.cma.managedAgents.enabled=true", "--set-json", `addons.cma.managedAgents.allowlist={"team-a":{"agentIds":["agent_x"]}}`},
+		},
+		ownRefusals: append([]refusal{
 			{"no agent", []string{"--set", "addons.cma.agentId="}, "addons.cma.enabled needs addons.cma.agentId", nil},
 			{"no environment", []string{"--set", "addons.cma.environmentId="}, "addons.cma.enabled needs addons.cma.environmentId", nil},
 			{"no API key Secret", []string{"--set", "addons.cma.anthropicApiKeySecret.name="}, "addons.cma.anthropicApiKeySecret.name and addons.cma.anthropicApiKeySecret.key", nil},
@@ -125,12 +140,14 @@ var addOns = []addOn{
 			// The add-on's own limit, which addons/cma/config's TestChartVaultLimit holds the schema to.
 			{"more vaults than the add-on takes", []string{"--set", "addons.cma.vaultIds={vlt_0,vlt_1,vlt_2,vlt_3,vlt_4,vlt_5,vlt_6,vlt_7,vlt_8,vlt_9,vlt_10,vlt_11,vlt_12,vlt_13,vlt_14,vlt_15,vlt_16}"}, "/addons/cma/vaultIds", nil},
 			{"a ServiceAccount setting, which the add-on has not", []string{"--set", "addons.cma.serviceAccount.annotations.a=b"}, "additional properties 'serviceAccount' not allowed", nil},
-		},
+		}, cmaManagedRefusals...),
 		policies: []policyCase{
 			// Agent Kourier and the scrapers; DNS (two ports), the Anthropic API.
 			{"cma", 2, false, []int{53, 53, 443}},
 			// Agent Kourier and the other replicas; DNS, the Anthropic API, the other replicas, the database, the collector.
 			{"cma-postgres", 2, true, []int{53, 53, 443, 8090, 5432, 4318}},
+			// Agent Kourier and the scrapers; DNS, the Anthropic API, the API server (networkPolicy.kubeApiServer's ports).
+			{"cma-managed", 2, false, []int{53, 53, 443, 443, 6443}},
 		},
 	},
 	{
@@ -448,91 +465,116 @@ func TestAddOnRefusals(t *testing.T) {
 	})
 }
 
-// TestAddOnDeploymentIsSafe: the add-on's pod has the broker's hardening, no Kubernetes API token, its credentials from Secrets (or the
-// ServiceAccount) only, only /data and /tmp writable, the accepted tokens as a file the kubelet keeps current, and the probes on its one port.
+// TestAddOnDeploymentIsSafe: the add-on's pod has the broker's hardening, no Kubernetes API token (unless it calls the API: a.api), its
+// credentials from Secrets (or the ServiceAccount) only, only /data and /tmp writable, the accepted tokens as a file the kubelet keeps
+// current (none with a.api), the probes on its one port, and no Role.
 func TestAddOnDeploymentIsSafe(t *testing.T) {
 	t.Parallel()
 	eachAddOn(t, func(t *testing.T, a addOn) {
-		objs := mustRender(t, "agent-kourier", "agent-kourier", "-f", values(a.sqlite))
-		d, env := a.deployment(t, objs)
-		pod := d.Spec.Template.Spec
-		if len(pod.Containers) != 1 {
-			t.Fatalf("containers %+v; want one", pod.Containers)
+		files := []string{a.sqlite}
+		if a.api != "" {
+			files = append(files, a.api)
 		}
-		c := pod.Containers[0]
-
-		if *d.Spec.Replicas != 1 || d.Spec.Strategy.Type != appsv1.RecreateDeploymentStrategyType {
-			t.Errorf("replicas %d, strategy %s; want one pod and Recreate on SQLite", *d.Spec.Replicas, d.Spec.Strategy.Type)
-		}
-		sc, psc := c.SecurityContext, pod.SecurityContext
-		if sc == nil || *sc.AllowPrivilegeEscalation || !*sc.ReadOnlyRootFilesystem || len(sc.Capabilities.Drop) != 1 || sc.Capabilities.Drop[0] != "ALL" ||
-			psc == nil || !*psc.RunAsNonRoot || *psc.RunAsUser != 65532 || psc.SeccompProfile == nil || psc.SeccompProfile.Type != corev1.SeccompProfileTypeRuntimeDefault {
-			t.Errorf("security contexts %+v and %+v; want non-root, RuntimeDefault seccomp, a read-only root, no escalation, every capability dropped", psc, sc)
-		}
-		var writable []string
-		for _, m := range c.VolumeMounts {
-			if !m.ReadOnly {
-				writable = append(writable, m.MountPath)
-			}
-		}
-		if slices.Sort(writable); !slices.Equal(writable, []string{"/data", "/tmp"}) {
-			t.Errorf("writable mounts %v; want /data and /tmp alone", writable)
-		}
-		var sa corev1.ServiceAccount
-		find(t, objs, "ServiceAccount", a.objectName(), &sa)
-		if pod.ServiceAccountName != a.objectName() || pod.AutomountServiceAccountToken == nil || *pod.AutomountServiceAccountToken ||
-			sa.AutomountServiceAccountToken == nil || *sa.AutomountServiceAccountToken {
-			t.Errorf("ServiceAccount %q, pod automount %v, ServiceAccount automount %v; want the add-on's own, with no token mounted", pod.ServiceAccountName, pod.AutomountServiceAccountToken, sa.AutomountServiceAccountToken)
-		}
-		if slices.ContainsFunc(objs, func(o object) bool {
-			return (o.kind() == "Role" || o.kind() == "RoleBinding") && strings.HasSuffix(o.name(), "-"+a.name)
-		}) {
-			t.Errorf("objects %v; the add-on is granted nothing", kinds(objs))
-		}
-		// The startup probe asks /readyz, so it bounds the leader's start-up work; liveness asks /healthz, which a long takeover
-		// does not fail.
-		if c.StartupProbe.HTTPGet.Path != "/readyz" || c.LivenessProbe.HTTPGet.Path != "/healthz" || c.ReadinessProbe.HTTPGet.Path != "/readyz" ||
-			c.ReadinessProbe.HTTPGet.Port.String() != "http" {
-			t.Errorf("probes %s, %s, %s on %s; want /readyz, /healthz and /readyz on http", c.StartupProbe.HTTPGet.Path, c.LivenessProbe.HTTPGet.Path, c.ReadinessProbe.HTTPGet.Path, c.ReadinessProbe.HTTPGet.Port.String())
-		}
-		if len(c.Ports) != 1 || c.Ports[0].Name != "http" || c.Ports[0].ContainerPort != 8090 || c.Ports[0].HostPort != 0 || pod.HostNetwork {
-			t.Errorf("ports %+v, hostNetwork %v; want http on 8090, never on the host", c.Ports, pod.HostNetwork)
-		}
-		if c.Resources.Limits.Memory().IsZero() || c.Resources.Requests.Memory().IsZero() {
-			t.Errorf("resources %+v; want memory requests and limits", c.Resources)
-		}
-		from := map[string]secretRef{}
-		for _, e := range c.Env {
-			if e.ValueFrom == nil {
-				continue
-			}
-			if r := e.ValueFrom.SecretKeyRef; r == nil || e.Value != "" {
-				t.Errorf("env %s from %+v; on SQLite a variable from a source is from a Secret", e.Name, e.ValueFrom)
-			} else {
-				from[e.Name] = secretRef{r.Name, r.Key}
-			}
-		}
-		if !maps.Equal(from, a.sqliteFrom) {
-			t.Errorf("env from Secrets %v; want %v", from, a.sqliteFrom)
-		}
-
-		// The tokens: a read-only Secret volume, the one key as the file AUTH_TOKEN_FILE names, never by subPath (which the kubelet does not update).
-		var auth *corev1.Volume
-		for i := range pod.Volumes {
-			if pod.Volumes[i].Name == "auth" {
-				auth = &pod.Volumes[i]
-			}
-		}
-		token := a.name + "-token"
-		if auth == nil || auth.Secret == nil || auth.Secret.SecretName != token || len(auth.Secret.Items) != 1 || auth.Secret.Items[0].Key != "token" ||
-			auth.Secret.DefaultMode == nil || *auth.Secret.DefaultMode != 0o440 {
-			t.Fatalf("volume auth %+v; want the Secret %s's key token, readable by the pod's group alone", auth, token)
-		}
-		mount := c.VolumeMounts[slices.IndexFunc(c.VolumeMounts, func(m corev1.VolumeMount) bool { return m.Name == "auth" })]
-		if !mount.ReadOnly || mount.SubPath != "" || env["AUTH_TOKEN_FILE"].Value != mount.MountPath+"/"+auth.Secret.Items[0].Path {
-			t.Errorf("mount %+v, AUTH_TOKEN_FILE %q; want the file of the read-only mount, without subPath", mount, env["AUTH_TOKEN_FILE"].Value)
+		for _, file := range files {
+			t.Run(file, func(t *testing.T) {
+				t.Parallel()
+				deploymentIsSafe(t, a, file, file == a.api)
+			})
 		}
 	})
+}
+
+// deploymentIsSafe is TestAddOnDeploymentIsSafe for one values file of the add-on; api says whether the add-on calls the Kubernetes API
+// there, with no caller-token Secret.
+func deploymentIsSafe(t *testing.T, a addOn, file string, api bool) {
+	t.Helper()
+	objs := mustRender(t, "agent-kourier", "agent-kourier", "-f", values(file))
+	d, env := a.deployment(t, objs)
+	pod := d.Spec.Template.Spec
+	if len(pod.Containers) != 1 {
+		t.Fatalf("containers %+v; want one", pod.Containers)
+	}
+	c := pod.Containers[0]
+
+	if *d.Spec.Replicas != 1 || d.Spec.Strategy.Type != appsv1.RecreateDeploymentStrategyType {
+		t.Errorf("replicas %d, strategy %s; want one pod and Recreate on SQLite", *d.Spec.Replicas, d.Spec.Strategy.Type)
+	}
+	sc, psc := c.SecurityContext, pod.SecurityContext
+	if sc == nil || *sc.AllowPrivilegeEscalation || !*sc.ReadOnlyRootFilesystem || len(sc.Capabilities.Drop) != 1 || sc.Capabilities.Drop[0] != "ALL" ||
+		psc == nil || !*psc.RunAsNonRoot || *psc.RunAsUser != 65532 || psc.SeccompProfile == nil || psc.SeccompProfile.Type != corev1.SeccompProfileTypeRuntimeDefault {
+		t.Errorf("security contexts %+v and %+v; want non-root, RuntimeDefault seccomp, a read-only root, no escalation, every capability dropped", psc, sc)
+	}
+	var writable []string
+	for _, m := range c.VolumeMounts {
+		if !m.ReadOnly {
+			writable = append(writable, m.MountPath)
+		}
+	}
+	if slices.Sort(writable); !slices.Equal(writable, []string{"/data", "/tmp"}) {
+		t.Errorf("writable mounts %v; want /data and /tmp alone", writable)
+	}
+	// The ServiceAccount never mounts its token by default; the pod mounts it only where the add-on calls the API.
+	var sa corev1.ServiceAccount
+	find(t, objs, "ServiceAccount", a.objectName(), &sa)
+	if pod.ServiceAccountName != a.objectName() || pod.AutomountServiceAccountToken == nil || *pod.AutomountServiceAccountToken != api ||
+		sa.AutomountServiceAccountToken == nil || *sa.AutomountServiceAccountToken {
+		t.Errorf("ServiceAccount %q, pod automount %v, ServiceAccount automount %v; want the add-on's own, with its token mounted in the pod %v", pod.ServiceAccountName, pod.AutomountServiceAccountToken, sa.AutomountServiceAccountToken, api)
+	}
+	if slices.ContainsFunc(objs, func(o object) bool {
+		return (o.kind() == "Role" || o.kind() == "RoleBinding") && strings.HasPrefix(o.name(), a.objectName())
+	}) {
+		t.Errorf("objects %v; the add-on is granted nothing in a namespace", kinds(objs))
+	}
+	// The startup probe asks /readyz, so it bounds the leader's start-up work; liveness asks /healthz, which a long takeover
+	// does not fail.
+	if c.StartupProbe.HTTPGet.Path != "/readyz" || c.LivenessProbe.HTTPGet.Path != "/healthz" || c.ReadinessProbe.HTTPGet.Path != "/readyz" ||
+		c.ReadinessProbe.HTTPGet.Port.String() != "http" {
+		t.Errorf("probes %s, %s, %s on %s; want /readyz, /healthz and /readyz on http", c.StartupProbe.HTTPGet.Path, c.LivenessProbe.HTTPGet.Path, c.ReadinessProbe.HTTPGet.Path, c.ReadinessProbe.HTTPGet.Port.String())
+	}
+	if len(c.Ports) != 1 || c.Ports[0].Name != "http" || c.Ports[0].ContainerPort != 8090 || c.Ports[0].HostPort != 0 || pod.HostNetwork {
+		t.Errorf("ports %+v, hostNetwork %v; want http on 8090, never on the host", c.Ports, pod.HostNetwork)
+	}
+	if c.Resources.Limits.Memory().IsZero() || c.Resources.Requests.Memory().IsZero() {
+		t.Errorf("resources %+v; want memory requests and limits", c.Resources)
+	}
+	from := map[string]secretRef{}
+	for _, e := range c.Env {
+		if e.ValueFrom == nil {
+			continue
+		}
+		if r := e.ValueFrom.SecretKeyRef; r == nil || e.Value != "" {
+			t.Errorf("env %s from %+v; on SQLite a variable from a source is from a Secret", e.Name, e.ValueFrom)
+		} else {
+			from[e.Name] = secretRef{r.Name, r.Key}
+		}
+	}
+	if !maps.Equal(from, a.sqliteFrom) {
+		t.Errorf("env from Secrets %v; want %v", from, a.sqliteFrom)
+	}
+
+	// The tokens: a read-only Secret volume, the one key as the file AUTH_TOKEN_FILE names, never by subPath (which the kubelet does not
+	// update). With api, no caller-token Secret: neither the volume nor the variable.
+	var auth *corev1.Volume
+	for i := range pod.Volumes {
+		if pod.Volumes[i].Name == "auth" {
+			auth = &pod.Volumes[i]
+		}
+	}
+	if api {
+		if _, has := env["AUTH_TOKEN_FILE"]; auth != nil || has {
+			t.Errorf("volume auth %+v, AUTH_TOKEN_FILE %q; want neither", auth, env["AUTH_TOKEN_FILE"].Value)
+		}
+		return
+	}
+	token := a.name + "-token"
+	if auth == nil || auth.Secret == nil || auth.Secret.SecretName != token || len(auth.Secret.Items) != 1 || auth.Secret.Items[0].Key != "token" ||
+		auth.Secret.DefaultMode == nil || *auth.Secret.DefaultMode != 0o440 {
+		t.Fatalf("volume auth %+v; want the Secret %s's key token, readable by the pod's group alone", auth, token)
+	}
+	mount := c.VolumeMounts[slices.IndexFunc(c.VolumeMounts, func(m corev1.VolumeMount) bool { return m.Name == "auth" })]
+	if !mount.ReadOnly || mount.SubPath != "" || env["AUTH_TOKEN_FILE"].Value != mount.MountPath+"/"+auth.Secret.Items[0].Path {
+		t.Errorf("mount %+v, AUTH_TOKEN_FILE %q; want the file of the read-only mount, without subPath", mount, env["AUTH_TOKEN_FILE"].Value)
+	}
 }
 
 // TestAddOnImage: the add-on's image defaults to its repository at the chart's appVersion, as Agent Kourier's does, and a digest wins.

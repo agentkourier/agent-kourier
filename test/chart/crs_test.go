@@ -390,7 +390,8 @@ func TestTierValuesNameTheirRoute(t *testing.T) {
 
 // TestExplicitFilesRouteIsTheConfigMapRoute: with config.source files, which every values file that means it now says, the chart renders what it
 // rendered before the route of custom resources was the default (the golden files say so object by object); this says what that means. No
-// CRD, ClusterRole or custom resource, no environment variable of the other route, and the ConfigMap mounted where the broker reads its directory.
+// CRD, ClusterRole or custom resource of the broker's, no environment variable of the other route, and the ConfigMap mounted where the broker
+// reads its directory.
 func TestExplicitFilesRouteIsTheConfigMapRoute(t *testing.T) {
 	t.Parallel()
 	helmPath(t)
@@ -402,6 +403,10 @@ func TestExplicitFilesRouteIsTheConfigMapRoute(t *testing.T) {
 			t.Parallel()
 			objs := mustRender(t, tc.release, tc.namespace, "-f", values(tc.name))
 			for _, o := range objs {
+				// The CMA add-on's own CRD and ClusterRole, which addons.cma.managedAgents renders on either route (cmaaddon_test.go).
+				if cmaManagedAgentsObject(o) {
+					continue
+				}
 				if o.kind() == "CustomResourceDefinition" || o.kind() == "ClusterRole" || o.kind() == "ClusterRoleBinding" || strings.HasPrefix(str(o["apiVersion"]), "agentkourier.dev/") {
 					t.Errorf("the files route rendered %s %s, which only the route of custom resources makes", o.kind(), o.name())
 				}

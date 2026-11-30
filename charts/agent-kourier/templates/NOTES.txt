@@ -1,0 +1,8 @@
+{{- /* What helm install and upgrade print after the release's objects: notes on what is deprecated in these values, and nothing else. */ -}}
+{{- $cma := dict "ctx" . "name" "cma" }}
+{{- if and (include "agentkourier.addon.enabled" $cma) (include "agentkourier.addon.cma.legacy" $cma) }}
+The single agent of the Claude Managed Agents add-on (addons.cma.agentId and addons.cma.environmentId, served at /a2a) is deprecated,
+and a later release removes it. Declare each agent as a ClaudeManagedAgent in its team's namespace and turn on addons.cma.managedAgents
+instead: https://agentkourier.dev/how-to/connect-claude-managed-agents/
+A thread whose AgentBackend moves from /a2a to a ClaudeManagedAgent's URL starts a new session.
+{{- end }}

@@ -1,0 +1,22 @@
+{{- /* With managed agents, the ClaudeManagedAgent CRD that `make cma-crds` generates from addons/cma/api/v1alpha1 into
+       files/addons/cma/crds, as it is, with additions to the metadata, as templates/crds.yaml adds them to the broker's: the add-on's labels,
+       and the annotations helm.sh/resource-policy keep (a Helm uninstall, or turning managed agents off, leaves it, and with it every
+       ClaudeManagedAgent of the cluster) and argocd.argoproj.io/sync-options Prune=false,Delete=false (the same for Argo CD; taken from
+       Argo CD's documentation, not run here). It renders whatever config.source is, unless crds.install is false: a platform that applies
+       the CRD itself. The file is not parsed and written again, which could change a number's form; the lines go in after the one that
+       opens the metadata. */ -}}
+{{- $addon := dict "ctx" . "name" "cma" }}
+{{- if include "agentkourier.addon.enabled" $addon }}
+{{- $install := (.Values.crds).install }}
+{{- if and (include "agentkourier.addon.cma.managed" $addon) (or (kindIs "invalid" $install) $install) }}
+{{- range $path, $_ := .Files.Glob "files/addons/cma/crds/*.yaml" }}
+{{- $text := $.Files.Get $path }}
+{{- $opening := "(?m)^metadata:\n  annotations:\n" }}
+{{- if not (regexMatch $opening $text) }}
+{{- fail (printf "%s does not open its metadata with annotations, as controller-gen writes it, so the chart cannot add its own" $path) }}
+{{- end }}
+{{- $added := printf "metadata:\n  labels:\n%s\n  annotations:\n    helm.sh/resource-policy: keep\n    argocd.argoproj.io/sync-options: Prune=false,Delete=false\n" (include "agentkourier.addon.labels" $addon | indent 4) }}
+{{ regexReplaceAllLiteral $opening $text $added | trim }}
+{{ end }}
+{{- end }}
+{{- end }}

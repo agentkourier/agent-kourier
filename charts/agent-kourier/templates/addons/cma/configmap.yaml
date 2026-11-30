@@ -1,0 +1,17 @@
+{{- /* With managed agents, the operator's allowlist (addons.cma.managedAgents.allowlist), as the JSON the add-on reads from the file that
+       CMA_ALLOWLIST_FILE names. The pod is not rolled on a change: the kubelet updates the mounted file in place, and the add-on reads it
+       again every few seconds. */}}
+{{- $addon := dict "ctx" . "name" "cma" }}
+{{- if include "agentkourier.addon.enabled" $addon }}
+{{- if include "agentkourier.addon.cma.managed" $addon }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "agentkourier.addon.cma.allowlistName" $addon }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "agentkourier.addon.labels" $addon | nindent 4 }}
+data:
+  {{ include "agentkourier.addon.cma.allowlistKey" $addon }}: {{ .Values.addons.cma.managedAgents.allowlist | toJson | quote }}
+{{- end }}
+{{- end }}

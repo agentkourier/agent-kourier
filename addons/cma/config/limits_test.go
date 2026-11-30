@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"testing"
 
 	"github.com/agentkourier/agent-kourier/addons/kit/limitsdoc"
@@ -37,10 +39,7 @@ func TestAllowlistLimitsPage(t *testing.T) {
 // TestChartVaultLimit holds the chart's schema to the add-on's limit: addons.cma.vaultIds has maxItems maxVaultIDs, so
 // that a render refuses a list the add-on would refuse at start, rather than the add-on's pod failing after an upgrade.
 func TestChartVaultLimit(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "charts", "agent-kourier", "values.schema.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	raw := chartFile(t, "values.schema.json")
 	var s struct {
 		Properties struct {
 			Addons struct {
@@ -62,6 +61,99 @@ func TestChartVaultLimit(t *testing.T) {
 	got := s.Properties.Addons.Properties.CMA.Properties.VaultIDs.MaxItems
 	if got == nil || *got != maxVaultIDs {
 		t.Errorf("values.schema.json addons.cma.vaultIds.maxItems = %v, want %d (maxVaultIDs)", deref(got), maxVaultIDs)
+	}
+}
+
+// chartFile is a file of the chart, charts/agent-kourier, from this package's directory.
+func chartFile(t *testing.T, name string) []byte {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "charts", "agent-kourier", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+// bounds is a schema's minimum and maximum, or minItems and maxItems, unset when nil.
+type bounds struct {
+	Minimum  *int `json:"minimum"`
+	Maximum  *int `json:"maximum"`
+	MaxItems *int `json:"maxItems"`
+}
+
+// TestChartManagedAgentsLimits holds the chart's schema for addons.cma.managedAgents to the add-on's limits, so that a render refuses
+// what the add-on would refuse at start: maxAgents and maxRunningTurnsPerAgent from 1 to their ceilings, and the allowlist's most
+// namespaces and IDs of a kind per namespace. The allowlist file's size, 1 MiB, is not a rule the schema can state; the chart's
+// values comment says it. It also holds the defaults that values.yaml writes for the two integer settings to the add-on's.
+func TestChartManagedAgentsLimits(t *testing.T) {
+	var s struct {
+		Properties struct {
+			Addons struct {
+				Properties struct {
+					CMA struct {
+						Properties struct {
+							ManagedAgents struct {
+								Properties struct {
+									MaxAgents       bounds `json:"maxAgents"`
+									MaxRunningTurns bounds `json:"maxRunningTurnsPerAgent"`
+									Allowlist       struct {
+										MaxProperties        *int `json:"maxProperties"`
+										AdditionalProperties struct {
+											Properties map[string]bounds `json:"properties"`
+										} `json:"additionalProperties"`
+									} `json:"allowlist"`
+								} `json:"properties"`
+							} `json:"managedAgents"`
+						} `json:"properties"`
+					} `json:"cma"`
+				} `json:"properties"`
+			} `json:"addons"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal(chartFile(t, "values.schema.json"), &s); err != nil {
+		t.Fatal(err)
+	}
+	m := s.Properties.Addons.Properties.CMA.Properties.ManagedAgents.Properties
+	for _, tc := range []struct {
+		name     string
+		got      bounds
+		ceiling  int
+		constant string
+	}{
+		{"maxAgents", m.MaxAgents, maxAgentsCeiling, "maxAgentsCeiling"},
+		{"maxRunningTurnsPerAgent", m.MaxRunningTurns, maxRunningTurnsCeiling, "maxRunningTurnsCeiling"},
+	} {
+		if deref(tc.got.Minimum) != 1 || deref(tc.got.Maximum) != tc.ceiling {
+			t.Errorf("values.schema.json addons.cma.managedAgents.%s from %v to %v, want 1 to %d (%s)", tc.name, deref(tc.got.Minimum), deref(tc.got.Maximum), tc.ceiling, tc.constant)
+		}
+	}
+	if got := m.Allowlist.MaxProperties; deref(got) != maxAllowlistNamespaces {
+		t.Errorf("values.schema.json addons.cma.managedAgents.allowlist.maxProperties = %v, want %d (maxAllowlistNamespaces)", deref(got), maxAllowlistNamespaces)
+	}
+	ids := m.Allowlist.AdditionalProperties.Properties
+	for _, key := range []string{agentIDsKey, environmentIDsKey, vaultIDsKey} {
+		if got := ids[key].MaxItems; deref(got) != maxAllowlistIDs {
+			t.Errorf("values.schema.json addons.cma.managedAgents.allowlist.*.%s.maxItems = %v, want %d (maxAllowlistIDs)", key, deref(got), maxAllowlistIDs)
+		}
+	}
+	if len(ids) != 3 {
+		t.Errorf("values.schema.json addons.cma.managedAgents.allowlist entries have the keys %v, want the three the add-on reads", ids)
+	}
+
+	c, err := parse(env(nil))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	values := chartFile(t, "values.yaml")
+	for key, want := range map[string]int{"maxAgents": c.MaxAgents, "maxRunningTurnsPerAgent": c.MaxRunningTurnsPerAgent} {
+		found := regexp.MustCompile(`(?m)^\s+`+key+`:\s*([0-9]+)\s*$`).FindAllSubmatch(values, -1)
+		if len(found) != 1 {
+			t.Errorf("values.yaml has %d lines %s: <number>, and this test reads exactly one", len(found), key)
+			continue
+		}
+		if got, _ := strconv.Atoi(string(found[0][1])); got != want {
+			t.Errorf("values.yaml addons.cma.managedAgents.%s: %d, want the add-on's default %d", key, got, want)
+		}
 	}
 }
 
