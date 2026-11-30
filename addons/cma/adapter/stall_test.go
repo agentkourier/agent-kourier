@@ -14,7 +14,7 @@ const permissionAllow = "allow"
 func newStallHandler(t *testing.T, fake *fakeBackend, timeout time.Duration) *a2aclient.Client {
 	t.Helper()
 	st := newStore(t, nil)
-	return serve(t, &Executor{Backend: fake, Store: st, Keepalive: time.Hour, ToolResultTimeout: timeout}, st, nil)
+	return serve(t, legacyExec(fake, &Executor{Store: st, Keepalive: time.Hour, ToolResultTimeout: timeout}), st, nil)
 }
 
 func statusText(task *a2a.Task) string {

@@ -1,5 +1,6 @@
-// Package adapter serves an A2A agent backed by a Claude Managed Agents (CMA) agent, so that an A2A client such as
-// Agent Kourier can drive it. One A2A context is one CMA session; one A2A task is one turn of that session.
+// Package adapter serves A2A agents backed by Claude Managed Agents (CMA) agents, so that an A2A client such as Agent
+// Kourier can drive them. Each agent is a store owner (Executor.ServeOwner); one A2A context of an owner is one CMA
+// session; one A2A task is one turn of that session.
 package adapter
 
 import (
@@ -8,32 +9,56 @@ import (
 	"time"
 )
 
-// Backend is the part of the Managed Agents API the adapter uses. SDK implements it over the Anthropic Go SDK; tests
+// Creator creates the sessions of one agent: its agent, in its environment, with its vaults. SDK implements it; tests
 // use a fake.
-type Backend interface {
-	// CreateSession starts a session of the configured agent in the configured environment and returns its ID.
+type Creator interface {
+	// CreateSession starts a session of the agent in its environment and returns its ID.
 	CreateSession(ctx context.Context, title string, metadata map[string]string) (string, error)
+}
+
+// Sessions is the part of the Managed Agents API that acts on the workspace's sessions, whichever agent created them:
+// one client serves every agent, and archives the session of an agent the adapter no longer serves. SDK implements
+// it; tests use a fake.
+type Sessions interface {
 	// Stream opens the session's live event stream. It delivers only events that happen after it opens, so the
 	// adapter opens it before it sends anything.
 	Stream(ctx context.Context, sessionID string) (EventStream, error)
 	// Send sends client events to the session.
 	Send(ctx context.Context, sessionID string, events ...Outbound) error
-	// Sessions lists the configured agent's sessions in the configured environment that are not archived and carry
-	// an A2A context ID (metadata contextMetadataKey): the ones this adapter made.
-	Sessions(ctx context.Context) ([]SessionInfo, error)
+	// AllSessions lists the workspace's sessions that are not archived or terminated and carry an A2A context ID
+	// (metadata contextMetadataKey), of every agent and environment: the ones an adapter made. The API's listing has no
+	// filter by environment or metadata, so the adapter groups them itself.
+	AllSessions(ctx context.Context) ([]SessionInfo, error)
 	// Archive makes the session read-only and releases its sandbox. It cannot be undone.
 	Archive(ctx context.Context, sessionID string) error
 }
 
-// contextMetadataKey is the session metadata key that holds the A2A context ID, so a restarted adapter can find each
-// context's session again.
-const contextMetadataKey = "a2a_context_id"
+// Backend is a Creator and the workspace's Sessions in one, as SDK is: the legacy agent's, which NewBackend builds.
+type Backend interface {
+	Creator
+	Sessions
+}
+
+// The session metadata keys the adapter sets. contextMetadataKey holds the A2A context ID, so a restarted adapter can
+// find each context's session again. ownerMetadataKey holds the store owner of a ClaudeManagedAgent's session, so that
+// a restart reconciles each agent's contexts with that agent's sessions alone. The legacy agent's sessions carry no
+// owner, as an earlier release created them: every install on a workspace runs its legacy agent as the same owner
+// (auth.Caller), and a session without an owner is the legacy agent's only when it runs that agent in that
+// environment.
+const (
+	contextMetadataKey = "a2a_context_id"
+	ownerMetadataKey   = "a2a_owner"
+)
 
 // SessionInfo is what the adapter reads of an existing session.
 type SessionInfo struct {
-	ID         string
-	ContextID  string
-	LastActive time.Time
+	ID        string
+	ContextID string
+	// Owner is the session's ownerMetadataKey, or empty for a legacy agent's session.
+	Owner string
+	// AgentID and EnvironmentID are the agent the session runs and the environment it runs in.
+	AgentID, EnvironmentID string
+	LastActive             time.Time
 }
 
 // EventStream is a session's live event stream.

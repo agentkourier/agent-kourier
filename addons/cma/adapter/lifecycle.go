@@ -2,26 +2,37 @@ package adapter
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"time"
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/a2aproject/a2a-go/v2/a2asrv"
 
 	"github.com/agentkourier/agent-kourier/addons/cma/store"
+	"github.com/agentkourier/agent-kourier/addons/kit/auth"
 	"github.com/agentkourier/agent-kourier/addons/kit/runtime"
 	kitstore "github.com/agentkourier/agent-kourier/addons/kit/store"
 	"github.com/agentkourier/agent-kourier/addons/kit/telemetry"
 )
 
-// Restore loads each context's session from the store and reconciles it with the sessions this adapter made in CMA,
-// which carry their context ID in their metadata:
+// Restore loads each context's session from the store and reconciles it with the sessions the adapter made in CMA,
+// which carry their context ID in their metadata. It lists the workspace's sessions once and groups them by owner: a
+// ClaudeManagedAgent's session carries its owner (ownerMetadataKey); one without an owner is the legacy agent's when it
+// runs the legacy agent in its environment, and otherwise none of this adapter's. Each owner the executor serves is
+// reconciled with its own sessions alone, on its agent and environment:
 //
 //   - The stored session stays while CMA still lists it unarchived. CMA's other sessions for the context, which only a
 //     crash between creating a session and storing it can leave, are archived.
 //   - A context the store lacks, whose session CMA lists, adopts it (the one active last, when there are several; the
 //     others are archived), and the store records it.
-//   - A stored session that CMA no longer lists (archived, terminated, or in another environment) is forgotten, with
-//     the context's tasks: the context's next message starts a new session.
+//   - A stored session that CMA no longer lists (archived, terminated, or on another agent or environment) is
+//     forgotten, with the context's tasks: the context's next message starts a new session.
+//   - A session the owner has on another agent or environment than the one it is served on is archived as superseded.
+//
+// The contexts of an owner the executor does not serve (a ClaudeManagedAgent removed while no leader ran) are archived
+// and forgotten, with that owner's other listed sessions; a session that fails to archive keeps its context, for the
+// upkeep to try again. The sessions of an owner with no stored context are left alone: another install's.
 //
 // A context the executor already has is left alone. The runtime calls it when this replica takes over as the leader,
 // before it fails the turns a restart cut off and serves (runtime.Restorer); it fails, and stops the takeover, when the
@@ -31,25 +42,87 @@ func (e *Executor) Restore(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("read the stored sessions: %w", err)
 	}
-	infos, err := e.Backend.Sessions(ctx)
+	infos, err := e.Sessions.AllSessions(ctx)
 	if err != nil {
 		return fmt.Errorf("list sessions: %w", err)
 	}
-	listed := map[string][]SessionInfo{}
-	for _, info := range infos {
-		listed[info.ContextID] = append(listed[info.ContextID], info)
-	}
-	known := map[string]store.Session{}
+	served := e.served()
+	known := map[string][]store.Session{}
 	for _, s := range stored {
-		known[s.ContextID] = s
+		known[s.Owner] = append(known[s.Owner], s)
+	}
+	listed := map[string][]SessionInfo{}
+	var superseded []SessionInfo
+	for _, info := range infos {
+		owner := info.Owner
+		if owner == "" {
+			legacy, ok := served[auth.Caller]
+			if !ok || info.AgentID != legacy.AgentID || info.EnvironmentID != legacy.EnvironmentID {
+				continue // another install's, or an earlier release's of an agent this one does not run
+			}
+			owner = auth.Caller
+		}
+		if agent, ok := served[owner]; ok && (info.AgentID != agent.AgentID || info.EnvironmentID != agent.EnvironmentID) {
+			superseded = append(superseded, info)
+			continue
+		}
+		listed[owner] = append(listed[owner], info)
 	}
 	now := e.clock()
+	var total restoreCount
+	for owner := range served {
+		n, err := e.restoreOwner(ctx, owner, known[owner], listed[owner], now)
+		if err != nil {
+			return err
+		}
+		total.add(n)
+	}
+	for owner, contexts := range known {
+		if _, ok := served[owner]; ok {
+			continue
+		}
+		n, err := e.restoreUnserved(ctx, owner, contexts, listed[owner], now)
+		if err != nil {
+			return err
+		}
+		total.removed += n
+	}
+	for _, info := range superseded {
+		e.archive(ctx, info.Owner, info.ID, ArchiveSuperseded)
+	}
+	e.logger().Info("restored sessions", "agents", len(served), "contexts", total.contexts, "adopted", total.adopted,
+		"forgotten", total.forgotten, "superseded", total.superseded+len(superseded), "removed", total.removed)
+	return nil
+}
+
+// restoreCount is what a restore did.
+type restoreCount struct{ contexts, adopted, forgotten, superseded, removed int }
+
+func (c *restoreCount) add(o restoreCount) {
+	c.contexts += o.contexts
+	c.adopted += o.adopted
+	c.forgotten += o.forgotten
+	c.superseded += o.superseded
+	c.removed += o.removed
+}
+
+// restoreOwner reconciles a served owner's stored sessions, known, with the sessions CMA lists for it on its agent and
+// environment, listed (Restore).
+func (e *Executor) restoreOwner(ctx context.Context, owner string, known []store.Session, listed []SessionInfo, now time.Time) (restoreCount, error) {
+	byContext := map[string][]SessionInfo{}
+	for _, info := range listed {
+		byContext[info.ContextID] = append(byContext[info.ContextID], info)
+	}
+	stored := map[string]store.Session{}
+	for _, s := range known {
+		stored[s.ContextID] = s
+	}
 	keep := map[string]store.Session{}
 	adopted := map[string]bool{}
 	var superseded []string
-	for contextID, list := range listed {
+	for contextID, list := range byContext {
 		chosen := -1
-		if s, ok := known[contextID]; ok {
+		if s, ok := stored[contextID]; ok {
 			for i, info := range list {
 				if info.ID == s.SessionID {
 					chosen = i
@@ -71,81 +144,134 @@ func (e *Executor) Restore(ctx context.Context) error {
 			}
 		}
 		last := list[chosen].LastActive
-		if s, ok := known[contextID]; ok && !adopted[contextID] {
+		if s, ok := stored[contextID]; ok && !adopted[contextID] {
 			last = s.LastActive
 		}
 		if last.IsZero() { // no activity time: the idle clock starts now rather than archiving at once
 			last = now
 		}
-		keep[contextID] = store.Session{ContextID: contextID, SessionID: list[chosen].ID, LastActive: last}
+		keep[contextID] = store.Session{Owner: owner, ContextID: contextID, SessionID: list[chosen].ID, LastActive: last}
 	}
 
 	e.mu.Lock()
 	if e.sessions == nil {
-		e.sessions = map[string]*contextSession{}
+		e.sessions = map[sessionKey]*contextSession{}
 	}
 	var add []store.Session
 	for contextID, s := range keep {
-		if _, ok := e.sessions[contextID]; !ok {
-			e.sessions[contextID] = &contextSession{id: s.SessionID, lastActive: s.LastActive}
+		key := sessionKey{owner, contextID}
+		if _, ok := e.sessions[key]; !ok {
+			e.sessions[key] = &contextSession{id: s.SessionID, lastActive: s.LastActive}
 			add = append(add, s)
 		}
 	}
 	e.mu.Unlock()
 
-	adoptions := 0
+	n := restoreCount{contexts: len(add), superseded: len(superseded)}
 	for _, s := range add {
 		if !adopted[s.ContextID] {
 			continue
 		}
 		if err := e.Store.PutSession(ctx, s); err != nil {
-			return fmt.Errorf("store an adopted session: %w", err)
+			return n, fmt.Errorf("store an adopted session: %w", err)
 		}
-		adoptions++
+		n.adopted++
 	}
-	forgotten := 0
-	for contextID, s := range known {
+	for contextID, s := range stored {
 		if _, ok := keep[contextID]; ok {
 			continue
 		}
-		e.logger().Info("forgetting a context whose session CMA no longer lists", "context", contextID, "session", s.SessionID)
-		if err := e.Store.ForgetSession(ctx, contextID, s.SessionID, now); err != nil {
-			return fmt.Errorf("forget context %s: %w", contextID, err)
+		e.logger().Info("forgetting a context whose session CMA no longer lists", "agent", agentLabel(owner), "context", contextID,
+			"session", s.SessionID)
+		if err := e.Store.ForgetSession(ctx, owner, contextID, s.SessionID, now); err != nil {
+			return n, fmt.Errorf("forget context %s: %w", contextID, err)
 		}
-		e.Metrics.SessionArchived(ArchiveGone)
-		forgotten++
+		e.Metrics.SessionArchived(owner, ArchiveGone)
+		n.forgotten++
 	}
 	for _, id := range superseded {
-		if err := e.Backend.Archive(ctx, id); err != nil {
-			e.logger().Warn("archive a superseded session", "session", id, "error", err)
-			continue
-		}
-		e.Metrics.SessionArchived(ArchiveSuperseded)
+		e.archive(ctx, owner, id, ArchiveSuperseded)
 	}
-	e.logger().Info("restored sessions", "contexts", len(add), "adopted", adoptions, "forgotten", forgotten, "superseded", len(superseded))
-	return nil
+	return n, nil
 }
 
+// restoreUnserved archives the sessions of an owner the executor does not serve, the stored ones and the listed ones,
+// and forgets each stored context whose session it archived. It returns how many it archived. A session that fails to
+// archive is logged, and keeps its context for the upkeep to release; a forget that fails stops it.
+func (e *Executor) restoreUnserved(ctx context.Context, owner string, known []store.Session, listed []SessionInfo, now time.Time) (int, error) {
+	archived := map[string]bool{}
+	for _, s := range known {
+		if !archived[s.SessionID] && !e.archive(ctx, owner, s.SessionID, ArchiveRemoved) {
+			continue
+		}
+		archived[s.SessionID] = true
+		if err := e.Store.ForgetSession(ctx, owner, s.ContextID, s.SessionID, now); err != nil {
+			return len(archived), fmt.Errorf("forget context %s of agent %s: %w", s.ContextID, agentLabel(owner), err)
+		}
+	}
+	for _, info := range listed {
+		if !archived[info.ID] && e.archive(ctx, owner, info.ID, ArchiveRemoved) {
+			archived[info.ID] = true
+		}
+	}
+	return len(archived), nil
+}
+
+// archive archives an owner's session and counts it under reason, or logs why it could not, and reports whether it
+// did.
+func (e *Executor) archive(ctx context.Context, owner, session string, reason ArchiveReason) bool {
+	if err := e.Sessions.Archive(ctx, session); err != nil {
+		e.logger().Warn("archive a "+string(reason)+" session", "agent", agentLabel(owner), "session", session, "error", err)
+		return false
+	}
+	e.Metrics.SessionArchived(owner, reason)
+	return true
+}
+
+// letGo archives the session of an owner's context that left the map when a turn of it ended, or its creation did, and
+// forgets the context once it has, without its tasks: a2a-go may still be writing the task of the turn that just ended,
+// which keeps it until TASK_RETENTION. A session that fails to archive keeps its context in the store: a removed
+// owner's for the upkeep or the next restore to release, a retired owner's until the context's next turn records its
+// new session (the next restore archives the old one as superseded).
+func (e *Executor) letGo(ctx context.Context, key sessionKey, session string, reason ArchiveReason) {
+	if !e.archive(ctx, key.owner, session, reason) {
+		return
+	}
+	if err := e.Store.ForgetSession(ctx, key.owner, key.contextID, session, time.Unix(0, 0)); err != nil {
+		e.logger().Warn("forget the context of an archived session", "agent", agentLabel(key.owner), "context", key.contextID,
+			"session", session, "error", err)
+	}
+}
+
+// settledOwner is the owner of a task a settlement failed. The kit's settlement does not name it yet, and every task
+// whose turn a restart can cut off before the add-on serves a ClaudeManagedAgent is the legacy agent's.
+func settledOwner(a2a.TaskInfo) string { return auth.Caller }
+
 // Interrupted sends user.interrupt to the session of each context whose task the runtime's settlement failed, so that
-// a session the cut-off turn left running stops (runtime.Interrupter). It is best effort: a failure is logged, and the
-// takeover goes on.
+// a session the cut-off turn left running stops (runtime.Interrupter), and counts each task under its owner's turns as
+// interrupted. It is best effort: a failure is logged, and the takeover goes on.
 func (e *Executor) Interrupted(ctx context.Context, settled kitstore.Settlement) {
-	contexts := map[string]bool{}
+	contexts := map[sessionKey]bool{}
+	note := func(info a2a.TaskInfo) {
+		owner := settledOwner(info)
+		contexts[sessionKey{owner, info.ContextID}] = true
+		e.Metrics.Turn(owner, telemetry.TurnInterrupted)
+	}
 	for _, task := range settled.Failed {
-		contexts[task.ContextID] = true
+		note(a2a.TaskInfo{TaskID: task.ID, ContextID: task.ContextID})
 	}
-	for _, task := range settled.Unreadable {
-		contexts[task.ContextID] = true
+	for _, info := range settled.Unreadable {
+		note(info)
 	}
-	for contextID := range contexts {
+	for key := range contexts {
 		e.mu.Lock()
-		cs, ok := e.sessions[contextID]
+		cs, ok := e.sessions[key]
 		e.mu.Unlock()
 		if !ok {
 			continue
 		}
-		if err := e.Backend.Send(ctx, cs.id, Outbound{Interrupt: true}); err != nil {
-			e.logger().Warn("interrupt the session of an interrupted task", "context", contextID, "session", cs.id, "error", err)
+		if err := e.Sessions.Send(ctx, cs.id, Outbound{Interrupt: true}); err != nil {
+			e.logger().Warn("interrupt the session of an interrupted task", "context", key.contextID, "session", cs.id, "error", err)
 		}
 	}
 }
@@ -153,7 +279,9 @@ func (e *Executor) Interrupted(ctx context.Context, settled kitstore.Settlement)
 // ReleaseContext archives the session of a context the runtime's upkeep found idle past SESSION_IDLE_TTL, with no task
 // running (runtime.ContextReleaser); the upkeep then forgets the context with its tasks from before. The session is the
 // stored one, c.Ref, or, for a context whose session the store missed (a failed PutSession), the one in the map. A
-// context with no session has nothing to archive, and is forgotten.
+// context with no session has nothing to archive, and is forgotten. The context of an owner the executor does not
+// serve (one whose removal failed to archive it) is released the same way, through the workspace's client, and its
+// archive counted as removed.
 //
 // The listing can be stale by the time the release runs, so the decision is taken again under e.mu: a context whose
 // session is being created, whose session in the map a turn holds, or whose session to archive a turn started or ended
@@ -163,12 +291,17 @@ func (e *Executor) Interrupted(ctx context.Context, settled kitstore.Settlement)
 // activity (which TouchSession could not store under the other session), and the release fails. A session that fails
 // to archive goes back in the map, unless the context has started a new one, for the next sweep.
 func (e *Executor) ReleaseContext(ctx context.Context, c kitstore.Context) error {
+	key := sessionKey{c.Owner, c.ContextID}
 	e.mu.Lock()
-	if _, creating := e.creating[c.ContextID]; creating {
+	if _, creating := e.creating[key]; creating {
 		e.mu.Unlock()
 		return fmt.Errorf("context %s: a session is being created: %w", c.ContextID, runtime.ErrContextBusy)
 	}
-	cs, mapped := e.sessions[c.ContextID]
+	reason := ArchiveIdle
+	if e.agents[c.Owner] == nil {
+		reason = ArchiveRemoved
+	}
+	cs, mapped := e.sessions[key]
 	if mapped && cs.turns > 0 {
 		e.mu.Unlock()
 		return fmt.Errorf("context %s: a turn runs in session %s: %w", c.ContextID, cs.id, runtime.ErrContextBusy)
@@ -184,9 +317,9 @@ func (e *Executor) ReleaseContext(ctx context.Context, c kitstore.Context) error
 		// sweep refused, for good. A row that names no session (its PutSession failed) is given the map's.
 		var err error
 		if c.Ref == "" {
-			err = e.Store.PutSession(ctx, store.Session{ContextID: c.ContextID, SessionID: id, LastActive: at})
+			err = e.Store.PutSession(ctx, store.Session{Owner: c.Owner, ContextID: c.ContextID, SessionID: id, LastActive: at})
 		} else {
-			err = e.Store.TouchSession(ctx, c.ContextID, id, at)
+			err = e.Store.TouchSession(ctx, c.Owner, c.ContextID, id, at)
 		}
 		if err != nil {
 			// Not busy, so that the upkeep logs it at WARN: the store is failing.
@@ -195,7 +328,7 @@ func (e *Executor) ReleaseContext(ctx context.Context, c kitstore.Context) error
 		return fmt.Errorf("context %s: session %s was active since the listing: %w", c.ContextID, id, runtime.ErrContextBusy)
 	}
 	if mapped && cs.id != id {
-		s := store.Session{ContextID: c.ContextID, SessionID: cs.id, LastActive: cs.lastActive}
+		s := store.Session{Owner: c.Owner, ContextID: c.ContextID, SessionID: cs.id, LastActive: cs.lastActive}
 		e.mu.Unlock()
 		if err := e.Store.PutSession(ctx, s); err != nil {
 			return fmt.Errorf("context %s: the store names session %s, not %s: record it: %w", c.ContextID, id, s.SessionID, err)
@@ -203,24 +336,158 @@ func (e *Executor) ReleaseContext(ctx context.Context, c kitstore.Context) error
 		return fmt.Errorf("context %s: the store named session %s, not %s, and now names %s", c.ContextID, id, s.SessionID, s.SessionID)
 	}
 	if mapped {
-		delete(e.sessions, c.ContextID)
+		delete(e.sessions, key)
 	}
 	e.mu.Unlock()
 	if id == "" {
 		return nil
 	}
-	if err := e.Backend.Archive(ctx, id); err != nil {
+	if err := e.Sessions.Archive(ctx, id); err != nil {
 		if mapped {
 			e.mu.Lock()
-			if _, ok := e.sessions[c.ContextID]; !ok {
-				e.sessions[c.ContextID] = cs
+			if _, ok := e.sessions[key]; !ok {
+				e.sessions[key] = cs
 			}
 			e.mu.Unlock()
 		}
 		return fmt.Errorf("archive session %s: %w", id, err)
 	}
-	e.logger().Info("archived an idle session", "session", id, "context", c.ContextID, "idle_ttl", e.IdleTTL)
-	e.Metrics.SessionArchived(ArchiveIdle)
+	e.logger().Info("archived an idle session", "agent", agentLabel(c.Owner), "session", id, "context", c.ContextID, "idle_ttl", e.IdleTTL)
+	e.Metrics.SessionArchived(c.Owner, reason)
+	return nil
+}
+
+// RemoveOwner stops serving owner, on the leader, and lets go of everything the owner has: from now on no request of
+// it creates a session (AdmitMessage, and a turn already past it, find no owner), each turn of it running here ends
+// failed with fixed text, and each of its sessions is archived and its context forgotten with its tasks, a context
+// paused on a question too, whose answer then finds no task. A session a turn still holds is archived when that turn
+// ends, and its context forgotten, keeping the turn's task until TASK_RETENTION; a context whose session is being
+// created, when the creation ends. Every stored context of the owner is
+// released, those with no session too. Other owners are untouched. A session that fails to archive keeps its context in
+// the store, recorded there if the store missed it, for the upkeep (ReleaseContext) or the next restore to archive;
+// the error names how many failed. An error reading or writing the store is returned too.
+func (e *Executor) RemoveOwner(ctx context.Context, owner string) error {
+	e.mu.Lock()
+	delete(e.agents, owner)
+	for _, turn := range e.running {
+		if turn.owner == owner {
+			turn.stop()
+		}
+	}
+	held := map[string]bool{}              // context IDs whose session a turn holds or creates: that turn lets it go
+	mapped := map[string]*contextSession{} // the map's other sessions of the owner, taken out of it
+	for key, cs := range e.sessions {
+		if key.owner != owner {
+			continue
+		}
+		if cs.turns > 0 {
+			held[key.contextID] = true
+			continue
+		}
+		mapped[key.contextID] = cs
+		delete(e.sessions, key)
+	}
+	for key := range e.creating {
+		if key.owner == owner {
+			held[key.contextID] = true
+		}
+	}
+	e.mu.Unlock()
+	contexts, err := e.Store.Contexts(ctx)
+	if err != nil {
+		return fmt.Errorf("remove agent %s: read the stored contexts: %w", agentLabel(owner), err)
+	}
+	refs := map[string]string{} // context ID -> its stored session, or "" for none
+	for _, c := range contexts {
+		if c.Owner == owner && !held[c.ContextID] {
+			refs[c.ContextID] = c.Ref
+		}
+	}
+	// The session to archive is the map's, where the map has one: a stored one that differs was let go of already
+	// (ReleaseContext).
+	release := map[string]string{}
+	for contextID, ref := range refs {
+		release[contextID] = ref
+	}
+	for contextID, cs := range mapped {
+		release[contextID] = cs.id
+	}
+	now := e.clock()
+	var errs []error
+	archived, failed := 0, 0
+	for contextID, session := range release {
+		ref, stored := refs[contextID]
+		if session != "" {
+			if !e.archive(ctx, owner, session, ArchiveRemoved) {
+				failed++
+				if ref != session {
+					// Recorded, so that the upkeep finds the session to archive.
+					s := store.Session{Owner: owner, ContextID: contextID, SessionID: session, LastActive: mapped[contextID].lastActive}
+					if err := e.Store.PutSession(ctx, s); err != nil {
+						errs = append(errs, fmt.Errorf("record context %s's session: %w", contextID, err))
+					}
+				}
+				continue
+			}
+			archived++
+		}
+		if stored {
+			if err := e.Store.ForgetSession(ctx, owner, contextID, ref, now); err != nil {
+				errs = append(errs, fmt.Errorf("forget context %s: %w", contextID, err))
+			}
+		}
+	}
+	if failed > 0 {
+		errs = append(errs, fmt.Errorf("%d sessions failed to archive, and keep their contexts for the upkeep", failed))
+	}
+	if err := errors.Join(errs...); err != nil {
+		return fmt.Errorf("remove agent %s: %w", agentLabel(owner), err)
+	}
+	e.logger().Info("removed an agent", "agent", agentLabel(owner), "archived", archived, "running", len(held))
+	return nil
+}
+
+// RetireOwner serves owner, on the leader, on agent, whose agent or environment differs from the one it ran on, and
+// lets go of its sessions on the old one: each session no turn holds is archived at once, and its context forgotten
+// with its tasks, a context paused on a question too, whose answer then finds no task; each session a turn holds is
+// archived when its last turn ends, keeping the task that turn ran. The context's next turn then starts a new session
+// on agent, under the same A2A context ID. A session that fails to archive is logged, and its context's next turn
+// starts a new session all the same; the next restore archives the old one as superseded.
+func (e *Executor) RetireOwner(ctx context.Context, owner string, agent Agent) error {
+	e.mu.Lock()
+	entry := e.agents[owner]
+	if entry == nil {
+		e.mu.Unlock()
+		return fmt.Errorf("retire agent %s: %w", agentLabel(owner), ErrAgentNotServed)
+	}
+	entry.agent = agent
+	entry.generation++
+	idle := map[sessionKey]string{}
+	retiring := 0
+	for key, cs := range e.sessions {
+		if key.owner != owner {
+			continue
+		}
+		if cs.turns > 0 {
+			cs.retired = true
+			retiring++
+			continue
+		}
+		idle[key] = cs.id
+		delete(e.sessions, key)
+	}
+	e.mu.Unlock()
+	archived := 0
+	for key, session := range idle {
+		if !e.archive(ctx, owner, session, ArchiveRetired) {
+			continue
+		}
+		archived++
+		if err := e.Store.ForgetSession(ctx, owner, key.contextID, session, e.clock()); err != nil {
+			return fmt.Errorf("retire agent %s: forget context %s: %w", agentLabel(owner), key.contextID, err)
+		}
+	}
+	e.logger().Info("retired an agent's sessions", "agent", agentLabel(owner), "archived", archived, "running", retiring)
 	return nil
 }
 

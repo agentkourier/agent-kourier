@@ -1,0 +1,686 @@
+package adapter
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/a2aproject/a2a-go/v2/a2a"
+	"github.com/a2aproject/a2a-go/v2/a2aclient"
+
+	"github.com/agentkourier/agent-kourier/addons/cma/store"
+	"github.com/agentkourier/agent-kourier/addons/kit/auth"
+	kitstore "github.com/agentkourier/agent-kourier/addons/kit/store"
+	"github.com/agentkourier/agent-kourier/addons/kit/telemetry"
+)
+
+// Two ClaudeManagedAgents' owners, beside the legacy agent's auth.Caller, and one the executor never serves.
+var (
+	ownerA        = ManagedOwner("team-a", "reviewer")
+	ownerB        = ManagedOwner("team-b", "reviewer")
+	ownerUnserved = ManagedOwner("team-c", "gone")
+)
+
+// testOwnerHeader carries, in these tests, the owner a request runs as.
+const testOwnerHeader = "X-Test-Owner"
+
+// byHeader is a caller check that runs each request as the owner its testOwnerHeader names, as an agent's own check
+// runs its callers as its owner.
+type byHeader struct{}
+
+func (byHeader) Verify(r *http.Request) (string, error) {
+	if owner := r.Header.Get(testOwnerHeader); owner != "" {
+		return owner, nil
+	}
+	return "", auth.ErrMissing
+}
+
+// asOwner sends each request as an owner.
+type asOwner string
+
+func (o asOwner) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	r.Header.Set(testOwnerHeader, string(o))
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+// ownersExec is an executor that serves the legacy agent, ownerA on agent_a and ownerB on agent_b, behind byHeader,
+// with its store, its telemetry and its clock.
+type ownersExec struct {
+	*Executor
+	st  *store.Store
+	tel *telemetry.Telemetry
+	clk *clock
+	url string
+}
+
+func newOwnersExec(t *testing.T, fake *fakeBackend) *ownersExec {
+	t.Helper()
+	clk := newClock()
+	st := newStore(t, clk.now)
+	tel := newTelemetry(t, nil)
+	exec := legacyExec(fake, &Executor{Store: st, IdleTTL: time.Hour, now: clk.now})
+	exec.ServeOwner(ownerA, fake.agent("agent_a", "env_a"))
+	exec.ServeOwner(ownerB, fake.agent("agent_b", "env_b"))
+	var err error
+	if exec.Metrics, err = NewMetrics(tel, exec); err != nil {
+		t.Fatal(err)
+	}
+	return &ownersExec{Executor: exec, st: st, tel: tel, clk: clk, url: serveAs(t, exec, st, tel, byHeader{}, nil)}
+}
+
+// client is an A2A client that calls as owner.
+func (o *ownersExec) client(t *testing.T, owner string) *a2aclient.Client {
+	t.Helper()
+	return dial(t, o.url, asOwner(owner))
+}
+
+// sessionOf is the session the store names for owner's context, or "".
+func (o *ownersExec) sessionOf(t *testing.T, owner, contextID string) string {
+	t.Helper()
+	all, err := o.st.Sessions(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range all {
+		if s.Owner == owner && s.ContextID == contextID {
+			return s.SessionID
+		}
+	}
+	return ""
+}
+
+// contextsOf are owner's stored contexts, with a session or not, by context ID.
+func (o *ownersExec) contextsOf(t *testing.T, owner string) map[string]kitstore.Context {
+	t.Helper()
+	all, err := o.st.Contexts(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]kitstore.Context{}
+	for _, c := range all {
+		if c.Owner == owner {
+			out[c.ContextID] = c
+		}
+	}
+	return out
+}
+
+// put stores owner's context's session, seeded in the fake beforehand as the test needs.
+func (o *ownersExec) put(t *testing.T, owner, contextID, session string) {
+	t.Helper()
+	if err := o.st.PutSession(t.Context(), store.Session{Owner: owner, ContextID: contextID, SessionID: session, LastActive: o.clk.now()}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// waitUntil waits for cond, or fails the test naming what.
+func waitUntil(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(waitLimit)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("%s did not happen within %s", what, waitLimit)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// streamed is how a message sent in the background ended: the last status its stream carried, or the error that ended
+// it.
+type streamed struct {
+	status *a2a.TaskStatusUpdateEvent
+	err    error
+}
+
+// streamAsync sends msg in a goroutine and reports its stream's last status.
+func streamAsync(ctx context.Context, h *a2aclient.Client, msg *a2a.Message) <-chan streamed {
+	done := make(chan streamed, 1)
+	go func() {
+		var last streamed
+		for ev, err := range h.SendStreamingMessage(ctx, &a2a.SendMessageRequest{Message: msg}) {
+			if err != nil {
+				last.err = err
+				break
+			}
+			if s, ok := ev.(*a2a.TaskStatusUpdateEvent); ok {
+				last.status = s
+			}
+		}
+		done <- last
+	}()
+	return done
+}
+
+func ended(t *testing.T, done <-chan streamed, what string) streamed {
+	t.Helper()
+	select {
+	case r := <-done:
+		return r
+	case <-time.After(waitLimit):
+		t.Fatalf("%s did not end within %s", what, waitLimit)
+	}
+	return streamed{}
+}
+
+// turnsOf is how many turns run here for owner.
+func (e *Executor) turnsOf(owner string) int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	n := 0
+	for _, turn := range e.running {
+		if turn.owner == owner {
+			n++
+		}
+	}
+	return n
+}
+
+// Two owners' contexts with one context ID are two sessions, each of its owner's agent: neither owner's turn reaches
+// the other's session, and neither sees the other's task. A ClaudeManagedAgent's session carries its owner; the legacy
+// agent's carries none, as an earlier release's did.
+func TestTwoOwnersWithOneContextIDGetTwoSessions(t *testing.T) {
+	fake := newFake(script(say("ok"), idle(stopEndTurn)))
+	o := newOwnersExec(t, fake)
+	tasks := map[string]*a2a.Task{}
+	for _, owner := range []string{auth.Caller, ownerA, ownerB} {
+		task, _ := turn(t, o.client(t, owner), userText("shared", "hi"))
+		if task.Status.State != a2a.TaskStateCompleted {
+			t.Fatalf("%s's turn = %s, want completed", owner, task.Status.State)
+		}
+		tasks[owner] = task
+	}
+	if n := fake.sessionCount(); n != 3 {
+		t.Fatalf("sessions created = %d, want one per owner", n)
+	}
+	for owner, want := range map[string]fakeSession{
+		auth.Caller: {contextID: "shared", agentID: fakeAgentID, environmentID: fakeEnvironmentID},
+		ownerA:      {contextID: "shared", owner: ownerA, agentID: "agent_a", environmentID: "env_a"},
+		ownerB:      {contextID: "shared", owner: ownerB, agentID: "agent_b", environmentID: "env_b"},
+	} {
+		id := o.sessionOf(t, owner, "shared")
+		if got := fake.created(t, id); got != want {
+			t.Errorf("%s's session %s = %+v, want %+v", owner, id, got, want)
+		}
+	}
+	sessions := map[string]int{}
+	for _, s := range fake.sentEvents() {
+		sessions[s.session]++
+	}
+	if len(sessions) != 3 {
+		t.Errorf("messages by session = %v, want one in each", sessions)
+	}
+	if _, err := o.client(t, ownerB).GetTask(t.Context(), &a2a.GetTaskRequest{ID: tasks[ownerA].ID}); err == nil {
+		t.Error("ownerB read ownerA's task")
+	}
+	again, _ := turn(t, o.client(t, ownerA), userText("shared", "again"))
+	if again.Status.State != a2a.TaskStateCompleted || fake.sessionCount() != 3 {
+		t.Fatalf("ownerA's second turn = %s with %d sessions, want completed in its own session", again.Status.State, fake.sessionCount())
+	}
+	wantSeries(t, o.tel, map[string]string{
+		`agentkourier_cma_agent_turns_total{agent="team-a/reviewer",outcome="completed"}`: "2",
+		`agentkourier_cma_agent_turns_total{agent="legacy",outcome="completed"}`:          "1",
+		`agentkourier_cma_agent_sessions{agent="team-b/reviewer"}`:                        "1",
+		`agentkourier_cma_agents{state="served"}`:                                         "3",
+	})
+}
+
+// A restore reconciles each owner's contexts with its own sessions alone: an owner whose listing is empty has its
+// contexts forgotten, with their tasks, while the others keep theirs.
+func TestRestoreForgetsOnlyTheContextsOfTheOwnerWithNoSessions(t *testing.T) {
+	fake := newFake(script(say("ok"), idle(stopEndTurn)))
+	o := newOwnersExec(t, fake)
+	now := o.clk.now()
+	fake.seed("sesn_legacy", "c1", now)
+	fake.seedAs("sesn_a", "c1", ownerA, "agent_a", "env_a", now)
+	o.put(t, auth.Caller, "c1", "sesn_legacy")
+	o.put(t, ownerA, "c1", "sesn_a")
+	o.put(t, ownerB, "c1", "sesn_b1")
+	o.put(t, ownerB, "c2", "sesn_b2")
+	for owner, id := range map[string]a2a.TaskID{auth.Caller: "legacy-task", ownerA: "a-task", ownerB: "b-task"} {
+		if _, err := o.st.Create(as(t.Context(), owner), &a2a.Task{ID: id, ContextID: "c1", Status: a2a.TaskStatus{State: a2a.TaskStateCompleted}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	o.clk.advance(time.Second)
+	if err := o.Restore(t.Context()); err != nil {
+		t.Fatalf("Restore: %v", err)
+	}
+	if got := fake.archivedSessions(); len(got) != 0 {
+		t.Errorf("archived %v, want nothing", got)
+	}
+	if got := o.sessionOf(t, auth.Caller, "c1"); got != "sesn_legacy" {
+		t.Errorf("the legacy agent's c1 = %q, want sesn_legacy", got)
+	}
+	if got := o.sessionOf(t, ownerA, "c1"); got != "sesn_a" {
+		t.Errorf("ownerA's c1 = %q, want sesn_a", got)
+	}
+	if got := o.contextsOf(t, ownerB); len(got) != 0 {
+		t.Errorf("ownerB's contexts = %+v, want none", got)
+	}
+	for owner, id := range map[string]a2a.TaskID{auth.Caller: "legacy-task", ownerA: "a-task", ownerB: "b-task"} {
+		_, err := o.st.Get(as(t.Context(), owner), id)
+		if kept := owner != ownerB; kept != (err == nil) {
+			t.Errorf("%s's task: %v, want kept %v", owner, err, kept)
+		}
+	}
+	if n := o.Contexts(); n != 2 {
+		t.Errorf("contexts mapped = %d, want the legacy agent's and ownerA's", n)
+	}
+	wantSeries(t, o.tel, map[string]string{`agentkourier_cma_agent_sessions_archived_total{agent="team-b/reviewer",reason="gone"}`: "2"})
+	turn(t, o.client(t, ownerA), userText("c1", "again"))
+	if sent := fake.sentEvents(); len(sent) != 1 || sent[0].session != "sesn_a" {
+		t.Fatalf("sent = %+v, want ownerA's message in sesn_a", sent)
+	}
+}
+
+// A session an owner has on another agent or environment than the one it is served on is archived as superseded, and
+// the context that stored it is forgotten: its next turn starts a session on the owner's agent.
+func TestRestoreArchivesATaggedSessionOnTheWrongAgent(t *testing.T) {
+	fake := newFake(script(say("ok"), idle(stopEndTurn)))
+	o := newOwnersExec(t, fake)
+	fake.seedAs("sesn_old_agent", "c1", ownerA, "agent_old", "env_a", o.clk.now())
+	fake.seedAs("sesn_old_env", "c2", ownerA, "agent_a", "env_old", o.clk.now())
+	o.put(t, ownerA, "c1", "sesn_old_agent")
+	if err := o.Restore(t.Context()); err != nil {
+		t.Fatalf("Restore: %v", err)
+	}
+	got := fake.archivedSessions()
+	slices.Sort(got)
+	if !slices.Equal(got, []string{"sesn_old_agent", "sesn_old_env"}) {
+		t.Fatalf("archived %v, want both sessions off ownerA's agent and environment", got)
+	}
+	if c := o.contextsOf(t, ownerA); len(c) != 0 {
+		t.Fatalf("ownerA's contexts = %+v, want c1 forgotten", c)
+	}
+	wantSeries(t, o.tel, map[string]string{`agentkourier_cma_agent_sessions_archived_total{agent="team-a/reviewer",reason="superseded"}`: "2"})
+	turn(t, o.client(t, ownerA), userText("c1", "again"))
+	if s := fake.created(t, o.sessionOf(t, ownerA, "c1")); s.agentID != "agent_a" {
+		t.Fatalf("c1's new session = %+v, want one on agent_a", s)
+	}
+}
+
+// The stored contexts of an owner the executor does not serve are archived, with that owner's other listed sessions,
+// and forgotten. The sessions of an owner with no stored context, and a session without an owner on another agent than
+// the legacy one, are another install's, and left alone.
+func TestRestoreArchivesTheContextsOfAnUnservedOwner(t *testing.T) {
+	fake := newFake(nil)
+	o := newOwnersExec(t, fake)
+	now := o.clk.now()
+	fake.seedAs("sesn_c1", "c1", ownerUnserved, "agent_c", "env_c", now)
+	fake.seedAs("sesn_c_unstored", "c9", ownerUnserved, "agent_c", "env_c", now)
+	fake.seedAs("sesn_other_install", "c1", ManagedOwner("team-d", "elsewhere"), "agent_d", "env_d", now)
+	fake.seedAs("sesn_other_legacy", "c1", "", "agent_other", fakeEnvironmentID, now)
+	o.put(t, ownerUnserved, "c1", "sesn_c1")
+	o.put(t, ownerUnserved, "c2", "sesn_c2_gone") // CMA no longer lists it
+	if err := o.Restore(t.Context()); err != nil {
+		t.Fatalf("Restore: %v", err)
+	}
+	got := fake.archivedSessions()
+	slices.Sort(got)
+	if !slices.Equal(got, []string{"sesn_c1", "sesn_c2_gone", "sesn_c_unstored"}) {
+		t.Fatalf("archived %v, want the unserved owner's sessions alone", got)
+	}
+	if c := o.contextsOf(t, ownerUnserved); len(c) != 0 {
+		t.Fatalf("the unserved owner's contexts = %+v, want none", c)
+	}
+	if n := o.Contexts(); n != 0 {
+		t.Errorf("contexts mapped = %d, want none", n)
+	}
+	wantSeries(t, o.tel, map[string]string{`agentkourier_cma_agent_sessions_archived_total{agent="team-c/gone",reason="removed"}`: "3"})
+}
+
+// A store an earlier release wrote, whose contexts are the legacy agent's and whose sessions carry no owner, restores
+// as it did: each context keeps its session, a paused task survives, and its context's next turn runs in its session.
+func TestAPreUpgradeStoreRestoresUnchanged(t *testing.T) {
+	fake := newFake(approvalScript)
+	o := newOwnersExec(t, fake)
+	now := o.clk.now()
+	fake.seed("sesn_1", "c1", now)
+	fake.seed("sesn_2", "c2", now)
+	o.put(t, auth.Caller, "c1", "sesn_1")
+	o.put(t, auth.Caller, "c2", "sesn_2")
+	if _, err := o.st.Create(kourier(t.Context()), &a2a.Task{ID: "paused", ContextID: "c1", Status: a2a.TaskStatus{State: a2a.TaskStateInputRequired}}); err != nil {
+		t.Fatal(err)
+	}
+	before, err := o.st.Sessions(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := o.Restore(t.Context()); err != nil {
+		t.Fatalf("Restore: %v", err)
+	}
+	after, err := o.st.Sessions(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.EqualFunc(before, after, func(a, b store.Session) bool {
+		return a == b || a.LastActive.Equal(b.LastActive) && a.SessionID == b.SessionID && a.ContextID == b.ContextID && a.Owner == b.Owner
+	}) {
+		t.Fatalf("stored sessions %+v after the restore, want %+v", after, before)
+	}
+	if got := fake.archivedSessions(); len(got) != 0 {
+		t.Fatalf("archived %v, want nothing", got)
+	}
+	if _, err := o.st.Get(kourier(t.Context()), "paused"); err != nil {
+		t.Fatalf("the paused task: %v, want kept", err)
+	}
+	turn(t, o.client(t, auth.Caller), userText("c1", "clean up"))
+	if sent := fake.sentEvents(); len(sent) != 1 || sent[0].session != "sesn_1" || fake.sessionCount() != 0 {
+		t.Fatalf("sent = %+v with %d sessions created, want c1's message in sesn_1", sent, fake.sessionCount())
+	}
+}
+
+// One owner at its bound of running turns is answered busy, and counted so, while another owner's message is
+// admitted; once its turn ends, the first owner's next message is admitted too.
+func TestAnOwnerAtItsBoundIsBusyWhileAnotherIsAdmitted(t *testing.T) {
+	fake := newFake(kitScript)
+	o := newOwnersExec(t, fake)
+	o.MaxRunningTurns = 1
+	ctx, cancel := context.WithTimeout(t.Context(), 4*waitLimit)
+	defer cancel()
+	a := o.client(t, ownerA)
+	held := streamAsync(ctx, a, userText("a1", "hold"))
+	waitUntil(t, "ownerA's turn to start", func() bool { return len(fake.sentEvents()) == 1 })
+
+	var busy error
+	for _, err := range a.SendStreamingMessage(ctx, &a2a.SendMessageRequest{Message: userText("a2", "hello")}) {
+		if err != nil {
+			busy = err
+		}
+	}
+	if !errors.Is(busy, a2a.ErrUnsupportedOperation) {
+		t.Fatalf("ownerA's second message = %v, want busy (-32004)", busy)
+	}
+	if done, _ := turn(t, o.client(t, ownerB), userText("b1", "hello")); done.Status.State != a2a.TaskStateCompleted {
+		t.Fatalf("ownerB's turn while ownerA is at its bound = %s, want completed", done.Status.State)
+	}
+	wantSeries(t, o.tel, map[string]string{`agentkourier_cma_agent_busy_total{agent="team-a/reviewer"}`: "1"})
+	if got := series(t, o.tel, `agentkourier_cma_agent_busy_total{agent="team-b/reviewer"}`); got != "" {
+		t.Errorf("ownerB busy = %s, want none", got)
+	}
+
+	fake.publish(o.sessionOf(t, ownerA, "a1"), idle(stopEndTurn))
+	if r := ended(t, held, "ownerA's held turn"); r.err != nil || r.status.Status.State != a2a.TaskStateCompleted {
+		t.Fatalf("ownerA's held turn = %+v", r)
+	}
+	waitUntil(t, "ownerA's place to be released", func() bool {
+		o.mu.Lock()
+		defer o.mu.Unlock()
+		return o.agents[ownerA].admitted == 0
+	})
+	if done, _ := turn(t, a, userText("a2", "hello")); done.Status.State != a2a.TaskStateCompleted {
+		t.Fatalf("ownerA's message after its turn ended = %s, want completed", done.Status.State)
+	}
+}
+
+// RemoveOwner ends the owner's running turn failed, with fixed text, archives each of its sessions (a paused task's at
+// once, whose task is then gone) and forgets every stored context of it, one with no session too; another owner's
+// running turn completes, and its sessions and contexts stay. The removed owner's next message creates nothing.
+func TestRemoveOwnerLetsGoOfEverythingTheOwnerHasAlone(t *testing.T) {
+	fake := newFake(kitScript)
+	o := newOwnersExec(t, fake)
+	ctx, cancel := context.WithTimeout(t.Context(), 4*waitLimit)
+	defer cancel()
+	a, b := o.client(t, ownerA), o.client(t, ownerB)
+	paused, _ := turn(t, a, userText("a-paused", "clean up"))
+	if paused.Status.State != a2a.TaskStateInputRequired {
+		t.Fatalf("ownerA's paused turn = %s", paused.Status.State)
+	}
+	turn(t, a, userText("a-idle", "hello"))
+	if err := o.st.TouchContext(as(t.Context(), ownerA), "a-nosession"); err != nil {
+		t.Fatal(err)
+	}
+	turn(t, b, userText("b-idle", "hello"))
+	heldA := streamAsync(ctx, a, userText("a-running", "hold"))
+	heldB := streamAsync(ctx, b, userText("b-running", "hold"))
+	waitUntil(t, "both held turns to start", func() bool {
+		return o.turnsOf(ownerA) == 1 && o.turnsOf(ownerB) == 1 &&
+			o.sessionOf(t, ownerA, "a-running") != "" && o.sessionOf(t, ownerB, "b-running") != ""
+	})
+	sessionsA := []string{o.sessionOf(t, ownerA, "a-paused"), o.sessionOf(t, ownerA, "a-idle"), o.sessionOf(t, ownerA, "a-running")}
+	sessionsB := []string{o.sessionOf(t, ownerB, "b-idle"), o.sessionOf(t, ownerB, "b-running")}
+	created := fake.sessionCount()
+	o.clk.advance(time.Second) // the store deletes the tasks updated before the removal
+
+	if err := o.RemoveOwner(t.Context(), ownerA); err != nil {
+		t.Fatalf("RemoveOwner: %v", err)
+	}
+	r := ended(t, heldA, "ownerA's running turn")
+	if r.err != nil || r.status == nil || r.status.Status.State != a2a.TaskStateFailed || r.status.Status.Message == nil ||
+		statusText(&a2a.Task{Status: r.status.Status}) != agentRemovedText {
+		t.Fatalf("ownerA's running turn ended %v (status %+v), want failed saying %q", r.err, r.status, agentRemovedText)
+	}
+	waitUntil(t, "ownerA's contexts to be forgotten", func() bool { return len(o.contextsOf(t, ownerA)) == 0 })
+	archived := fake.archivedSessions()
+	slices.Sort(archived)
+	slices.Sort(sessionsA)
+	if !slices.Equal(archived, sessionsA) {
+		t.Fatalf("archived %v, want ownerA's sessions %v alone", archived, sessionsA)
+	}
+	if _, err := o.st.Get(as(t.Context(), ownerA), paused.ID); !errors.Is(err, a2a.ErrTaskNotFound) {
+		t.Errorf("ownerA's paused task: %v, want it gone", err)
+	}
+
+	fake.publish(sessionsB[1], idle(stopEndTurn))
+	if r := ended(t, heldB, "ownerB's running turn"); r.err != nil || r.status.Status.State != a2a.TaskStateCompleted {
+		t.Fatalf("ownerB's running turn = %+v, want completed", r)
+	}
+	if c := o.contextsOf(t, ownerB); len(c) != 2 || c["b-idle"].Ref != sessionsB[0] || c["b-running"].Ref != sessionsB[1] {
+		t.Fatalf("ownerB's contexts = %+v, want both kept", c)
+	}
+
+	for _, err := range a.SendStreamingMessage(ctx, &a2a.SendMessageRequest{Message: userText("a-new", "hello")}) {
+		if err == nil {
+			t.Fatal("the removed owner's message was answered")
+		}
+	}
+	if n := fake.sessionCount(); n != created {
+		t.Errorf("sessions created = %d after the removal, want %d", n, created)
+	}
+	if c := o.contextsOf(t, ownerA); len(c) != 0 {
+		t.Errorf("ownerA's contexts after its refused message = %+v, want none", c)
+	}
+	wantSeries(t, o.tel, map[string]string{
+		`agentkourier_cma_agent_sessions_archived_total{agent="team-a/reviewer",reason="removed"}`: "3",
+		`agentkourier_cma_agent_turns_total{agent="team-a/reviewer",outcome="failed"}`:             "1",
+		`agentkourier_cma_agents{state="served"}`:                                                  "2",
+	})
+}
+
+// A request of an owner removed after it was admitted, or while its session was being created, creates nothing that
+// outlives it: no session for the first, and the second's session is archived and its context forgotten.
+func TestARequestPastDispatchForARemovedOwnerCreatesNothing(t *testing.T) {
+	t.Run("admitted", func(t *testing.T) {
+		fake := newFake(nil)
+		o := newOwnersExec(t, fake)
+		release, err := o.AdmitMessage(as(t.Context(), ownerA), userText("c1", "hi"))
+		if err != nil {
+			t.Fatalf("AdmitMessage: %v", err)
+		}
+		defer release()
+		if err := o.RemoveOwner(t.Context(), ownerA); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := o.acquire(t.Context(), ownerA, "c1"); !errors.Is(err, ErrAgentNotServed) {
+			t.Fatalf("acquire = %v, want ErrAgentNotServed", err)
+		}
+		if _, err := o.AdmitMessage(as(t.Context(), ownerA), userText("c1", "hi")); !errors.Is(err, ErrAgentNotServed) {
+			t.Fatalf("AdmitMessage after the removal = %v, want ErrAgentNotServed", err)
+		}
+		if n := fake.sessionCount(); n != 0 {
+			t.Fatalf("sessions created = %d, want none", n)
+		}
+	})
+	t.Run("creating", func(t *testing.T) {
+		fake := newFake(nil)
+		g := newGate(t)
+		holdCreateOf(fake, "c1", g)
+		o := newOwnersExec(t, fake)
+		done := make(chan error, 1)
+		go func() {
+			_, err := o.acquire(context.Background(), ownerA, "c1")
+			done <- err
+		}()
+		g.reached(t)
+		if err := o.RemoveOwner(t.Context(), ownerA); err != nil {
+			t.Fatal(err)
+		}
+		g.release()
+		select {
+		case err := <-done:
+			if !errors.Is(err, ErrAgentNotServed) {
+				t.Fatalf("acquire = %v, want ErrAgentNotServed", err)
+			}
+		case <-time.After(waitLimit):
+			t.Fatal("the acquire did not return")
+		}
+		if got := fake.archivedSessions(); !slices.Equal(got, []string{"sesn_1"}) {
+			t.Fatalf("archived %v, want the session created during the removal", got)
+		}
+		if c := o.contextsOf(t, ownerA); len(c) != 0 || o.Contexts() != 0 {
+			t.Fatalf("ownerA's contexts = %+v, %d mapped; want none", c, o.Contexts())
+		}
+	})
+}
+
+// RetireOwner archives the owner's idle sessions at once, and a running turn's session once that turn ends, keeping
+// the task it ran; each context's next turn starts a session on the new agent, under the same context ID. Another
+// owner's sessions stay.
+func TestRetireOwnerArchivesAfterTheRunningTurnEnds(t *testing.T) {
+	fake := newFake(kitScript)
+	o := newOwnersExec(t, fake)
+	ctx, cancel := context.WithTimeout(t.Context(), 4*waitLimit)
+	defer cancel()
+	a := o.client(t, ownerA)
+	turn(t, a, userText("a-idle", "hello"))
+	turn(t, o.client(t, ownerB), userText("b-idle", "hello"))
+	held := streamAsync(ctx, a, userText("a-running", "hold"))
+	waitUntil(t, "ownerA's turn to start", func() bool { return o.turnsOf(ownerA) == 1 && o.sessionOf(t, ownerA, "a-running") != "" })
+	idleA, runningA, idleB := o.sessionOf(t, ownerA, "a-idle"), o.sessionOf(t, ownerA, "a-running"), o.sessionOf(t, ownerB, "b-idle")
+
+	if err := o.RetireOwner(t.Context(), ownerA, fake.agent("agent_a2", "env_a")); err != nil {
+		t.Fatalf("RetireOwner: %v", err)
+	}
+	if got := fake.archivedSessions(); !slices.Equal(got, []string{idleA}) {
+		t.Fatalf("archived %v at the retirement, want the idle session %s alone", got, idleA)
+	}
+	fake.publish(runningA, idle(stopEndTurn))
+	r := ended(t, held, "ownerA's running turn")
+	if r.err != nil || r.status.Status.State != a2a.TaskStateCompleted {
+		t.Fatalf("ownerA's running turn = %+v, want completed", r)
+	}
+	waitUntil(t, "the running turn's session to be archived", func() bool { return len(fake.archivedSessions()) == 2 })
+	if got := fake.archivedSessions(); got[1] != runningA {
+		t.Fatalf("archived %v, want %s once its turn ended", got, runningA)
+	}
+	if _, err := a.GetTask(t.Context(), &a2a.GetTaskRequest{ID: r.status.TaskID}); err != nil {
+		t.Errorf("the task the running turn ran: %v, want kept", err)
+	}
+	for _, contextID := range []string{"a-idle", "a-running"} {
+		turn(t, a, userText(contextID, "hello"))
+		s := o.sessionOf(t, ownerA, contextID)
+		if s == idleA || s == runningA || fake.created(t, s).agentID != "agent_a2" {
+			t.Errorf("%s's next session %s = %+v, want a new one on agent_a2", contextID, s, fake.created(t, s))
+		}
+	}
+	if s := o.sessionOf(t, ownerB, "b-idle"); s != idleB {
+		t.Errorf("ownerB's session = %s, want %s kept", s, idleB)
+	}
+	wantSeries(t, o.tel, map[string]string{`agentkourier_cma_agent_sessions_archived_total{agent="team-a/reviewer",reason="retired"}`: "2"})
+}
+
+// A session created while its owner was retired runs the agent it was created on, and is archived when its turn ends.
+func TestASessionCreatedDuringARetirementIsRetired(t *testing.T) {
+	fake := newFake(nil)
+	g := newGate(t)
+	holdCreateOf(fake, "c1", g)
+	o := newOwnersExec(t, fake)
+	done := make(chan sentSession, 1)
+	go func() {
+		id, err := o.acquire(context.Background(), ownerA, "c1")
+		done <- sentSession{id: id, err: err}
+	}()
+	g.reached(t)
+	if err := o.RetireOwner(t.Context(), ownerA, fake.agent("agent_a2", "env_a")); err != nil {
+		t.Fatal(err)
+	}
+	g.release()
+	got := acquired(t, done, "the acquire")
+	if got.err != nil {
+		t.Fatal(got.err)
+	}
+	o.release(t.Context(), ownerA, "c1", got.id)
+	if archived := fake.archivedSessions(); !slices.Equal(archived, []string{got.id}) {
+		t.Fatalf("archived %v, want %s once its turn ended", archived, got.id)
+	}
+}
+
+// Retiring an owner archives the session of a task paused on an approval at once: the answer then finds no task.
+func TestRetiringAnOwnerArchivesAPausedTasksSessionAtOnce(t *testing.T) {
+	fake := newFake(approvalScript)
+	o := newOwnersExec(t, fake)
+	a := o.client(t, ownerA)
+	paused, _ := turn(t, a, userText("c1", "clean up"))
+	if paused.Status.State != a2a.TaskStateInputRequired {
+		t.Fatalf("state = %s, want input-required", paused.Status.State)
+	}
+	session := o.sessionOf(t, ownerA, "c1")
+	o.clk.advance(time.Second) // the store deletes the tasks updated before the retirement
+	if err := o.RetireOwner(t.Context(), ownerA, fake.agent("agent_a2", "env_a")); err != nil {
+		t.Fatal(err)
+	}
+	if got := fake.archivedSessions(); !slices.Equal(got, []string{session}) {
+		t.Fatalf("archived %v, want the paused task's session %s", got, session)
+	}
+	var answer error
+	for _, err := range a.SendStreamingMessage(t.Context(), &a2a.SendMessageRequest{Message: approvalReply(paused, true, "")}) {
+		if err != nil {
+			answer = err
+		}
+	}
+	if !errors.Is(answer, a2a.ErrTaskNotFound) {
+		t.Fatalf("the answer = %v, want task not found", answer)
+	}
+}
+
+// The upkeep's release of a context whose owner the executor does not serve archives its session through the
+// workspace's client, and lets the upkeep forget it.
+func TestReleaseContextOfAnUnknownOwnerArchivesThroughTheWorkspace(t *testing.T) {
+	fake := newFake(nil)
+	o := newOwnersExec(t, fake)
+	fake.seedAs("sesn_c", "c1", ownerUnserved, "agent_c", "env_c", o.clk.now())
+	if err := o.ReleaseContext(t.Context(), kitstore.Context{Owner: ownerUnserved, ContextID: "c1", Ref: "sesn_c", LastActive: o.clk.now()}); err != nil {
+		t.Fatalf("ReleaseContext: %v", err)
+	}
+	if got := fake.archivedSessions(); !slices.Equal(got, []string{"sesn_c"}) {
+		t.Fatalf("archived %v, want sesn_c", got)
+	}
+	wantSeries(t, o.tel, map[string]string{`agentkourier_cma_agent_sessions_archived_total{agent="team-c/gone",reason="removed"}`: "1"})
+}
+
+// A session RemoveOwner fails to archive keeps its context in the store, and the removal says so; the upkeep's next
+// release of the context archives it through the workspace's client.
+func TestAFailedRemovalArchiveIsLeftForTheUpkeep(t *testing.T) {
+	fake := newFake(script(say("ok"), idle(stopEndTurn)))
+	o := newOwnersExec(t, fake)
+	turn(t, o.client(t, ownerA), userText("c1", "hello"))
+	session := o.sessionOf(t, ownerA, "c1")
+	fake.archiveErr = errors.New("503")
+	if err := o.RemoveOwner(t.Context(), ownerA); err == nil {
+		t.Fatal("RemoveOwner = nil, want the failed archive named")
+	}
+	c, ok := o.contextsOf(t, ownerA)["c1"]
+	if !ok || c.Ref != session {
+		t.Fatalf("ownerA's contexts after a failed archive = %+v, want c1 kept with %s", o.contextsOf(t, ownerA), session)
+	}
+	if err := o.ReleaseContext(t.Context(), c); err != nil {
+		t.Fatalf("the upkeep's release: %v", err)
+	}
+	if got := fake.archivedSessions(); !slices.Equal(got, []string{session}) {
+		t.Fatalf("archived %v, want %s", got, session)
+	}
+}

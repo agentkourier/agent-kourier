@@ -42,8 +42,8 @@ func (s *scripted) CreateSession(context.Context, string, map[string]string) (st
 	return fmt.Sprintf("sesn_%d", s.n), nil
 }
 
-func (s *scripted) Sessions(context.Context) ([]adapter.SessionInfo, error) { return nil, nil }
-func (s *scripted) Archive(context.Context, string) error                   { return nil }
+func (s *scripted) AllSessions(context.Context) ([]adapter.SessionInfo, error) { return nil, nil }
+func (s *scripted) Archive(context.Context, string) error                      { return nil }
 
 func (s *scripted) Stream(ctx context.Context, id string) (adapter.EventStream, error) {
 	s.mu.Lock()
@@ -129,7 +129,8 @@ func serve(t *testing.T, b adapter.Backend) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	exec := &adapter.Executor{Backend: b, Store: st}
+	exec := &adapter.Executor{Sessions: b, Store: st}
+	exec.ServeOwner(auth.Caller, adapter.Agent{Creator: b})
 	srv := httptest.NewServer(nil)
 	t.Cleanup(srv.Close)
 	url := srv.URL + runtime.A2APath

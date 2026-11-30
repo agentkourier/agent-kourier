@@ -1,3 +1,31 @@
+# HELP agentkourier_cma_agent_auth_refused_total A2A requests an agent's caller check refused (401), by agent (legacy, or a ClaudeManagedAgent's namespace/name) and reason: missing (no token in the header) or invalid (not an accepted token, or an Authorization header that is not Bearer).
+# TYPE agentkourier_cma_agent_auth_refused_total counter
+agentkourier_cma_agent_auth_refused_total{agent="legacy",reason="invalid"}
+agentkourier_cma_agent_auth_refused_total{agent="legacy",reason="missing"}
+# HELP agentkourier_cma_agent_busy_total Messages answered busy (A2A -32004) because their agent already ran as many turns as it may at once, by agent (legacy, or a ClaudeManagedAgent's namespace/name).
+# TYPE agentkourier_cma_agent_busy_total counter
+agentkourier_cma_agent_busy_total{agent="legacy"}
+# HELP agentkourier_cma_agent_sessions A2A contexts that have a CMA session in this replica's map, by agent (legacy, or a ClaudeManagedAgent's namespace/name): the leader's are every context the store holds; a standby's are none.
+# TYPE agentkourier_cma_agent_sessions gauge
+agentkourier_cma_agent_sessions{agent="legacy"}
+# HELP agentkourier_cma_agent_sessions_archived_total Sessions the adapter let go of, by agent (legacy, or a ClaudeManagedAgent's namespace/name) and reason: idle (archived after SESSION_IDLE_TTL), superseded (a context's extra session, or one on an agent or environment its agent no longer runs, archived at reconciliation), gone (a stored session CMA no longer lists, forgotten at reconciliation), removed (a session of an agent the adapter stopped serving) or retired (a session of an agent whose agent or environment changed).
+# TYPE agentkourier_cma_agent_sessions_archived_total counter
+agentkourier_cma_agent_sessions_archived_total{agent="legacy",reason="gone"}
+agentkourier_cma_agent_sessions_archived_total{agent="legacy",reason="idle"}
+agentkourier_cma_agent_sessions_archived_total{agent="legacy",reason="removed"}
+agentkourier_cma_agent_sessions_archived_total{agent="legacy",reason="retired"}
+agentkourier_cma_agent_sessions_archived_total{agent="legacy",reason="superseded"}
+# HELP agentkourier_cma_agent_turns_total Turns of a CMA session the adapter ran, by agent (legacy, or a ClaudeManagedAgent's namespace/name) and by how they ended, as agentkourier_cma_turns_total counts them.
+# TYPE agentkourier_cma_agent_turns_total counter
+agentkourier_cma_agent_turns_total{agent="legacy",outcome="canceled"}
+agentkourier_cma_agent_turns_total{agent="legacy",outcome="completed"}
+agentkourier_cma_agent_turns_total{agent="legacy",outcome="failed"}
+agentkourier_cma_agent_turns_total{agent="legacy",outcome="input_required"}
+agentkourier_cma_agent_turns_total{agent="legacy",outcome="interrupted"}
+agentkourier_cma_agent_turns_total{agent="legacy",outcome="timeout"}
+# HELP agentkourier_cma_agents Agents this replica serves, by state: served (the legacy agent, and each ClaudeManagedAgent served).
+# TYPE agentkourier_cma_agents gauge
+agentkourier_cma_agents{state="served"}
 # HELP agentkourier_cma_auth_refused_total A2A requests the caller check refused (401), by reason: missing (no token in the header) or invalid (not an accepted token, or an Authorization header that is not Bearer).
 # TYPE agentkourier_cma_auth_refused_total counter
 agentkourier_cma_auth_refused_total{reason="invalid"}
@@ -28,10 +56,12 @@ agentkourier_cma_operation_duration_seconds{operation="stream",outcome="success"
 # HELP agentkourier_cma_sessions A2A contexts that have a CMA session in this replica's map: the leader's are every context the store holds; a standby's are none.
 # TYPE agentkourier_cma_sessions gauge
 agentkourier_cma_sessions
-# HELP agentkourier_cma_sessions_archived_total Sessions the adapter let go of, by reason: idle (archived after SESSION_IDLE_TTL), superseded (a context's extra session, archived at reconciliation) or gone (a stored session CMA no longer lists, forgotten at reconciliation).
+# HELP agentkourier_cma_sessions_archived_total Sessions the adapter let go of, by reason: idle (archived after SESSION_IDLE_TTL), superseded (a context's extra session, or one on an agent or environment its agent no longer runs, archived at reconciliation), gone (a stored session CMA no longer lists, forgotten at reconciliation), removed (a session of an agent the adapter stopped serving) or retired (a session of an agent whose agent or environment changed).
 # TYPE agentkourier_cma_sessions_archived_total counter
 agentkourier_cma_sessions_archived_total{reason="gone"}
 agentkourier_cma_sessions_archived_total{reason="idle"}
+agentkourier_cma_sessions_archived_total{reason="removed"}
+agentkourier_cma_sessions_archived_total{reason="retired"}
 agentkourier_cma_sessions_archived_total{reason="superseded"}
 # HELP agentkourier_cma_tasks_interrupted_total Tasks left submitted or working by a restart or a takeover, which the leader failed when it began to lead.
 # TYPE agentkourier_cma_tasks_interrupted_total counter

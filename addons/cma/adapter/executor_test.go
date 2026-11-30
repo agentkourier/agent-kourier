@@ -14,7 +14,7 @@ import (
 func newHandler(t *testing.T, fake *fakeBackend, keepalive time.Duration) *a2aclient.Client {
 	t.Helper()
 	st := newStore(t, nil)
-	return serve(t, &Executor{Backend: fake, Store: st, Keepalive: keepalive}, st, nil)
+	return serve(t, legacyExec(fake, &Executor{Store: st, Keepalive: keepalive}), st, nil)
 }
 
 // turn sends msg and returns the task it settled in and the events the stream carried.

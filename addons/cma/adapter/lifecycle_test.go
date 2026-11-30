@@ -42,7 +42,7 @@ func newClockedExec(t *testing.T, fake *fakeBackend, ttl time.Duration) (*clocke
 	t.Helper()
 	c := &clock{t: time.Date(2026, 11, 21, 12, 0, 0, 0, time.UTC)}
 	st := newStore(t, c.now)
-	exec := &Executor{Backend: fake, Store: st, IdleTTL: ttl, now: c.now}
+	exec := legacyExec(fake, &Executor{Store: st, IdleTTL: ttl, now: c.now})
 	return &clockedExec{Executor: exec, st: st, clk: c}, c, serve(t, exec, st, nil)
 }
 
@@ -241,7 +241,7 @@ func TestRestoredSessionAgesFromItsLastActivity(t *testing.T) {
 func TestATurnThatBeganSinceTheListingKeepsItsSession(t *testing.T) {
 	fake := newFake(script(say("thinking")))
 	exec, clk, _ := newClockedExec(t, fake, time.Hour)
-	if _, err := exec.acquire(t.Context(), "c1"); err != nil {
+	if _, err := exec.acquire(t.Context(), auth.Caller, "c1"); err != nil {
 		t.Fatal(err)
 	}
 	listed := kitstore.Context{Owner: auth.Caller, ContextID: "c1", Ref: "sesn_1"}
@@ -251,7 +251,7 @@ func TestATurnThatBeganSinceTheListingKeepsItsSession(t *testing.T) {
 	if got := fake.archivedSessions(); len(got) != 0 || exec.Contexts() != 1 {
 		t.Fatalf("archived %v, %d contexts mapped; want the session kept", got, exec.Contexts())
 	}
-	exec.release(t.Context(), "c1", "sesn_1")
+	exec.release(t.Context(), auth.Caller, "c1", "sesn_1")
 	if err := exec.ReleaseContext(t.Context(), listed); !errors.Is(err, runtime.ErrContextBusy) {
 		t.Fatalf("ReleaseContext of the old listing once the turn has ended = %v, want ErrContextBusy: the turn ended after it", err)
 	}
@@ -296,11 +296,11 @@ func TestATurnBetweenTheListingAndTheReleaseKeepsItsSession(t *testing.T) {
 func TestAStoredSessionThatIsNotTheMapsIsReplacedForTheNextSweep(t *testing.T) {
 	fake := newFake(nil)
 	exec, clk, _ := newClockedExec(t, fake, time.Hour)
-	if err := exec.st.PutSession(t.Context(), store.Session{ContextID: "c1", SessionID: "sesn_stale", LastActive: clk.now()}); err != nil {
+	if err := exec.st.PutSession(t.Context(), store.Session{Owner: auth.Caller, ContextID: "c1", SessionID: "sesn_stale", LastActive: clk.now()}); err != nil {
 		t.Fatal(err)
 	}
 	newer := &contextSession{id: "sesn_new", lastActive: clk.now().Add(time.Minute), turns: 1}
-	exec.sessions = map[string]*contextSession{"c1": newer}
+	exec.sessions = map[sessionKey]*contextSession{{auth.Caller, "c1"}: newer}
 	clk.advance(2 * time.Hour)
 	listed, err := exec.st.IdleContexts(t.Context(), clk.now().Add(-time.Hour))
 	if err != nil || len(listed) != 1 || listed[0].Ref != "sesn_stale" {
@@ -352,7 +352,7 @@ func TestAContextWhoseSessionIsBeingCreatedIsBusy(t *testing.T) {
 func TestAContextWithNoStoredSession(t *testing.T) {
 	fake := newFake(nil)
 	exec, _, _ := newClockedExec(t, fake, time.Hour)
-	exec.sessions = map[string]*contextSession{"mapped": {id: "sesn_mapped"}}
+	exec.sessions = map[sessionKey]*contextSession{{auth.Caller, "mapped"}: {id: "sesn_mapped"}}
 	for _, c := range []string{"mapped", "none"} {
 		if err := exec.ReleaseContext(t.Context(), kitstore.Context{Owner: auth.Caller, ContextID: c}); err != nil {
 			t.Fatalf("ReleaseContext %s = %v", c, err)
@@ -396,7 +396,7 @@ type flakyTouch struct {
 
 func (f *flakyTouch) failNext(n int) { f.mu.Lock(); defer f.mu.Unlock(); f.failures = n }
 
-func (f *flakyTouch) TouchSession(ctx context.Context, contextID, sessionID string, at time.Time) error {
+func (f *flakyTouch) TouchSession(ctx context.Context, owner, contextID, sessionID string, at time.Time) error {
 	f.mu.Lock()
 	fail := f.failures > 0
 	if fail {
@@ -406,7 +406,7 @@ func (f *flakyTouch) TouchSession(ctx context.Context, contextID, sessionID stri
 	if fail {
 		return errors.New("database is locked")
 	}
-	return f.Store.TouchSession(ctx, contextID, sessionID, at)
+	return f.Store.TouchSession(ctx, owner, contextID, sessionID, at)
 }
 
 // A turn's activity that the store failed to record leaves the store behind the map: the sweep that finds it so is
@@ -447,7 +447,7 @@ func TestAMappedSessionTheStoreMissedIsRecordedWhenBusy(t *testing.T) {
 	fake := newFake(nil)
 	exec, clk, _ := newClockedExec(t, fake, time.Hour)
 	listed := clk.now()
-	exec.sessions = map[string]*contextSession{"c1": {id: "sesn_mapped", lastActive: listed.Add(time.Minute)}}
+	exec.sessions = map[sessionKey]*contextSession{{auth.Caller, "c1"}: {id: "sesn_mapped", lastActive: listed.Add(time.Minute)}}
 	err := exec.ReleaseContext(t.Context(), kitstore.Context{Owner: auth.Caller, ContextID: "c1", LastActive: listed})
 	if !errors.Is(err, runtime.ErrContextBusy) {
 		t.Fatalf("ReleaseContext = %v, want busy", err)
@@ -473,7 +473,7 @@ func TestAFailedWriteOfAMissedActivityIsNotBusy(t *testing.T) {
 	flaky := &flakyTouch{Store: exec.st}
 	exec.Store = flaky
 	listed := clk.now()
-	exec.sessions = map[string]*contextSession{"c1": {id: "sesn_1", lastActive: listed.Add(time.Minute)}}
+	exec.sessions = map[sessionKey]*contextSession{{auth.Caller, "c1"}: {id: "sesn_1", lastActive: listed.Add(time.Minute)}}
 	flaky.failNext(1)
 	err := exec.ReleaseContext(t.Context(), kitstore.Context{Owner: auth.Caller, ContextID: "c1", Ref: "sesn_1", LastActive: listed})
 	if err == nil || errors.Is(err, runtime.ErrContextBusy) {

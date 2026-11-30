@@ -64,15 +64,15 @@ func wantSeries(t *testing.T, tel *telemetry.Telemetry, want map[string]string) 
 func observedHandler(t *testing.T, fake *fakeBackend, tel *telemetry.Telemetry, stall time.Duration) (*Executor, *a2aclient.Client) {
 	t.Helper()
 	st := newStore(t, nil)
-	exec := &Executor{Backend: Observe(fake, tel), Store: st, Keepalive: time.Hour, ToolResultTimeout: stall}
+	exec := legacyExec(Observe(fake, tel), &Executor{Store: st, Keepalive: time.Hour, ToolResultTimeout: stall})
 	var err error
-	if exec.Metrics, err = NewMetrics(tel, exec.Contexts); err != nil {
+	if exec.Metrics, err = NewMetrics(tel, exec); err != nil {
 		t.Fatal(err)
 	}
 	return exec, serve(t, exec, st, tel)
 }
 
-// Each way a turn ends is counted under its outcome, and the calls it made under theirs.
+// Each way a turn ends is counted under its outcome, also under its agent's, and the calls it made under theirs.
 func TestTurnOutcomesAreCounted(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -90,6 +90,8 @@ func TestTurnOutcomesAreCounted(t *testing.T) {
 			turn(t, h, userText("", "go"))
 			wantSeries(t, tel, map[string]string{
 				`agentkourier_cma_turns_total{outcome="` + string(tc.want) + `"}`:                                 "1",
+				`agentkourier_cma_agent_turns_total{agent="legacy",outcome="` + string(tc.want) + `"}`:            "1",
+				`agentkourier_cma_agent_sessions{agent="legacy"}`:                                                 "1",
 				`agentkourier_cma_operation_duration_seconds_count{operation="create_session",outcome="success"}`: "1",
 				`agentkourier_cma_operation_duration_seconds_count{operation="stream",outcome="success"}`:         "1",
 				`agentkourier_cma_sessions`: "1",
@@ -240,13 +242,13 @@ func TestReplayIsCounted(t *testing.T) {
 	})
 }
 
-// The turn's span is a child of the caller's, whose trace context the request carries, and each call to the API a
-// child of the turn.
+// The turn's span is a child of the caller's, whose trace context the request carries, and names its agent; each call
+// to the API is a child of the turn.
 func TestTurnSpanIsTheCallersChild(t *testing.T) {
 	rec := tracetest.NewSpanRecorder()
 	tel := newTelemetry(t, sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(rec)))
 	st := newStore(t, nil)
-	exec := &Executor{Backend: Observe(newFake(script(say("ok"), idle(stopEndTurn))), tel), Store: st}
+	exec := legacyExec(Observe(newFake(script(say("ok"), idle(stopEndTurn))), tel), &Executor{Store: st})
 	traceID, _ := trace.TraceIDFromHex("4bf92f3577b34da6a3ce929d0e0e4736")
 	spanID, _ := trace.SpanIDFromHex("00f067aa0ba902b7")
 	h := dial(t, serveURL(t, exec, st, tel), traceparent{"00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"})
@@ -279,7 +281,8 @@ func TestTurnSpanIsTheCallersChild(t *testing.T) {
 	for _, a := range turnSpan.Attributes() {
 		attrs[string(a.Key)] = a.Value.AsString()
 	}
-	if attrs[telemetry.AttrTaskID] != string(task) || attrs[telemetry.AttrContextID] == "" || attrs[telemetry.AttrOutcome] != "completed" {
+	if attrs[telemetry.AttrTaskID] != string(task) || attrs[telemetry.AttrContextID] == "" || attrs[telemetry.AttrOutcome] != "completed" ||
+		attrs[attrAgent] != "legacy" {
 		t.Fatalf("turn attributes %v", attrs)
 	}
 	calls := 0

@@ -3,6 +3,7 @@ package adapter
 import (
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/agentkourier/agent-kourier/addons/kit/auth"
 	"github.com/agentkourier/agent-kourier/addons/kit/telemetry"
 )
 
@@ -32,29 +33,58 @@ type ArchiveReason string
 const (
 	// ArchiveIdle is a session archived after SESSION_IDLE_TTL without a turn.
 	ArchiveIdle ArchiveReason = "idle"
-	// ArchiveSuperseded is a context's extra session, archived when the leader reconciled the store with CMA.
+	// ArchiveSuperseded is a context's extra session, or one on an agent or environment its owner no longer runs,
+	// archived when the leader reconciled the store with CMA.
 	ArchiveSuperseded ArchiveReason = "superseded"
 	// ArchiveGone is a stored session that CMA no longer lists, forgotten when the leader reconciled.
 	ArchiveGone ArchiveReason = "gone"
+	// ArchiveRemoved is a session of an agent the adapter stopped serving (RemoveOwner), or no longer serves.
+	ArchiveRemoved ArchiveReason = "removed"
+	// ArchiveRetired is a session of an agent whose agent ID or environment changed (RetireOwner).
+	ArchiveRetired ArchiveReason = "retired"
 )
 
-// Metrics are the adapter's own metrics, beside the kit's: the sessions it let go of, and the contexts that have a
-// session. A nil *Metrics records nothing.
+// archiveReasonsHelp names the reasons, for the help of both archive counters.
+const archiveReasonsHelp = "idle (archived after SESSION_IDLE_TTL), superseded (a context's extra session, or one on an agent or environment its agent no longer runs, archived at reconciliation), gone (a stored session CMA no longer lists, forgotten at reconciliation), removed (a session of an agent the adapter stopped serving) or retired (a session of an agent whose agent or environment changed)."
+
+// Metrics are the adapter's own metrics, beside the kit's: the sessions it let go of, the contexts that have a session,
+// and, by agent (agentLabel), the turns, the sessions, the archives, the busy answers, the refused requests and the
+// agents served. A nil *Metrics records nothing.
 type Metrics struct {
-	archived *prometheus.CounterVec
+	archived      *prometheus.CounterVec
+	agentArchived *prometheus.CounterVec
+	agentTurns    *prometheus.CounterVec
+	agentBusy     *prometheus.CounterVec
+	agentRefused  *prometheus.CounterVec
 }
 
 // NewMetrics registers the adapter's own metrics in tel: agentkourier_cma_sessions_archived_total, and
-// agentkourier_cma_sessions, a gauge that reads sessions when it is scraped (Executor.Contexts: a standby's is
-// none).
-func NewMetrics(tel *telemetry.Telemetry, sessions func() int) (*Metrics, error) {
-	m := &Metrics{archived: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "agentkourier_cma_sessions_archived_total",
-		Help: "Sessions the adapter let go of, by reason: idle (archived after SESSION_IDLE_TTL), superseded (a context's extra session, archived at reconciliation) or gone (a stored session CMA no longer lists, forgotten at reconciliation)."},
-		[]string{"reason"})}
+// agentkourier_cma_sessions, a gauge that reads exec's map when it is scraped (Executor.Contexts: a standby's is none);
+// and, by agent, agentkourier_cma_agent_turns_total, agentkourier_cma_agent_sessions_archived_total,
+// agentkourier_cma_agent_busy_total, agentkourier_cma_agent_auth_refused_total, agentkourier_cma_agent_sessions (read
+// from exec's map when scraped) and agentkourier_cma_agents, by state (served: read from exec's owners when scraped).
+func NewMetrics(tel *telemetry.Telemetry, exec *Executor) (*Metrics, error) {
+	m := &Metrics{
+		archived: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "agentkourier_cma_sessions_archived_total",
+			Help: "Sessions the adapter let go of, by reason: " + archiveReasonsHelp}, []string{"reason"}),
+		agentArchived: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "agentkourier_cma_agent_sessions_archived_total",
+			Help: "Sessions the adapter let go of, by agent (legacy, or a ClaudeManagedAgent's namespace/name) and reason: " + archiveReasonsHelp},
+			[]string{"agent", "reason"}),
+		agentTurns: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "agentkourier_cma_agent_turns_total",
+			Help: "Turns of a CMA session the adapter ran, by agent (legacy, or a ClaudeManagedAgent's namespace/name) and by how they ended, as agentkourier_cma_turns_total counts them."},
+			[]string{"agent", "outcome"}),
+		agentBusy: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "agentkourier_cma_agent_busy_total",
+			Help: "Messages answered busy (A2A -32004) because their agent already ran as many turns as it may at once, by agent (legacy, or a ClaudeManagedAgent's namespace/name)."},
+			[]string{"agent"}),
+		agentRefused: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "agentkourier_cma_agent_auth_refused_total",
+			Help: "A2A requests an agent's caller check refused (401), by agent (legacy, or a ClaudeManagedAgent's namespace/name) and reason: missing (no token in the header) or invalid (not an accepted token, or an Authorization header that is not Bearer)."},
+			[]string{"agent", "reason"}),
+	}
 	gauge := prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: "agentkourier_cma_sessions",
 		Help: "A2A contexts that have a CMA session in this replica's map: the leader's are every context the store holds; a standby's are none."},
-		func() float64 { return float64(sessions()) })
-	for _, c := range []prometheus.Collector{m.archived, gauge} {
+		func() float64 { return float64(exec.Contexts()) })
+	for _, c := range []prometheus.Collector{m.archived, gauge, m.agentArchived, m.agentTurns, m.agentBusy, m.agentRefused,
+		agentGauges{exec}} {
 		if err := tel.Register(c); err != nil {
 			return nil, err
 		}
@@ -62,9 +92,59 @@ func NewMetrics(tel *telemetry.Telemetry, sessions func() int) (*Metrics, error)
 	return m, nil
 }
 
-// SessionArchived counts a session let go of.
-func (m *Metrics) SessionArchived(reason ArchiveReason) {
+// agentGauges are the gauges read from the executor when they are scraped: its sessions by agent, and the agents it
+// serves.
+type agentGauges struct{ exec *Executor }
+
+var (
+	agentSessionsDesc = prometheus.NewDesc("agentkourier_cma_agent_sessions",
+		"A2A contexts that have a CMA session in this replica's map, by agent (legacy, or a ClaudeManagedAgent's namespace/name): the leader's are every context the store holds; a standby's are none.",
+		[]string{"agent"}, nil)
+	agentsDesc = prometheus.NewDesc("agentkourier_cma_agents",
+		"Agents this replica serves, by state: served (the legacy agent, and each ClaudeManagedAgent served).",
+		[]string{"state"}, nil)
+)
+
+// Describe implements prometheus.Collector.
+func (g agentGauges) Describe(ch chan<- *prometheus.Desc) {
+	ch <- agentSessionsDesc
+	ch <- agentsDesc
+}
+
+// Collect implements prometheus.Collector.
+func (g agentGauges) Collect(ch chan<- prometheus.Metric) {
+	for agent, n := range g.exec.agentContexts() {
+		ch <- prometheus.MustNewConstMetric(agentSessionsDesc, prometheus.GaugeValue, float64(n), agent)
+	}
+	ch <- prometheus.MustNewConstMetric(agentsDesc, prometheus.GaugeValue, float64(g.exec.servedCount()), "served")
+}
+
+// SessionArchived counts a session of owner let go of.
+func (m *Metrics) SessionArchived(owner string, reason ArchiveReason) {
 	if m != nil {
 		m.archived.WithLabelValues(string(reason)).Inc()
+		m.agentArchived.WithLabelValues(agentLabel(owner), string(reason)).Inc()
+	}
+}
+
+// Turn counts a turn of owner under its outcome. The kit counts it too, in agentkourier_cma_turns_total.
+func (m *Metrics) Turn(owner string, outcome telemetry.TurnOutcome) {
+	if m != nil {
+		m.agentTurns.WithLabelValues(agentLabel(owner), string(outcome)).Inc()
+	}
+}
+
+// Busy counts a message of owner answered busy.
+func (m *Metrics) Busy(owner string) {
+	if m != nil {
+		m.agentBusy.WithLabelValues(agentLabel(owner)).Inc()
+	}
+}
+
+// AuthRefused counts a request to owner's endpoint its caller check refused, for reason; the kit counts it too, in
+// agentkourier_cma_auth_refused_total. It is the auth.Check Refused of an agent's endpoint.
+func (m *Metrics) AuthRefused(owner string, reason auth.Reason) {
+	if m != nil {
+		m.agentRefused.WithLabelValues(agentLabel(owner), string(reason)).Inc()
 	}
 }
