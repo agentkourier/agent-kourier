@@ -33,17 +33,23 @@ in your cluster runs only after a person approves it.
 ## Who does what
 
 - **The platform team** runs one add-on for the cluster, with an allowlist that says which agent, environment and vault
-  IDs each namespace may name.
+  IDs each namespace may name, and which namespaces may define their agents, with which models and MCP server hosts.
 - **A team** makes a caller token, declares its agent as a `ClaudeManagedAgent` with the token's digest, and points an
   AgentBackend and a Binding at the URL the add-on writes to the resource's status. It needs no change to the release.
 
+A `ClaudeManagedAgent` either references an agent made in the Claude console, by its ID (`spec.agentId`), or defines
+the agent itself (`spec.agent`): its model, system prompt, tools and MCP servers. The add-on makes a defined agent in the
+workspace, writes the resource's definition to it on every change, and archives it once the resource is gone, so the
+agent's prompt and tools live in Git and go through review like the rest of the team's resources.
+
 Every team's agent runs on the add-on's one Anthropic API key, so the teams share that workspace's billing and rate
-limits.
+limits. With that key the add-on creates sessions, and for the teams that define their agents it also creates, updates
+and archives agents in the workspace: only the agents it made, which carry its tags.
 
 ## Before you start
 
-- **An agent in Claude Managed Agents** for each team, and its ID. Give each tool that a person should approve first the
-  `always_ask` permission policy.
+- **An agent in Claude Managed Agents** for each team that references one, and its ID. Give each tool that a person
+  should approve first the `always_ask` permission policy. A team that defines its agent needs none.
 - **A self-hosted environment whose worker runs in your cluster**, and its ID. Cloud environments have not been tested
   with the add-on and are not supported. The add-on does not refuse one.
 - **An Anthropic API key** for the organization that holds the agents.
@@ -88,8 +94,14 @@ addons:
           agentIds: [agent_0123456789]
           environmentIds: [env_0123456789]
           vaultIds: [vlt_0123456789]
-      maxAgents: 100 # (3)!
-      maxRunningTurnsPerAgent: 8 # (4)!
+          agentDefinitions: # (3)!
+            models: [claude-sonnet-5-5, claude-haiku-5-5]
+            mcpServerHosts: [mcp.github.example.com]
+        team-b:
+          agentIds: [agent_9876543210]
+          environmentIds: [env_0123456789]
+      maxAgents: 100 # (4)!
+      maxRunningTurnsPerAgent: 8 # (5)!
 ```
 
 1. Set it to the Bindings' `session.threadTTL` ([Match the session lifetimes](#match-the-session-lifetimes)).
@@ -100,9 +112,16 @@ addons:
    it up: about a minute on the repository's kind tier ([The allowlist](../reference/claude-managed-agents.md#the-allowlist)
    has the measurement). An edit that drops an agent's namespace or ID stops serving it: its running turns fail and its
    sessions are archived.
-3. The most agents the add-on serves. An agent already served keeps its place, and a free place goes to the oldest
+3. Lets `team-a` define its agents in the resource; `team-b`, without the key, may only reference. `models` lists the model IDs such an agent may run on, 1 to 64 of
+   them. `mcpServerHosts` lists the hosts its MCP server URLs may name, up to 64; a host matches exactly, ignoring
+   letter case, its port is ignored, and a subdomain of a listed host does not match. Without `mcpServerHosts` a
+   defined agent may name no MCP server. A defined agent needs no `agentIds`, and its environment and vaults are checked
+   as any other's. A namespace without `agentDefinitions` may only reference agents. Taking the key, a model or a host
+   away stops serving the agents that need it, as any allowlist refusal does, and keeps their agents in the workspace:
+   allowed again, a resource is served on the agent it had.
+4. The most agents the add-on serves. An agent already served keeps its place, and a free place goes to the oldest
    waiting one ([Places at the cap](../reference/claude-managed-agents.md#places-at-the-cap)).
-4. The most turns each agent runs at once. A message past it is answered busy; one agent at its bound holds back no
+5. The most turns each agent runs at once. A message past it is answered busy; one agent at its bound holds back no
    other.
 
 With `managedAgents.enabled` the chart also renders:
@@ -216,6 +235,9 @@ echo "sha256:$(printf '%s' "$token" | sha256sum | cut -d' ' -f1)"
 On macOS, use `shasum -a 256` in place of `sha256sum`.
 
 ### 3. Apply the ClaudeManagedAgent
+
+This step references an agent made in the Claude console. To define the agent in the resource instead, follow
+[Define your agent](#define-your-agent) in place of this step and the next, then come back to step 5.
 
 ```yaml
 apiVersion: cma.agentkourier.dev/v1alpha1
@@ -347,6 +369,229 @@ identity: `Authorization`, `Proxy-Authorization`, `Cookie`, `X-User-Id`, `X-Agen
 The Secret is read in the AgentBackend's namespace, and the Binding's `identity`
 still needs a `userId` or a `tokenSecretRef`.
 
+## Define your agent
+
+A `ClaudeManagedAgent` can define its agent in `spec.agent` instead of naming one made in the Claude console. The field
+has the structure of the Agents API's create request, with the field names in camelCase: `mcp_servers` is `mcpServers`,
+`default_config` is `defaultConfig`, `permission_policy` is `permissionPolicy`, `mcp_server_name` is `mcpServerName`
+and `allowed_domains` is `allowedDomains`, so an agent written for Anthropic's documentation maps over one field at a
+time.
+
+The add-on's leader makes the agent in the workspace, serves the resource on it, writes the resource's definition to it
+again on every change and every 5 minutes, and archives it once the resource is gone. Serving, sessions, the caller
+check and the cap are the same as for an agent you reference.
+
+Do steps 1 and 2 of [A team: connect its agent](#a-team-connect-its-agent) first: the caller token, its Secret, the
+broker's Role and the token's digest are the same for a defined agent. Then:
+
+### 1. Make each MCP server reachable from Anthropic
+
+The Claude Managed Agents documentation says that Anthropic connects to an agent's MCP servers, not the environment's
+worker, on a self-hosted environment too. An MCP server must therefore be reachable from Anthropic: at a public URL, or
+through an MCP tunnel, which the same documentation calls a research preview. A server in your cluster at a `.svc` name
+or another private address is not reached, even though the agent's sandbox runs beside it. The documentation also says
+that a session whose MCP server cannot be reached still starts, and the agent finds that server's tools missing. None
+of this has been tested with the add-on.
+
+The add-on does not refuse a private host name, since a tunnelled server may use one. What it checks is the host: each
+server's URL is `https://` and then a host that your namespace's `mcpServerHosts` lists.
+
+### 2. Get a vault for each MCP server that needs a credential
+
+A vault holds the credentials an agent's MCP servers need, such as a bearer token. The Claude Managed Agents
+documentation says that whoever holds the workspace makes a vault, in the Claude console or with the Vaults API, and that
+a session matches a vault's credential to an MCP server by the server's URL. The resource holds only the vault's ID: the
+add-on creates each new session with the vaults of `spec.vaultIds`, in order, and never sees a credential
+([Vaults](../reference/claude-managed-agents.md#vaults)).
+
+For each server that needs a credential, ask whoever holds the workspace for a vault with a credential for that
+server's URL, and ask the platform team to add the vault's ID to your namespace's `vaultIds`. A server that needs no
+credential needs no vault.
+
+### 3. Get the environment ID and your allowlist entry
+
+The environment is where the agent's built-in tools run: a self-hosted environment whose worker runs in your cluster.
+Its ID, `env_` and then letters and digits, comes from whoever made it in the workspace.
+
+Ask the platform team for your namespace's entry in the allowlist
+([Turn the add-on on, with managed agents](#2-turn-the-add-on-on-with-managed-agents)), with:
+
+- the environment's ID in `environmentIds`, and each vault's ID in `vaultIds`;
+- `agentDefinitions`, with the model your agent runs on in `models`, and each MCP server's host in `mcpServerHosts`.
+
+### 4. Write the resource
+
+```yaml
+apiVersion: cma.agentkourier.dev/v1alpha1
+kind: ClaudeManagedAgent
+metadata:
+  name: pr-reviewer
+  namespace: team-a
+spec:
+  agent: # (1)!
+    name: team-a PR reviewer # (2)!
+    description: Reviews pull requests for team-a's services. # (3)!
+    model:
+      id: claude-sonnet-5-5 # (4)!
+      effort: high # (5)!
+    system: | # (6)!
+      You review pull requests for team-a. Read the diff, run the tests with bash,
+      and reply with a short verdict and the findings that block a merge.
+    mcpServers:
+      - type: url # (7)!
+        name: github
+        url: https://mcp.github.example.com/mcp # (8)!
+    tools:
+      - type: agent_toolset_20260401 # (9)!
+        defaultConfig:
+          permissionPolicy: {type: always_allow} # (10)!
+        configs:
+          - name: bash
+            permissionPolicy: {type: always_ask} # (11)!
+          - name: web_search
+            enabled: false
+          - name: web_fetch
+            allowedDomains: [docs.example.com, pkg.go.dev] # (12)!
+      - type: mcp_toolset # (13)!
+        mcpServerName: github
+        defaultConfig:
+          permissionPolicy: {type: always_ask}
+        configs:
+          - name: get_pull_request
+            permissionPolicy: {type: always_allow}
+  environmentId: env_0123456789 # (14)!
+  vaultIds: [vlt_0123456789] # (15)!
+  callerTokenDigests:
+    - sha256:<the 64 hex digits from step 2> # (16)!
+```
+
+1. In place of `agentId`: set exactly one of the two.
+2. Optional: the agent's name in the workspace, at most 256 characters. Left out, the add-on names it after the
+   resource, `<namespace>/<name>`: here `team-a/pr-reviewer`.
+3. Optional: at most 2,048 characters.
+4. Required, and listed in your namespace's `agentDefinitions.models`: lower-case letters, digits, `.` and `-`, at most
+   128 characters. The model's object form only: a bare string is refused.
+5. Optional: `low`, `medium`, `high`, `xhigh` or `max`; left out, the model's default. Once set, removing it does not
+   take it back: an update without `effort` keeps the agent's last one while the model stays the same, so set another
+   level instead ([Edit it](#6-edit-it)). `speed`,
+   `standard` or `fast`, is optional too, and `standard` when left out.
+6. Optional: the system prompt, at most 100,000 characters.
+7. `url`, the only type, and the default. At most 20 servers, each with a `name` of its own, 1 to 255 characters.
+8. `https://` and then a host your namespace's `mcpServerHosts` lists, at most 2,048 characters. Anthropic connects to
+   it ([step 1](#1-make-each-mcp-server-reachable-from-anthropic)), and a vault of `vaultIds` supplies its credential.
+9. The built-in tools: `bash`, `edit`, `read`, `write`, `glob`, `grep`, `web_fetch` and `web_search`. At most one such
+   entry. Without `tools`, the agent has no tools.
+10. What applies to every tool of the set that `configs` does not name: `enabled`, and `permissionPolicy`, which is
+    `always_allow`, `always_ask` or `auto`. Left out, the API's default applies: `always_allow` for the built-in tools,
+    `always_ask` for an MCP server's.
+11. Each call of `bash` waits for Approve or Deny in the thread: Agent Kourier shows the buttons for a call whose policy
+    asks first. Each tool is named at most once.
+12. Only `web_fetch` and `web_search` take `allowedDomains` or `blockedDomains`, not both: 1 to 64 lower-case domain
+    names each. A path or a wildcard is refused.
+13. The tools of one server of `mcpServers`, which `mcpServerName` names. Each server is named by exactly one
+    `mcp_toolset`, and its `configs` name at most 64 of the server's tools.
+14. The environment of step 3, listed in your namespace's `environmentIds`.
+15. Optional: the vaults of step 2, in order, each listed in your namespace's `vaultIds`.
+16. One to four digests, as for an agent you reference.
+
+The CRD's schema refuses a resource that breaks one of these rules, or that sets both `agentId` and `agent`, or neither.
+It has no field for the API's other settings (`skills`, `multiagent`, `executionIdentity`, `metadata`, the model's
+`inferenceGeo`, the web tools' other settings), nor for a `custom` tool: `kubectl apply` refuses an unknown field with its
+default [strict field validation](https://kubernetes.io/docs/reference/using-api/api-concepts/#setting-the-field-validation-level). [Limits](../reference/limits.md#claude-managed-agents-add-on) has every bound of the
+field.
+
+### 5. Apply it, and watch Synced
+
+```sh
+kubectl apply -f pr-reviewer.yaml
+kubectl -n team-a wait --for=condition=Synced claudemanagedagent/pr-reviewer --timeout=120s
+kubectl -n team-a wait --for=condition=Ready claudemanagedagent/pr-reviewer --timeout=120s
+kubectl -n team-a get claudemanagedagent pr-reviewer -o jsonpath='{.status.agentId} {.status.agentVersion}{"\n"}'
+```
+
+The leader makes the agent only once the resource is accepted: valid, allowed and within the cap. A resource refused
+gets no agent, and [`Accepted=False` says why](#4-read-its-status), as for an agent you reference. `IDNotAllowed` names
+the fields the allowlist does not let you use: `define agents (spec.agent)` when your namespace has no
+`agentDefinitions`, `spec.agent.model.id`, `spec.agent.mcpServers[<i>].url`, `spec.environmentId` or
+`spec.vaultIds[<i>]`. Change the field, or ask the platform team.
+
+Once it is accepted, a defined agent has a third condition, `Synced`, which says whether the agent in the workspace
+holds the resource's generation:
+
+| Status | Reason | Message | What to do |
+|---|---|---|---|
+| `True` | `Synced` | The agent in the workspace holds this generation of spec.agent. | Nothing. |
+| `False` | `Pending` | The add-on has not yet written this generation of spec.agent to the workspace. | Wait: the leader writes it. |
+| `False` | `AgentRefused` | The workspace refused the agent definition (HTTP 400, invalid_request_error). | Read the definition against Anthropic's documentation of the agent: the HTTP status and the API's error type are all the message gives. Fix it and apply. |
+| `False` | `AgentRefused` | The add-on cannot write this agent definition. | Change the definition and apply: it is tried again only for a new generation. |
+| `False` | `WorkspaceError` | The workspace call failed; the add-on tries again. | Nothing: a network failure, a 5xx, 408, 409 or 429 is tried again. |
+
+The message never quotes the definition or the workspace's answer. A write that fails is tried again after 10 seconds,
+then twice as long each time up to 5 minutes, and a new generation is written at once.
+
+Until the agent exists, the add-on does not serve the resource: `Ready` is `False` with the reason `Pending`, its message
+points at `Synced`, and its path answers 404. Once the agent is made, `status.agentId` is its ID and
+`status.agentVersion` the version the add-on last wrote, `Synced` is `True` and `Ready` turns `True`:
+
+```yaml
+status:
+  url: http://agent-kourier-cma.agent-kourier.svc:8090/a2a/agents/team-a/pr-reviewer
+  agentId: agent_01HXYZ
+  agentVersion: 1
+  conditions:
+    - {type: Accepted, status: "True", reason: Accepted, observedGeneration: 1}
+    - {type: Ready, status: "True", reason: Served, observedGeneration: 1}
+    - {type: Synced, status: "True", reason: Synced, observedGeneration: 1}
+```
+
+In the workspace the agent carries two metadata keys: `kourier_owner`, the resource's `<namespace>/<name>/<uid>`, and
+`kourier_install`, the UID of the cluster's `ClaudeManagedAgent` CRD. The add-on reads only agents with its own install's
+tag as its own, so an add-on in another cluster on the same workspace never touches them.
+
+With `Ready=True`, declare the AgentBackend and the Binding: [step 5](#5-declare-the-agentbackend-and-the-binding) of A
+team: connect its agent, unchanged.
+
+### 6. Edit it
+
+Change the resource and apply it. The leader writes the new generation to the agent: `status.agentVersion` moves to the
+agent's new version, and `Synced` comes back to `True` with the new `observedGeneration`.
+
+- **Threads keep their version.** An edit does not end any session. A session created with an agent's ID gets the
+  agent's [latest version](https://platform.claude.com/docs/en/managed-agents/sessions#creating-a-session) at that moment, and
+  the Anthropic Go SDK's documentation says it keeps it (not yet tested here): a thread that already has a session goes
+  on with the old prompt and tools, and a new thread gets the new version.
+- **The resource wins.** Each write sends the whole definition: a field you remove is sent null or empty (the
+  description, the system prompt, the tools, the MCP servers), and the settings the resource has no field for are sent
+  too, on every write: no skills, the default execution identity (the service account), and, on an update, a null
+  multiagent. The [Claude Managed Agents documentation](https://platform.claude.com/docs/en/managed-agents/agent-setup#update-semantics) says a null or empty
+  value clears a field, and the Anthropic Go SDK's that the service account is the default identity; this has not been
+  tested here.
+- **Effort is the exception.** The [Claude Managed Agents documentation](https://platform.claude.com/docs/en/managed-agents/agent-setup#update-semantics) says
+  that an update without `model.effort` keeps the agent's last effort while `model.id` stays the same, and resets it to
+  the new model's default when `model.id` changes; this has not been tested here. To change it, set another level.
+- **An edit made in the Claude console** lasts until the next write: the leader writes every definition again every 5
+  minutes, whether or not the resource changed. The [Claude Managed Agents documentation](https://platform.claude.com/docs/en/managed-agents/agent-setup#update-semantics) says
+  that an update that changes nothing makes no new version; this has not been tested here.
+- **A refused edit** keeps the agent served on the version it has, with `Synced=False` and the reason `AgentRefused`.
+  Fix the resource and apply.
+- **Moving between `agentId` and `agent`**, either way, changes the agent the resource is served on, and so archives its
+  sessions, each once its running turns end, as a new agent ID does. A defined agent left behind is archived as a
+  deleted resource's is.
+
+### 7. Delete it
+
+```sh
+kubectl -n team-a delete claudemanagedagent pr-reviewer
+```
+
+The path stops at once, as for any agent: the running turns fail and the sessions are archived. The agent itself is
+archived about a minute later: the leader archives an agent it made once two of its sweeps, at least 60 seconds apart,
+find no resource that defines it. An archive [cannot be undone](https://platform.claude.com/docs/en/managed-agents/agent-setup#archive-an-agent). A
+resource applied again under the same name is a new resource, with a new agent.
+
+An allowlist edit that no longer allows the resource, or a resource held out by the cap, stops serving it and keeps the
+agent: allowed again, the resource is served on the same agent.
+
 ## Match the session lifetimes
 
 Agent Kourier gives a thread a new A2A context once it has had no activity for the Binding's `session.threadTTL`
@@ -408,6 +653,8 @@ Each change applies without a restart of the add-on, and none cuts another agent
 - **Deleting the resource**, or an allowlist edit that no longer allows it, stops serving it at once: its running turns
   fail with "The agent was removed from the adapter, so the adapter ended this turn.", and its sessions are archived. A
   resource made again under the same name is a new agent, with none of the old one's sessions.
+- **A defined agent's definition** is written to its agent without ending any session, and a deleted resource's agent is
+  archived about a minute later ([Edit it](#6-edit-it) and [Delete it](#7-delete-it)).
 
 ## The single agent (deprecated)
 

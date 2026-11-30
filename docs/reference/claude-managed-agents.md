@@ -4,12 +4,15 @@ The Claude Managed Agents add-on is an A2A server in front of agents in Claude M
 `ClaudeManagedAgent` resource that a team declares in its own namespace, and that the operator's allowlist lets in, as an
 A2A agent of its own, at `/a2a/agents/<namespace>/<name>`. It can also serve one agent named in its settings at `/a2a`,
 the single agent, which is deprecated. Agent Kourier reaches each agent through an AgentBackend with the `a2a` dialect.
-The add-on turns each A2A turn into a turn of a session of that agent, through the Anthropic API.
+The add-on turns each A2A turn into a turn of a session of that agent, through the Anthropic API. A `ClaudeManagedAgent`
+names an agent made in the Claude console, or defines one, which the add-on makes, keeps and archives in the workspace
+([Defined agents](#defined-agents)).
 
 It is experimental: the single agent was tested against a self-hosted environment with a Haiku agent. On a build before
 the release (22 and 23 November 2026) it was also tested on Postgres with two replicas, where a leader killed during an
 approval left the standby to take over and complete the same task. The `ClaudeManagedAgent` resource is newer than those
-tests. Cloud environments are untested.
+tests, and agents defined in the resource have run only against the repository's fake Managed Agents API. Cloud
+environments are untested.
 
 [Connect Claude Managed Agents](../how-to/connect-claude-managed-agents.md) installs it.
 [Add-ons](../explanation/add-ons.md) says what an add-on is.
@@ -133,16 +136,45 @@ status:
 
 | Field | Required | What it is |
 |---|---|---|
-| `spec.agentId` | Yes | The agent each new session runs: `agent_` and then ASCII letters and digits, at most `128`<!--addon-limit:cma.id-length--> characters. |
+| `spec.agentId` | One of `agentId` and `agent` | The agent each new session runs, made in the workspace: `agent_` and then ASCII letters and digits, at most `128`<!--addon-limit:cma.id-length--> characters. |
+| `spec.agent` | One of `agentId` and `agent` | The agent the add-on makes in the workspace and keeps as the field says ([Defined agents](#defined-agents)), in the structure of the Agents API's create request with its names in camelCase. Its fields are in [The agent definition](#the-agent-definition). |
 | `spec.environmentId` | Yes | The environment each new session runs in: `env_` and then letters and digits, at most 128 characters. |
 | `spec.vaultIds` | No | The [vaults](#vaults) each new session is created with, in order: each `vlt_` and then letters and digits, at most 128 characters, none twice, at most `16`<!--addon-limit:cma.vault-ids--> of them. A writer replaces the list whole. |
 | `spec.callerTokenDigests` | Yes | The SHA-256 digests of the tokens that may call the agent ([Caller check](#caller-check)): each `sha256:` and then 64 lower-case hex digits, none twice, `1` to `4`<!--addon-limit:cma.caller-digests--> of them. |
 | `status.url` | Written by the add-on | The agent's A2A URL, for the `url` of an `a2a` AgentBackend: `PUBLIC_URL` without its trailing `/a2a`, then `/a2a/agents/<namespace>/<name>`. Written once the agent is accepted, and removed when it is not. |
-| `status.conditions` | Written by the add-on | `Accepted` and `Ready`, each with the `observedGeneration` of the object it describes. |
+| `status.agentId` | Written by the add-on | The agent the resource is served on: `spec.agentId`, or the agent the add-on made for `spec.agent`, once it has made one. Written once the agent is accepted, and removed when it is not. |
+| `status.agentVersion` | Written by the add-on | For a defined agent, the agent's version as the add-on's last write, or its last listing of the workspace, gave it. Absent for an agent the spec names. |
+| `status.conditions` | Written by the add-on | `Accepted`, `Ready` and, for a defined agent once it is accepted, `Synced`, each with the `observedGeneration` of the object it describes. |
 
 The CRD's schema refuses a create or update that breaks one of the rules above. The add-on checks the same rules again
 before it serves an object, and refuses one that breaks them with `InvalidSpec`. `kubectl get claudemanagedagents` shows
-the columns Accepted, Ready and URL.
+the columns Accepted, Ready, Synced and URL.
+
+### The agent definition
+
+`spec.agent` mirrors the Agents API's create request field for field, with the names in camelCase (`mcp_servers` is
+`mcpServers`, `default_config` is `defaultConfig`, `permission_policy` is `permissionPolicy`, `mcp_server_name` is
+`mcpServerName`, `allowed_domains` is `allowedDomains`). [Define your agent](../how-to/connect-claude-managed-agents.md#define-your-agent)
+has an example with every field.
+
+| Field | Required | What it is |
+|---|---|---|
+| `name` | No | The agent's name in the workspace, at most `256`<!--addon-limit:cma.agent-name--> characters. Left out, `<namespace>/<name>` of the resource, cut to 256 characters. |
+| `description` | No | At most `2048`<!--addon-limit:cma.agent-description--> characters. |
+| `model.id` | Yes | The model: lower-case letters, digits, `.` and `-`, starting with a letter or digit, at most `128`<!--addon-limit:cma.agent-model-id--> characters. Only the API's object form: a bare string is refused. |
+| `model.effort` | No | `low`, `medium`, `high`, `xhigh` or `max`. Left out, the model's default on a create; an update keeps the last effort set while `model.id` stays the same ([What a write sets](#what-a-write-sets)). |
+| `model.speed` | No | `standard` or `fast`. Left out, `standard`. |
+| `system` | No | The system prompt, at most `100000`<!--addon-limit:cma.agent-system--> characters. |
+| `mcpServers` | No | At most `20`<!--addon-limit:cma.agent-mcp-servers--> servers, each `type: url` (the only type, and the default), a `name` of 1 to `255`<!--addon-limit:cma.agent-mcp-server-name--> characters on one line that no other server has, and a `url` of `https://` and then a host, with no user information and no white space, at most `2048`<!--addon-limit:cma.agent-mcp-server-url--> characters. Anthropic connects to them ([MCP servers](#mcp-servers)). |
+| `tools` | No | At most `21`<!--addon-limit:cma.agent-tools--> entries, told apart by `type`. Left out, the agent has no tools. The agent may have at most 256 tools in all, its built-in tools and every tool its MCP servers expose: a limit of the Managed Agents API that its [API reference](https://platform.claude.com/docs/en/api/beta/agents/create) and the Anthropic Go SDK's documentation state, not yet tested here. Past it the workspace refuses the write, and `Synced` is `False` with the reason `AgentRefused` ([Limits](limits.md#claude-managed-agents-add-on)). |
+| `tools[].type: agent_toolset_20260401` | | The built-in tools, at most one entry: `defaultConfig` (`enabled`, `permissionPolicy`) and `configs`, which name each of the `8`<!--addon-limit:cma.agent-toolset-configs--> tools (`bash`, `edit`, `read`, `write`, `glob`, `grep`, `web_fetch`, `web_search`) at most once, each with `enabled` and `permissionPolicy`. The `web_fetch` and `web_search` configs may carry `allowedDomains` or `blockedDomains`, not both: 1 to `64`<!--addon-limit:cma.agent-domains--> lower-case DNS names each, of at most `253`<!--addon-limit:cma.agent-domain-length--> characters, with no repeat. |
+| `tools[].type: mcp_toolset` | | The tools of the server of `mcpServers` that `mcpServerName` names, with `defaultConfig` and at most `64`<!--addon-limit:cma.agent-mcp-toolset-configs--> `configs`, each with a `name` of 1 to `128`<!--addon-limit:cma.agent-tool-name--> characters that no other config of the set has. Each server is named by exactly one `mcp_toolset`. |
+| `permissionPolicy` | No | `{type: always_allow}`, `{type: always_ask}` or `{type: auto}`. Left out, the API's default: `always_allow` for the built-in tools, `always_ask` for an MCP server's. A call whose evaluated permission is `ask` pauses the turn for Approve and Deny ([A turn with an approval](#a-turn-with-an-approval)). |
+
+A tool of any other `type`, `custom` included, is refused. The schema has no field for the API's other settings
+(`skills`, `multiagent`, `executionIdentity`, `metadata`, the model's `inferenceGeo`, the web tools' other settings):
+`kubectl apply` refuses them under its default [strict field validation](https://kubernetes.io/docs/reference/using-api/api-concepts/#setting-the-field-validation-level), and the API server
+[prunes](https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definitions/#field-pruning) them otherwise.
 
 ### Conditions
 
@@ -150,11 +182,18 @@ the columns Accepted, Ready and URL.
 |---|---|---|---|
 | `Accepted` | `True` | `Accepted` | The spec is valid, the allowlist lets the namespace name each ID, and the agent holds a place. |
 | `Accepted` | `False` | `InvalidSpec` | The object does not decode, or breaks a rule of the spec above. The message names each field and its problem. |
-| `Accepted` | `False` | `IDNotAllowed` | The [allowlist](#the-allowlist) does not name the namespace, or does not let it name the ID in a field. The message names the fields (`spec.agentId`, `spec.environmentId`, `spec.vaultIds[<i>]`), never an ID. |
+| `Accepted` | `False` | `IDNotAllowed` | The [allowlist](#the-allowlist) does not name the namespace, or does not let it name the ID in a field, or, for a defined agent, does not let it define agents or use its model or the host of an MCP server's URL. The message names the fields (`spec.agentId`, `spec.environmentId`, `spec.vaultIds[<i>]`, `spec.agent.model.id`, `spec.agent.mcpServers[<i>].url`) or says `define agents (spec.agent)`, never an ID, a model or a host. A defined agent needs no entry in `agentIds`. |
 | `Accepted` | `False` | `AgentLimitReached` | Every place under `CMA_MAX_AGENTS` is held ([Places at the cap](#places-at-the-cap)). |
 | `Ready` | `True` | `Served` | The add-on serves the agent at `status.url`. |
-| `Ready` | `False` | `Pending` | Accepted, and the leader has not yet restored the agent's sessions. A try that fails is made again every `10s`<!--addon-limit:cma.retry-->, and the agent's path answers 404 until one succeeds. |
+| `Ready` | `False` | `Pending` | Accepted, and the leader has not yet restored the agent's sessions, or, for a defined agent, not yet made its agent (the message then points at `Synced`). A restore that fails is tried again every `10s`<!--addon-limit:cma.retry-->, and the agent's path answers 404 until one succeeds. |
 | `Ready` | `False` | `NotAccepted` | Not served, for the reason `Accepted` names. Its path answers 404. |
+| `Synced` | `True` | `Synced` | A defined agent: the agent in the workspace holds the object's generation. |
+| `Synced` | `False` | `Pending` | A defined agent: the leader has not yet written this generation, or its agent is gone from the workspace and it has not yet made another. |
+| `Synced` | `False` | `AgentRefused` | A defined agent: the workspace refused the last write, with a 4xx other than 408, 409 and 429. The message is "The workspace refused the agent definition (HTTP <status>, <type>).", or without the type when the API's error type is not lower-case letters and `_`. It is tried again with the write back-off. Or the add-on could not make a request of the definition: "The add-on cannot write this agent definition.", tried again only for a new generation. |
+| `Synced` | `False` | `WorkspaceError` | A defined agent: the last write failed otherwise (no answer, a 5xx, 408, 409 or 429): "The workspace call failed; the add-on tries again." |
+
+`Synced` is written only for a defined agent that is accepted, and an agent the spec names never has it. A defined agent
+whose agent has a version keeps being served on it while `Synced` is `False`; one with no agent yet is not served.
 
 An object is refused for the first of `InvalidSpec`, `IDNotAllowed` and `AgentLimitReached` that it meets, in that order.
 One object's refusal changes nothing for another.
@@ -206,6 +245,10 @@ Every change below takes effect without a restart, and none of them cuts a runni
   ([When the first reading is slow](#when-the-first-reading-is-slow) says when that one leaves it too).
   An agent loses acceptance when an allowlist change drops its namespace or one of its IDs, or when its spec turns
   invalid.
+- **A defined agent's definition.** The leader writes it to the same agent, which ends no session: each session keeps
+  the version it was created on, and new sessions get the new one ([Defined agents](#defined-agents)).
+- **From `agentId` to `agent`, or back.** The agent the resource is served on changes, so this is a retirement, as a new
+  agent ID is. A defined agent left behind is archived by the [sweep](#archiving-sweeps).
 - **Deleted and made again under its name.** The new object has another uid, so it is a new agent: it takes no session,
   context or task of the old one, whether a leader runs throughout, a takeover comes between, or no replica leads
   meanwhile. It also has no status yet, so at the cap it waits for a free place like any other.
@@ -234,13 +277,135 @@ archived.
 - **A turn that pauses in a session being let go of** has its task forgotten once the pause is stored, so an answer to
   it finds no task.
 
+## Defined agents
+
+The leader makes, keeps and archives the agents that `ClaudeManagedAgent`s define in `spec.agent`, with the add-on's one
+API key. A standby calls no workspace: it routes a defined agent's path as any other, and forwards its requests to the
+leader. [Limits](limits.md#claude-managed-agents-add-on) has the waits below in one row.
+
+### Making the agent, and its tags
+
+A defined resource is written to the workspace only once it is accepted: valid, allowed, and within the cap. A resource
+refused, or held out by `AgentLimitReached`, gets no agent until it is accepted.
+
+The leader creates the agent with two metadata keys: `kourier_owner`, the resource's `<namespace>/<name>/<uid>`, and
+`kourier_install`, the UID of the `ClaudeManagedAgent` CRD, which the add-on reads at start, and again when its leader
+could not read it then. Only an agent that carries this install's tag and an owner is read as the add-on's own. Until the
+install is known nothing is written and nothing archived. The add-on sets 2 of the 16 metadata keys that the
+[API reference](https://platform.claude.com/docs/en/api/beta/agents/create) and the Anthropic Go SDK's documentation allow an agent, and
+leaves the others alone: the [Claude Managed Agents documentation](https://platform.claude.com/docs/en/managed-agents/agent-setup#update-semantics) says the API
+merges metadata key by key. Neither has been tested here.
+
+Until the create succeeds the resource is not served: `Ready=False` with the reason `Pending`, `Synced=False`, and its
+path answers 404. Once it succeeds the leader serves the resource on the new agent's ID and writes `status.agentId` and
+`status.agentVersion`.
+
+### Keeping it in sync
+
+- **On a change.** A new generation of the resource is written to its agent at once, as an update that names no version,
+  so it applies whatever version the agent is at ([update semantics](https://platform.claude.com/docs/en/managed-agents/agent-setup#update-semantics)).
+- **On a timer.** Every agent is written again every `5m`<!--addon-limit:cma.agent-resync--> after its last write, whether
+  or not the resource changed, so an edit made in the Claude console lasts at most that long. The
+  [Claude Managed Agents documentation](https://platform.claude.com/docs/en/managed-agents/agent-setup#update-semantics) says an update that changes nothing
+  makes no new version; this has not been tested here.
+- **After a failure.** A failed write is tried again after `10s`<!--addon-limit:cma.agent-write-backoff-->, then twice as
+  long each time, up to `5m`<!--addon-limit:cma.agent-write-backoff-cap-->. A write the workspace refused is tried again
+  the same way. A new generation is written at once, whatever the wait. Each call to the workspace is cut at
+  `10s`<!--addon-limit:cma.workspace-timeout-->. The first failure of a run is logged at WARN.
+- **A refused update** keeps the resource served on the version its agent has, with `Synced=False`. A refused create
+  leaves it not served.
+- **Versions and sessions.** Each session is created with the agent's ID, which gives it the agent's
+  [latest version](https://platform.claude.com/docs/en/managed-agents/sessions#creating-a-session) at that moment; the Anthropic Go
+  SDK's documentation says the session keeps that version. Neither has been tested here. A definition change retires no
+  session: a thread with a session goes on with the version it started on, and a new one gets the latest.
+
+### What a write sets
+
+Every create and update sends the whole definition, so the resource wins over an edit made elsewhere. The
+[Claude Managed Agents documentation](https://platform.claude.com/docs/en/managed-agents/agent-setup#update-semantics) says a null or empty value clears a
+field; this has not been tested here.
+
+- `name`, `model.id` and the metadata tags, always;
+- `description` and `system`, and on an update `null` for one left out, which clears it;
+- `tools` and `mcpServers`, as an empty list when left out, which clears them;
+- `model.speed`, `standard` when left out;
+- no skills, and the default execution identity (the service account), on every write; and, on an update, a null
+  multiagent.
+
+`model.effort` is the exception: the [Claude Managed Agents documentation](https://platform.claude.com/docs/en/managed-agents/agent-setup#update-semantics)
+says that an update without it keeps the agent's last effort while `model.id` stays the same, and resets it to the new
+model's default when `model.id` changes; this has not been tested here. Set another level instead of removing it.
+
+### Archiving: sweeps
+
+The leader archives an agent of its install when two of its sweeps, at least `60s`<!--addon-limit:cma.agent-sweep-gap-->
+apart, both find that:
+
+- no object in the informer's cache with the agent's owner tag defines an agent: the object is deleted, or made again
+  under its name (another uid), or names its agent with `agentId` now; or
+- its owner is served on another agent: a duplicate from a create whose answer was lost and that was made again.
+
+A sweep runs at a takeover, in the pass after an object that defined an agent is gone or no longer defines one, every
+`5m`<!--addon-limit:cma.agent-resync-->, and once `60s`<!--addon-limit:cma.agent-sweep-gap--> have passed since an agent
+first became a candidate. A deleted resource's agent is therefore archived about a minute after the delete.
+
+The guards:
+
+- A sweep runs only with the informer's cache synced and a successful listing of the workspace, and only with the
+  install known. It goes by the install's tag alone.
+- An object refused by the allowlist or held out by the cap still defines its agent, so neither ever archives it: allowed
+  again, the resource is served on the same agent.
+- An agent that carries no owner tag is never touched. One that carries an owner tag and another install's tag, or no
+  install tag, is never touched either, and is counted in
+  `agentkourier_cma_foreign_agents{state="orphaned"}`: an agent of an add-on in another cluster on the same workspace,
+  or of this one before its CRD was made again. Re-creating the CRD
+  [deletes every `ClaudeManagedAgent`](https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definitions/#delete-a-customresourcedefinition)
+  with it, and leaves their agents, under the old UID, counted there.
+- An archive is final: the [Claude Managed Agents documentation](https://platform.claude.com/docs/en/managed-agents/agent-setup#archive-an-agent) says it
+  cannot be undone, that new sessions cannot reference the agent while its existing sessions go on running, and that
+  the API rejects updates to it. The add-on archives a deleted resource's sessions itself, at the removal.
+  An archive that fails is tried at the next sweep. A leader whose lead has ended sends none.
+
+The sessions of an agent swept are already archived: the resource's removal archived them, or a takeover's restore did,
+for an owner not served.
+
+### A new leader
+
+At its takeover the leader lists the workspace's unarchived agents once, and indexes those of its install by owner. An
+owner with several takes the newest by creation, and the others are candidates for the sweep. A resource whose owner has
+an indexed agent is served on it, and written to it, with no new create.
+
+Until a listing succeeds the leader writes no agent and serves no defined agent; it tries the listing again with the
+write back-off. If the first listing fails, the takeover keeps the defined agents' sessions, and restores them once a
+listing succeeds and they are served. Such a restore leaves undone what a restore before the informer's first sync leaves
+undone ([When the first reading is slow](#when-the-first-reading-is-slow)): a cut-off turn of an agent restored later is
+failed, but its session is not interrupted, and the stored contexts of a resource deleted while no replica led wait for
+`SESSION_IDLE_TTL`.
+
+### An agent archived or deleted elsewhere
+
+- **Archived elsewhere.** When two listings at least `60s`<!--addon-limit:cma.agent-sweep-gap--> apart do not list the
+  agent a resource is served on, the leader drops it, logs a WARN, and makes a new agent. The resource is served on the
+  new one, which retires its sessions on the old one. Between the two listings an update of the archived agent may be
+  refused, and `Synced` reads `AgentRefused`.
+- **Gone.** An update the workspace answers with 404 drops the agent at once, and the next pass makes a new one, in the
+  same way.
+
+### Pacing
+
+The leader's loop writes the creates due before it applies the served set, and at most one update after it, then the
+sweep. Creates are not paced; updates go one per pass, and a pass that wrote one starts the next at once. So a removal (a
+resource deleted or refused, a caller digest dropped) waits for the pass in flight: its creates, at most one update, and
+its sweep, each call cut at `10s`<!--addon-limit:cma.workspace-timeout-->.
+
 ## The allowlist
 
 The operator's allowlist says which Claude Managed Agents IDs each namespace's `ClaudeManagedAgent`s may name. The add-on
 reads it from the file `CMA_ALLOWLIST_FILE` names, a JSON object of namespaces:
 
 ```json
-{"team-a": {"agentIds": ["agent_0123456789"], "environmentIds": ["env_0123456789"], "vaultIds": ["vlt_0123456789"]}}
+{"team-a": {"agentIds": ["agent_0123456789"], "environmentIds": ["env_0123456789"], "vaultIds": ["vlt_0123456789"],
+            "agentDefinitions": {"models": ["claude-sonnet-5-5"], "mcpServerHosts": ["mcp.github.example.com"]}}}
 ```
 
 - A `ClaudeManagedAgent` is accepted only when its namespace is a key and its `agentId`, its `environmentId` and every
@@ -248,6 +413,18 @@ reads it from the file `CMA_ALLOWLIST_FILE` names, a JSON object of namespaces:
   gets `IDNotAllowed`. There are no wildcards.
 - A key is a namespace name. Each list is optional, names an ID once, and holds IDs of the shape and length a
   `ClaudeManagedAgent` may name. The one other key allowed is `agentDefinitions`.
+- **`agentDefinitions`** lets the namespace's `ClaudeManagedAgent`s define their agent (`spec.agent`); without it they may
+  only name one. It has two keys, and no other:
+    - `models`, required: the model IDs a defined agent may run on, `1` to `64`<!--addon-limit:cma.allowlist-models-->,
+      each named once. A defined agent's `model.id` must be one of them, exactly.
+    - `mcpServerHosts`, optional: the hosts its MCP server URLs may name, at most
+      `64`<!--addon-limit:cma.allowlist-mcp-hosts-->, each a lower-case DNS name named once, with no scheme, port, path
+      or wildcard. Only a URL's host is matched, exactly, ignoring ASCII letter case: its port is ignored, and a subdomain
+      of a listed host does not match. Without it, a defined agent may name no MCP server.
+
+    A defined agent needs no entry in `agentIds`; its `environmentId` and `vaultIds` are checked against the namespace's
+    lists as any other's. Taking `agentDefinitions`, a model or a host away stops serving the agents that need it, as
+    any refusal does, and keeps their agents in the workspace ([Archiving: sweeps](#archiving-sweeps)).
 - The add-on reads the file again every `5s`<!--addon-limit:cma.allowlist-reload-->. A mounted ConfigMap changes in
   place, so an edit needs no restart, but the kubelet updates the file only after a sync delay of its own, and the
   add-on's next read picks the change up after that. On the repository's kind tier the two took about a minute (67 to
@@ -262,7 +439,9 @@ reads it from the file `CMA_ALLOWLIST_FILE` names, a JSON object of namespaces:
 
 ## Vaults
 
-An MCP server that needs a credential, such as a token in a `static_bearer`, gets it from a vault. The Managed Agents API
+An MCP server that needs a credential, such as a token in a `static_bearer`, gets it from a vault. The Claude Managed
+Agents documentation says that whoever holds the workspace makes a vault, in the Claude console or with the Vaults API,
+and that a session matches a vault's credential to an MCP server by the server's URL. The Managed Agents API
 takes a session's vaults only when it creates the session. The add-on creates each session of a `ClaudeManagedAgent` with
 the vaults of its `spec.vaultIds`, and each session of the single agent with those of `CMA_VAULT_IDS`, in order, and with
 none when the list is empty, which leaves its sessions no credential for such a server.
@@ -281,6 +460,19 @@ agent carries the context, the restart forgets it, and its next message starts a
 The Claude Managed Agents documentation says that a vault's credentials are re-resolved periodically, in running sessions
 too, so a credential rotated in its vault reaches sessions that already carry the vault. The add-on plays no part in
 that, and it has not been tested here.
+
+## MCP servers
+
+A defined agent's `mcpServers` name servers by URL. The Claude Managed Agents documentation says that Anthropic connects
+to an agent's MCP servers, not the environment's worker, on a self-hosted environment too, so a server must be reachable
+from Anthropic: at a public URL, or through an MCP tunnel, which the same documentation calls a research preview. A
+server at a `.svc` name or another address private to the cluster is not reached, even though the agent's sandbox runs
+beside it. The same documentation says that a session whose MCP server cannot be reached still starts, and the agent
+finds that server's tools missing. None of this has been tested with the add-on.
+
+The add-on checks only that each URL is `https://` and then a host the namespace's
+[`mcpServerHosts`](#the-allowlist) lists. It does not refuse a private host name, which a tunnelled server may use. A
+server's credential comes from a [vault](#vaults) of `spec.vaultIds`; the resource holds no credential.
 
 ## Restarts
 
@@ -494,7 +686,7 @@ chart's ClusterRole `<fullname>-cma-<namespace>` grants:
 - `list` and `watch` on `claudemanagedagents` in every namespace, for the informer every replica runs;
 - `patch` on `claudemanagedagents/status`, for the leader's status writes;
 - `get` on the CRD `claudemanagedagents.cma.agentkourier.dev`, by name, so that it can tell at start that the CRD is
-  missing.
+  missing, and read its UID, the install's tag on the [agents it defines](#defined-agents).
 
 It reads no Secret, in any namespace: a `ClaudeManagedAgent` holds digests, not tokens. With `rbac.create: false`, grant
 the same rules yourself.
@@ -512,12 +704,14 @@ Without `CMA_ALLOWLIST_FILE` the add-on never calls the Kubernetes API, and the 
 
 The add-on has one `ANTHROPIC_API_KEY`, so every agent it serves creates its sessions in that key's workspace, and the
 teams behind them share that workspace's billing and rate limits. The add-on bounds each agent's running turns
-(`CMA_MAX_RUNNING_TURNS_PER_AGENT`), not its use of the API.
+(`CMA_MAX_RUNNING_TURNS_PER_AGENT`), not its use of the API. With the same key the leader creates, updates and archives
+the [agents the resources define](#defined-agents), and touches no other agent.
 
 Two add-ons on one workspace, in two clusters, do not share a `ClaudeManagedAgent`'s sessions, even under the same
 namespace and name: each object's uid is part of its owner, and a restore leaves alone the sessions of an owner its store
-does not hold. Two installs that serve the same single agent (the same `CMA_AGENT_ID` and `CMA_ENVIRONMENT_ID`) on one
-workspace do share its sessions: a session without an owner on that agent is the single agent's in both, and a context
+does not hold. Nor do they share a defined agent: each install's agents carry the UID of its own CRD, and an add-on
+reads, writes and archives only agents with its own. Two installs that serve the same single agent (the same
+`CMA_AGENT_ID` and `CMA_ENVIRONMENT_ID`) on one workspace do share its sessions: a session without an owner on that agent is the single agent's in both, and a context
 the store lacks adopts it.
 
 ## Endpoints
@@ -600,7 +794,7 @@ ServiceMonitor of the add-on's own. The families without an `agent` label count 
 | Metric | Type | What it counts |
 |---|---|---|
 | `agentkourier_cma_turns_total{outcome}` | Counter | Turns, by how they ended: `completed`, `input_required` (paused on a tool approval), `failed`, `canceled`, `timeout` (no session event for `TOOL_RESULT_TIMEOUT` while the turn waited on a tool the sandbox runs, or on the session to resume after a `requires_action` idle that came straight after its result), or `interrupted` (failed by the leader after a restart or a takeover) |
-| `agentkourier_cma_operation_duration_seconds{operation,outcome}` | Histogram | Calls to the Managed Agents API, `create_session`, `stream` (timed while it opens), `send`, `list_sessions` or `archive`, by `success`, `cancelled`, `timeout`, the HTTP status the API answered, or `error` |
+| `agentkourier_cma_operation_duration_seconds{operation,outcome}` | Histogram | Calls to the Managed Agents API, `create_session`, `stream` (timed while it opens), `send`, `list_sessions` or `archive`, and, for the [defined agents](#defined-agents), `create_agent`, `update_agent`, `list_agents` or `archive_agent`, by `success`, `cancelled`, `timeout`, the HTTP status the API answered, or `error` |
 | `agentkourier_cma_auth_refused_total{reason}` | Counter | Requests a caller check refused, by `missing` or `invalid` |
 | `agentkourier_cma_sessions` | Gauge | Contexts with a session: on the leader, every context the store holds; on a standby, 0 |
 | `agentkourier_cma_sessions_archived_total{reason}` | Counter | Sessions the add-on let go of, by `idle` (archived after `SESSION_IDLE_TTL`), `superseded` (a context's extra session, or one on an agent or environment its agent no longer runs, archived at start or takeover), `gone` (a stored session no longer listed, forgotten at start or takeover, not archived), `removed` (a session of an agent the add-on stopped serving) or `retired` (a session of an agent whose agent or environment changed) |
@@ -609,14 +803,17 @@ ServiceMonitor of the add-on's own. The families without an `agent` label count 
 | `agentkourier_cma_agent_sessions_archived_total{agent,reason}` | Counter | Sessions let go of, by agent and by the reasons of `agentkourier_cma_sessions_archived_total` |
 | `agentkourier_cma_agent_busy_total{agent}` | Counter | Messages answered busy (`-32004`) because their agent already ran `CMA_MAX_RUNNING_TURNS_PER_AGENT` turns |
 | `agentkourier_cma_agent_auth_refused_total{agent,reason}` | Counter | Requests a `ClaudeManagedAgent`'s check refused, by the agent whose path they reached, and by `missing` or `invalid`. Refusals at `/a2a` are counted only in `agentkourier_cma_auth_refused_total`. |
-| `agentkourier_cma_agents{state}` | Gauge | Agents by state: `served` (the single agent, and each `ClaudeManagedAgent` this replica routes to), `pending` (accepted, not yet restored by the leader), `invalid_spec`, `id_not_allowed` and `agent_limit_reached` (not accepted, for the reason its `Accepted` condition names) |
+| `agentkourier_cma_agents{state}` | Gauge | Agents by state: `served` (the single agent, and each `ClaudeManagedAgent` this replica routes to), `pending` (accepted, not yet restored by the leader, or, for a defined agent, whose agent it has not yet made), `invalid_spec`, `id_not_allowed` and `agent_limit_reached` (not accepted, for the reason its `Accepted` condition names) |
+| `agentkourier_cma_agent_writes_total{op,outcome}` | Counter | The leader's writes to the workspace's agents for the defined agents, by `op` (`create`, `update` or `archive`) and `outcome`: `ok`, `refused` (a 4xx other than 408, 409 and 429, a 404 to an update included) or `error` (any other failure, or a definition the add-on could not send) |
+| `agentkourier_cma_foreign_agents{state}` | Gauge | Agents of the workspace that carry the add-on's owner tag and another install's tag, or none, as the leader's last listing found them; one state, `orphaned`. The add-on never writes or archives them ([Archiving: sweeps](#archiving-sweeps)). |
 | `agentkourier_cma_message_replays_total` | Counter | Resent messages that joined their first send's task |
 | `agentkourier_cma_tasks_interrupted_total` | Counter | Tasks a restart or takeover failed |
 | `agentkourier_cma_leader` | Gauge | 1 on the leader (on SQLite, the only replica), 0 on a standby |
 | `agentkourier_cma_leader_takeovers_total` | Counter | Times this replica became the leader |
 | `agentkourier_cma_forwarded_requests_total{outcome}` | Counter | Requests a standby forwarded to the leader, or could not: `forwarded`, `failed`, `cancelled`, `no_leader` or `loop` (a request another standby forwarded) |
 
-The `agent` label is `legacy` for the single agent and `<namespace>/<name>` for a `ClaudeManagedAgent`. The series of an
+No label of the two definition families carries a namespace, a name, an ID or a prompt. The `agent` label is `legacy`
+for the single agent and `<namespace>/<name>` for a `ClaudeManagedAgent`. The series of an
 agent the add-on removes are dropped from the families with that label; the families without it keep their counts.
 
 Each turn is a span, `agentkourier.cma.turn`, a child of the trace context Agent Kourier sends with the request, with the
@@ -642,3 +839,10 @@ attribute `agentkourier.cma.agent` (the `agent` label's value), and each call to
 - **One workspace.** Every agent shares the add-on's API key.
 - **One replica on SQLite.**
 - **Self-hosted environments only.** Cloud environments are untested.
+- **A defined agent's effort cannot be removed.** Once `model.effort` is set, an update without it keeps it while
+  `model.id` stays the same, as the [Claude Managed Agents documentation](https://platform.claude.com/docs/en/managed-agents/agent-setup#update-semantics)
+  says; this has not been tested here.
+- **A console edit of a defined agent lasts until the next write**, at most `5m`<!--addon-limit:cma.agent-resync-->.
+- **A deleted defined agent is archived after two sweeps** at least `60s`<!--addon-limit:cma.agent-sweep-gap--> apart, and
+  the archive is final.
+- **A defined agent's MCP servers must be reachable from Anthropic**, not only from the cluster ([MCP servers](#mcp-servers)).

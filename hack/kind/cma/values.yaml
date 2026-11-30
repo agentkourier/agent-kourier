@@ -1,6 +1,7 @@
 # The CMA tier's release, agent-kourier in namespace agent-kourier (hack/kind/cma/run.sh): the CMA add-on serving
 # ClaudeManagedAgents alone, as the platform team's steps in docs/how-to/connect-claude-managed-agents.md set it up, on
-# the fake Managed Agents API in namespace e2e. The allowlist names team-a only; allow-team-b-values.yaml adds team-b.
+# the fake Managed Agents API in namespace e2e. The allowlist names team-a only, which may also define its agents;
+# allow-team-b-values.yaml adds team-b.
 #
 # The broker is off (replicaCount 0): the tier's probe Jobs call the add-on as Agent Kourier would, with each team's token,
 # so the image below is never pulled. The ConfigMap route has no config of its own, and so no broker CRD either.
@@ -31,6 +32,11 @@ addons:
     managedAgents:
       enabled: true
       allowlist:
+        # team-a references agent_kindTeamA, and defines its agent too (run.sh step 6): the fake checks neither the
+        # model nor the MCP host, which reach no model and no server.
         team-a:
           agentIds: [agent_kindTeamA]
           environmentIds: [env_kindTeamA]
+          agentDefinitions:
+            models: [claude-kind-model]
+            mcpServerHosts: [mcp.kind.example]

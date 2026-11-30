@@ -3,6 +3,8 @@
 /mkdocs.sitebuild.yml
 /dist/
 *.test
+# go build in the CMA add-on's livecheck module, a single main package, writes its binary beside it.
+/addons/cma/livecheck/livecheck
 *.out
 .env
 .env.*
