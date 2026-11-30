@@ -4,7 +4,7 @@ LDFLAGS := -X main.version=$(VERSION)
 LINT    := go tool golangci-lint
 
 .DEFAULT_GOAL := help
-.PHONY: help fmt lint test test-race test-testhooks test-scripts test-postgres lint-workflows security security-govulncheck security-gitleaks security-image-scan build tidy crds crd-corpus image image-testhooks image-check release-image e2e-fast-up e2e-fast e2e-fast-down e2e-full-up e2e-full-down e2e-full e2e-down e2e-crs-scenarios e2e-crs-migration e2e-two-apps e2e-teams sandbox-up sandbox-down sandbox-heal sandbox-alert
+.PHONY: help fmt lint test test-race test-testhooks test-scripts test-postgres lint-workflows security security-govulncheck security-gitleaks security-image-scan build tidy crds cma-crds crd-corpus image image-testhooks image-check release-image e2e-fast-up e2e-fast e2e-fast-down e2e-full-up e2e-full-down e2e-full e2e-down e2e-crs-scenarios e2e-crs-migration e2e-two-apps e2e-teams sandbox-up sandbox-down sandbox-heal sandbox-alert
 
 # A rule line `target: ... ## text` gives the target a line. An add-on alias's rule line, which starts with
 # `$(addsuffix -<kind>,$(ADDONS)):`, gives one to <name>-<kind> for each add-on, with <name> in its text replaced.
@@ -98,6 +98,15 @@ crds: ## Generate the CRDs from api/v1alpha1 into charts/agent-kourier/files/crd
 	rm -f charts/agent-kourier/files/crds/*.yaml
 	go tool controller-gen crd paths=./api/v1alpha1 output:crd:dir=charts/agent-kourier/files/crds
 	go run ./hack/crdhashes
+
+# The CMA add-on's ClaudeManagedAgent CRD, from its own module (addons/cma/api/v1alpha1), with the root module's pinned
+# controller-gen run in that module, as the add-on lint targets run golangci-lint. It goes to files/addons/cma/crds and
+# not to files/crds, whose files are the broker's CRDs (hashed into api/v1alpha1/crd_schema_hashes.go and installed by
+# templates/crds.yaml). make addon-test-cma runs TestCommittedCRDMatchesGeneration, which generates the CRD the same way
+# into a temporary directory and fails when the committed file differs: keep the two invocations in step.
+cma-crds: ## Generate the CMA add-on's ClaudeManagedAgent CRD from addons/cma/api/v1alpha1 into charts/agent-kourier/files/addons/cma/crds (the root's pinned controller-gen); make addon-test-cma fails when it drifts
+	rm -f charts/agent-kourier/files/addons/cma/crds/*.yaml
+	cd addons/cma && "$$(go tool -C ../.. -n controller-gen)" crd paths=./api/... output:crd:dir=../../charts/agent-kourier/files/addons/cma/crds
 
 crd-corpus: ## Hold the CRD schemas to the broker's validation, and the leader label's admission policy to its rules, on a throwaway kind cluster (hack/kind/crd-corpus.sh; kind, kubectl, helm and Docker; CRD_CORPUS_KUBECONFIG uses a local cluster you made instead)
 	hack/kind/crd-corpus.sh

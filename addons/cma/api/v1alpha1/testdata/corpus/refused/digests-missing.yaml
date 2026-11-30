@@ -1,0 +1,9 @@
+# refused at: spec.callerTokenDigests
+apiVersion: cma.agentkourier.dev/v1alpha1
+kind: ClaudeManagedAgent
+metadata:
+  name: digests-missing
+  namespace: team-a
+spec:
+  agentId: agent_011CZkYpogX7uDKUyvBTophP
+  environmentId: env_011CZkZ9X2dpNyB7HsEFoRfW

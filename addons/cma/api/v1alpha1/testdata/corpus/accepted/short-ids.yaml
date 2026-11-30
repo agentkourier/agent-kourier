@@ -1,0 +1,13 @@
+# IDs as short as the SDK's fixtures
+apiVersion: cma.agentkourier.dev/v1alpha1
+kind: ClaudeManagedAgent
+metadata:
+  name: short-ids
+  namespace: team-a
+spec:
+  agentId: agent_1
+  environmentId: env_1
+  vaultIds:
+    - vlt_1
+  callerTokenDigests:
+    - sha256:de7b3ff4fe2c0d2f03e9077723f14a24911c1e6a4a849da8c49ac54699ab8d25

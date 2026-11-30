@@ -1,0 +1,14 @@
+# the most digests
+apiVersion: cma.agentkourier.dev/v1alpha1
+kind: ClaudeManagedAgent
+metadata:
+  name: four-digests
+  namespace: team-a
+spec:
+  agentId: agent_011CZkYpogX7uDKUyvBTophP
+  environmentId: env_011CZkZ9X2dpNyB7HsEFoRfW
+  callerTokenDigests:
+    - sha256:de7b3ff4fe2c0d2f03e9077723f14a24911c1e6a4a849da8c49ac54699ab8d25
+    - sha256:1f890ac296a3cd5942a236fe5ed5beeb76bdd7861661a01f6d37f57c702973b3
+    - sha256:b521a26b073d788ee231b7425913c3a540d94c8f71642b923fe98e40d82c7f19
+    - sha256:fc7d9958b91d05932ab9543a564ddf83209fe79f020816a04d75b5f2031623f1
