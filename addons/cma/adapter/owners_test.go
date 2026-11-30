@@ -946,83 +946,55 @@ func (s gatedArchive) Archive(ctx context.Context, id string) error {
 	return s.Sessions.Archive(ctx, id)
 }
 
-// gatedContexts is the executor's store with each read of the stored contexts held at a gate.
-type gatedContexts struct {
-	Store
-	g *gate
-}
-
-func (s gatedContexts) Contexts(ctx context.Context) ([]kitstore.Context, error) {
-	s.g.hold()
-	return s.Store.Contexts(ctx)
-}
-
-// A turn of a context that starts while a retirement or a removal lets go of the context's old session (held where the
-// let-go calls out after the session left the map) runs in a new session, and keeps its task and the context's new
-// session in the store: the forget of the old session takes the tasks from before the old session left the map, and
-// no later.
-func TestATurnDuringALetGoKeepsItsTask(t *testing.T) {
-	for _, tc := range []struct {
-		name  string
-		gate  func(o *ownersExec, g *gate)
-		letGo func(o *ownersExec, fake *fakeBackend) error
-		serve func(o *ownersExec, fake *fakeBackend)
-	}{
-		{"retirement, held at the archive", func(o *ownersExec, g *gate) { o.Sessions = gatedArchive{Sessions: o.Sessions, g: g} },
-			func(o *ownersExec, fake *fakeBackend) error {
-				return o.RetireOwner(context.Background(), ownerA, fake.agent("agent_a2", "env_a"))
-			}, func(*ownersExec, *fakeBackend) {}},
-		{"removal, held at the archive, then served again", func(o *ownersExec, g *gate) { o.Sessions = gatedArchive{Sessions: o.Sessions, g: g} },
-			func(o *ownersExec, _ *fakeBackend) error { return o.RemoveOwner(context.Background(), ownerA) },
-			func(o *ownersExec, fake *fakeBackend) { o.ServeOwner(ownerA, fake.agent("agent_a2", "env_a")) }},
-		{"removal, held at the store's read, then served again", func(o *ownersExec, g *gate) { o.Store = gatedContexts{Store: o.st, g: g} },
-			func(o *ownersExec, _ *fakeBackend) error { return o.RemoveOwner(context.Background(), ownerA) },
-			func(o *ownersExec, fake *fakeBackend) { o.ServeOwner(ownerA, fake.agent("agent_a2", "env_a")) }},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			fake := newFake(kitScript)
-			o := newOwnersExec(t, fake)
-			a := o.client(t, ownerA)
-			first, _ := turn(t, a, userText("c1", "hello"))
-			old := o.sessionOf(t, ownerA, "c1")
-			o.clk.advance(time.Millisecond) // the first turn's task is from before the let-go
-			o.clk.ticking(time.Millisecond)
-			g := newGate(t)
-			tc.gate(o, g)
-			done := make(chan error, 1)
-			go func() { done <- tc.letGo(o, fake) }()
-			g.reached(t)
-			tc.serve(o, fake)
-			task, _ := turn(t, a, userText("c1", "hello again"))
-			if task.Status.State != a2a.TaskStateCompleted {
-				t.Fatalf("the turn during the let-go = %s, want completed", task.Status.State)
-			}
-			g.release()
-			if err := <-done; err != nil {
-				t.Fatal(err)
-			}
-			if _, err := a.GetTask(t.Context(), &a2a.GetTaskRequest{ID: task.ID}); err != nil {
-				t.Errorf("the task of the turn during the let-go: %v, want kept", err)
-			}
-			if _, err := a.GetTask(t.Context(), &a2a.GetTaskRequest{ID: first.ID}); !errors.Is(err, a2a.ErrTaskNotFound) {
-				t.Errorf("the task from before the let-go: %v, want it forgotten", err)
-			}
-			if s := o.sessionOf(t, ownerA, "c1"); s == "" || s == old || fake.created(t, s).agentID != "agent_a2" {
-				t.Errorf("the store's session of c1 = %q, want the new one on agent_a2", s)
-			}
-		})
+// A turn of a context that starts while a retirement archives the context's old session (held at the archive, after
+// the session left the map) runs in a new session, and keeps its task and the context's new session in the store: the
+// forget of the old session takes the tasks from before the old session left the map, and no later.
+func TestATurnDuringARetirementKeepsItsTask(t *testing.T) {
+	fake := newFake(kitScript)
+	o := newOwnersExec(t, fake)
+	a := o.client(t, ownerA)
+	first, _ := turn(t, a, userText("c1", "hello"))
+	old := o.sessionOf(t, ownerA, "c1")
+	o.clk.advance(time.Millisecond) // the first turn's task is from before the retirement
+	o.clk.ticking(time.Millisecond)
+	g := newGate(t)
+	o.Sessions = gatedArchive{Sessions: o.Sessions, g: g}
+	done := make(chan error, 1)
+	go func() { done <- o.RetireOwner(context.Background(), ownerA, fake.agent("agent_a2", "env_a")) }()
+	g.reached(t)
+	task, _ := turn(t, a, userText("c1", "hello again"))
+	if task.Status.State != a2a.TaskStateCompleted {
+		t.Fatalf("the turn during the retirement = %s, want completed", task.Status.State)
+	}
+	g.release()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.GetTask(t.Context(), &a2a.GetTaskRequest{ID: task.ID}); err != nil {
+		t.Errorf("the task of the turn during the retirement: %v, want kept", err)
+	}
+	if _, err := a.GetTask(t.Context(), &a2a.GetTaskRequest{ID: first.ID}); !errors.Is(err, a2a.ErrTaskNotFound) {
+		t.Errorf("the task from before the retirement: %v, want it forgotten", err)
+	}
+	if s := o.sessionOf(t, ownerA, "c1"); s == "" || s == old || fake.created(t, s).agentID != "agent_a2" {
+		t.Errorf("the store's session of c1 = %q, want the new one on agent_a2", s)
 	}
 }
 
-// Cancel interrupts the session of the task's own turn, one a retirement took out of the map too.
+// Cancel interrupts the session of the task's own turn, one a retirement took out of the map too, and one the turn
+// joined.
 func TestCancelReachesTheSessionOfARetiredTurn(t *testing.T) {
 	fake := newFake(kitScript)
 	o := newOwnersExec(t, fake)
 	ctx, cancel := context.WithTimeout(t.Context(), 4*waitLimit)
 	defer cancel()
 	a := o.client(t, ownerA)
-	id := heldTask(ctx, t, a, "c1")
+	turn(t, a, userText("c1", "hello")) // the cancelled turn joins the context's session
 	old := o.sessionOf(t, ownerA, "c1")
+	id := heldTask(ctx, t, a, "c1")
+	if n := fake.sessionCount(); n != 1 {
+		t.Fatalf("sessions created = %d, want the held turn in the first turn's", n)
+	}
 	if err := o.RetireOwner(t.Context(), ownerA, fake.agent("agent_a2", "env_a")); err != nil {
 		t.Fatal(err)
 	}
@@ -1031,5 +1003,191 @@ func TestCancelReachesTheSessionOfARetiredTurn(t *testing.T) {
 	}
 	if !slices.ContainsFunc(fake.sentEvents(), func(ev sentEvent) bool { return ev.session == old && ev.out.Interrupt }) {
 		t.Fatalf("sent %+v, want an interrupt to the retired session %s", fake.sentEvents(), old)
+	}
+}
+
+// A retirement, or a removal, that lets go of an idle session of a context whose older session a turn still holds
+// (a retirement took it out of the map) keeps the task of that turn: its context's tasks stay until TASK_RETENTION.
+func TestALetGoKeepsTheTaskOfATurnStillRunningOnTheContext(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		letGo func(t *testing.T, o *ownersExec, fake *fakeBackend)
+		want  a2a.TaskState
+		end   func(fake *fakeBackend, held string, g *gate)
+	}{
+		{"second retirement", func(t *testing.T, o *ownersExec, fake *fakeBackend) {
+			if err := o.RetireOwner(t.Context(), ownerA, fake.agent("agent_a3", "env_a")); err != nil {
+				t.Fatal(err)
+			}
+		}, a2a.TaskStateCompleted, func(fake *fakeBackend, held string, _ *gate) { fake.publish(held, idle(stopEndTurn)) }},
+		{"removal", func(t *testing.T, o *ownersExec, _ *fakeBackend) {
+			if err := o.RemoveOwner(t.Context(), ownerA); err != nil {
+				t.Fatal(err)
+			}
+		}, a2a.TaskStateFailed, func(_ *fakeBackend, _ string, g *gate) { g.release() }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := newFake(kitScript)
+			g := newGate(t) // holds the interrupt of the removal's aborted turn
+			fake.beforeSend = func(_ string, events []Outbound) {
+				if len(events) == 1 && events[0].Interrupt {
+					g.hold()
+				}
+			}
+			o := newOwnersExec(t, fake)
+			ctx, cancel := context.WithTimeout(t.Context(), 4*waitLimit)
+			defer cancel()
+			a := o.client(t, ownerA)
+			o.clk.ticking(time.Millisecond)
+			id := heldTask(ctx, t, a, "c1")
+			held := o.sessionOf(t, ownerA, "c1")
+			if err := o.RetireOwner(t.Context(), ownerA, fake.agent("agent_a2", "env_a")); err != nil {
+				t.Fatal(err)
+			}
+			if second, _ := turn(t, a, userText("c1", "hello")); second.Status.State != a2a.TaskStateCompleted {
+				t.Fatalf("the second turn = %s, want completed", second.Status.State)
+			}
+			idleSession := o.sessionOf(t, ownerA, "c1")
+			o.clk.advance(time.Second) // the held turn's task is from well before the let-go
+
+			tc.letGo(t, o, fake)
+			if got := fake.archivedSessions(); !slices.Equal(got, []string{idleSession}) {
+				t.Fatalf("archived %v, want the idle session %s alone", got, idleSession)
+			}
+			if _, err := a.GetTask(t.Context(), &a2a.GetTaskRequest{ID: id}); err != nil {
+				t.Fatalf("the held turn's task while it runs: %v, want kept", err)
+			}
+			tc.end(fake, held, g)
+			waitUntil(t, "the held turn to end", func() bool { return o.turnsOf(ownerA) == 0 })
+			waitUntil(t, "the held session to be archived", func() bool { return slices.Contains(fake.archivedSessions(), held) })
+			waitUntil(t, "the held turn's task to settle", func() bool {
+				got, err := o.st.Get(as(t.Context(), ownerA), id)
+				return err == nil && got.Task.Status.State == tc.want
+			})
+			if got := fake.archivedSessions(); len(got) != 2 {
+				t.Fatalf("archived %v, want each session once", got)
+			}
+		})
+	}
+}
+
+// The upkeep's release of a context while the owner is removed archives the session once: the removal leaves it to the
+// release, which counts it removed.
+func TestARemovalLeavesASessionTheUpkeepIsReleasing(t *testing.T) {
+	fake := newFake(kitScript)
+	o := newOwnersExec(t, fake)
+	turn(t, o.client(t, ownerA), userText("c1", "hello"))
+	session := o.sessionOf(t, ownerA, "c1")
+	g := newGate(t)
+	o.Sessions = gatedArchive{Sessions: o.Sessions, g: g}
+	released := make(chan error, 1)
+	go func() { released <- o.ReleaseContext(context.Background(), o.contextsOf(t, ownerA)["c1"]) }()
+	g.reached(t)
+	removed := make(chan error, 1)
+	go func() { removed <- o.RemoveOwner(context.Background(), ownerA) }()
+	select {
+	case err := <-removed:
+		if err != nil {
+			t.Fatalf("RemoveOwner: %v", err)
+		}
+	case <-time.After(waitLimit):
+		t.Fatal("RemoveOwner waited on the archive of the session the upkeep is releasing")
+	}
+	g.release()
+	if err := <-released; err != nil {
+		t.Fatalf("ReleaseContext: %v", err)
+	}
+	if got := fake.archivedSessions(); !slices.Equal(got, []string{session}) {
+		t.Fatalf("archived %v, want %s once", got, session)
+	}
+	wantSeries(t, o.tel, map[string]string{`agentkourier_cma_agent_sessions_archived_total{agent="team-a/reviewer",reason="removed"}`: "1"})
+}
+
+// The upkeep's release of a context that fails to archive while the owner is removed does not put the session back in
+// the map: the store keeps the context, for the next release to archive.
+func TestAFailedReleaseOfARemovedOwnersSessionIsNotPutBack(t *testing.T) {
+	fake := newFake(kitScript)
+	o := newOwnersExec(t, fake)
+	turn(t, o.client(t, ownerA), userText("c1", "hello"))
+	session := o.sessionOf(t, ownerA, "c1")
+	g := newGate(t)
+	o.Sessions = gatedArchive{Sessions: o.Sessions, g: g}
+	fake.archiveErr = errors.New("503")
+	released := make(chan error, 1)
+	go func() { released <- o.ReleaseContext(context.Background(), o.contextsOf(t, ownerA)["c1"]) }()
+	g.reached(t)
+	removed := make(chan error, 1)
+	go func() { removed <- o.RemoveOwner(context.Background(), ownerA) }()
+	select {
+	case err := <-removed:
+		if err != nil {
+			t.Fatalf("RemoveOwner: %v", err)
+		}
+	case <-time.After(waitLimit):
+		t.Fatal("RemoveOwner waited on the archive of the session the upkeep is releasing")
+	}
+	g.release()
+	if err := <-released; err == nil {
+		t.Fatal("ReleaseContext = nil, want the failed archive")
+	}
+	if n := o.Contexts(); n != 0 {
+		t.Fatalf("%d contexts mapped after the failed release of a removed owner's session, want none", n)
+	}
+	c, ok := o.contextsOf(t, ownerA)["c1"]
+	if !ok || c.Ref != session {
+		t.Fatalf("ownerA's contexts = %+v, want c1 kept with %s", o.contextsOf(t, ownerA), session)
+	}
+	if err := o.ReleaseContext(t.Context(), c); err != nil {
+		t.Fatalf("the next release: %v", err)
+	}
+	if got := fake.archivedSessions(); !slices.Equal(got, []string{session}) {
+		t.Fatalf("archived %v, want %s", got, session)
+	}
+	wantSeries(t, o.tel, map[string]string{`agentkourier_cma_agent_sessions_archived_total{agent="team-a/reviewer",reason="removed"}`: "1"})
+}
+
+// A session the removed owner was creating when it was removed is let go of when the creation ends, after the owner is
+// served again too; the context's next turn waits for that, and then runs a new session on the agent served now, which
+// the store keeps.
+func TestACreationOfARemovedOwnerEndsAfterItIsServedAgain(t *testing.T) {
+	fake := newFake(kitScript)
+	g := newGate(t)
+	holdCreateOf(fake, "c1", g)
+	o := newOwnersExec(t, fake)
+	first := make(chan sentSession, 1)
+	go func() {
+		cs, err := o.acquire(context.Background(), nil, ownerA, "c1")
+		first <- sentOf(cs, err)
+	}()
+	g.reached(t)
+	if err := o.RemoveOwner(t.Context(), ownerA); err != nil {
+		t.Fatal(err)
+	}
+	o.ServeOwner(ownerA, fake.agent("agent_a2", "env_a"))
+	next := make(chan *a2a.Task, 1)
+	go func() {
+		task, _ := turn(t, o.client(t, ownerA), userText("c1", "hello"))
+		next <- task
+	}()
+	waitUntil(t, "the next turn to start", func() bool { return o.turnsOf(ownerA) == 1 })
+	g.release()
+	if r := acquired(t, first, "the removed owner's acquire"); !errors.Is(r.err, ErrAgentNotServed) {
+		t.Fatalf("the removed owner's acquire = %+v, want ErrAgentNotServed", r)
+	}
+	var task *a2a.Task
+	select {
+	case task = <-next:
+	case <-time.After(waitLimit):
+		t.Fatal("the next turn did not end")
+	}
+	if task.Status.State != a2a.TaskStateCompleted {
+		t.Fatalf("the next turn = %s, want completed", task.Status.State)
+	}
+	s := o.sessionOf(t, ownerA, "c1")
+	if s == "" || s == "sesn_1" || fake.created(t, s).agentID != "agent_a2" {
+		t.Fatalf("the store's session of c1 = %q, want a new one on agent_a2", s)
+	}
+	if got := fake.archivedSessions(); !slices.Equal(got, []string{"sesn_1"}) {
+		t.Fatalf("archived %v, want the removed owner's sesn_1 alone", got)
 	}
 }

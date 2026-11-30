@@ -180,7 +180,8 @@ func agentLabel(owner string) string {
 
 // ServeOwner serves owner's turns on agent: a new owner from now on, and a served one's sessions created from now on
 // (a change of its vaults), while its existing sessions keep running. A change of its agent or environment is
-// RetireOwner's. It changes nothing in the store, so a standby may call it too.
+// RetireOwner's. It changes nothing in the store, so a standby may call it too. See RemoveOwner for how the owner calls
+// are made.
 func (e *Executor) ServeOwner(owner string, agent Agent) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
