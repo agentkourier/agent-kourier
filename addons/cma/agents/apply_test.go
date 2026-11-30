@@ -502,3 +502,29 @@ func TestATakeoverKeepsTheLeadersPlaces(t *testing.T) {
 		t.Fatalf("events %q, want y never served", r.j.all())
 	}
 }
+
+// The leader goes by its own verdict before a status: an agent it refused, and that turns valid again while its status
+// still says Accepted (not yet written), holds no place, and the agent that took its place keeps it.
+func TestTheLeaderPrefersItsVerdictToAStaleStatus(t *testing.T) {
+	r := newManagerRigAt(t, 1,
+		accepted(object("team-a", "x", t0, spec("agent_a1", "env_a"))),
+		object("team-a", "z", t0.Add(time.Hour), spec("agent_a1", "env_a")))
+	r.waitFor(t, "x routed", func() bool { return r.routed("team-a/x") })
+	r.editSpec(t, "team-a", "x", func(spec map[string]any) { delete(spec, "callerTokenDigests") })
+	r.waitFor(t, "z routed in x's place", func() bool { return r.routed("team-a/z") && !r.routed("team-a/x") })
+	r.editSpec(t, "team-a", "x", func(spec map[string]any) { spec["callerTokenDigests"] = []any{digestA} })
+	r.waitFor(t, "the leader to decide x again", func() bool {
+		v, ok := r.m.snap.Load().verdicts["team-a/x"]
+		return ok && v.generation == 3
+	})
+	r.settled(t)
+	if !r.routed("team-a/z") || r.routed("team-a/x") {
+		t.Fatalf("routed x %v, z %v; want z alone; events %q", r.routed("team-a/x"), r.routed("team-a/z"), r.j.all())
+	}
+	if v := r.m.snap.Load().verdicts["team-a/x"]; v.reason != ReasonAgentLimitReached {
+		t.Fatalf("x's verdict = %q, want %s", v.reason, ReasonAgentLimitReached)
+	}
+	if v := r.m.snap.Load().verdicts["team-a/z"]; v.reason != "" {
+		t.Fatalf("z's verdict = %q, want it served", v.reason)
+	}
+}
