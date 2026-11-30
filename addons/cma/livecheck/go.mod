@@ -7,7 +7,7 @@ require (
 	github.com/agentkourier/agent-kourier v0.0.0
 	github.com/agentkourier/agent-kourier/addons/cma v0.0.0
 	github.com/agentkourier/agent-kourier/addons/kit v0.0.0-00010101000000-000000000000
-	github.com/anthropics/anthropic-sdk-go/v2 v2.15.0
+	github.com/anthropics/anthropic-sdk-go/v2 v2.16.0
 )
 
 require (
