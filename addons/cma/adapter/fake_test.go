@@ -51,7 +51,7 @@ func serveAs(t *testing.T, exec *Executor, st *store.Store, tel *telemetry.Telem
 	t.Cleanup(srv.Close)
 	url := srv.URL + runtime.A2APath
 	check := &auth.Check{Verifier: verifier, Log: slog.New(slog.DiscardHandler)}
-	endpoint := telemetry.Extract(Addon("9.9.9-test", nil).Handler(exec, st, check, url, tel))
+	endpoint := telemetry.Extract(Addon("9.9.9-test", API{}).Handler(exec, st, check, url, tel))
 	srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if requests != nil {
 			requests <- r.Context()

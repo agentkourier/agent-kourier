@@ -68,7 +68,7 @@ func observedHandler(t *testing.T, fake *fakeBackend, tel *telemetry.Telemetry, 
 	st := newStore(t, nil)
 	exec := legacyExec(Observe(fake, tel), &Executor{Store: st, Keepalive: time.Hour, ToolResultTimeout: stall})
 	var err error
-	if exec.Metrics, err = NewMetrics(tel, exec); err != nil {
+	if exec.Metrics, err = NewMetrics(tel, exec, nil); err != nil {
 		t.Fatal(err)
 	}
 	return exec, serve(t, exec, st, tel)

@@ -19,7 +19,7 @@ func TestMetricFamiliesAreUnchanged(t *testing.T) {
 	exec := &Executor{}
 	exec.ServeOwner(auth.Caller, Agent{})
 	exec.sessions = map[sessionKey]*contextSession{{auth.Caller, "c1"}: {id: "sesn_1"}}
-	if exec.Metrics, err = NewMetrics(tel, exec); err != nil {
+	if exec.Metrics, err = NewMetrics(tel, exec, nil); err != nil {
 		t.Fatal(err)
 	}
 	for _, o := range []telemetry.TurnOutcome{telemetry.TurnCompleted, telemetry.TurnInputRequired, telemetry.TurnFailed,

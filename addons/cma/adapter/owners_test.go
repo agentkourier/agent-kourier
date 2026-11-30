@@ -74,7 +74,7 @@ func newOwnersExec(t *testing.T, fake *fakeBackend) *ownersExec {
 	exec.ServeOwner(ownerA, fake.agent("agent_a", "env_a"))
 	exec.ServeOwner(ownerB, fake.agent("agent_b", "env_b"))
 	var err error
-	if exec.Metrics, err = NewMetrics(tel, exec); err != nil {
+	if exec.Metrics, err = NewMetrics(tel, exec, nil); err != nil {
 		t.Fatal(err)
 	}
 	return &ownersExec{Executor: exec, st: st, tel: tel, clk: clk, url: serveAs(t, exec, st, tel, byHeader{}, nil)}
@@ -1790,7 +1790,7 @@ func serveTasksAs(t *testing.T, exec *Executor, st runtime.Store, tel *telemetry
 	t.Cleanup(srv.Close)
 	url := srv.URL + runtime.A2APath
 	check := &auth.Check{Verifier: byHeader{}, Log: slog.New(slog.DiscardHandler)}
-	srv.Config.Handler = telemetry.Extract(Addon("9.9.9-test", nil).Handler(exec, st, check, url, tel))
+	srv.Config.Handler = telemetry.Extract(Addon("9.9.9-test", API{}).Handler(exec, st, check, url, tel))
 	return url
 }
 

@@ -3,6 +3,7 @@ package adapter
 import (
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/agentkourier/agent-kourier/addons/cma/agents"
 	"github.com/agentkourier/agent-kourier/addons/kit/auth"
 	"github.com/agentkourier/agent-kourier/addons/kit/telemetry"
 )
@@ -62,8 +63,9 @@ type Metrics struct {
 // agentkourier_cma_sessions, a gauge that reads exec's map when it is scraped (Executor.Contexts: a standby's is none);
 // and, by agent, agentkourier_cma_agent_turns_total, agentkourier_cma_agent_sessions_archived_total,
 // agentkourier_cma_agent_busy_total, agentkourier_cma_agent_auth_refused_total, agentkourier_cma_agent_sessions (read
-// from exec's map when scraped) and agentkourier_cma_agents, by state (served: read from exec's owners when scraped).
-func NewMetrics(tel *telemetry.Telemetry, exec *Executor) (*Metrics, error) {
+// from exec's map when scraped) and agentkourier_cma_agents, by state, read from states when scraped (agents.Manager.States),
+// or, when states is nil, served alone, read from exec's owners, with every other state at zero.
+func NewMetrics(tel *telemetry.Telemetry, exec *Executor, states func() map[string]int) (*Metrics, error) {
 	m := &Metrics{
 		archived: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "agentkourier_cma_sessions_archived_total",
 			Help: "Sessions the adapter let go of, by reason: " + archiveReasonsHelp}, []string{"reason"}),
@@ -84,7 +86,7 @@ func NewMetrics(tel *telemetry.Telemetry, exec *Executor) (*Metrics, error) {
 		Help: "A2A contexts that have a CMA session in this replica's map: the leader's are every context the store holds; a standby's are none."},
 		func() float64 { return float64(exec.Contexts()) })
 	for _, c := range []prometheus.Collector{m.archived, gauge, m.agentArchived, m.agentTurns, m.agentBusy, m.agentRefused,
-		agentGauges{exec}} {
+		agentGauges{exec, states}} {
 		if err := tel.Register(c); err != nil {
 			return nil, err
 		}
@@ -92,16 +94,22 @@ func NewMetrics(tel *telemetry.Telemetry, exec *Executor) (*Metrics, error) {
 	return m, nil
 }
 
-// agentGauges are the gauges read from the executor when they are scraped: its sessions by agent, and the agents it
-// serves.
-type agentGauges struct{ exec *Executor }
+// agentGauges are the gauges read when they are scraped: the executor's sessions by agent, and the agents by state.
+type agentGauges struct {
+	exec   *Executor
+	states func() map[string]int // nil: the executor's owners, all served
+}
+
+// agentStates are the states of agentkourier_cma_agents, each reported, at zero too.
+var agentStates = []string{agents.StateServed, agents.StatePending, agents.StateInvalidSpec, agents.StateIDNotAllowed,
+	agents.StateAgentLimitReached}
 
 var (
 	agentSessionsDesc = prometheus.NewDesc("agentkourier_cma_agent_sessions",
 		"A2A contexts that have a CMA session in this replica's map, by agent (legacy, or a ClaudeManagedAgent's namespace/name): the leader's are every context the store holds; a standby's are none.",
 		[]string{"agent"}, nil)
 	agentsDesc = prometheus.NewDesc("agentkourier_cma_agents",
-		"Agents this replica serves, by state: served (the legacy agent, and each ClaudeManagedAgent served).",
+		"Agents by state: served (the legacy agent, and each ClaudeManagedAgent this replica routes to), pending (a ClaudeManagedAgent accepted whose sessions the leader has not yet restored), and invalid_spec, id_not_allowed and agent_limit_reached (a ClaudeManagedAgent not accepted, for the reason its Accepted condition names).",
 		[]string{"state"}, nil)
 )
 
@@ -116,7 +124,13 @@ func (g agentGauges) Collect(ch chan<- prometheus.Metric) {
 	for agent, n := range g.exec.agentContexts() {
 		ch <- prometheus.MustNewConstMetric(agentSessionsDesc, prometheus.GaugeValue, float64(n), agent)
 	}
-	ch <- prometheus.MustNewConstMetric(agentsDesc, prometheus.GaugeValue, float64(g.exec.servedCount()), "served")
+	counts := map[string]int{agents.StateServed: g.exec.servedCount()}
+	if g.states != nil {
+		counts = g.states()
+	}
+	for _, state := range agentStates {
+		ch <- prometheus.MustNewConstMetric(agentsDesc, prometheus.GaugeValue, float64(counts[state]), state)
+	}
 }
 
 // SessionArchived counts a session of owner let go of.

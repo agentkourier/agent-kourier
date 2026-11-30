@@ -103,7 +103,7 @@ func (p prober) waitFor(t *testing.T, url string, want int) {
 // returns its base URL at once: it does not wait for the adapter to listen. The adapter logs to log, as JSON.
 func start(t *testing.T, env map[string]string, log io.Writer) string {
 	t.Helper()
-	a := addon()
+	a := addon(func(k string) string { return env[k] }, productionAPI())
 	cfg, own, err := runtime.Parse(a, func(k string) string { return env[k] })
 	if err != nil {
 		t.Fatal(err)
