@@ -227,9 +227,11 @@ func (s schema) strings(key string) []string {
 }
 
 // TestSchemaCopiesTheGoRules pins each literal the schema copies from Validate to the Go value it copies: the shapes,
-// the length cap, the counts, uniqueness and which fields are required. The schema copies every rule of the spec with
-// OpenAPI keywords (each shape is ASCII, so the schema's count of characters and Validate's of bytes agree), so it has no
-// CEL rule; TestSchemaHasOnlyEvaluatedKeywords fails if it gains one, so that its literal is pinned here too.
+// the length cap, the counts, uniqueness and which fields are required. The schema copies the rules with OpenAPI keywords
+// (each shape is ASCII, so the schema's count of characters and Validate's of bytes agree), but for one CEL rule:
+// vaultIds is an atomic list, because its order matters (a session matches an MCP server's credential in the first
+// vault that has one, by the Managed Agents documentation that addons/cma/config cites; not tested here), and a set list would let server-side apply merge the entries of several managers in an order no
+// one chose; so a rule keeps its entries unique. TestSchemaHasOnlyEvaluatedKeywords fails if the schema gains another.
 func TestSchemaCopiesTheGoRules(t *testing.T) {
 	root := crdSchema(t)
 	for _, tc := range []struct {
@@ -247,7 +249,8 @@ func TestSchemaCopiesTheGoRules(t *testing.T) {
 		{"spec.vaultIds", "minItems", root.at(t, "spec.vaultIds").num("minItems"), -1},
 		{"spec.callerTokenDigests", "minItems", root.at(t, "spec.callerTokenDigests").num("minItems"), 1},
 		{"spec.callerTokenDigests", "maxItems", root.at(t, "spec.callerTokenDigests").num("maxItems"), maxDigests},
-		{"spec.vaultIds", "x-kubernetes-list-type", root.at(t, "spec.vaultIds").str("x-kubernetes-list-type"), "set"},
+		{"spec.vaultIds", "x-kubernetes-list-type", root.at(t, "spec.vaultIds").str("x-kubernetes-list-type"), "atomic"},
+		{"spec.vaultIds", "x-kubernetes-validations", fmt.Sprint(root.at(t, "spec.vaultIds").rules()), fmt.Sprint([]celRule{{Rule: uniqueRule, Message: "must not repeat a vault ID"}})},
 		{"spec.callerTokenDigests", "x-kubernetes-list-type", root.at(t, "spec.callerTokenDigests").str("x-kubernetes-list-type"), "set"},
 		{"spec", "required", fmt.Sprint(root.at(t, "spec").strings("required")), "[agentId callerTokenDigests environmentId]"},
 		{"status.conditions", "maxItems", root.at(t, "status.conditions").num("maxItems"), 16},
@@ -264,14 +267,51 @@ func TestSchemaCopiesTheGoRules(t *testing.T) {
 }
 
 // evaluated are the keywords that schemaProblems applies, and the ones that change no verdict (description).
+// x-kubernetes-validations is applied only for the rules in celRules.
 var evaluated = map[string]bool{
 	"type": true, "description": true, "properties": true, "required": true, "items": true,
 	"pattern": true, "maxLength": true, "minItems": true, "maxItems": true, "x-kubernetes-list-type": true,
+	"x-kubernetes-validations": true,
 }
 
-// TestSchemaHasOnlyEvaluatedKeywords fails when the spec's schema gains a keyword that schemaProblems does not apply,
-// such as a CEL rule or a format: the agreement tests below would then skip it in silence. Apply it in schemaProblems,
-// or leave the corpus's run on a real apiserver to hold it, and pin any literal it copies in TestSchemaCopiesTheGoRules.
+// uniqueRule is the CEL rule that keeps the entries of an atomic list unique.
+const uniqueRule = "self.all(v, self.exists_one(w, w == v))"
+
+// celRules are the CEL rules that schemaProblems applies, by their text, each with a Go copy of what it holds: the
+// value is the node's, decoded from JSON. The copy is this test's reading of the rule; the corpus's run on a real
+// apiserver is what evaluates the rule itself.
+var celRules = map[string]func(v any) bool{
+	uniqueRule: func(v any) bool {
+		l, _ := v.([]any)
+		for i, e := range l {
+			if slices.Index(l, e) < i {
+				return false
+			}
+		}
+		return true
+	},
+}
+
+// celRule is one entry of a node's x-kubernetes-validations.
+type celRule struct{ Rule, Message, MessageExpression, FieldPath string }
+
+func (s schema) rules() []celRule {
+	list, _ := s["x-kubernetes-validations"].([]any)
+	out := make([]celRule, 0, len(list))
+	for _, v := range list {
+		m, _ := v.(map[string]any)
+		str := func(k string) string { x, _ := m[k].(string); return x }
+		out = append(out, celRule{Rule: str("rule"), Message: str("message"), MessageExpression: str("messageExpression"), FieldPath: str("fieldPath")})
+	}
+	return out
+}
+
+// TestSchemaHasOnlyEvaluatedKeywords fails when the schema, from its root and but for the status that the add-on
+// writes, gains a keyword that schemaProblems does not apply, such as a format, or a CEL rule other than those in
+// celRules (a rule on the kind's type lands on the root): the agreement tests below would then skip it in silence.
+// Apply it in schemaProblems, or leave the corpus's run on a real apiserver to hold it, and pin any literal it copies in
+// TestSchemaCopiesTheGoRules. A rule must also be safe to ship: a fixed message (a messageExpression could print a value
+// beyond the object), and no transition rule, which an object stored before the rule would fail on every update.
 func TestSchemaHasOnlyEvaluatedKeywords(t *testing.T) {
 	var walk func(path string, s schema)
 	walk = func(path string, s schema) {
@@ -283,6 +323,9 @@ func TestSchemaHasOnlyEvaluatedKeywords(t *testing.T) {
 			case "properties":
 				props, _ := v.(map[string]any)
 				for name, p := range props {
+					if path == "" && name == "status" {
+						continue
+					}
 					sub, _ := p.(map[string]any)
 					walk(path+"."+name, sub)
 				}
@@ -291,16 +334,33 @@ func TestSchemaHasOnlyEvaluatedKeywords(t *testing.T) {
 				walk(path+"[]", sub)
 			}
 		}
+		for _, r := range s.rules() {
+			if celRules[r.Rule] == nil {
+				t.Errorf("schema %s has the CEL rule %q, which schemaProblems does not apply", path, r.Rule)
+			}
+			if r.Message == "" || r.MessageExpression != "" || r.FieldPath != "" || strings.Contains(r.Rule, "oldSelf") {
+				t.Errorf("schema %s rule %q: want a fixed message, no fieldPath and no oldSelf, got %+v", path, r.Rule, r)
+			}
+		}
 	}
-	walk("spec", crdSchema(t).at(t, "spec"))
+	walk("", crdSchema(t))
 }
 
 // schemaProblems returns the paths at which the schema s refuses v, as an apiserver applies the keywords in evaluated:
 // a null is a field left out, a field the schema does not know is pruned and not refused, lengths count characters,
-// and a pattern is not anchored unless it says so.
+// a pattern is not anchored unless it says so, and a CEL rule that does not hold refuses the node it is on.
 func schemaProblems(t *testing.T, s schema, path string, v any) []string {
 	t.Helper()
 	var out []string
+	for _, r := range s.rules() {
+		holds := celRules[r.Rule]
+		if holds == nil {
+			t.Fatalf("schema %s has the CEL rule %q, which schemaProblems does not apply", path, r.Rule)
+		}
+		if !holds(v) {
+			out = append(out, path)
+		}
+	}
 	switch s.str("type") {
 	case "object":
 		m, ok := v.(map[string]any)
@@ -457,7 +517,8 @@ func every(alphabet []string, n int) []string {
 // The corpus, under testdata/corpus, is objects to apply to a real apiserver with this CRD installed, which is the
 // only place a CEL rule or an apiserver's own reading of the schema is evaluated: each file in accepted/ must be
 // created, and each in refused/ refused. A refused file's first line names the field it is refused at, as
-// "# refused at: spec.vaultIds". Every object is in the namespace team-a. TestCorpus holds both Validate and the
+// "# refused at: spec.vaultIds": a refusal at that field or at one of its entries (spec.vaultIds[2]) matches it. Every
+// object is in the namespace team-a. TestCorpus holds both Validate and the
 // schema, as schemaProblems applies it, to the same answers.
 const corpusDir = "testdata/corpus"
 
@@ -489,10 +550,11 @@ func TestCorpus(t *testing.T) {
 					t.Fatalf("a refused object's first line must be %q", "# refused at: <field path>")
 				}
 				field := string(m[1])
-				if paths := problemPaths(goErr); !slices.Contains(paths, field) {
+				at := func(p string) bool { return p == field || strings.HasPrefix(p, field+"[") }
+				if paths := problemPaths(goErr); !slices.ContainsFunc(paths, at) {
 					t.Errorf("Validate refuses it at %v, want %s (error: %v)", paths, field, goErr)
 				}
-				if !slices.Contains(schemaRefusals, field) {
+				if !slices.ContainsFunc(schemaRefusals, at) {
 					t.Errorf("the schema refuses it at %v, want %s", schemaRefusals, field)
 				}
 			})

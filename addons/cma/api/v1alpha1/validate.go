@@ -75,12 +75,13 @@ func (p *problems) id(path, v string, shape *regexp.Regexp, prefix string) {
 }
 
 // list checks a list of at least minItems and at most maxItems entries, each at most maxLen bytes (0: no cap but the
-// shape's) and of the shape described by what, with no repeat. A list over the cap is reported once and its entries not checked, so that a list of a million bad entries is
-// one problem and not a million. A bad entry is not also reported as a repeat.
+// shape's) and of the shape described by what, with no repeat. A list over the cap is reported once and its entries
+// not checked, so that a list of a million bad entries is one problem and not a million. A bad entry is not also
+// reported as a repeat.
 func (p *problems) list(path string, l []string, minItems, maxItems, maxLen int, shape *regexp.Regexp, what string) {
 	switch {
 	case len(l) < minItems:
-		p.add(path, "required: list %d to %d", minItems, maxItems)
+		p.add(path, "required: %d to %d entries", minItems, maxItems)
 		return
 	case len(l) > maxItems:
 		p.add(path, "lists more than %d", maxItems)

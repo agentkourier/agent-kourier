@@ -1,4 +1,4 @@
-# refused at: spec.vaultIds[2]
+# refused at: spec.vaultIds
 apiVersion: cma.agentkourier.dev/v1alpha1
 kind: ClaudeManagedAgent
 metadata:

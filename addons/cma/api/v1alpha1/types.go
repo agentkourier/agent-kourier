@@ -48,11 +48,13 @@ type ClaudeManagedAgentSpec struct {
 	// +kubebuilder:validation:Pattern=`^env_[A-Za-z0-9]+$`
 	EnvironmentID string `json:"environmentId"`
 	// VaultIDs are the vaults that each new session is created with, in order: each vlt_ and then letters and digits,
-	// at most 128 characters, at most 16 of them, with no repeat. A session keeps the vaults it was created with.
+	// at most 128 characters, at most 16 of them, with no repeat. A session keeps the vaults it was created with. The
+	// list is atomic, since its order matters: a writer replaces it whole.
 	// +kubebuilder:validation:MaxItems=16
 	// +kubebuilder:validation:items:MaxLength=128
 	// +kubebuilder:validation:items:Pattern=`^vlt_[A-Za-z0-9]+$`
-	// +listType=set
+	// +kubebuilder:validation:XValidation:rule="self.all(v, self.exists_one(w, w == v))",message="must not repeat a vault ID"
+	// +listType=atomic
 	// +optional
 	VaultIDs []string `json:"vaultIds,omitempty"`
 	// CallerTokenDigests are the SHA-256 digests of the tokens that may call the agent, each sha256: and then 64

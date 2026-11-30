@@ -84,14 +84,18 @@ spec:
               vaultIds:
                 description: |-
                   VaultIDs are the vaults that each new session is created with, in order: each vlt_ and then letters and digits,
-                  at most 128 characters, at most 16 of them, with no repeat. A session keeps the vaults it was created with.
+                  at most 128 characters, at most 16 of them, with no repeat. A session keeps the vaults it was created with. The
+                  list is atomic, since its order matters: a writer replaces it whole.
                 items:
                   maxLength: 128
                   pattern: ^vlt_[A-Za-z0-9]+$
                   type: string
                 maxItems: 16
                 type: array
-                x-kubernetes-list-type: set
+                x-kubernetes-list-type: atomic
+                x-kubernetes-validations:
+                - message: must not repeat a vault ID
+                  rule: self.all(v, self.exists_one(w, w == v))
             required:
             - agentId
             - callerTokenDigests
