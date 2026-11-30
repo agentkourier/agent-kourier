@@ -1851,11 +1851,15 @@ func TestATurnThatPausesJustBeforeAnOwnerCallLeavesNoTask(t *testing.T) {
 	}
 }
 
-// cleanedUp reports whether a2a-go has cleaned up every execution Execute started.
-func (o *ownersExec) cleanedUp() bool {
+// admittedOf counts owner's admitted messages whose turns the kit has not cleaned up: the kit releases each after
+// the executor's Cleanup has returned.
+func (o *ownersExec) admittedOf(owner string) int {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	return len(o.executions) == 0
+	if entry := o.agents[owner]; entry != nil {
+		return entry.admitted
+	}
+	return 0
 }
 
 // Of two turns of one context in flight at a retirement, before either has a session, the one whose session CMA
@@ -1883,7 +1887,7 @@ func TestAPauseInASessionCreatedAcrossARetirementIsForgottenAlone(t *testing.T) 
 			t.Fatalf("a turn ended %v (status %+v), want input-required", r.err, r.status)
 		}
 	}
-	waitUntil(t, "a2a-go to clean up both turns", o.cleanedUp)
+	waitUntil(t, "the kit to clean up both turns", func() bool { return o.admittedOf(ownerA) == 0 })
 	if _, err := o.st.Get(as(t.Context(), ownerA), retired.status.TaskID); !errors.Is(err, a2a.ErrTaskNotFound) {
 		t.Fatalf("the task paused in the retired session: %v, want task not found", err)
 	}
@@ -1913,8 +1917,53 @@ func TestARetirementLeavesAnotherOwnersPauseAlone(t *testing.T) {
 	if r.err != nil || r.status == nil || r.status.Status.State != a2a.TaskStateInputRequired {
 		t.Fatalf("the other owner's turn ended %v (status %+v), want input-required", r.err, r.status)
 	}
-	waitUntil(t, "a2a-go to clean up the turn", o.cleanedUp)
+	waitUntil(t, "the kit to clean up the turn", func() bool { return o.admittedOf(ownerB) == 0 })
 	if _, err := o.st.Get(as(t.Context(), ownerB), r.status.TaskID); err != nil {
 		t.Fatalf("the other owner's paused task: %v, want kept", err)
 	}
+}
+
+// A ClaudeManagedAgent's task a restart cut off is its owner's: the interrupt reaches that owner's session of the
+// context, not another owner's under the same context ID, and the turn is counted under its own agent.
+func TestAnInterruptedTurnIsMatchedToItsOwner(t *testing.T) {
+	fake := newFake(kitScript)
+	o := newOwnersExec(t, fake)
+	turn(t, o.client(t, ownerA), userText("c1", "hello"))
+	turn(t, o.client(t, ownerB), userText("c1", "hello"))
+	sessionA, sessionB := o.sessionOf(t, ownerA, "c1"), o.sessionOf(t, ownerB, "c1")
+	cut := &a2a.Task{ID: "cut-off", ContextID: "c1", Status: a2a.TaskStatus{State: a2a.TaskStateWorking}}
+	if _, err := o.st.Create(as(t.Context(), ownerA), cut); err != nil {
+		t.Fatal(err)
+	}
+	settled, err := o.st.SettleInterrupted(t.Context(), "interrupted")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(settled.Failed) != 1 || settled.Owners[cut.ID] != ownerA {
+		t.Fatalf("settled %+v, want the cut-off task failed as ownerA's", settled)
+	}
+	o.Interrupted(t.Context(), settled)
+	interrupted := func(session string) bool {
+		return slices.ContainsFunc(fake.sentEvents(), func(ev sentEvent) bool { return ev.session == session && ev.out.Interrupt })
+	}
+	if !interrupted(sessionA) || interrupted(sessionB) {
+		t.Fatalf("interrupted ownerA's session %v and ownerB's %v, want ownerA's alone", interrupted(sessionA), interrupted(sessionB))
+	}
+	wantSeries(t, o.tel, map[string]string{`agentkourier_cma_agent_turns_total{agent="team-a/reviewer",outcome="interrupted"}`: "1"})
+	if got := series(t, o.tel, `agentkourier_cma_agent_turns_total{agent="legacy",outcome="interrupted"}`); got != "" {
+		t.Fatalf("counted %s interrupted under the legacy agent, want none", got)
+	}
+}
+
+// A cut-off task the settlement names no owner of, stored before the store recorded owners, is the legacy agent's.
+func TestAnInterruptedTurnWithNoOwnerIsTheLegacyAgents(t *testing.T) {
+	fake := newFake(kitScript)
+	o := newOwnersExec(t, fake)
+	turn(t, o.client(t, auth.Caller), userText("c1", "hello"))
+	session := o.sessionOf(t, auth.Caller, "c1")
+	o.Interrupted(t.Context(), kitstore.Settlement{Failed: []*a2a.Task{{ID: "cut-off", ContextID: "c1"}}})
+	if !slices.ContainsFunc(fake.sentEvents(), func(ev sentEvent) bool { return ev.session == session && ev.out.Interrupt }) {
+		t.Fatalf("the legacy agent's session %s was not interrupted", session)
+	}
+	wantSeries(t, o.tel, map[string]string{`agentkourier_cma_agent_turns_total{agent="legacy",outcome="interrupted"}`: "1"})
 }

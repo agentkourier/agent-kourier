@@ -675,19 +675,16 @@ func (e *Executor) letGoExecutions(owner string) (resuming []a2a.TaskID) {
 }
 
 // Cleanup runs once a2a-go has stored what an execution, or a cancel, yielded last (a2asrv.AgentExecutionCleaner), and
-// ends the execution's record when it returns. The task of an execution whose session was let go of is forgotten if its
-// result paused it on a question: its session is archived, so an answer to it must find no task. Forgetting it before
-// then would fail a2a-go's write of the pause. A cancel's cleanup, on an ExecutorContext of its own, forgets nothing.
+// ends the execution's record as it reads it: an owner call from then on finds the task as stored, and keeps none of
+// it. The task of an execution whose session was let go of is forgotten if its result paused it on a question: its
+// session is archived, so an answer to it must find no task. Forgetting it before then would fail a2a-go's write of the
+// pause. A cancel's cleanup, on an ExecutorContext of its own, forgets nothing.
 func (e *Executor) Cleanup(ctx context.Context, ec *a2asrv.ExecutorContext, result a2a.SendMessageResult, _ error) {
 	e.mu.Lock()
 	turn := e.executions[ec]
+	delete(e.executions, ec)
 	letGo := turn != nil && turn.letGo
 	e.mu.Unlock()
-	defer func() {
-		e.mu.Lock()
-		defer e.mu.Unlock()
-		delete(e.executions, ec)
-	}()
 	if task, paused := result.(*a2a.Task); !letGo || !paused || task.Status.State != a2a.TaskStateInputRequired {
 		return
 	}

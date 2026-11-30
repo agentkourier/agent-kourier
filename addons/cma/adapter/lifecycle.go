@@ -264,9 +264,9 @@ func (e *Executor) forget(ctx context.Context, owner, contextID, ref string, tur
 // forgetPaused forgets, at an owner call that lets go of every session of owner, the owner's tasks paused on a question
 // before cutoff, whichever session they paused in, but those in keep: the answers that already run in their sessions,
 // whose turns end there. A turn that pauses in a session the call lets go of, before or after cutoff, has its task
-// forgotten by Cleanup (letGoExecutions). An answer that has no session yet finds none, and fails its task
-// (errPausedSessionGone). The context's next turn runs in a new session, which has no call for an answer to decide, so
-// an answer must find no task.
+// forgotten by Cleanup (letGoExecutions). An answer that has no session yet finds none, and fails its task, or finds it
+// forgotten (errPausedSessionGone). The context's next turn runs in a new session, which has no call for an answer to
+// decide, so an answer must find no task.
 func (e *Executor) forgetPaused(ctx context.Context, owner string, cutoff time.Time, keep []a2a.TaskID) error {
 	return e.Store.ForgetPausedBefore(ctx, owner, cutoff, keep...)
 }
@@ -283,17 +283,16 @@ func (e *Executor) unleave(sessions map[string]*contextSession) {
 	}
 }
 
-// settledOwner is the owner of a task a settlement failed. The kit's settlement does not name it yet, and every task
-// whose turn a restart can cut off before the add-on serves a ClaudeManagedAgent is the legacy agent's.
-func settledOwner(a2a.TaskInfo) string { return auth.Caller }
-
 // Interrupted sends user.interrupt to the session of each context whose task the runtime's settlement failed, so that
 // a session the cut-off turn left running stops (runtime.Interrupter), and counts each task under its owner's turns as
 // interrupted. It is best effort: a failure is logged, and the takeover goes on.
 func (e *Executor) Interrupted(ctx context.Context, settled kitstore.Settlement) {
 	contexts := map[sessionKey]bool{}
 	note := func(info a2a.TaskInfo) {
-		owner := settledOwner(info)
+		owner := settled.Owners[info.TaskID]
+		if owner == "" {
+			owner = auth.Caller // a task stored before the store named its owner
+		}
 		contexts[sessionKey{owner, info.ContextID}] = true
 		e.Metrics.Turn(owner, telemetry.TurnInterrupted)
 	}
