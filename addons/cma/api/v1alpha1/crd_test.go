@@ -433,6 +433,31 @@ func verdicts(t *testing.T, a *ClaudeManagedAgent) (schemaRefusals []string, goE
 // must refuse nothing Validate accepts (an apiserver would then refuse an object the add-on serves), and since it
 // copies each rule whole, it must accept nothing Validate refuses.
 func TestSchemaAgreesWithValidate(t *testing.T) {
+	var accepted, refused int
+	for i, probe := range agreementProbes() {
+		a := valid()
+		probe(a)
+		spec := fmt.Sprintf("%q", a.Spec)
+		schemaRefusals, goErr := verdicts(t, a)
+		switch {
+		case goErr == nil && len(schemaRefusals) > 0:
+			t.Errorf("probe %d %s: the schema refuses it at %v, and Validate accepts it", i, spec, schemaRefusals)
+		case goErr != nil && len(schemaRefusals) == 0:
+			t.Errorf("probe %d %s: the schema accepts it, and Validate refuses it: %v", i, spec, goErr)
+		case goErr == nil:
+			accepted++
+		default:
+			refused++
+		}
+	}
+	if accepted < 20 || refused < 100 {
+		t.Errorf("only %d probes accepted and %d refused: the probes no longer reach both sides", accepted, refused)
+	}
+}
+
+// agreementProbes are changes to valid() at the edges of each rule of the spec, which TestSchemaAgreesWithValidate
+// holds the schema to Validate on, and TestAPIServerAgreesWithValidate a real API server.
+func agreementProbes() []func(*ClaudeManagedAgent) {
 	ids := func(prefix string) []string {
 		var out []string
 		for _, p := range []string{"", prefix, strings.TrimSuffix(prefix, "_"), strings.ToUpper(prefix), "agent_", "env_", "vlt_", " " + prefix} {
@@ -474,28 +499,7 @@ func TestSchemaAgreesWithValidate(t *testing.T) {
 			func(a *ClaudeManagedAgent) { a.Spec.VaultIDs = vaults(n) },
 			func(a *ClaudeManagedAgent) { a.Spec.VaultIDs = append(vaults(n), "vlt_0") })
 	}
-	probes = append(probes, func(a *ClaudeManagedAgent) { a.Spec.VaultIDs = []string{} })
-
-	var accepted, refused int
-	for i, probe := range probes {
-		a := valid()
-		probe(a)
-		spec := fmt.Sprintf("%q", a.Spec)
-		schemaRefusals, goErr := verdicts(t, a)
-		switch {
-		case goErr == nil && len(schemaRefusals) > 0:
-			t.Errorf("probe %d %s: the schema refuses it at %v, and Validate accepts it", i, spec, schemaRefusals)
-		case goErr != nil && len(schemaRefusals) == 0:
-			t.Errorf("probe %d %s: the schema accepts it, and Validate refuses it: %v", i, spec, goErr)
-		case goErr == nil:
-			accepted++
-		default:
-			refused++
-		}
-	}
-	if accepted < 20 || refused < 100 {
-		t.Errorf("only %d probes accepted and %d refused: the probes no longer reach both sides", accepted, refused)
-	}
+	return append(probes, func(a *ClaudeManagedAgent) { a.Spec.VaultIDs = []string{} })
 }
 
 // every is the strings of a small alphabet up to length n, the empty one included.

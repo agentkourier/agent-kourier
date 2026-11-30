@@ -1,0 +1,36 @@
+# The CMA tier's release, agent-kourier in namespace agent-kourier (hack/kind/cma/run.sh): the CMA add-on serving
+# ClaudeManagedAgents alone, as the platform team's steps in docs/how-to/connect-claude-managed-agents.md set it up, on
+# the fake Managed Agents API in namespace e2e. The allowlist names team-a only; allow-team-b-values.yaml adds team-b.
+#
+# The broker is off (replicaCount 0): the tier's probe Jobs call the add-on as Agent Kourier would, with each team's token,
+# so the image below is never pulled. The ConfigMap route has no config of its own, and so no broker CRD either.
+replicaCount: 0
+image:
+  repository: agent-kourier
+  tag: dev
+  pullPolicy: Never
+config:
+  source: files
+networkPolicy:
+  enabled: false
+addons:
+  cma:
+    enabled: true
+    image:
+      repository: agent-kourier-e2e/cma
+      tag: dev
+      pullPolicy: Never
+    # The Secret run.sh makes, which holds a fake constant: the fake checks no key.
+    anthropicApiKeySecret: {name: cma-anthropic, key: apiKey}
+    logLevel: debug
+    persistence:
+      storageClassName: standard
+      retainOnUninstall: false
+    extraEnv:
+      - {name: ANTHROPIC_BASE_URL, value: "http://fakecma.e2e.svc.cluster.local:8080"}
+    managedAgents:
+      enabled: true
+      allowlist:
+        team-a:
+          agentIds: [agent_kindTeamA]
+          environmentIds: [env_kindTeamA]

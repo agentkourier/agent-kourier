@@ -1,0 +1,9 @@
+# Overlay on values.yaml (hack/kind/cma/run.sh): the platform team allows team-b too. Helm merges the allowlist's map, so
+# team-a stays.
+addons:
+  cma:
+    managedAgents:
+      allowlist:
+        team-b:
+          agentIds: [agent_kindTeamB]
+          environmentIds: [env_kindTeamB]

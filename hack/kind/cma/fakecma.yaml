@@ -1,0 +1,46 @@
+# The fake Managed Agents API (addons/cma/cmd/fakecma) in namespace e2e, which the CMA add-on reaches through
+# ANTHROPIC_BASE_URL (values.yaml). It holds its sessions in memory: a restart starts it empty. It checks no API key and
+# is published nowhere.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fakecma
+  namespace: e2e
+  labels: {app: fakecma}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: fakecma}
+  template:
+    metadata:
+      labels: {app: fakecma}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: fakecma
+          image: agent-kourier-e2e/fakecma:dev
+          imagePullPolicy: Never
+          env:
+            - {name: LISTEN_ADDR, value: ":8080"}
+          ports:
+            - {name: http, containerPort: 8080}
+          readinessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 2}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: fakecma
+  namespace: e2e
+spec:
+  selector: {app: fakecma}
+  ports:
+    - {name: http, port: 8080, targetPort: http}

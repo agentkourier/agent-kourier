@@ -310,6 +310,13 @@ e2e-ax: ## Run the AX Task launcher scenarios
 e2e-ax-down: ## Tear down only the AX E2E tier
 	hack/kind/down.sh ax
 
+.PHONY: e2e-cma e2e-cma-down
+e2e-cma: ## Bring up the CMA tier, or reuse it, and run its scenario: one CMA add-on serving two teams' ClaudeManagedAgents on a fake Managed Agents API (allowlist, caller digests, an upgrade that allows a team without a restart, a delete), then the API types' validation corpus on the API server (hack/kind/cma/run.sh; kind, kubectl, Helm 4 and Docker); the cluster stays up
+	hack/kind/cma/run.sh
+
+e2e-cma-down: ## Tear down only the CMA E2E tier
+	hack/kind/down.sh cma
+
 # The documentation site (mkdocs.yml, docs/): MkDocs with Material, in a virtualenv under bin/ with the versions
 # pinned in hack/docs/requirements.txt. Needs Python 3.
 .PHONY: docs docs-build docs-site docs-ref docs-check docs-diagrams
