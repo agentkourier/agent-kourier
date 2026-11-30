@@ -1,0 +1,13 @@
+# refused at: spec.callerTokenDigests[2]
+apiVersion: cma.agentkourier.dev/v1alpha1
+kind: ClaudeManagedAgent
+metadata:
+  name: digest-repeated
+  namespace: team-a
+spec:
+  agentId: agent_011CZkYpogX7uDKUyvBTophP
+  environmentId: env_011CZkZ9X2dpNyB7HsEFoRfW
+  callerTokenDigests:
+    - sha256:de7b3ff4fe2c0d2f03e9077723f14a24911c1e6a4a849da8c49ac54699ab8d25
+    - sha256:1f890ac296a3cd5942a236fe5ed5beeb76bdd7861661a01f6d37f57c702973b3
+    - sha256:de7b3ff4fe2c0d2f03e9077723f14a24911c1e6a4a849da8c49ac54699ab8d25

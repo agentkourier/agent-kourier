@@ -3,7 +3,10 @@ package main
 import (
 	"bytes"
 	"database/sql"
+	"encoding/json"
 	"io"
+	"maps"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -55,6 +58,86 @@ func TestBadTraceSettingIsAUsageError(t *testing.T) {
 	}
 	if strings.Contains(errOut.String(), "canary") {
 		t.Fatalf("stderr shows the value: %s", errOut.String())
+	}
+}
+
+// The settings of the single agent and of the allowlist that stop the adapter at start: it exits with ExitUsage and one
+// "configuration" line that says why, and never shows an ID from the allowlist file.
+func TestStartRefusals(t *testing.T) {
+	const canary = "agent_fakeCanaryOfAnotherTeam"
+	dir := t.TempDir()
+	badAllowlist := filepath.Join(dir, "bad.json")
+	if err := os.WriteFile(badAllowlist, []byte(`{"team-a": {"agentIds": ["`+canary+`", "`+canary+`"]}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	goodAllowlist := filepath.Join(dir, "good.json")
+	if err := os.WriteFile(goodAllowlist, []byte(`{"team-a": {"agentIds": ["agent_011a"]}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tokens := filepath.Join(dir, "tokens")
+	if err := os.WriteFile(tokens, []byte(testToken+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	legacy := map[string]string{"CMA_AGENT_ID": "agent_test", "CMA_ENVIRONMENT_ID": "env_test", "AUTH_TOKEN_FILE": tokens}
+	for _, tc := range []struct {
+		name  string
+		unset []string
+		set   map[string]string
+		want  string
+	}{
+		{"single agent without an environment", []string{"CMA_ENVIRONMENT_ID"}, nil,
+			"CMA_ENVIRONMENT_ID is required with CMA_AGENT_ID"},
+		{"single agent without an agent", []string{"CMA_AGENT_ID"}, nil, "CMA_AGENT_ID is required with CMA_ENVIRONMENT_ID"},
+		{"single agent without a token file", []string{"AUTH_TOKEN_FILE"}, nil, "AUTH_TOKEN_FILE is required"},
+		{"neither the single agent nor the allowlist", []string{"CMA_AGENT_ID", "CMA_ENVIRONMENT_ID"}, nil,
+			"set CMA_AGENT_ID and CMA_ENVIRONMENT_ID to serve the single agent (deprecated), or CMA_ALLOWLIST_FILE"},
+		{"the allowlist alone", []string{"CMA_AGENT_ID", "CMA_ENVIRONMENT_ID"}, map[string]string{"CMA_ALLOWLIST_FILE": goodAllowlist},
+			"managed agents are not served yet"},
+		{"the allowlist alone, without a token file", []string{"CMA_AGENT_ID", "CMA_ENVIRONMENT_ID", "AUTH_TOKEN_FILE"},
+			map[string]string{"CMA_ALLOWLIST_FILE": goodAllowlist}, "managed agents are not served yet"},
+		{"a bad allowlist file", nil, map[string]string{"CMA_ALLOWLIST_FILE": badAllowlist},
+			"CMA_ALLOWLIST_FILE: the allowlist's namespace 1: agentIds entry 2 repeats entry 1"},
+		{"too many agents", nil, map[string]string{"CMA_MAX_AGENTS": "501"}, `CMA_MAX_AGENTS \"501\" is not a whole number from 1 to 500`},
+		{"too many turns per agent", nil, map[string]string{"CMA_MAX_RUNNING_TURNS_PER_AGENT": "0"},
+			`CMA_MAX_RUNNING_TURNS_PER_AGENT \"0\" is not a whole number from 1 to 100`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := maps.Clone(legacy)
+			for _, k := range tc.unset {
+				delete(env, k)
+			}
+			maps.Copy(env, tc.set)
+			var errOut bytes.Buffer
+			if code := run(nil, io.Discard, &errOut, func(k string) string { return env[k] }); code != runtime.ExitUsage {
+				t.Fatalf("exit %d, want %d; stderr %s", code, runtime.ExitUsage, errOut.String())
+			}
+			if !strings.Contains(errOut.String(), `"msg":"configuration"`) || !strings.Contains(errOut.String(), tc.want) {
+				t.Fatalf("stderr does not say %q: %s", tc.want, errOut.String())
+			}
+			if strings.Contains(errOut.String(), canary) || strings.Contains(errOut.String(), testToken) {
+				t.Fatalf("stderr shows an ID or a token: %s", errOut.String())
+			}
+		})
+	}
+}
+
+// The single agent of CMA_AGENT_ID and CMA_ENVIRONMENT_ID is served, and the adapter warns once at start that it is
+// deprecated.
+func TestSingleAgentWarnsDeprecated(t *testing.T) {
+	log := &logSink{}
+	startServing(t, map[string]string{"AUTH_DISABLED": "true"}, log)
+	var warnings int
+	for line := range strings.Lines(log.String()) {
+		var entry struct{ Level, Msg string }
+		if err := json.Unmarshal([]byte(line), &entry); err != nil {
+			t.Fatalf("a log line that is not JSON: %q", line)
+		}
+		if entry.Level == "WARN" && strings.Contains(entry.Msg, "deprecated") {
+			warnings++
+		}
+	}
+	if warnings != 1 {
+		t.Fatalf("%d WARN lines say deprecated, want 1:\n%s", warnings, log.String())
 	}
 }
 
