@@ -1,0 +1,38 @@
+{{- /* With managed agents, what the add-on does through the Kubernetes API, and no more. Every replica reads ClaudeManagedAgents with an
+       informer (list and watch), in every namespace, which is why this is a ClusterRole; the leader writes their status with a
+       server-side apply, a patch on the status subresource (no create, update or get). The CRD may be got by name, so the add-on can tell
+       at start that it is not installed. No Secret: a ClaudeManagedAgent holds token digests, not tokens. Cluster-scoped, so the
+       release namespace is in the name. */}}
+{{- $addon := dict "ctx" . "name" "cma" }}
+{{- if and .Values.rbac.create (include "agentkourier.addon.enabled" $addon) }}
+{{- if include "agentkourier.addon.cma.managed" $addon }}
+{{- $name := printf "%s-%s" (include "agentkourier.addon.fullname" $addon) .Release.Namespace | trunc 253 | trimSuffix "-" }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "agentkourier.addon.labels" $addon | nindent 4 }}
+rules:
+  - apiGroups: [cma.agentkourier.dev]
+    resources: [claudemanagedagents]
+    verbs: [list, watch]
+  - apiGroups: [cma.agentkourier.dev]
+    resources: [claudemanagedagents/status]
+    verbs: [patch]
+  - apiGroups: [apiextensions.k8s.io]
+    resources: [customresourcedefinitions]
+    resourceNames: [claudemanagedagents.cma.agentkourier.dev]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "agentkourier.addon.labels" $addon | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: {{ $name }}}
+subjects:
+  - {kind: ServiceAccount, name: {{ include "agentkourier.addon.fullname" $addon }}, namespace: {{ .Release.Namespace }}}
+{{- end }}
+{{- end }}

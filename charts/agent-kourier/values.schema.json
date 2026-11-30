@@ -51,7 +51,7 @@
     "crds": {
       "type": "object",
       "additionalProperties": false,
-      "properties": {"install": {"type": ["boolean", "null"], "description": "render the CustomResourceDefinitions of the three kinds, kept on uninstall; unset, it follows the route (true with config.source crds, false with files), and an explicit value wins: true with files is the first step of a move, false with crds is for an installer that may not create a CRD"}}
+      "properties": {"install": {"type": ["boolean", "null"], "description": "render the CustomResourceDefinitions of the three kinds, kept on uninstall; unset, it follows the route (true with config.source crds, false with files), and an explicit value wins: true with files is the first step of a move, false with crds is for an installer that may not create a CRD; false also leaves out the ClaudeManagedAgent CRD of addons.cma.managedAgents"}}
     },
     "store": {
       "type": "object",
@@ -240,7 +240,7 @@
         "cma": {
           "type": "object",
           "additionalProperties": false,
-          "description": "the Claude Managed Agents add-on, an A2A server in front of one CMA agent; off by default",
+          "description": "the Claude Managed Agents add-on, an A2A server in front of CMA agents: ClaudeManagedAgent resources with managedAgents, and the single agent of agentId, deprecated; off by default",
           "properties": {
             "enabled": {"type": "boolean"},
             "image": {
@@ -254,18 +254,43 @@
               }
             },
             "replicaCount": {"type": "integer", "minimum": 0, "description": "0 stops the add-on, 1, or 2 or more with store.type postgres: the replicas elect a leader and the standbys forward to it; SQLite is one replica"},
+            "managedAgents": {
+              "type": "object",
+              "additionalProperties": false,
+              "description": "ClaudeManagedAgent resources, each served at /a2a/agents/<namespace>/<name> when the allowlist lets its namespace name its IDs",
+              "properties": {
+                "enabled": {"type": "boolean"},
+                "allowlist": {
+                  "type": "object",
+                  "maxProperties": 500,
+                  "propertyNames": {"pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "maxLength": 63},
+                  "additionalProperties": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "agentIds": {"type": "array", "uniqueItems": true, "maxItems": 64, "items": {"type": "string", "maxLength": 128, "pattern": "^agent_[A-Za-z0-9]+$"}},
+                      "environmentIds": {"type": "array", "uniqueItems": true, "maxItems": 64, "items": {"type": "string", "maxLength": 128, "pattern": "^env_[A-Za-z0-9]+$"}},
+                      "vaultIds": {"type": "array", "uniqueItems": true, "maxItems": 64, "items": {"type": "string", "maxLength": 128, "pattern": "^vlt_[A-Za-z0-9]+$"}}
+                    }
+                  },
+                  "description": "namespace name to the CMA IDs its ClaudeManagedAgents may name; at most 500 namespaces and 64 IDs of a kind each, each ID of a ClaudeManagedAgent's ID shape and at most 128 characters, the add-on's own limits; the file is at most 1 MiB"
+                },
+                "maxAgents": {"type": "integer", "minimum": 1, "maximum": 500, "description": "CMA_MAX_AGENTS: the most agents served, the single agent included; 1 to 500, the add-on's own bounds"},
+                "maxRunningTurnsPerAgent": {"type": "integer", "minimum": 1, "maximum": 100, "description": "CMA_MAX_RUNNING_TURNS_PER_AGENT: the most turns each agent runs at once; 1 to 100, the add-on's own bounds"}
+              }
+            },
             "agentId": {"type": "string"},
             "environmentId": {"type": "string"},
             "anthropicApiKeySecret": {"$ref": "#/definitions/secretKey"},
             "sessionIdleTTL": {"$ref": "#/definitions/durationOrZero"},
             "toolResultTimeout": {"$ref": "#/definitions/durationOrZero"},
-            "vaultIds": {"type": "array", "uniqueItems": true, "maxItems": 16, "items": {"type": "string", "pattern": "^vlt_[A-Za-z0-9]+$"}, "description": "the CMA vaults each new session is created with (CMA_VAULT_IDS), in order; at most 16, the add-on's own limit"},
+            "vaultIds": {"type": "array", "uniqueItems": true, "maxItems": 16, "items": {"type": "string", "pattern": "^vlt_[A-Za-z0-9]+$"}, "description": "the CMA vaults each new session of the single agent is created with (CMA_VAULT_IDS), in order; at most 16, the add-on's own limit"},
             "taskRetention": {"$ref": "#/definitions/durationOrZero"},
             "logLevel": {"enum": ["debug", "info", "warn", "error"]},
             "auth": {
               "type": "object",
               "additionalProperties": false,
-              "description": "the tokens the add-on accepts; the chart offers no way to turn the caller check off",
+              "description": "the single agent's tokens, and the header that carries every token; the chart offers no way to turn the caller check off",
               "properties": {
                 "tokenSecret": {"$ref": "#/definitions/secretKey"},
                 "header": {"type": "string", "pattern": "^[!#$%&'*+.^_`|~0-9A-Za-z-]*$", "maxLength": 256, "not": {"pattern": "^([Pp][Rr][Oo][Xx][Yy]-[Aa][Uu][Tt][Hh][Oo][Rr][Ii][Zz][Aa][Tt][Ii][Oo][Nn]|[Cc][Oo][Oo][Kk][Ii][Ee]|[Xx]-[Uu][Ss][Ee][Rr]-[Ii][Dd]|[Xx]-[Aa][Gg][Ee][Nn][Tt]-[Nn][Aa][Mm][Ee]|[Xx]-[Ss][Hh][Aa][Rr][Ee]-[Tt][Oo][Kk][Ee][Nn]|[Xx]-[Kk][Aa][Gg][Ee][Nn][Tt]-[Ii][Nn][Ss][Ee][Cc][Uu][Rr][Ee]-[Rr][Uu][Nn][Tt][Ii][Mm][Ee]-[Ii][Dd][Ee][Nn][Tt][Ii][Tt][Yy])$"}, "description": "the header that carries the token; empty is Authorization, with Bearer <token>; never a reserved name Agent Kourier does not fill with a secret (Proxy-Authorization, Cookie, X-User-Id, X-Agent-Name, X-Share-Token, X-Kagent-Insecure-Runtime-Identity), in any case"}

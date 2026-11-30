@@ -1,0 +1,65 @@
+# The Claude Managed Agents add-on serving ClaudeManagedAgent resources alone, with no single agent, beside the minimal install, on
+# SQLite at one replica: the allowlist of two namespaces and both integer settings, an AgentBackend at one agent's path, a Binding whose
+# token that agent's digests accept, and the NetworkPolicies, so that the add-on's egress to the Kubernetes API server is rendered.
+# crds.install is left unset, which renders the ClaudeManagedAgent CRD.
+image:
+  repository: registry.example.test/agent-kourier
+  tag: v0.1.0
+
+config:
+  # The ConfigMap route, named: config.source defaults to crds. crds.install is left unset, which is false with files: none of the
+  # broker's CRDs.
+  source: files
+  chatConnections:
+    slack-main:
+      spec:
+        platform: slack
+        credentialsSecretRef: {name: slack-main}
+  agentBackends:
+    pr-reviewer:
+      spec:
+        dialect: a2a
+        url: http://agent-kourier-cma.agent-kourier.svc:8090/a2a/agents/team-a/pr-reviewer
+  bindings:
+    pr-review:
+      spec:
+        agent:
+          backendRef: {name: pr-reviewer}
+          namespace: team-a
+          name: pr-reviewer
+        identity:
+          userId: agent-kourier-cma
+          tokenSecretRef: {name: pr-reviewer-token}
+        chat:
+          connectionRef: {name: slack-main}
+          channel: C0123456789
+          output: live
+          triggers:
+            - type: mention
+
+networkPolicy:
+  enabled: true
+  kubeApiServer:
+    cidrs: ["10.0.0.1/32"]
+  metricsFrom:
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: monitoring}}
+      podSelector: {matchLabels: {app.kubernetes.io/name: prometheus}}
+
+addons:
+  cma:
+    enabled: true
+    image:
+      tag: v0.1.0
+    anthropicApiKeySecret: {name: anthropic, key: apiKey}
+    managedAgents:
+      enabled: true
+      allowlist:
+        team-a:
+          agentIds: [agent_0123456789]
+          environmentIds: [env_0123456789]
+          vaultIds: [vlt_0123456789]
+        team-b:
+          agentIds: [agent_abcdef, agent_fedcba]
+          environmentIds: [env_abcdef]
+      maxAgents: 20
+      maxRunningTurnsPerAgent: 4

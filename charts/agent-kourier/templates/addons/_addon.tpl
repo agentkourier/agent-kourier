@@ -15,6 +15,13 @@ Each template here takes (dict "ctx" <the chart's root context> "name" <the add-
       agentkourier.addon.<name>.validate     the checks of its own keys, which run before the common ones
       agentkourier.addon.<name>.env          its own container environment (its backend and the backend's credentials), first
       agentkourier.addon.<name>.settingsEnv  its own settings' environment, after SESSION_IDLE_TTL (may render nothing)
+      agentkourier.addon.<name>.callerTokens non-empty when the add-on takes its callers' tokens from auth.tokenSecret: the chart then
+                                             requires the Secret, mounts its key and sets AUTH_TOKEN_FILE. An add-on that renders
+                                             nothing here must check its callers another way, since the chart never sets AUTH_DISABLED.
+      agentkourier.addon.<name>.kubernetesAPI
+                                             non-empty when the add-on calls the Kubernetes API: the pod then mounts its
+                                             ServiceAccount's token, and its NetworkPolicy allows egress to networkPolicy.kubeApiServer.
+                                             The add-on's own templates grant it what it calls.
   - templates/addons/<name>/*.yaml, one line each that includes the template of its kind here; deployment.yaml also defines
     agentkourier.addon.<name>.startupProbe, the startup probe, which bounds the add-on's start-up work, and a comment that says what that
     work is. The probe is there, not here, because the add-on's limits test reads it from that file.
@@ -97,7 +104,7 @@ app.kubernetes.io/managed-by: {{ .ctx.Release.Service }}
 {{- $p := printf "addons.%s" .name -}}
 {{- $spec := include "agentkourier.addon.spec" . | fromYaml -}}
 {{- include (printf "agentkourier.addon.%s.validate" .name) . -}}
-{{- if not (and $a.auth.tokenSecret.name $a.auth.tokenSecret.key) -}}
+{{- if and (include (printf "agentkourier.addon.%s.callerTokens" .name) .) (not (and $a.auth.tokenSecret.name $a.auth.tokenSecret.key)) -}}
 {{- fail (printf "%[1]s.enabled needs %[1]s.auth.tokenSecret.name and %[1]s.auth.tokenSecret.key: the Secret, in the release namespace, of the tokens the add-on accepts. The add-on listens on every interface of its pod, where it refuses to start without a caller check, and the chart has no setting that turns the check off" $p) -}}
 {{- end -}}
 {{- if eq $a.store.type "postgres" -}}
@@ -131,6 +138,9 @@ app.kubernetes.io/managed-by: {{ .ctx.Release.Service }}
 {{- $a := index $ctx.Values.addons $name }}
 {{- $spec := include "agentkourier.addon.spec" . | fromYaml }}
 {{- $port := include "agentkourier.addon.port" . | int }}
+{{- $tokens := include (printf "agentkourier.addon.%s.callerTokens" $name) . }}
+{{- $kubernetesAPI := include (printf "agentkourier.addon.%s.kubernetesAPI" $name) . }}
+{{- $allowlist := and (eq $name "cma") (include "agentkourier.addon.cma.managed" .) }}
 {{- range splitList "\n" $spec.description }}
 # {{ . }}
 {{- end }}
@@ -170,8 +180,13 @@ spec:
       {{- end }}
     spec:
       serviceAccountName: {{ include "agentkourier.addon.fullname" . }}
+      {{- if $kubernetesAPI }}
+      # The add-on calls the Kubernetes API, with what its own templates grant the ServiceAccount.
+      automountServiceAccountToken: true
+      {{- else }}
       # The add-on never calls the Kubernetes API.
       automountServiceAccountToken: false
+      {{- end }}
       {{- with $ctx.Values.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
@@ -189,9 +204,11 @@ spec:
             {{- end }}
             - {name: LISTEN_ADDR, value: {{ printf ":%d" $port | quote }}}
             - {name: PUBLIC_URL, value: {{ include "agentkourier.addon.publicURL" . | quote }}}
+            {{- if $tokens }}
             {{- /* A file, not a variable: the kubelet updates a mounted Secret in place, and the add-on reads the file again every few
                    seconds. */}}
             - {name: AUTH_TOKEN_FILE, value: {{ printf "/etc/agent-kourier-%s/auth/tokens" $name }}}
+            {{- end }}
             {{- with $a.auth.header }}
             - {name: AUTH_HEADER, value: {{ . | quote }}}
             {{- end }}
@@ -249,13 +266,18 @@ spec:
           securityContext:
             {{- toYaml $a.securityContext | nindent 12 }}
           volumeMounts:
+            {{- if $tokens }}
             - {name: auth, mountPath: {{ printf "/etc/agent-kourier-%s/auth" $name }}, readOnly: true}
+            {{- end }}
             {{- if include "agentkourier.addon.sqlite" . }}
             - {name: data, mountPath: /data}
             {{- end }}
             {{- if eq $name "ax" }}
             - {name: result-auth, mountPath: /etc/agent-kourier-ax/result, readOnly: true}
             - {name: task-template, mountPath: /etc/agent-kourier-ax/task, readOnly: true}
+            {{- end }}
+            {{- if $allowlist }}
+            - {name: allowlist, mountPath: {{ include "agentkourier.addon.cma.allowlistDir" . }}, readOnly: true}
             {{- end }}
             - {name: tmp, mountPath: /tmp}
       {{- with $a.nodeSelector }}
@@ -271,6 +293,7 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       volumes:
+        {{- if $tokens }}
         # The accepted tokens, the Secret's one key as the file AUTH_TOKEN_FILE names. Mounted without subPath, so the kubelet's updates
         # reach the pod. Readable by the pod's group (fsGroup), not by others.
         - name: auth
@@ -278,6 +301,7 @@ spec:
             secretName: {{ $a.auth.tokenSecret.name | quote }}
             items: [{key: {{ $a.auth.tokenSecret.key | quote }}, path: tokens}]
             defaultMode: 0440
+        {{- end }}
         {{- if include "agentkourier.addon.sqlite" . }}
         - name: data
           persistentVolumeClaim: {claimName: {{ include "agentkourier.addon.pvcName" . }}}
@@ -292,6 +316,14 @@ spec:
           configMap:
             name: {{ $a.taskTemplate.configMap.name | quote }}
             items: [{key: {{ $a.taskTemplate.configMap.key | quote }}, path: task.yaml}]
+        {{- end }}
+        {{- if $allowlist }}
+        # The allowlist, the ConfigMap's one key as the file CMA_ALLOWLIST_FILE names. Mounted without subPath, so the kubelet's updates
+        # reach the pod, which reads the file again every few seconds.
+        - name: allowlist
+          configMap:
+            name: {{ include "agentkourier.addon.cma.allowlistName" . | quote }}
+            items: [{key: {{ include "agentkourier.addon.cma.allowlistKey" . }}, path: {{ include "agentkourier.addon.cma.allowlistKey" . }}}]
         {{- end }}
         - name: tmp
           emptyDir: {}
@@ -324,7 +356,12 @@ spec:
 {{- if include "agentkourier.addon.enabled" . }}
 {{- $a := index .ctx.Values.addons .name }}
 {{- $spec := include "agentkourier.addon.spec" . | fromYaml }}
+{{- if include (printf "agentkourier.addon.%s.kubernetesAPI" .name) . }}
+# The add-on's own ServiceAccount, whose API token only the add-on's pod mounts: the add-on calls the Kubernetes API with what its own
+# templates grant it.
+{{- else }}
 # The add-on's own ServiceAccount, with no API token mounted: the add-on never calls the Kubernetes API, and the chart grants it nothing.
+{{- end }}
 {{- with ($spec.serviceAccount).comment }}
 # {{ . }}
 {{- end }}
@@ -469,6 +506,17 @@ spec:
         {{- end }}
       ports:
         - {port: 443, protocol: TCP}
+    {{- end }}
+    {{- if include (printf "agentkourier.addon.%s.kubernetesAPI" .name) . }}
+    # The Kubernetes API server, which the add-on calls: the addresses and ports of Agent Kourier's own rule (networkPolicy.kubeApiServer).
+    - to:
+        {{- range $ctx.Values.networkPolicy.kubeApiServer.cidrs }}
+        - ipBlock: {cidr: {{ . | quote }}}
+        {{- end }}
+      ports:
+        {{- range $ctx.Values.networkPolicy.kubeApiServer.ports }}
+        - {port: {{ int . }}, protocol: TCP}
+        {{- end }}
     {{- end }}
     {{- if not (include "agentkourier.addon.sqlite" .) }}
     # The leader, from a standby that forwards to it.

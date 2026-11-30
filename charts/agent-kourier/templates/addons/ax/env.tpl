@@ -60,3 +60,7 @@ serviceAccount:
 
 {{- define "agentkourier.addon.ax.settingsEnv" -}}
 {{- end -}}
+
+{{/* The add-on takes its callers' tokens from auth.tokenSecret, and calls the AX control plane, not the Kubernetes API. */}}
+{{- define "agentkourier.addon.ax.callerTokens" -}}true{{- end -}}
+{{- define "agentkourier.addon.ax.kubernetesAPI" -}}{{- end -}}
