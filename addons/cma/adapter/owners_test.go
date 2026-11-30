@@ -27,9 +27,9 @@ import (
 
 // Two ClaudeManagedAgents' owners, beside the legacy agent's auth.Caller, and one the executor never serves.
 var (
-	ownerA        = ManagedOwner("team-a", "reviewer")
-	ownerB        = ManagedOwner("team-b", "reviewer")
-	ownerUnserved = ManagedOwner("team-c", "gone")
+	ownerA        = ManagedOwner("team-a", "reviewer", "uid-a")
+	ownerB        = ManagedOwner("team-b", "reviewer", "uid-b")
+	ownerUnserved = ManagedOwner("team-c", "gone", "uid-c")
 )
 
 // testOwnerHeader carries, in these tests, the owner a request runs as.
@@ -320,7 +320,7 @@ func TestRestoreArchivesTheContextsOfAnUnservedOwner(t *testing.T) {
 	now := o.clk.now()
 	fake.seedAs("sesn_c1", "c1", ownerUnserved, "agent_c", "env_c", now)
 	fake.seedAs("sesn_c_unstored", "c9", ownerUnserved, "agent_c", "env_c", now)
-	fake.seedAs("sesn_other_install", "c1", ManagedOwner("team-d", "elsewhere"), "agent_d", "env_d", now)
+	fake.seedAs("sesn_other_install", "c1", ManagedOwner("team-d", "elsewhere", "uid-d"), "agent_d", "env_d", now)
 	fake.seedAs("sesn_other_legacy", "c1", "", "agent_other", fakeEnvironmentID, now)
 	o.put(t, ownerUnserved, "c1", "sesn_c1")
 	o.put(t, ownerUnserved, "c2", "sesn_c2_gone") // CMA no longer lists it

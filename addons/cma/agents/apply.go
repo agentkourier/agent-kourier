@@ -9,9 +9,10 @@
 // removed, or re-made under its name, leaves the dispatcher and has its endpoint closed. Only the leader acts on the
 // add-on's executor (Owners): it serves each agent, restores its sessions before the agent is routed, swaps an agent's
 // creator when its vaults change, retires its sessions when its agent or environment does, lets go of everything an
-// agent removed has, and lets go of what is left of it again (Owners.Purge) before it serves an agent re-made under its
-// name, which so adopts none of its sessions. A standby only keeps its dispatcher, so that it serves at once if it takes over; a standby
-// forwards every request to the leader meanwhile. Only the leader writes each object's status (status.go).
+// agent removed has, and lets go of what is left of it again (Owners.Purge) before it serves the same object accepted
+// again, which so adopts none of its sessions. An object made again under its name has another uid, and so is another
+// owner (OwnerOf), which starts clean. A standby only keeps its dispatcher, so that it serves at once if it takes over;
+// a standby forwards every request to the leader meanwhile. Only the leader writes each object's status (status.go).
 //
 // Nothing here reads a Secret: a ClaudeManagedAgent holds the digests of its callers' tokens, never a token.
 package agents
@@ -28,6 +29,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
 
@@ -51,9 +54,9 @@ type Owners interface {
 	Remove(ctx context.Context, agent Agent) error
 	// Retire serves agent, whose agent or environment changed, and lets go of its sessions on the old ones.
 	Retire(ctx context.Context, agent Agent) error
-	// Purge archives every session CMA lists for agent's owner, and every one the store holds for it, and forgets each
-	// stored context, before an agent re-made under the name of one removed is served: it adopts none of them. The
-	// owner must not be served. It fails while a session of the owner is held (a turn of it runs, its creation, or the
+	// Purge archives every session CMA lists for agent's owner, and forgets each of its stored contexts, before an
+	// agent removed during the lead and accepted again with the same uid (the same owner) is served: it adopts none of
+	// them. The owner must not be served. It fails while a session of the owner is held (a turn of it runs, its creation, or the
 	// upkeep's release of it), and when a session fails to archive; the agent is served once a later try succeeds.
 	Purge(ctx context.Context, agent Agent) error
 }
@@ -102,8 +105,9 @@ type Options struct {
 	Card runtime.Card
 	// Owners is the add-on's executor.
 	Owners Owners
-	// OwnerOf is the store owner of the ClaudeManagedAgent name in namespace, which its endpoint's requests run as.
-	OwnerOf func(namespace, name string) string
+	// OwnerOf is the store owner of an agent, which its endpoint's requests run as. It names the object's uid, so that
+	// an object made again under its name is another owner.
+	OwnerOf func(Agent) string
 	// Refused, if set, is told of each request an agent's endpoint refuses, with the agent's owner.
 	Refused func(owner string, reason auth.Reason)
 	// Log receives what the Manager does. Nil is slog.Default().
@@ -137,8 +141,14 @@ type Manager struct {
 	entries map[string]*entry
 	// lead is the context of this replica's lead, from the end of its takeover to its deposition, and nil otherwise:
 	// while it has not ended the loop acts on the executor, with it (leading).
-	lead      context.Context
-	removed   map[string]bool // the keys of the agents removed during the lead: one re-made under its key is purged first
+	lead context.Context
+	// removed are the agents removed during the lead, by key, with their uids: one accepted again under its key with
+	// the same uid (the allowlist allowed it again, or its spec turned valid again) is the same owner, and is purged
+	// before it is served. One made again under its key has another uid, and so is another owner, with nothing to
+	// purge. Neither covers a takeover: the restore that starts a lead lets go of what an owner not served has, but
+	// for the sessions CMA lists of an owner the store holds no context of at all (only a crash between creating a
+	// session and storing it leaves one), which stay unarchived (Restore).
+	removed   map[string]types.UID
 	lastFP    string
 	lastEpoch uint64
 	retry     bool // something failed that a later pass must try again
@@ -170,7 +180,7 @@ func New(opts Options) (*Manager, error) {
 		t.Now = time.Now
 	}
 	m := &Manager{opts: opts, log: opts.Log, wake: make(chan struct{}, 1), reqs: make(chan func()), statusWake: make(chan struct{}, 1),
-		entries: map[string]*entry{}, removed: map[string]bool{}}
+		entries: map[string]*entry{}, removed: map[string]types.UID{}}
 	m.ctx, m.cancel = context.WithCancel(context.Background())
 	m.routes.Store(&map[string]endpoint{})
 	return m, nil
@@ -269,6 +279,12 @@ func (m *Manager) dispatch(w http.ResponseWriter, r *http.Request) {
 // restored later has its cut-off turns failed, but its session is not interrupted, and runs on until it idles. And the
 // stored contexts of a ClaudeManagedAgent deleted while no replica led are not let go of by any restore: the upkeep
 // archives and forgets each once it has been idle for SESSION_IDLE_TTL.
+//
+// An object made again under its name, while no replica led, has another uid, and so is another owner: the restore
+// lets go of the old owner's stored contexts, and of every session CMA lists for it, as of any owner not served. When
+// the store holds no context of the old owner, the sessions CMA lists for it stay unarchived, as for any owner the
+// store does not know: only a crash between creating a session and storing it leaves one. The purge of an agent
+// accepted again (removed) covers the same uid within a lead.
 func (m *Manager) Restore(ctx context.Context) error {
 	synced := m.waitSynced(ctx)
 	if err := ctx.Err(); err != nil {
@@ -453,20 +469,46 @@ func (m *Manager) pass(force bool) {
 	if !force && fp == m.lastFP && epoch == m.lastEpoch {
 		return
 	}
-	holding := make(map[string]types.UID, len(m.entries))
-	for key, e := range m.entries {
-		holding[key] = e.agent.UID
-	}
-	sel := selectServed(objs, m.opts.Allowlist.Current(), m.opts.Legacy, m.opts.MaxAgents, holding)
+	sel := selectServed(objs, m.opts.Allowlist.Current(), m.opts.Legacy, m.opts.MaxAgents, m.holding(objs))
 	m.lastFP, m.lastEpoch, m.retry = fp, epoch, false
 	m.apply(sel)
 	m.publish(&sel)
 }
 
+// holding are the objects of objs that hold a place in the served set, by key and uid: each the last selection served,
+// and each the last selection did not decide whose status says Accepted, which a leader wrote when it served the
+// object, this replica before a restart or another before a change of leader. So an agent served keeps its place
+// across them, and an older one accepted later does not take it. The last selection's own verdict comes first: an
+// object it refused, or left out at the limit, holds no place whatever its status says, which may be stale. An object
+// made again under its name has no status, and holds none. A status that describes an older generation still holds
+// the place: the object is the same, and its new spec is decided as any is.
+func (m *Manager) holding(objs []*unstructured.Unstructured) map[string]types.UID {
+	var last map[string]verdict
+	if s := m.snap.Load(); s != nil {
+		last = s.verdicts
+	}
+	out := map[string]types.UID{}
+	for _, obj := range objs {
+		key, uid := obj.GetNamespace()+"/"+obj.GetName(), obj.GetUID()
+		if v, decided := last[key]; decided && v.uid == uid {
+			if v.reason == "" {
+				out[key] = uid
+			}
+			continue
+		}
+		if c, ok := byType(currentStatus(obj).conditions)[ConditionAccepted]; ok && c.Status == metav1.ConditionTrue {
+			out[key] = uid
+		}
+	}
+	return out
+}
+
 // apply makes the entries the served set sel: first it applies each change of digests of an agent still served, then
 // it removes each agent no longer served, or re-made under its name (another uid), then it updates each one still
 // served and adds each new one. The leader restores the agents it adds, in one listing, before it routes them; one
-// re-made under the key of an agent removed during the lead is purged before it is served.
+// accepted again after its removal during the lead, with the same uid, is purged before it is served. So the path of
+// an object made again under its name never routes to the old one's owner: the old one is unrouted and removed before
+// the new one is served.
 func (m *Manager) apply(sel selection) {
 	for key, e := range m.entries {
 		if a, ok := sel.served[key]; ok && a.UID == e.agent.UID && !slices.Equal(a.Digests, e.agent.Digests) {
@@ -504,15 +546,18 @@ func (m *Manager) apply(sel selection) {
 	m.restore(restore)
 }
 
-// restore serves the agents of restore on the executor, purging first each one re-made under the key of an agent
-// removed during the lead, restores them in one listing, and routes them. An agent whose purge, or the restore, fails
+// restore serves the agents of restore on the executor, purging first each one removed during the lead and accepted
+// again with the same uid, restores them in one listing, and routes them. An agent whose purge, or the restore, fails
 // is not routed until a later try succeeds.
 func (m *Manager) restore(restore []*entry) {
 	agents := make([]Agent, 0, len(restore))
 	ready := restore[:0:0]
 	for _, e := range restore {
 		key := e.agent.Key()
-		if m.removed[key] && !e.owned {
+		if uid, ok := m.removed[key]; ok && uid != e.agent.UID {
+			delete(m.removed, key) // another object, and so another owner: nothing of the one removed is its
+		}
+		if _, ok := m.removed[key]; ok && !e.owned {
 			if !m.leading() {
 				return
 			}
@@ -550,7 +595,7 @@ func (m *Manager) restore(restore []*entry) {
 
 // add makes the endpoint of a, which a keeps while it is served, and its entry. A failure is logged and tried again.
 func (m *Manager) add(a Agent) *entry {
-	owner := m.opts.OwnerOf(a.Namespace, a.Name)
+	owner := m.opts.OwnerOf(a)
 	spec := runtime.EndpointSpec{Path: runtime.AgentsPath + a.Key(), PublicURL: m.url(a.Key()), Caller: owner,
 		Card: runtime.Card{Name: a.Key(), Description: m.opts.Card.Description, Extensions: m.opts.Card.Extensions}}
 	if refused := m.opts.Refused; refused != nil {
@@ -586,14 +631,14 @@ func (m *Manager) update(e *entry, a Agent) {
 }
 
 // remove takes e out of the dispatcher, so that no new request reaches it, and closes its endpoint, which frees its
-// caller for an agent re-made under its name; then, on the leader, lets go of everything it has (its running turns
+// caller; then, on the leader, lets go of everything it has (its running turns
 // fail), and remembers its key for the lead (removed).
 func (m *Manager) remove(key string, e *entry) {
 	m.unroute(key)
 	e.endpoint.Close()
 	delete(m.entries, key)
 	if m.leading() {
-		m.removed[key] = true
+		m.removed[key] = e.agent.UID
 		if e.owned {
 			if err := m.opts.Owners.Remove(m.lead, e.agent); err != nil {
 				m.log.Warn("let go of a removed agent's sessions", "agent", key, "error", err)

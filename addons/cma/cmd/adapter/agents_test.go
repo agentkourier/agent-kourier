@@ -90,6 +90,15 @@ func cmaObject(ns, name string, created time.Time, agent, environment string, to
 	return u
 }
 
+// ownerOf is the owner of the object ns/name that the cluster holds now: its namespace, name and uid.
+func ownerOf(c *fakeCluster, ns, name string) string {
+	obj, err := c.dyn.Tracker().Get(cmaGVR, ns, name)
+	if err != nil {
+		return ""
+	}
+	return adapter.ManagedOwner(ns, name, string(obj.(*unstructured.Unstructured).GetUID()))
+}
+
 // statusApply is one apply of a status that the fake API server took.
 type statusApply struct {
 	key     string
@@ -498,7 +507,7 @@ func TestAnAcceptedAgentIsServed(t *testing.T) {
 	if got := wait(t, send(m.client(t, "team-a/one", tokenA), "c1", "hello")); got.state != a2a.TaskStateCompleted || got.text != "echo: hello" {
 		t.Fatalf("turn = %+v, want completed with the echo", got)
 	}
-	if s := sessionOf(t, cma, "agent_a1"); s.EnvironmentID != "env_a" || s.Metadata["a2a_owner"] != adapter.ManagedOwner("team-a", "one") {
+	if s := sessionOf(t, cma, "agent_a1"); s.EnvironmentID != "env_a" || s.Metadata["a2a_owner"] != ownerOf(cluster, "team-a", "one") {
 		t.Fatalf("session %+v, want one in env_a owned by the agent", s)
 	}
 	// The single agent is not served: /a2a has no caller check, and answers 404.
@@ -672,7 +681,8 @@ func TestADigestRemovedRefusesTheNextRequest(t *testing.T) {
 	})
 }
 
-// An allowlist reload that no longer names a namespace removes its agents, as a delete does.
+// An allowlist reload that no longer names a namespace removes its agents, as a delete does, and their series by
+// agent are forgotten.
 func TestAnAllowlistReloadRemovesAnAgent(t *testing.T) {
 	cma := newCMA(t)
 	cluster := newFakeCluster(t, cmaObject("team-a", "one", t0, "agent_a1", "env_a", tokenA),
@@ -684,6 +694,10 @@ func TestAnAllowlistReloadRemovesAnAgent(t *testing.T) {
 		t.Fatalf("team B's turn = %+v, want completed", got)
 	}
 	session := sessionOf(t, cma, "agent_b")
+	turns := `agentkourier_cma_agent_turns_total{agent="team-b/two",outcome="completed"}`
+	if got := metric(t, m.base, turns); got != "1" {
+		t.Fatalf("%s = %q, want 1", turns, got)
+	}
 
 	if err := os.WriteFile(env["CMA_ALLOWLIST_FILE"], []byte(`{"team-a": {"agentIds": ["agent_a1"], "environmentIds": ["env_a"]}}`), 0o600); err != nil {
 		t.Fatal(err)
@@ -696,6 +710,10 @@ func TestAnAllowlistReloadRemovesAnAgent(t *testing.T) {
 		s, _ := cma.Session(session.ID)
 		return s.Archived
 	})
+	// The removed agent's series by agent are forgotten.
+	for _, series := range []string{turns, `agentkourier_cma_agent_sessions_archived_total{agent="team-b/two",reason="removed"}`} {
+		eventually(t, series+" to be forgotten", func() bool { return metric(t, m.base, series) == "" })
+	}
 	if code, _ := m.card(t, "team-a/one", tokenA); code != http.StatusOK {
 		t.Fatalf("team A's card = %d, want 200", code)
 	}
@@ -815,9 +833,9 @@ func TestRestoreWaitsForTheSync(t *testing.T) {
 	cluster := newFakeCluster(t, cmaObject("team-a", "one", t0, "agent_a1", "env_a", tokenA))
 	cluster.failLists(apierrors.NewServiceUnavailable("the API server is starting"))
 	env := managedEnv(t, teamsAllowlist)
-	owner := adapter.ManagedOwner("team-a", "one")
+	owner := ownerOf(cluster, "team-a", "one")
 	seedSession(t, env["SQLITE_PATH"], cma, owner, "c1", "sesn_kept", "agent_a1", "env_a")
-	seedSession(t, env["SQLITE_PATH"], cma, adapter.ManagedOwner("team-a", "gone"), "c1", "sesn_gone", "agent_a1", "env_a")
+	seedSession(t, env["SQLITE_PATH"], cma, adapter.ManagedOwner("team-a", "gone", "uid-gone"), "c1", "sesn_gone", "agent_a1", "env_a")
 	time.AfterFunc(300*time.Millisecond, func() { cluster.failLists(nil) })
 
 	m := runManaged(t, env, cma, cluster)
@@ -844,7 +862,7 @@ func TestRestoreTimeoutServesTheSingleAgentAlone(t *testing.T) {
 	cluster.failLists(apierrors.NewServiceUnavailable("the API server is starting"))
 	env := managedEnv(t, teamsAllowlist)
 	maps.Copy(env, map[string]string{"CMA_AGENT_ID": "agent_legacy", "CMA_ENVIRONMENT_ID": "env_legacy", "AUTH_DISABLED": "true"})
-	owner := adapter.ManagedOwner("team-a", "one")
+	owner := ownerOf(cluster, "team-a", "one")
 	seedSession(t, env["SQLITE_PATH"], cma, owner, "c1", "sesn_kept", "agent_a1", "env_a")
 	seedSession(t, env["SQLITE_PATH"], cma, auth.Caller, "c-legacy", "sesn_legacy", "agent_legacy", "env_legacy")
 

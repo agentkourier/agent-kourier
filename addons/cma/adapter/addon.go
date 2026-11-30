@@ -137,7 +137,7 @@ func startAgents(ctx context.Context, env runtime.Env[*store.Store], cfg config.
 		return nil, fmt.Errorf("CMA_ALLOWLIST_FILE is set, and the Kubernetes client cannot be made: %w", err)
 	}
 	m, err := agents.New(agents.Options{Client: client, Allowlist: cfg.Allowlist, Legacy: cfg.Legacy(), MaxAgents: cfg.MaxAgents,
-		PublicBase: publicBase, Card: card, Owners: managedOwners{exec: exec, api: api, tel: env.Telemetry}, OwnerOf: ManagedOwner,
+		PublicBase: publicBase, Card: card, Owners: managedOwners{exec: exec, api: api, tel: env.Telemetry}, OwnerOf: owner,
 		Refused: func(owner string, reason auth.Reason) { exec.Metrics.AuthRefused(owner, reason) },
 		Log:     env.Log, Timings: api.Timings})
 	if err != nil {
@@ -160,7 +160,8 @@ type managedOwners struct {
 
 var _ agents.Owners = managedOwners{}
 
-func owner(a agents.Agent) string { return ManagedOwner(a.Namespace, a.Name) }
+// owner is a's owner: its namespace, name and uid.
+func owner(a agents.Agent) string { return ManagedOwner(a.Namespace, a.Name, string(a.UID)) }
 
 // agent is a's agent, on a creator of its sessions.
 func (o managedOwners) agent(a agents.Agent) Agent {

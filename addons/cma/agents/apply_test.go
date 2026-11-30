@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -143,6 +144,12 @@ type managerRig struct {
 
 func newManagerRig(t *testing.T, objs ...*unstructured.Unstructured) *managerRig {
 	t.Helper()
+	return newManagerRigAt(t, 100, objs...)
+}
+
+// newManagerRigAt is newManagerRig serving at most maxAgents.
+func newManagerRigAt(t *testing.T, maxAgents int, objs ...*unstructured.Unstructured) *managerRig {
+	t.Helper()
 	crd := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "apiextensions.k8s.io/v1", "kind": "CustomResourceDefinition"}}
 	crd.SetName(v1alpha1.CRDName)
 	all := []k8sruntime.Object{crd}
@@ -153,8 +160,8 @@ func newManagerRig(t *testing.T, objs ...*unstructured.Unstructured) *managerRig
 	r.dyn = dynamicfake.NewSimpleDynamicClientWithCustomListKinds(k8sruntime.NewScheme(),
 		map[schema.GroupVersionResource]string{GVR: v1alpha1.Kind + "List", crdGVR: "CustomResourceDefinitionList"}, all...)
 	r.owners = &fakeOwners{j: r.j}
-	m, err := New(Options{Client: r.dyn, Allowlist: allowlist(t, teamAAllowlist), MaxAgents: 100, PublicBase: "http://kourier.test",
-		Owners: r.owners, OwnerOf: func(ns, name string) string { return ns + "/" + name },
+	m, err := New(Options{Client: r.dyn, Allowlist: allowlist(t, teamAAllowlist), MaxAgents: maxAgents, PublicBase: "http://kourier.test",
+		Owners: r.owners, OwnerOf: func(a Agent) string { return a.Key() + "/" + string(a.UID) },
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Timings: Timings{Retry: 20 * time.Millisecond, SyncWait: 5 * time.Second}})
 	if err != nil {
 		t.Fatal(err)
@@ -290,14 +297,54 @@ func TestARemovalUnroutesClosesThenRemoves(t *testing.T) {
 	}
 }
 
-// An agent re-made under the name of one removed during the lead (another uid) is purged before it is served: while
-// the purge fails it is neither served nor routed, and it is tried again.
-func TestAnAgentRemadeIsPurgedBeforeItIsServed(t *testing.T) {
+// editSpec changes ns/name's spec with change, and its generation, as the API server does.
+func (r *managerRig) editSpec(t *testing.T, ns, name string, change func(spec map[string]any)) {
+	t.Helper()
+	obj, err := r.dyn.Tracker().Get(GVR, ns, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u := obj.(*unstructured.Unstructured).DeepCopy()
+	change(u.Object["spec"].(map[string]any))
+	u.SetGeneration(u.GetGeneration() + 1)
+	if err := r.dyn.Tracker().Update(GVR, u, ns); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// An agent removed during the lead and accepted again with the same uid (its spec turned invalid, then valid) is the
+// same owner, and is purged before it is served: while the purge fails it is neither served nor routed, and it is
+// tried again.
+func TestAnAgentAcceptedAgainIsPurgedBeforeItIsServed(t *testing.T) {
 	r := newManagerRig(t, object("team-a", "one", t0, spec("agent_a1", "env_a")))
 	r.waitFor(t, "routed", func() bool { return r.routed("team-a/one") })
 	r.owners.mu.Lock()
 	r.owners.purgeErr = errors.New("a session is still held")
 	r.owners.mu.Unlock()
+	r.editSpec(t, "team-a", "one", func(spec map[string]any) { delete(spec, "callerTokenDigests") })
+	r.waitFor(t, "the invalid agent removed", func() bool { return r.index("remove team-a/one uid-team-a-one") >= 0 })
+	r.editSpec(t, "team-a", "one", func(spec map[string]any) { spec["callerTokenDigests"] = []any{digestA} })
+	r.waitFor(t, "a second purge", func() bool { return r.j.count("purge team-a/one uid-team-a-one") >= 2 })
+	if r.routed("team-a/one") || r.j.count("serve team-a/one uid-team-a-one") != 1 {
+		t.Fatalf("the agent accepted again is served or routed while its purge fails; events %q", r.j.all())
+	}
+	r.owners.mu.Lock()
+	r.owners.purgeErr = nil
+	r.owners.mu.Unlock()
+	r.waitFor(t, "routed again", func() bool { return r.routed("team-a/one") })
+	events := r.j.all()
+	purges := slices.Index(events, "purge team-a/one uid-team-a-one")
+	serve := slices.Index(events[purges:], "serve team-a/one uid-team-a-one")
+	if purges < 0 || serve < 0 {
+		t.Fatalf("events %q, want the agent purged, then served again", events)
+	}
+}
+
+// An agent made again under the name of one removed (another uid) is another owner: the old one is unrouted and
+// removed before the new one is served, which is not purged, and the new one is routed once it is restored.
+func TestAnAgentRemadeIsAnotherOwner(t *testing.T) {
+	r := newManagerRig(t, object("team-a", "one", t0, spec("agent_a1", "env_a")))
+	r.waitFor(t, "routed", func() bool { return r.routed("team-a/one") })
 	obj, err := r.dyn.Tracker().Get(GVR, "team-a", "one")
 	if err != nil {
 		t.Fatal(err)
@@ -307,17 +354,60 @@ func TestAnAgentRemadeIsPurgedBeforeItIsServed(t *testing.T) {
 	if err := r.dyn.Tracker().Update(GVR, u, "team-a"); err != nil {
 		t.Fatal(err)
 	}
-	r.waitFor(t, "a second purge", func() bool { return r.j.count("purge team-a/one uid-new") >= 2 })
-	if r.routed("team-a/one") || r.index("serve team-a/one uid-new") >= 0 {
-		t.Fatalf("the re-made agent is served or routed while its purge fails; events %q", r.j.all())
-	}
-	r.owners.mu.Lock()
-	r.owners.purgeErr = nil
-	r.owners.mu.Unlock()
+	r.waitFor(t, "the new agent restored", func() bool { return r.index("restore team-a/one uid-new") >= 0 })
 	r.waitFor(t, "routed again", func() bool { return r.routed("team-a/one") })
-	remove, purge := r.index("remove team-a/one uid-team-a-one"), r.index("purge team-a/one uid-new")
+	closed, remove := r.index("close team-a/one routed=false"), r.index("remove team-a/one uid-team-a-one")
 	serve, restore := r.index("serve team-a/one uid-new"), r.index("restore team-a/one uid-new")
-	if remove < 0 || remove > purge || purge > serve || serve > restore {
-		t.Fatalf("events %q, want the old agent removed, then the new one purged, served and restored", r.j.all())
+	if closed < 0 || closed > remove || remove > serve || serve > restore {
+		t.Fatalf("events %q, want the old agent unrouted, closed and removed, then the new one served and restored", r.j.all())
+	}
+	if r.index("purge team-a/one uid-new") >= 0 {
+		t.Fatalf("events %q, want no purge of another owner", r.j.all())
+	}
+}
+
+// accepted is obj with the status a leader writes when it serves it: Accepted is True.
+func accepted(obj *unstructured.Unstructured) *unstructured.Unstructured {
+	obj.Object["status"] = map[string]any{"conditions": []any{
+		map[string]any{"type": ConditionAccepted, "status": "True", "reason": ReasonAccepted, "observedGeneration": int64(1)}}}
+	return obj
+}
+
+// A fresh Manager, after a restart or at a change of leader, keeps the place of an agent whose status says a leader
+// served it: an older agent accepted beside it at the limit waits with AgentLimitReached.
+func TestAServedAgentKeepsItsPlaceAcrossARestart(t *testing.T) {
+	younger := accepted(object("team-a", "younger", t0.Add(time.Hour), spec("agent_a1", "env_a")))
+	r := newManagerRigAt(t, 1, younger, object("team-a", "older", t0, spec("agent_a1", "env_a")))
+	r.waitFor(t, "the younger agent routed", func() bool { return r.routed("team-a/younger") })
+	r.settled(t)
+	if r.routed("team-a/older") {
+		t.Fatal("the older agent took the place of the one served")
+	}
+	if v := r.m.snap.Load().verdicts["team-a/older"]; v.reason != ReasonAgentLimitReached {
+		t.Fatalf("the older agent's verdict = %q, want %s", v.reason, ReasonAgentLimitReached)
+	}
+	if r.index("serve team-a/older uid-team-a-older") >= 0 {
+		t.Fatalf("events %q, want the older agent never served", r.j.all())
+	}
+}
+
+// The last selection's verdict comes before an object's status: an object it refused or left out holds no place,
+// whatever its status, which may not have been written yet; one it served holds its place without a status. An object
+// it has not decided holds a place when its status says Accepted.
+func TestHoldingPrefersTheLastSelectionToTheStatus(t *testing.T) {
+	m := &Manager{}
+	refused := accepted(object("team-a", "refused", t0, spec("agent_a1", "env_a")))
+	served := object("team-a", "served", t0, spec("agent_a1", "env_a"))
+	remade := accepted(object("team-a", "remade", t0, spec("agent_a1", "env_a")))
+	fresh := object("team-a", "fresh", t0, spec("agent_a1", "env_a"))
+	m.snap.Store(&snapshot{verdicts: map[string]verdict{
+		"team-a/refused": {namespace: "team-a", name: "refused", uid: refused.GetUID(), reason: ReasonAgentLimitReached},
+		"team-a/served":  {namespace: "team-a", name: "served", uid: served.GetUID()},
+		"team-a/remade":  {namespace: "team-a", name: "remade", uid: "an-older-uid", reason: ReasonIDNotAllowed},
+	}})
+	got := m.holding([]*unstructured.Unstructured{refused, served, remade, fresh})
+	want := map[string]types.UID{"team-a/served": served.GetUID(), "team-a/remade": remade.GetUID()}
+	if !maps.Equal(got, want) {
+		t.Fatalf("holding = %v, want %v", got, want)
 	}
 }
