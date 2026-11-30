@@ -13,7 +13,6 @@ import (
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
 
-	"github.com/agentkourier/agent-kourier/addons/cma/config"
 	"github.com/agentkourier/agent-kourier/addons/cma/store"
 	"github.com/agentkourier/agent-kourier/addons/kit/auth"
 	"github.com/agentkourier/agent-kourier/addons/kit/cluster"
@@ -42,7 +41,7 @@ func kitScript(session string, out Outbound) []Event {
 func kitSubject() kittest.Subject[*store.Store] {
 	fake := newFake(kitScript)
 	return kittest.Subject[*store.Store]{
-		Addon:    Addon("9.9.9-test", func(config.Config) Backend { return fake }),
+		Addon:    Addon("9.9.9-test", API{NewBackend: func(string, string, []string) Backend { return fake }}),
 		Env:      map[string]string{"CMA_AGENT_ID": fakeAgentID, "CMA_ENVIRONMENT_ID": fakeEnvironmentID},
 		Complete: "hello", Pause: "clean up", Hold: "hold", Answer: "approved",
 		AnswerMetadata: map[string]any{HITLExtension: map[string]any{"type": "tool_approval_response",
@@ -61,7 +60,7 @@ func TestTheAdapterOnTheKit(t *testing.T) {
 // The names the runtime derives from the add-on's are the ones the adapter has always had: its metrics' and spans'
 // prefix, the text of a task a restart cut off, and the header a standby forwards with.
 func TestTheAdaptersNames(t *testing.T) {
-	a := Addon("9.9.9-test", nil)
+	a := Addon("9.9.9-test", API{})
 	for _, tc := range []struct{ what, got, want string }{
 		{"metric prefix", a.TelemetrySpec().Name, "cma"},
 		{"interrupted text", runtime.InterruptedMessage(a.Noun), "Interrupted by an adapter restart."},
@@ -168,7 +167,7 @@ func TestATakeoverAndTheUpkeepAreCounted(t *testing.T) {
 	fake := newFake(kitScript)
 	fake.seed("sesn_c1", "c1", clk.now())
 	fake.seed("sesn_c1_extra", "c1", clk.now().Add(-time.Hour))
-	s.Addon = Addon("9.9.9-test", func(config.Config) Backend { return fake })
+	s.Addon = Addon("9.9.9-test", API{NewBackend: func(string, string, []string) Backend { return fake }})
 	in := kittest.Start(t, s, "cma-0", map[string]string{"SQLITE_PATH": path, "SESSION_IDLE_TTL": "1h"},
 		runtime.Options{UpkeepInterval: 20 * time.Millisecond, Now: func() time.Time { return time.Now().Add(2 * time.Hour) }})
 	kittest.WaitFor(t, "the adapter to be ready", in.Ready)

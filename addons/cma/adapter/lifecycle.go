@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"time"
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
@@ -34,13 +35,37 @@ import (
 // and forgotten, with that owner's other listed sessions; a session that fails to archive keeps its context, for the
 // upkeep to try again. The sessions of an owner with no stored context are left alone: another install's.
 //
-// A context the executor already has is left alone. The runtime calls it when this replica takes over as the leader,
-// before it fails the turns a restart cut off and serves (runtime.Restorer); it fails, and stops the takeover, when the
-// store or CMA cannot be read, or a change cannot be stored. It waits for any other owner call to return first, and
+// A context the executor already has is left alone, and so is a session being let go of (one a turn of a removed or
+// retired owner still holds, or an owner call or the upkeep is archiving): its holder archives it and forgets its
+// context, and the restore neither adopts it nor archives it. The runtime calls it when this replica takes over as
+// the leader, before it fails the turns a restart cut off and serves (runtime.Restorer); it fails, and stops the
+// takeover, when the store or CMA cannot be read, or a change cannot be stored. It waits for any other owner call to return first, and
 // reconciles the owners served when it runs, which the caller serves before it (RemoveOwner).
 func (e *Executor) Restore(ctx context.Context) error {
 	e.owners.Lock()
 	defer e.owners.Unlock()
+	return e.restore(ctx, nil)
+}
+
+// RestoreOwners reconciles the owners named, those of them the executor serves, as Restore does, and nothing else: the
+// sessions and stored contexts of every other owner, served or not, are left as they are. It is the restore of an
+// owner that the leader serves after its takeover, before any request reaches it, or of the owners it could name at
+// the takeover. An unserved owner's contexts are let go of by a whole Restore, or by the upkeep once they are idle
+// (ReleaseContext). It lists the workspace's sessions once, and fails as Restore does. It waits for any other owner
+// call to return first.
+func (e *Executor) RestoreOwners(ctx context.Context, owners ...string) error {
+	e.owners.Lock()
+	defer e.owners.Unlock()
+	only := make(map[string]bool, len(owners))
+	for _, owner := range owners {
+		only[owner] = true
+	}
+	return e.restore(ctx, only)
+}
+
+// restore is Restore over the owners in only, or over every owner when only is nil: then the stored contexts of the
+// owners not served are let go of too. The caller holds the owner lock.
+func (e *Executor) restore(ctx context.Context, only map[string]bool) error {
 	stored, err := e.Store.Sessions(ctx)
 	if err != nil {
 		return fmt.Errorf("read the stored sessions: %w", err)
@@ -50,13 +75,22 @@ func (e *Executor) Restore(ctx context.Context) error {
 		return fmt.Errorf("list sessions: %w", err)
 	}
 	served := e.served()
+	if only != nil {
+		maps.DeleteFunc(served, func(owner string, _ Agent) bool { return !only[owner] })
+	}
+	leaving := e.leavingIDs()
 	known := map[string][]store.Session{}
 	for _, s := range stored {
-		known[s.Owner] = append(known[s.Owner], s)
+		if (only == nil || only[s.Owner]) && !leaving[s.SessionID] {
+			known[s.Owner] = append(known[s.Owner], s)
+		}
 	}
 	listed := map[string][]SessionInfo{}
 	var superseded []SessionInfo
 	for _, info := range infos {
+		if leaving[info.ID] {
+			continue // its holder lets it go: a turn, an owner call or the upkeep
+		}
 		owner := info.Owner
 		if owner == "" {
 			legacy, ok := served[auth.Caller]
@@ -64,6 +98,9 @@ func (e *Executor) Restore(ctx context.Context) error {
 				continue // another install's, or an earlier release's of an agent this one does not run
 			}
 			owner = auth.Caller
+		}
+		if only != nil && !only[owner] {
+			continue
 		}
 		if agent, ok := served[owner]; ok && (info.AgentID != agent.AgentID || info.EnvironmentID != agent.EnvironmentID) {
 			superseded = append(superseded, info)
@@ -81,7 +118,7 @@ func (e *Executor) Restore(ctx context.Context) error {
 		total.add(n)
 	}
 	for owner, contexts := range known {
-		if _, ok := served[owner]; ok {
+		if _, ok := served[owner]; ok || only != nil {
 			continue
 		}
 		n, err := e.restoreUnserved(ctx, owner, contexts, listed[owner], now)
@@ -96,6 +133,18 @@ func (e *Executor) Restore(ctx context.Context) error {
 	e.logger().Info("restored sessions", "agents", len(served), "contexts", total.contexts, "adopted", total.adopted,
 		"forgotten", total.forgotten, "superseded", total.superseded+len(superseded), "removed", total.removed)
 	return nil
+}
+
+// leavingIDs are the sessions being let go of now (e.leaving), which a restore leaves to their holders: it neither
+// adopts nor archives them, and keeps or forgets none of their contexts.
+func (e *Executor) leavingIDs() map[string]bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	out := make(map[string]bool, len(e.leaving))
+	for id := range e.leaving {
+		out[id] = true
+	}
+	return out
 }
 
 // restoreCount is what a restore did.
@@ -569,6 +618,112 @@ func (e *Executor) RemoveOwner(ctx context.Context, owner string) error {
 		return fmt.Errorf("remove agent %s: %w", agentLabel(owner), err)
 	}
 	e.logger().Info("removed an agent", "agent", agentLabel(owner), "archived", archived, "held", len(held), "creating", len(creating))
+	return nil
+}
+
+// ErrOwnerBusy is what PurgeOwner fails with while a session of the owner is still held: a turn of it runs, its
+// creation, or the upkeep's release of it. The holder lets the session go; the caller tries again later.
+var ErrOwnerBusy = errors.New("a session of the agent is still being let go of")
+
+// PurgeOwner archives every session CMA lists for owner, and forgets each of the owner's stored contexts with its
+// tasks, those paused on a question included; a context whose stored session CMA no longer lists (archived, or gone)
+// is forgotten without an archive, and counted as gone, as the restore of a served owner does. It is for an owner the
+// executor does not serve, before it is served again: a ClaudeManagedAgent removed and then accepted again with the
+// same uid (the allowlist allowed it again, or its spec turned valid again) adopts none of the sessions its removal may
+// have left (a session that failed to archive, or one a turn held). It fails, and archives nothing, when the owner is served or a
+// session of it is held (ErrOwnerBusy); it fails too when a session fails to archive, which keeps its context, and when
+// the store or CMA cannot be read or written. It holds the owner lock, as RemoveOwner does; while it archives a
+// session, the upkeep's release of the session's context is refused as busy.
+func (e *Executor) PurgeOwner(ctx context.Context, owner string) error {
+	e.owners.Lock()
+	defer e.owners.Unlock()
+	cutoff := e.clock()
+	contexts, err := e.Store.Contexts(ctx)
+	if err != nil {
+		return fmt.Errorf("purge agent %s: read the stored contexts: %w", agentLabel(owner), err)
+	}
+	infos, err := e.Sessions.AllSessions(ctx)
+	if err != nil {
+		return fmt.Errorf("purge agent %s: list sessions: %w", agentLabel(owner), err)
+	}
+	archive := map[string]*contextSession{} // the owner's listed sessions, by ID, each recorded while it archives
+	keys := map[string]sessionKey{}
+	for _, info := range infos {
+		if info.Owner == owner {
+			archive[info.ID], keys[info.ID] = &contextSession{id: info.ID}, sessionKey{owner, info.ContextID}
+		}
+	}
+	e.mu.Lock()
+	if busy := e.ownerBusy(owner); busy != nil {
+		e.mu.Unlock()
+		return fmt.Errorf("purge agent %s: %w", agentLabel(owner), busy)
+	}
+	for id, cs := range archive {
+		e.leave(keys[id], cs)
+	}
+	e.mu.Unlock()
+	var errs []error
+	if err := e.forgetPaused(ctx, owner, cutoff, nil); err != nil {
+		errs = append(errs, err)
+	}
+	archived, failed := map[string]bool{}, 0
+	for id, cs := range archive {
+		archived[id] = e.archive(ctx, owner, id, ArchiveRemoved)
+		e.unleave(map[string]*contextSession{id: cs})
+		if !archived[id] {
+			failed++
+		}
+	}
+	forgotten := 0
+	for _, c := range contexts {
+		if c.Owner != owner {
+			continue
+		}
+		_, listed := archive[c.Ref]
+		if listed && !archived[c.Ref] {
+			continue // kept, for a later purge or the upkeep
+		}
+		if err := e.forget(ctx, owner, c.ContextID, c.Ref, false, cutoff); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if c.Ref != "" && !listed {
+			e.Metrics.SessionArchived(owner, ArchiveGone)
+		}
+		forgotten++
+	}
+	if failed > 0 {
+		errs = append(errs, fmt.Errorf("%d sessions failed to archive", failed))
+	}
+	if err := errors.Join(errs...); err != nil {
+		return fmt.Errorf("purge agent %s: %w", agentLabel(owner), err)
+	}
+	e.logger().Info("let go of what a removed agent left before it is served again", "agent", agentLabel(owner),
+		"archived", len(archive), "contexts", forgotten)
+	return nil
+}
+
+// ownerBusy is why owner cannot be purged now, or nil: it is served, or a session of it is held (in the map, being
+// created, or being let go of). The caller holds e.mu.
+func (e *Executor) ownerBusy(owner string) error {
+	if _, ok := e.agents[owner]; ok {
+		return errors.New("the agent is served")
+	}
+	for _, l := range e.leaving {
+		if l.key.owner == owner {
+			return fmt.Errorf("session %s: %w", l.cs.id, ErrOwnerBusy)
+		}
+	}
+	for key, cs := range e.sessions {
+		if key.owner == owner {
+			return fmt.Errorf("session %s: %w", cs.id, ErrOwnerBusy)
+		}
+	}
+	for key := range e.creating {
+		if key.owner == owner {
+			return fmt.Errorf("context %s: a session is being created: %w", key.contextID, ErrOwnerBusy)
+		}
+	}
 	return nil
 }
 

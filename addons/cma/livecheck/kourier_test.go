@@ -135,7 +135,7 @@ func serve(t *testing.T, b adapter.Backend) string {
 	t.Cleanup(srv.Close)
 	url := srv.URL + runtime.A2APath
 	check := &auth.Check{Verifier: auth.TokenVerifier{Header: "Authorization", Tokens: tokens}, Bearer: true, Log: log}
-	srv.Config.Handler = adapter.Addon("test", nil).Handler(exec, st, check, url, nil)
+	srv.Config.Handler = adapter.Addon("test", adapter.API{}).Handler(exec, st, check, url, nil)
 	return url
 }
 

@@ -111,8 +111,6 @@ func TestRefused(t *testing.T) {
 		{"environment without agent", map[string]string{"CMA_AGENT_ID": ""},
 			"CMA_AGENT_ID is required with CMA_ENVIRONMENT_ID: the single agent needs both"},
 		{"neither agent nor allowlist", map[string]string{"CMA_AGENT_ID": "", "CMA_ENVIRONMENT_ID": ""}, neither},
-		{"allowlist without agent", map[string]string{"CMA_AGENT_ID": "", "CMA_ENVIRONMENT_ID": "", "CMA_ALLOWLIST_FILE": "/run/allowlist.json"},
-			notServedYet},
 		{"allowlist with half an agent", map[string]string{"CMA_ENVIRONMENT_ID": "", "CMA_ALLOWLIST_FILE": "/run/allowlist.json"},
 			"CMA_ENVIRONMENT_ID is required with CMA_AGENT_ID: the single agent needs both"},
 		{"allowlist file missing", map[string]string{"CMA_ALLOWLIST_FILE": "/nonexistent/allowlist.json"},
@@ -165,13 +163,24 @@ func TestRefused(t *testing.T) {
 	}
 }
 
-// neither and notServedYet are the refusals of a start that has no single agent.
-const (
-	neither = "set CMA_AGENT_ID and CMA_ENVIRONMENT_ID to serve the single agent (deprecated), " +
-		"or CMA_ALLOWLIST_FILE to serve ClaudeManagedAgent resources"
-	notServedYet = "CMA_ALLOWLIST_FILE is set without CMA_AGENT_ID and CMA_ENVIRONMENT_ID: " +
-		"managed agents are not served yet, so the single agent is still required"
-)
+// neither is the refusal of a start that serves no agent.
+const neither = "set CMA_AGENT_ID and CMA_ENVIRONMENT_ID to serve the single agent (deprecated), " +
+	"or CMA_ALLOWLIST_FILE to serve ClaudeManagedAgent resources"
+
+// The allowlist alone serves the ClaudeManagedAgents and no single agent.
+func TestAllowlistAlone(t *testing.T) {
+	path := writeAllowlist(t, `{"team-a": {"agentIds": ["agent_a1"]}}`)
+	c, err := parse(env(map[string]string{"CMA_AGENT_ID": "", "CMA_ENVIRONMENT_ID": "", "CMA_ALLOWLIST_FILE": path}))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if c.Legacy() || c.Allowlist == nil {
+		t.Fatalf("Legacy %v, allowlist %v; want the allowlist alone", c.Legacy(), c.Allowlist != nil)
+	}
+	if ns, ok := c.Allowlist.Current().Namespace("team-a"); !ok || !ns.AllowsAgent("agent_a1") {
+		t.Fatal("the allowlist does not hold the file's namespace")
+	}
+}
 
 // The integer settings at their bounds.
 func TestMaxSettingsBounds(t *testing.T) {

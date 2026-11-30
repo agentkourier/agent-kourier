@@ -51,7 +51,7 @@ func serveAs(t *testing.T, exec *Executor, st *store.Store, tel *telemetry.Telem
 	t.Cleanup(srv.Close)
 	url := srv.URL + runtime.A2APath
 	check := &auth.Check{Verifier: verifier, Log: slog.New(slog.DiscardHandler)}
-	endpoint := telemetry.Extract(Addon("9.9.9-test", nil).Handler(exec, st, check, url, tel))
+	endpoint := telemetry.Extract(Addon("9.9.9-test", API{}).Handler(exec, st, check, url, tel))
 	srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if requests != nil {
 			requests <- r.Context()
@@ -145,10 +145,11 @@ type fakeBackend struct {
 	streams    map[string][]*fakeStream
 	respond    func(session string, out Outbound) []Event
 	seq        int
-	// beforeCreate and beforeSend, when set, run before the call does anything, outside the fake's lock: a test blocks
-	// in them to hold a call open.
-	beforeCreate func(contextID string)
-	beforeSend   func(session string, events []Outbound)
+	// beforeCreate, beforeSend and beforeArchive, when set, run before the call does anything, outside the fake's
+	// lock: a test blocks in them to hold a call open.
+	beforeCreate  func(contextID string)
+	beforeSend    func(session string, events []Outbound)
+	beforeArchive func(session string)
 }
 
 // fakeSession is what the fake keeps of a session for AllSessions and Archive.
@@ -240,6 +241,9 @@ func (f *fakeBackend) AllSessions(_ context.Context) ([]SessionInfo, error) {
 }
 
 func (f *fakeBackend) Archive(_ context.Context, session string) error {
+	if f.beforeArchive != nil {
+		f.beforeArchive(session)
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err := f.archiveErr; err != nil {

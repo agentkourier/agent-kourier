@@ -4,8 +4,7 @@
 // AUTH_HEADER), nor what the allowlist file holds (Allowlist).
 //
 // The adapter serves the single agent that CMA_AGENT_ID and CMA_ENVIRONMENT_ID name, which is deprecated, and the
-// ClaudeManagedAgent resources that the allowlist in CMA_ALLOWLIST_FILE allows. Until the adapter serves those, the
-// single agent is required, and the allowlist is read and checked but not used.
+// ClaudeManagedAgent resources that the allowlist in CMA_ALLOWLIST_FILE allows: one of them, or both.
 package config
 
 import (
@@ -91,8 +90,7 @@ func (c Config) WarnDeprecated(log *slog.Logger) {
 func optional(v string, _ settings.Values) (string, error) { return v, nil }
 
 // parseAllowlistFile checks which agents the settings serve, then reads the allowlist file v names, if any. The single
-// agent needs CMA_AGENT_ID and CMA_ENVIRONMENT_ID both, and one of it and the allowlist is required. The adapter does
-// not serve ClaudeManagedAgents yet, so the allowlist alone is refused.
+// agent needs CMA_AGENT_ID and CMA_ENVIRONMENT_ID both, and one of it and the allowlist is required.
 func parseAllowlistFile(v string, earlier settings.Values) (*Allowlist, error) {
 	agent, environment := agentID.From(earlier), environmentID.From(earlier)
 	switch {
@@ -103,9 +101,6 @@ func parseAllowlistFile(v string, earlier settings.Values) (*Allowlist, error) {
 	case agent == "" && v == "":
 		return nil, errors.New("set CMA_AGENT_ID and CMA_ENVIRONMENT_ID to serve the single agent (deprecated), " +
 			"or CMA_ALLOWLIST_FILE to serve ClaudeManagedAgent resources")
-	case agent == "":
-		return nil, errors.New("CMA_ALLOWLIST_FILE is set without CMA_AGENT_ID and CMA_ENVIRONMENT_ID: " +
-			"managed agents are not served yet, so the single agent is still required")
 	case v == "":
 		return nil, nil
 	}

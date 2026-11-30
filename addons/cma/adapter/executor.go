@@ -191,18 +191,27 @@ var (
 	_ a2asrv.AgentExecutionCleaner = (*Executor)(nil)
 )
 
-// ManagedOwner is the store owner of the ClaudeManagedAgent name in namespace.
-func ManagedOwner(namespace, name string) string { return managedOwnerPrefix + namespace + "/" + name }
+// ManagedOwner is the store owner of the ClaudeManagedAgent name in namespace whose uid is uid:
+// claudemanagedagent:<namespace>/<name>/<uid>. An object made again under its name has another uid, and so is another
+// owner, which has none of the old one's sessions, contexts or tasks. The owner is a session's a2a_owner metadata
+// value: the longest Kubernetes allows (63, 253 and 36 characters) is 373 characters, within the 512 the Managed Agents
+// API allows a metadata value (the SDK's BetaSessionNewParams.Metadata).
+func ManagedOwner(namespace, name, uid string) string {
+	return managedOwnerPrefix + namespace + "/" + name + "/" + uid
+}
 
 const managedOwnerPrefix = "claudemanagedagent:"
 
 // agentLabel is the agent label of owner's metrics: legacy for auth.Caller, and <namespace>/<name> for a
-// ClaudeManagedAgent.
+// ClaudeManagedAgent, whatever its uid. A Kubernetes name has no /, so the uid is what follows the second.
 func agentLabel(owner string) string {
 	if owner == auth.Caller {
 		return "legacy"
 	}
 	if name, ok := strings.CutPrefix(owner, managedOwnerPrefix); ok {
+		if strings.Count(name, "/") == 2 {
+			name = name[:strings.LastIndex(name, "/")]
+		}
 		return name
 	}
 	return owner

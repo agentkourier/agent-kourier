@@ -278,7 +278,8 @@ type EndpointSpec struct {
 	// Card is what the card says of the agent; its version is the add-on's.
 	Card Card
 	// Caller is the user name every request the endpoint lets in runs as: the owner of its tasks, its message IDs and
-	// its contexts in the store (cma: claudemanagedagent:<namespace>/<name>). Required, and no other live endpoint's.
+	// its contexts in the store (cma: claudemanagedagent:<namespace>/<name>/<uid>). Required, and no other live
+	// endpoint's.
 	Caller string
 	// Refused, if set, is told the reason of each refusal of the endpoint's check, beside the add-on's count of them.
 	Refused func(auth.Reason)

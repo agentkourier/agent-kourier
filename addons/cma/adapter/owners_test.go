@@ -27,9 +27,9 @@ import (
 
 // Two ClaudeManagedAgents' owners, beside the legacy agent's auth.Caller, and one the executor never serves.
 var (
-	ownerA        = ManagedOwner("team-a", "reviewer")
-	ownerB        = ManagedOwner("team-b", "reviewer")
-	ownerUnserved = ManagedOwner("team-c", "gone")
+	ownerA        = ManagedOwner("team-a", "reviewer", "uid-a")
+	ownerB        = ManagedOwner("team-b", "reviewer", "uid-b")
+	ownerUnserved = ManagedOwner("team-c", "gone", "uid-c")
 )
 
 // testOwnerHeader carries, in these tests, the owner a request runs as.
@@ -74,7 +74,7 @@ func newOwnersExec(t *testing.T, fake *fakeBackend) *ownersExec {
 	exec.ServeOwner(ownerA, fake.agent("agent_a", "env_a"))
 	exec.ServeOwner(ownerB, fake.agent("agent_b", "env_b"))
 	var err error
-	if exec.Metrics, err = NewMetrics(tel, exec); err != nil {
+	if exec.Metrics, err = NewMetrics(tel, exec, nil); err != nil {
 		t.Fatal(err)
 	}
 	return &ownersExec{Executor: exec, st: st, tel: tel, clk: clk, url: serveAs(t, exec, st, tel, byHeader{}, nil)}
@@ -320,7 +320,7 @@ func TestRestoreArchivesTheContextsOfAnUnservedOwner(t *testing.T) {
 	now := o.clk.now()
 	fake.seedAs("sesn_c1", "c1", ownerUnserved, "agent_c", "env_c", now)
 	fake.seedAs("sesn_c_unstored", "c9", ownerUnserved, "agent_c", "env_c", now)
-	fake.seedAs("sesn_other_install", "c1", ManagedOwner("team-d", "elsewhere"), "agent_d", "env_d", now)
+	fake.seedAs("sesn_other_install", "c1", ManagedOwner("team-d", "elsewhere", "uid-d"), "agent_d", "env_d", now)
 	fake.seedAs("sesn_other_legacy", "c1", "", "agent_other", fakeEnvironmentID, now)
 	o.put(t, ownerUnserved, "c1", "sesn_c1")
 	o.put(t, ownerUnserved, "c2", "sesn_c2_gone") // CMA no longer lists it
@@ -1790,7 +1790,7 @@ func serveTasksAs(t *testing.T, exec *Executor, st runtime.Store, tel *telemetry
 	t.Cleanup(srv.Close)
 	url := srv.URL + runtime.A2APath
 	check := &auth.Check{Verifier: byHeader{}, Log: slog.New(slog.DiscardHandler)}
-	srv.Config.Handler = telemetry.Extract(Addon("9.9.9-test", nil).Handler(exec, st, check, url, tel))
+	srv.Config.Handler = telemetry.Extract(Addon("9.9.9-test", API{}).Handler(exec, st, check, url, tel))
 	return url
 }
 

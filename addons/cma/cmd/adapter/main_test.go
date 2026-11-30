@@ -11,13 +11,17 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/agentkourier/agent-kourier/addons/cma/adapter"
 	"github.com/agentkourier/agent-kourier/addons/cma/store"
 	"github.com/agentkourier/agent-kourier/addons/kit/runtime"
 )
 
+// productionAPI is the API main runs the adapter over.
+func productionAPI() adapter.API { return adapter.API{NewBackend: newBackend, Kubernetes: inCluster} }
+
 // run is the command as main runs it, with args, the environment getenv reads, and the two outputs.
 func run(args []string, stdout, stderr io.Writer, getenv func(string) string) int {
-	return runtime.Command(addon(), args, stdout, stderr, getenv)
+	return runtime.Command(addon(getenv, productionAPI()), args, stdout, stderr, getenv)
 }
 
 func TestVersionFlag(t *testing.T) {
@@ -91,10 +95,6 @@ func TestStartRefusals(t *testing.T) {
 		{"single agent without a token file", []string{"AUTH_TOKEN_FILE"}, nil, "AUTH_TOKEN_FILE is required"},
 		{"neither the single agent nor the allowlist", []string{"CMA_AGENT_ID", "CMA_ENVIRONMENT_ID"}, nil,
 			"set CMA_AGENT_ID and CMA_ENVIRONMENT_ID to serve the single agent (deprecated), or CMA_ALLOWLIST_FILE"},
-		{"the allowlist alone", []string{"CMA_AGENT_ID", "CMA_ENVIRONMENT_ID"}, map[string]string{"CMA_ALLOWLIST_FILE": goodAllowlist},
-			"managed agents are not served yet"},
-		{"the allowlist alone, without a token file", []string{"CMA_AGENT_ID", "CMA_ENVIRONMENT_ID", "AUTH_TOKEN_FILE"},
-			map[string]string{"CMA_ALLOWLIST_FILE": goodAllowlist}, "managed agents are not served yet"},
 		{"a bad allowlist file", nil, map[string]string{"CMA_ALLOWLIST_FILE": badAllowlist},
 			"CMA_ALLOWLIST_FILE: the allowlist's namespace 1: agentIds entry 2 repeats entry 1"},
 		{"too many agents", nil, map[string]string{"CMA_MAX_AGENTS": "501"}, `CMA_MAX_AGENTS \"501\" is not a whole number from 1 to 500`},
@@ -116,6 +116,45 @@ func TestStartRefusals(t *testing.T) {
 			}
 			if strings.Contains(errOut.String(), canary) || strings.Contains(errOut.String(), testToken) {
 				t.Fatalf("stderr shows an ID or a token: %s", errOut.String())
+			}
+		})
+	}
+}
+
+// The settings the adapter refuses once its store is open, before it reads a ClaudeManagedAgent: it exits with
+// ExitFailure and says why, and never shows a token.
+func TestBuildRefusals(t *testing.T) {
+	dir := t.TempDir()
+	allowlist := filepath.Join(dir, "allowlist.json")
+	if err := os.WriteFile(allowlist, []byte(`{"team-a": {"agentIds": ["agent_011a"]}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tokens := filepath.Join(dir, "tokens")
+	if err := os.WriteFile(tokens, []byte(testToken+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		env  map[string]string
+		want string
+	}{
+		{"a token file without the single agent", map[string]string{"CMA_ALLOWLIST_FILE": allowlist, "AUTH_TOKEN_FILE": tokens},
+			"AUTH_TOKEN_FILE is set without CMA_AGENT_ID and CMA_ENVIRONMENT_ID"},
+		{"a public URL that does not end in /a2a", map[string]string{"CMA_ALLOWLIST_FILE": allowlist,
+			"PUBLIC_URL": "https://cma.example.test/agents"}, `PUBLIC_URL \"https://cma.example.test/agents\" does not end in /a2a`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := maps.Clone(tc.env)
+			env["SQLITE_PATH"] = filepath.Join(t.TempDir(), "cma.db")
+			var errOut bytes.Buffer
+			if code := run(nil, io.Discard, &errOut, func(k string) string { return env[k] }); code != runtime.ExitFailure {
+				t.Fatalf("exit %d, want %d; stderr %s", code, runtime.ExitFailure, errOut.String())
+			}
+			if !strings.Contains(errOut.String(), `"msg":"adapter stopped"`) || !strings.Contains(errOut.String(), tc.want) {
+				t.Fatalf("stderr does not say %q: %s", tc.want, errOut.String())
+			}
+			if strings.Contains(errOut.String(), testToken) {
+				t.Fatalf("stderr shows a token: %s", errOut.String())
 			}
 		})
 	}

@@ -23,8 +23,12 @@ agentkourier_cma_agent_turns_total{agent="legacy",outcome="failed"}
 agentkourier_cma_agent_turns_total{agent="legacy",outcome="input_required"}
 agentkourier_cma_agent_turns_total{agent="legacy",outcome="interrupted"}
 agentkourier_cma_agent_turns_total{agent="legacy",outcome="timeout"}
-# HELP agentkourier_cma_agents Agents this replica serves, by state: served (the legacy agent, and each ClaudeManagedAgent served).
+# HELP agentkourier_cma_agents Agents by state: served (the legacy agent, and each ClaudeManagedAgent this replica routes to), pending (a ClaudeManagedAgent accepted whose sessions the leader has not yet restored), and invalid_spec, id_not_allowed and agent_limit_reached (a ClaudeManagedAgent not accepted, for the reason its Accepted condition names).
 # TYPE agentkourier_cma_agents gauge
+agentkourier_cma_agents{state="agent_limit_reached"}
+agentkourier_cma_agents{state="id_not_allowed"}
+agentkourier_cma_agents{state="invalid_spec"}
+agentkourier_cma_agents{state="pending"}
 agentkourier_cma_agents{state="served"}
 # HELP agentkourier_cma_auth_refused_total A2A requests the caller check refused (401), by reason: missing (no token in the header) or invalid (not an accepted token, or an Authorization header that is not Bearer).
 # TYPE agentkourier_cma_auth_refused_total counter
