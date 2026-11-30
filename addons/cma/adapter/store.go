@@ -4,6 +4,8 @@ import (
 	"context"
 	"time"
 
+	"github.com/a2aproject/a2a-go/v2/a2a"
+
 	"github.com/agentkourier/agent-kourier/addons/cma/store"
 	kitstore "github.com/agentkourier/agent-kourier/addons/kit/store"
 )
@@ -22,6 +24,10 @@ type Store interface {
 	// ForgetSession removes an owner's context's session that CMA no longer has, and its tasks last updated before
 	// cutoff.
 	ForgetSession(ctx context.Context, owner, contextID, sessionID string, cutoff time.Time) error
+	// ForgetPausedBefore deletes an owner's context's tasks paused on a question and last updated before cutoff.
+	ForgetPausedBefore(ctx context.Context, owner, contextID string, cutoff time.Time) error
+	// ForgetPausedTask deletes an owner's task while it is paused on a question.
+	ForgetPausedTask(ctx context.Context, owner string, id a2a.TaskID) error
 }
 
 var _ Store = (*store.Store)(nil)

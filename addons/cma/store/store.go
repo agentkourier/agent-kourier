@@ -20,6 +20,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/a2aproject/a2a-go/v2/a2asrv/taskstore"
 
 	kitstore "github.com/agentkourier/agent-kourier/addons/kit/store"
@@ -119,4 +120,38 @@ func (s *Store) TouchSession(ctx context.Context, owner, contextID, sessionID st
 // idle context's session.
 func (s *Store) ForgetSession(ctx context.Context, owner, contextID, sessionID string, cutoff time.Time) error {
 	return s.ForgetContext(ctx, owner, contextID, sessionID, cutoff)
+}
+
+// ForgetPausedBefore deletes the owner's tasks of contextID paused on a question (input-required) and last updated
+// before cutoff, with their message IDs. It is for a context whose session was archived while a turn still runs in it
+// on another session: the context is forgotten keeping its tasks, for that turn, and its paused tasks, whose session
+// is gone, are deleted, so that an answer to one finds no task.
+func (s *Store) ForgetPausedBefore(ctx context.Context, owner, contextID string, cutoff time.Time) error {
+	err := s.forgetPaused(ctx, `owner = ? AND context_id = ? AND state = ? AND updated_at < ?`,
+		owner, contextID, string(a2a.TaskStateInputRequired), cutoff.UnixNano())
+	if err != nil {
+		return fmt.Errorf("forget the paused tasks of context %s: %w", contextID, err)
+	}
+	return nil
+}
+
+// ForgetPausedTask deletes the owner's task id, with its message IDs, while it is paused on a question
+// (input-required). It is for a turn that paused in a session archived when the turn ended.
+func (s *Store) ForgetPausedTask(ctx context.Context, owner string, id a2a.TaskID) error {
+	if err := s.forgetPaused(ctx, `owner = ? AND id = ? AND state = ?`, owner, string(id), string(a2a.TaskStateInputRequired)); err != nil {
+		return fmt.Errorf("forget paused task %s: %w", id, err)
+	}
+	return nil
+}
+
+// forgetPaused deletes the tasks filter selects, and their message IDs, in one write.
+func (s *Store) forgetPaused(ctx context.Context, filter string, args ...any) error {
+	return s.Write(ctx, func(q kitstore.Querier) error {
+		if _, err := q.Exec(ctx, `DELETE FROM message_ids WHERE owner = ? AND task_id IN (SELECT id FROM a2a_tasks WHERE `+filter+`)`,
+			append([]any{args[0]}, args...)...); err != nil {
+			return err
+		}
+		_, err := q.Exec(ctx, `DELETE FROM a2a_tasks WHERE `+filter, args...)
+		return err
+	})
 }

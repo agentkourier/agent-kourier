@@ -49,6 +49,7 @@ func Run(t *testing.T, h Harness) {
 	}{
 		{"Sessions", testSessions},
 		{"ForgetSession", testForgetSession},
+		{"ForgetPaused", testForgetPaused},
 		{"Owners", testOwners},
 		{"Reopen", testReopen},
 	} {
@@ -275,5 +276,58 @@ func testReopen(t *testing.T, h Harness) {
 	}
 	if got := sessions(t, again); got["c1"].SessionID != "sesn_1" || !got["c1"].LastActive.Equal(clk.Now()) {
 		t.Fatalf("sessions after reopen: %+v", got)
+	}
+}
+
+// The paused tasks of an archived session are forgotten, with their message IDs, while the context keeps its other
+// tasks: by context, those paused before a cutoff, and by task, a task while it is paused.
+func testForgetPaused(t *testing.T, h Harness) {
+	s, clk := open(t, h)
+	ctx := context.Background()
+	for _, tk := range []*a2a.Task{task("c1-paused", "c1", a2a.TaskStateInputRequired), task("c1-working", "c1", a2a.TaskStateWorking),
+		task("c1-done", "c1", a2a.TaskStateCompleted), task("c2-paused", "c2", a2a.TaskStateInputRequired)} {
+		mustCreate(t, s, tk)
+	}
+	mustCreateAs(As(otherOwner), t, s, task("other-paused", "c1", a2a.TaskStateInputRequired))
+	cutoff := clk.Now().Add(time.Nanosecond)
+	clk.Advance(time.Minute)
+	mustCreate(t, s, task("c1-paused-after", "c1", a2a.TaskStateInputRequired))
+
+	if err := s.ForgetPausedBefore(ctx, auth.Caller, "c1", cutoff); err != nil {
+		t.Fatal(err)
+	}
+	kourier := AsKourier()
+	for id, kept := range map[string]bool{"c1-paused": false, "c1-working": true, "c1-done": true, "c2-paused": true, "c1-paused-after": true} {
+		_, err := s.Get(kourier, a2a.TaskID(id))
+		if kept != (err == nil) {
+			t.Errorf("%s after ForgetPausedBefore: %v, want kept %v", id, err, kept)
+		}
+	}
+	if got, _ := s.MessageTask(kourier, "msg-c1-paused"); got != nil {
+		t.Error("the message of a forgotten paused task is kept")
+	}
+	if _, err := s.Get(As(otherOwner), "other-paused"); err != nil {
+		t.Errorf("another owner's paused task of the context: %v, want kept", err)
+	}
+
+	for _, id := range []a2a.TaskID{"c1-working", "c1-paused-after"} {
+		if err := s.ForgetPausedTask(ctx, auth.Caller, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.Get(kourier, "c1-working"); err != nil {
+		t.Errorf("a working task after ForgetPausedTask: %v, want kept", err)
+	}
+	if _, err := s.Get(kourier, "c1-paused-after"); err == nil {
+		t.Error("a paused task after ForgetPausedTask is kept")
+	}
+	if got, _ := s.MessageTask(kourier, "msg-c1-paused-after"); got != nil {
+		t.Error("the message of a task ForgetPausedTask forgot is kept")
+	}
+	if err := s.ForgetPausedTask(ctx, otherOwner, "c1-paused"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Get(As(otherOwner), "other-paused"); err != nil {
+		t.Errorf("another owner's paused task: %v, want kept", err)
 	}
 }

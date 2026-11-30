@@ -50,7 +50,13 @@ var ErrAgentNotServed = errors.New("the agent is not served")
 // that two owners' contexts with one ID are two sessions. The runtime calls the executor's hooks: Restore when this
 // replica takes over as the leader, to reconcile the map with CMA; Interrupted once it has failed the turns a restart
 // cut off; ValidateMessage before a message's turn runs; AdmitMessage to bound each owner's running turns;
-// ReleaseContext for each context idle past SESSION_IDLE_TTL; FailedOutcome to name a timed-out turn.
+// ReleaseContext for each context idle past SESSION_IDLE_TTL; FailedOutcome to name a timed-out turn; Cleanup once a
+// turn's last event is stored.
+//
+// The owner calls, ServeOwner, RemoveOwner, RetireOwner and Restore, never overlap: each holds the executor's owner
+// lock for its whole run, and one made during another waits for it. Turns, Cancel and the upkeep run alongside them,
+// and do not take that lock, so an owner call of one agent never holds up another agent's turns. The order of the
+// calls is the caller's: Restore reconciles the owners served when it runs.
 type Executor struct {
 	// Sessions is the workspace's Managed Agents API, which streams, sends to and archives every owner's sessions, and
 	// lists them all at a restore. Each owner's sessions are created by its own Creator (ServeOwner).
@@ -85,7 +91,13 @@ type Executor struct {
 	sessions map[sessionKey]*contextSession // Store's map, plus the turns running here
 	creating map[sessionKey]chan struct{}   // a session being created, closed once that is over
 	running  map[a2a.TaskID]*runningTurn    // the turns running here, by task
-	leaving  map[string]leavingSession      // sessions removed or retired from under their turns, by ID, until the last ends
+	leaving  map[string]leavingSession      // sessions out of the map that a turn, an owner call or the upkeep lets go of, by ID
+	// pausedLetGo names the tasks of the turns that ended in a session let go of, by task, with their owners, until
+	// Cleanup forgets each one that paused.
+	pausedLetGo map[a2a.TaskID]string
+	// owners is held for the whole of each owner call (ServeOwner, RemoveOwner, RetireOwner, Restore), so that no two
+	// overlap. It is taken before mu, never while mu is held.
+	owners sync.Mutex
 }
 
 // Agent is an owner's CMA agent: the agent and environment its sessions run, and what creates them.
@@ -120,6 +132,10 @@ type contextSession struct {
 	// of the owner served again: the turns that hold it archive it when the last of them ends, and the context's next
 	// turn starts a new one.
 	removed, retired bool
+	// letGoAt is when an owner call removed or retired the session: the context's tasks paused before then are its
+	// own, or an older session's, and are forgotten with it. It is zero for a session CMA created after the change,
+	// whose turns' paused tasks Cleanup forgets.
+	letGoAt time.Time
 }
 
 // runningTurn is a turn running here.
@@ -159,6 +175,8 @@ var (
 	_ runtime.MessageAdmission = (*Executor)(nil)
 	_ runtime.ContextReleaser  = (*Executor)(nil)
 	_ runtime.TurnClassifier   = (*Executor)(nil)
+
+	_ a2asrv.AgentExecutionCleaner = (*Executor)(nil)
 )
 
 // ManagedOwner is the store owner of the ClaudeManagedAgent name in namespace.
@@ -180,9 +198,11 @@ func agentLabel(owner string) string {
 
 // ServeOwner serves owner's turns on agent: a new owner from now on, and a served one's sessions created from now on
 // (a change of its vaults), while its existing sessions keep running. A change of its agent or environment is
-// RetireOwner's. It changes nothing in the store, so a standby may call it too. See RemoveOwner for how the owner calls
-// are made.
+// RetireOwner's. It changes nothing in the store, so a standby may call it too. It waits for any other owner call to
+// return first (RemoveOwner).
 func (e *Executor) ServeOwner(owner string, agent Agent) {
+	e.owners.Lock()
+	defer e.owners.Unlock()
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.agents == nil {
@@ -283,7 +303,11 @@ func (e *Executor) Execute(ctx context.Context, ec *a2asrv.ExecutorContext) iter
 			yield(nil, fmt.Errorf("start session: %w", err))
 			return
 		}
-		defer e.release(ctx, key, cs)
+		defer func() {
+			if e.release(ctx, key, cs) {
+				e.markLetGo(ec.TaskID, owner)
+			}
+		}()
 		session := cs.id
 		// Open the stream before sending: it delivers only what happens after it opens.
 		stream, err := e.Sessions.Stream(ctx, session)
@@ -559,7 +583,7 @@ func (e *Executor) create(ctx context.Context, turn *runningTurn, key sessionKey
 	}
 	e.mu.Unlock()
 	if removed {
-		e.letGo(context.WithoutCancel(ctx), key, id, ArchiveRemoved)
+		e.letGo(context.WithoutCancel(ctx), key, id, ArchiveRemoved, time.Time{})
 		return nil, ErrAgentNotServed
 	}
 	return cs, nil
@@ -575,10 +599,11 @@ func (e *Executor) sessionMetadata(key sessionKey) map[string]string {
 	return md
 }
 
-// release ends a turn that acquire counted on cs, the session of key. The last turn of a session whose owner was
-// removed, or retired, while it ran archives the session and forgets the context, if the store still names the
-// session. A session the map no longer holds otherwise (a restore rebuilt the map) has its activity left as it is.
-func (e *Executor) release(ctx context.Context, key sessionKey, cs *contextSession) {
+// release ends a turn that acquire counted on cs, the session of key, and reports whether the session is let go of:
+// its owner was removed, or retired, while the turn ran. The last turn of such a session archives it and forgets the
+// context, if the store still names the session, with the context's tasks paused before the session was let go of.
+// A session the map no longer holds otherwise (a restore rebuilt the map) has its activity left as it is.
+func (e *Executor) release(ctx context.Context, key sessionKey, cs *contextSession) bool {
 	e.mu.Lock()
 	cs.turns--
 	cs.lastActive = e.clock()
@@ -596,12 +621,40 @@ func (e *Executor) release(ctx context.Context, key sessionKey, cs *contextSessi
 		}
 	}
 	mapped := e.sessions[key] == cs
+	lettingGo, pausedBefore := cs.removed || cs.retired, cs.letGoAt
 	e.mu.Unlock()
 	switch {
 	case reason != "":
-		e.letGo(context.WithoutCancel(ctx), key, cs.id, reason)
+		e.letGo(context.WithoutCancel(ctx), key, cs.id, reason, pausedBefore)
 	case mapped:
 		e.touch(context.WithoutCancel(ctx), key, cs.id, at)
+	}
+	return lettingGo
+}
+
+// markLetGo names task, of owner, whose turn ended in a session let go of, for Cleanup.
+func (e *Executor) markLetGo(task a2a.TaskID, owner string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.pausedLetGo == nil {
+		e.pausedLetGo = map[a2a.TaskID]string{}
+	}
+	e.pausedLetGo[task] = owner
+}
+
+// Cleanup runs once a2a-go has stored what an execution yielded last (a2asrv.AgentExecutionCleaner). The task of a
+// turn that ended in a session let go of is forgotten if it paused on a question: its session is archived, so an
+// answer to it must find no task. Forgetting it before then would fail a2a-go's write of the pause.
+func (e *Executor) Cleanup(ctx context.Context, ec *a2asrv.ExecutorContext, _ a2a.SendMessageResult, _ error) {
+	e.mu.Lock()
+	owner, ok := e.pausedLetGo[ec.TaskID]
+	delete(e.pausedLetGo, ec.TaskID)
+	e.mu.Unlock()
+	if !ok {
+		return
+	}
+	if err := e.Store.ForgetPausedTask(context.WithoutCancel(ctx), owner, ec.TaskID); err != nil {
+		e.logger().Warn("forget the paused task of an archived session", "agent", agentLabel(owner), "task", ec.TaskID, "error", err)
 	}
 }
 
@@ -611,9 +664,9 @@ type leavingSession struct {
 	cs  *contextSession
 }
 
-// leave records cs, the session of key, which its turns hold and the map no longer does, until the last of them ends:
-// the upkeep must not archive it under them, nor a removal, which marks it removed for its turns to archive. The
-// caller holds e.mu.
+// leave records cs, the session of key, which the map no longer holds, while a turn, an owner call or the upkeep lets
+// go of it: the upkeep must not archive it then, nor a removal, which leaves it to whatever holds it. The caller holds
+// e.mu.
 func (e *Executor) leave(key sessionKey, cs *contextSession) {
 	if e.leaving == nil {
 		e.leaving = map[string]leavingSession{}
