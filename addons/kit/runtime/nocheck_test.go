@@ -2,7 +2,10 @@ package runtime
 
 import (
 	"bytes"
+	"context"
+	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -143,5 +146,51 @@ func TestWithoutTheOptInNoCallerCheckIsRefused(t *testing.T) {
 	cfg, _, err := Parse(a, func(k string) string { return map[string]string{"AUTH_DISABLED": "true"}[k] })
 	if err != nil || cfg.NoCallerCheck || !cfg.AuthDisabled {
 		t.Fatalf("Parse with AUTH_DISABLED = NoCallerCheck %v AuthDisabled %v, %v; want the check off as before", cfg.NoCallerCheck, cfg.AuthDisabled, err)
+	}
+}
+
+// a2aRoute is scripted with a route of its own at path, which the kit keeps for the endpoint at A2APath.
+type a2aRoute struct {
+	*scripted
+	path string
+}
+
+func (b a2aRoute) Routes(mux *http.ServeMux) {
+	mux.HandleFunc(b.path, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) })
+}
+
+// A backend's route at A2APath or its card's stops Run with the mux's panic on a duplicate pattern, with no caller
+// check as with one: the kit holds both paths, and with no caller check answers 404 there itself.
+func TestABackendRouteAtTheA2APathPanicsWithOrWithoutACallerCheck(t *testing.T) {
+	for _, path := range []string{A2APath, A2APath + CardPath} {
+		for name, env := range map[string]map[string]string{
+			"no check":      {"AUTH_TOKEN_FILE": ""},
+			"auth disabled": {"AUTH_TOKEN_FILE": "", "AUTH_DISABLED": "true"},
+			"token file":    {"AUTH_TOKEN_FILE": tokenFile(t)},
+		} {
+			t.Run(name+" "+path, func(t *testing.T) {
+				a := optionalCheck(newFakeStore(), a2aRoute{&scripted{}, path})
+				all := map[string]string{"LISTEN_ADDR": "127.0.0.1:0", "PUBLIC_URL": "http://kit.test/a2a", "SQLITE_PATH": "/unused/by/the/fake.db"}
+				for k, v := range env {
+					all[k] = v
+				}
+				cfg, own, err := Parse(a, func(k string) string { return all[k] })
+				if err != nil {
+					t.Fatalf("Parse: %v", err)
+				}
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				// A Run that does not panic stops once it listens, and the test fails rather than hangs.
+				opts := Options{Log: slog.New(slog.DiscardHandler), Telemetry: newTel(t), Listening: func(net.Addr) { cancel() }}
+				got := func() (recovered any) {
+					defer func() { recovered = recover() }()
+					_ = Run(ctx, a, cfg, own, opts)
+					return nil
+				}()
+				if got == nil || !strings.Contains(fmt.Sprint(got), path) {
+					t.Fatalf("Run with a backend route at %s: recovered %v, want the duplicate pattern's panic", path, got)
+				}
+			})
+		}
 	}
 }

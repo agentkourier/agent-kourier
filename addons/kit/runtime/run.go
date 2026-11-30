@@ -147,10 +147,11 @@ func Run[S Store](ctx context.Context, a Addon[S], cfg settings.Config, own sett
 	if r, ok := backend.(Readiness); ok {
 		readyz = r.Readyz()
 	}
-	// With no caller check, the endpoint at A2APath and its card are not served: they answer 404.
-	var legacy http.Handler
-	if !cfg.NoCallerCheck {
-		legacy = router
+	// With no caller check, the endpoint at A2APath and its card are not served: the kit answers 404 there, and a
+	// backend's route on either path panics as a duplicate, as it does with a check.
+	legacy := http.Handler(router)
+	if cfg.NoCallerCheck {
+		legacy = http.NotFoundHandler()
 	}
 	mux := newMux(legacy, readyz, func() bool { return !stopping.Load() && status.Ready() })
 	mux.Handle("/metrics", tel.Handler())
@@ -538,14 +539,12 @@ func card(c Card, version, publicURL string) *a2a.AgentCard {
 		Capabilities: a2a.AgentCapabilities{Streaming: true, Extensions: c.Extensions}}
 }
 
-// newMux serves a2a, the A2A endpoint and its card, unless it is nil, with /healthz and /readyz. /readyz is readyz
-// when it is set, and otherwise answers 200 while ready says so and 503 otherwise.
+// newMux serves a2a, the A2A endpoint and its card, with /healthz and /readyz. /readyz is readyz when it is set, and
+// otherwise answers 200 while ready says so and 503 otherwise.
 func newMux(a2a, readyz http.Handler, ready func() bool) *http.ServeMux {
 	mux := http.NewServeMux()
-	if a2a != nil {
-		mux.Handle(A2APath, a2a)
-		mux.Handle(A2APath+CardPath, a2a)
-	}
+	mux.Handle(A2APath, a2a)
+	mux.Handle(A2APath+CardPath, a2a)
 	// Alive once it listens: it stays cheap, and a takeover that takes long does not fail it.
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	if readyz != nil {
