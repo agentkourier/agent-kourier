@@ -10,7 +10,8 @@
 #   defined AGENT OWNER INSTALL         team-a's defined agent served on AGENT, at its first version
 #   defined-edited AGENT                its prompt changed: AGENT at its second version
 #   team-a-gone                         team-a's referenced agent deleted
-#   defined-gone AGENT                  team-a's defined agent deleted: AGENT archived after the sweep gap
+#   defined-gone AGENT DELETED_AT       team-a's defined agent deleted at DELETED_AT (epoch seconds, the kind node's
+#                                       clock): AGENT archived at least the sweep gap after it
 # Prints "ok: ..." per check, or "FAIL: ..." and exits 1.
 set -eu
 
@@ -157,7 +158,7 @@ case "${1:-}" in
     eventually "the defined agent still answers on the same agent" replies /tmp/auth-a "${D}" "after the edit"
     ;;
   defined-gone)
-    [ -n "${2:-}" ] || fail "usage: probe.sh defined-gone AGENT"
+    [ -n "${2:-}" ] && [ -n "${3:-}" ] || fail "usage: probe.sh defined-gone AGENT DELETED_AT (seconds since the epoch)"
     start=$(date +%s)
     eventually "the defined agent's path, its resource deleted: 404" send_status_is 404 /tmp/auth-a "${D}"
     eventually "the defined agent's sessions are archived in the fake" no_sessions_of "$2"
@@ -166,6 +167,12 @@ case "${1:-}" in
     echo "ok: agent $2 is not archived $(($(date +%s) - start))s into the probe"
     WITHIN=${ARCHIVE_SETTLE} eventually "the fake's agent $2 is archived after the sweep gap" agent_has "$2" '"archived_at":"'
     echo "ok: archived $(($(date +%s) - start))s into the probe"
+    # archived_at, to the second, against the delete time from the kind node's clock: the fake's pod reads the same one.
+    agent_has "$2" '"archived_at":"' || fail "agent $2 is no longer archived"
+    at=$(sed -n 's/.*"archived_at":"\([0-9-]*\)T\([0-9:]*\)[^"]*".*/\1 \2/p' /tmp/body)
+    archived=$(date -u -d "${at}" +%s) || fail "agent $2 has an archived_at this probe cannot read: ${at}"
+    [ $((archived - $3)) -ge 60 ] || fail "agent $2 was archived $((archived - $3))s after its resource's delete, within the 60s sweep gap"
+    echo "ok: agent $2 was archived $((archived - $3))s after its resource's delete (sweep gap 60s)"
     eventually "team-b still answers team-b" replies /tmp/auth-b "${B}" "team-b after the defined agent left"
     ;;
   *) fail "usage: probe.sh team-a|both|defined|defined-edited|team-a-gone|defined-gone" ;;

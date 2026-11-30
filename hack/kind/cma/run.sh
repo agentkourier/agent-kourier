@@ -21,7 +21,8 @@
 #   8. team-a deletes its referenced agent: team-a's path answers 404, its sessions in the fake are archived, and team-b's
 #      still answers (probe.sh team-a-gone);
 #   9. team-a deletes its defined agent: its path answers 404 at once and its sessions are archived, but the agent in the
-#      fake is archived only after the sweep gap, 60 seconds, which no setting shortens (probe.sh defined-gone);
+#      fake is archived only after the sweep gap, 60 seconds, which no setting shortens: its archived_at is at least that
+#      long after the delete, both on the kind node's clock (probe.sh defined-gone);
 #   10. TestAPIServerAgreesWithValidate (addons/cma/api/v1alpha1) sends the Validate table, the corpus and the probes to the
 #      API server as dry-run creates: Go and the CRD's schema, CEL included, agree.
 # A run starts by deleting both teams' agents, putting the allowlist back and restarting the add-on and the fake, so a
@@ -173,7 +174,7 @@ spec:
         - {name: probe, configMap: {name: cma-probe}}
         - {name: tmp, emptyDir: {}}
 YAML
-  wait_job cma-probe 330
+  wait_job cma-probe 420
   "${K[@]}" -n e2e logs job/cma-probe || true
   [ "${JOB_RESULT}" = 0 ] || die "probe.sh $1 failed (Job result ${JOB_RESULT})"
 }
@@ -290,12 +291,12 @@ probe team-a-gone
 assert "the add-on's pod is still the same one" [ "$(addon_pod)" = "${pod_before}" ]
 
 echo "==> 9. team-a deletes its defined agent; the fake archives it only after the sweep gap"
-deleted=${SECONDS}
+# The delete time is the kind node's clock, read before the delete is sent, so it is no later than the delete. The node
+# and the fake's pod read one kernel clock, so probe.sh compares it with the fake's archived_at: this host's clock, and
+# SECONDS, which include the probe pod's start, are another domain.
+deleted_at=$(docker exec "${CLUSTER}-control-plane" date -u +%s)
 "${K[@]}" -n team-a delete claudemanagedagent reviewer --wait=true --timeout=60s >/dev/null
-probe defined-gone "${defined_id}"
-archived_after=$((SECONDS - deleted))
-echo "the defined agent was archived within ${archived_after}s of the delete (sweep gap 60s)"
-assert "the archive waited for the sweep gap (${archived_after}s after the delete)" [ "${archived_after}" -ge 60 ]
+probe defined-gone "${defined_id}" "${deleted_at}"
 assert "the add-on's pod is still the same one" [ "$(addon_pod)" = "${pod_before}" ]
 
 echo "==> 10. the API types' validation corpus on the API server: Go and the CRD's schema agree"
