@@ -9,6 +9,8 @@ import (
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/a2aproject/a2a-go/v2/a2aclient"
+
+	"github.com/agentkourier/agent-kourier/addons/kit/auth"
 )
 
 // waitLimit bounds how long a test waits for something that should happen at once; quiet is how long a test watches
@@ -157,7 +159,7 @@ func TestResendAfterTheFirstSenderHungUpSendsOnce(t *testing.T) {
 	holdSendOf(fake, "hi", g)
 	st := newStore(t, nil)
 	requests := make(chan context.Context, 8) // each request's context on the server, in order
-	h := dial(t, serveSeen(t, &Executor{Backend: fake, Store: st}, st, nil, requests), nil)
+	h := dial(t, serveSeen(t, legacyExec(fake, &Executor{Store: st}), st, nil, requests), nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 4*waitLimit)
 	defer cancel()
 
@@ -190,15 +192,24 @@ func TestResendAfterTheFirstSenderHungUpSendsOnce(t *testing.T) {
 func acquireAsync(ctx context.Context, e *Executor, contextID string) <-chan sentSession {
 	done := make(chan sentSession, 1)
 	go func() {
-		id, err := e.acquire(ctx, contextID)
-		done <- sentSession{id: id, err: err}
+		cs, err := e.acquire(ctx, nil, auth.Caller, contextID)
+		done <- sentOf(cs, err)
 	}()
 	return done
 }
 
 type sentSession struct {
 	id  string
+	cs  *contextSession
 	err error
+}
+
+// sentOf is what an acquire returned.
+func sentOf(cs *contextSession, err error) sentSession {
+	if cs == nil {
+		return sentSession{err: err}
+	}
+	return sentSession{id: cs.id, cs: cs, err: err}
 }
 
 func acquired(t *testing.T, done <-chan sentSession, what string) sentSession {
@@ -226,7 +237,7 @@ func TestSlowSessionCreateDoesNotHoldBackAnotherContext(t *testing.T) {
 	fake := newFake(nil)
 	g := newGate(t)
 	holdCreateOf(fake, "slow", g)
-	e := &Executor{Backend: fake, Store: newStore(t, nil)}
+	e := legacyExec(fake, &Executor{Store: newStore(t, nil)})
 	ctx := context.Background()
 
 	slow := acquireAsync(ctx, e, "slow")
@@ -247,7 +258,7 @@ func TestFirstTurnsOfAContextShareOneSession(t *testing.T) {
 	g := newGate(t)
 	holdCreateOf(fake, "ctx", g)
 	st := newStore(t, nil)
-	e := &Executor{Backend: fake, Store: st}
+	e := legacyExec(fake, &Executor{Store: st})
 	ctx := context.Background()
 
 	first := acquireAsync(ctx, e, "ctx")
@@ -271,7 +282,7 @@ func TestFirstTurnsOfAContextShareOneSession(t *testing.T) {
 		t.Fatalf("stored sessions = %+v (%v), want %s", stored, err, one.id)
 	}
 	e.mu.Lock()
-	turns := e.sessions["ctx"].turns
+	turns := e.sessions[sessionKey{auth.Caller, "ctx"}].turns
 	e.mu.Unlock()
 	if turns != 2 {
 		t.Fatalf("turns counted on the session = %d, want 2", turns)
@@ -284,7 +295,7 @@ func TestWaitingTurnCreatesTheSessionAfterAFailedCreate(t *testing.T) {
 	fake.createErr = errors.New("CMA unavailable")
 	g := newGate(t)
 	holdCreateOf(fake, "ctx", g)
-	e := &Executor{Backend: fake, Store: newStore(t, nil)}
+	e := legacyExec(fake, &Executor{Store: newStore(t, nil)})
 	ctx := context.Background()
 
 	first := acquireAsync(ctx, e, "ctx")

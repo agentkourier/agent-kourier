@@ -10,8 +10,9 @@ import (
 	"github.com/anthropics/anthropic-sdk-go/v2/packages/ssestream"
 )
 
-// SDK is the Backend over the Anthropic Go SDK. Sessions run AgentID (its latest version) in EnvironmentID, with the
-// credentials of VaultIDs.
+// SDK is the Backend over the Anthropic Go SDK. Sessions it creates run AgentID (its latest version) in EnvironmentID,
+// with the credentials of VaultIDs; its other calls act on any session of the client's workspace, so one SDK with no
+// agent serves as every agent's Sessions.
 type SDK struct {
 	Client        anthropic.Client
 	AgentID       string
@@ -24,7 +25,7 @@ type SDK struct {
 
 var _ Backend = (*SDK)(nil)
 
-// CreateSession implements Backend.
+// CreateSession implements Creator.
 func (s *SDK) CreateSession(ctx context.Context, title string, metadata map[string]string) (string, error) {
 	session, err := s.Client.Beta.Sessions.New(ctx, anthropic.BetaSessionNewParams{
 		Agent:         anthropic.BetaSessionNewParamsAgentUnion{OfString: anthropic.String(s.AgentID)},
@@ -39,19 +40,19 @@ func (s *SDK) CreateSession(ctx context.Context, title string, metadata map[stri
 	return session.ID, nil
 }
 
-// Sessions implements Backend. It pages through every unarchived session of the agent and keeps the environment's
-// sessions that carry an A2A context ID; a terminated session cannot take another turn, so it is left out.
-func (s *SDK) Sessions(ctx context.Context) ([]SessionInfo, error) {
-	pager := s.Client.Beta.Sessions.ListAutoPaging(ctx, anthropic.BetaSessionListParams{AgentID: anthropic.String(s.AgentID)})
+// AllSessions implements Sessions. It pages through every unarchived session of the workspace, of any agent, and keeps
+// those that carry an A2A context ID; a terminated session cannot take another turn, so it is left out.
+func (s *SDK) AllSessions(ctx context.Context) ([]SessionInfo, error) {
+	pager := s.Client.Beta.Sessions.ListAutoPaging(ctx, anthropic.BetaSessionListParams{})
 	var out []SessionInfo
 	for pager.Next() {
 		sess := pager.Current()
 		contextID := sess.Metadata[contextMetadataKey]
-		if contextID == "" || sess.EnvironmentID != s.EnvironmentID || !sess.ArchivedAt.IsZero() ||
-			sess.Status == anthropic.BetaManagedAgentsSessionStatusTerminated {
+		if contextID == "" || !sess.ArchivedAt.IsZero() || sess.Status == anthropic.BetaManagedAgentsSessionStatusTerminated {
 			continue
 		}
-		out = append(out, SessionInfo{ID: sess.ID, ContextID: contextID, LastActive: sess.UpdatedAt})
+		out = append(out, SessionInfo{ID: sess.ID, ContextID: contextID, Owner: sess.Metadata[ownerMetadataKey],
+			AgentID: sess.Agent.ID, EnvironmentID: sess.EnvironmentID, LastActive: sess.UpdatedAt})
 	}
 	if err := pager.Err(); err != nil {
 		return nil, err
@@ -59,7 +60,7 @@ func (s *SDK) Sessions(ctx context.Context) ([]SessionInfo, error) {
 	return out, nil
 }
 
-// Archive implements Backend. A session that no longer exists counts as archived.
+// Archive implements Sessions. A session that no longer exists counts as archived.
 func (s *SDK) Archive(ctx context.Context, sessionID string) error {
 	_, err := s.Client.Beta.Sessions.Archive(ctx, sessionID, anthropic.BetaSessionArchiveParams{})
 	if apiErr := (*anthropic.Error)(nil); errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound {
@@ -68,7 +69,7 @@ func (s *SDK) Archive(ctx context.Context, sessionID string) error {
 	return err
 }
 
-// Stream implements Backend.
+// Stream implements Sessions.
 func (s *SDK) Stream(ctx context.Context, sessionID string) (EventStream, error) {
 	stream := s.Client.Beta.Sessions.Events.StreamEvents(ctx, sessionID, anthropic.BetaSessionEventStreamParams{})
 	if err := stream.Err(); err != nil {
@@ -78,7 +79,7 @@ func (s *SDK) Stream(ctx context.Context, sessionID string) (EventStream, error)
 	return &sdkStream{s: stream}, nil
 }
 
-// Send implements Backend.
+// Send implements Sessions.
 func (s *SDK) Send(ctx context.Context, sessionID string, events ...Outbound) error {
 	params := make([]anthropic.BetaManagedAgentsEventParamsUnion, 0, len(events))
 	for _, ev := range events {

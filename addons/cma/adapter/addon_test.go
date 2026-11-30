@@ -15,6 +15,7 @@ import (
 
 	"github.com/agentkourier/agent-kourier/addons/cma/config"
 	"github.com/agentkourier/agent-kourier/addons/cma/store"
+	"github.com/agentkourier/agent-kourier/addons/kit/auth"
 	"github.com/agentkourier/agent-kourier/addons/kit/cluster"
 	"github.com/agentkourier/agent-kourier/addons/kit/kittest"
 	"github.com/agentkourier/agent-kourier/addons/kit/runtime"
@@ -42,7 +43,7 @@ func kitSubject() kittest.Subject[*store.Store] {
 	fake := newFake(kitScript)
 	return kittest.Subject[*store.Store]{
 		Addon:    Addon("9.9.9-test", func(config.Config) Backend { return fake }),
-		Env:      map[string]string{"CMA_AGENT_ID": "agent_fake", "CMA_ENVIRONMENT_ID": "env_fake"},
+		Env:      map[string]string{"CMA_AGENT_ID": fakeAgentID, "CMA_ENVIRONMENT_ID": fakeEnvironmentID},
 		Complete: "hello", Pause: "clean up", Hold: "hold", Answer: "approved",
 		AnswerMetadata: map[string]any{HITLExtension: map[string]any{"type": "tool_approval_response",
 			"approvals": []any{map[string]any{"id": "sevt_ask", "approved": true}}}},
@@ -154,7 +155,7 @@ func TestATakeoverAndTheUpkeepAreCounted(t *testing.T) {
 		}
 	}
 	corrupt(t, st, "unreadable")
-	for _, s := range []store.Session{{ContextID: "c1", SessionID: "sesn_c1"}, {ContextID: "gone", SessionID: "sesn_gone"}} {
+	for _, s := range []store.Session{{Owner: auth.Caller, ContextID: "c1", SessionID: "sesn_c1"}, {Owner: auth.Caller, ContextID: "gone", SessionID: "sesn_gone"}} {
 		s.LastActive = clk.now()
 		if err := st.PutSession(ctx, s); err != nil {
 			t.Fatal(err)

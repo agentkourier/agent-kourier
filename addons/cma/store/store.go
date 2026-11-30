@@ -2,9 +2,10 @@
 // IDs that started or joined them) and each A2A context's CMA session, which the kit keeps as the context's ref. It
 // runs on SQLite (one file, one adapter) or Postgres (shared by replicas).
 //
-// The adapter has one caller, Agent Kourier (auth.Caller): the caller check runs every call as it. Tasks and message
-// IDs belong to the caller that created them, as the kit keeps them, and a call without an authenticated caller is
-// refused; the sessions are auth.Caller's contexts.
+// Each agent the adapter serves is a store owner, the caller the check runs its calls as: auth.Caller for the legacy
+// agent, as in every earlier release, and its own owner for each ClaudeManagedAgent. Tasks and message IDs belong to
+// the owner that created them, as the kit keeps them, and a call without an authenticated caller is refused; each
+// session is its owner's context's ref.
 //
 // The store keeps no tables of its own: the kit's migrations make them all. A database an earlier build of the adapter
 // wrote, which kept the sessions in a table of the adapter's (context_sessions) and its migrations in a version table
@@ -15,12 +16,14 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
+	"github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/a2aproject/a2a-go/v2/a2asrv/taskstore"
 
-	"github.com/agentkourier/agent-kourier/addons/kit/auth"
 	kitstore "github.com/agentkourier/agent-kourier/addons/kit/store"
 )
 
@@ -32,6 +35,8 @@ var ErrEarlierLayout = errors.New("the store holds an earlier adapter's layout, 
 
 // Session is an A2A context's CMA session.
 type Session struct {
+	// Owner is the caller whose context it is.
+	Owner     string
 	ContextID string
 	SessionID string
 	// LastActive is when the context was last active: a message for it arrived, or a turn of it started or ended.
@@ -80,7 +85,7 @@ func refuseEarlierLayout(exists string) func(ctx context.Context, q kitstore.Que
 	}
 }
 
-// Sessions returns every context's session.
+// Sessions returns every owner's contexts that have a session.
 func (s *Store) Sessions(ctx context.Context) ([]Session, error) {
 	all, err := s.Contexts(ctx)
 	if err != nil {
@@ -88,28 +93,72 @@ func (s *Store) Sessions(ctx context.Context) ([]Session, error) {
 	}
 	var out []Session
 	for _, c := range all {
-		if c.Owner == auth.Caller && c.Ref != "" {
-			out = append(out, Session{ContextID: c.ContextID, SessionID: c.Ref, LastActive: c.LastActive})
+		if c.Ref != "" {
+			out = append(out, Session{Owner: c.Owner, ContextID: c.ContextID, SessionID: c.Ref, LastActive: c.LastActive})
 		}
 	}
 	return out, nil
 }
 
-// PutSession records the context's session, replacing the one it had.
+// PutSession records the owner's context's session, replacing the one it had. A session with no owner is refused: it
+// would belong to no agent.
 func (s *Store) PutSession(ctx context.Context, ss Session) error {
-	return s.PutContext(ctx, kitstore.Context{Owner: auth.Caller, ContextID: ss.ContextID, LastActive: ss.LastActive, Ref: ss.SessionID})
+	if ss.Owner == "" {
+		return fmt.Errorf("put the session of context %s: it has no owner", ss.ContextID)
+	}
+	return s.PutContext(ctx, kitstore.Context{Owner: ss.Owner, ContextID: ss.ContextID, LastActive: ss.LastActive, Ref: ss.SessionID})
 }
 
-// TouchSession sets the last activity of the context's session, while that session is still sessionID.
-func (s *Store) TouchSession(ctx context.Context, contextID, sessionID string, at time.Time) error {
-	return s.TouchContextRef(ctx, auth.Caller, contextID, sessionID, at)
+// TouchSession sets the last activity of the owner's context's session, while that session is still sessionID.
+func (s *Store) TouchSession(ctx context.Context, owner, contextID, sessionID string, at time.Time) error {
+	return s.TouchContextRef(ctx, owner, contextID, sessionID, at)
 }
 
-// ForgetSession is for a context whose session, sessionID, CMA no longer has. It removes that session, if the context
-// still has it, and deletes the context's tasks last updated before cutoff, with their message IDs: they belong to the
-// lost session and can never run again. A task the context started after cutoff, in a new session, is kept. It is
-// the kit's ForgetContext for the adapter's one caller, which the kit's upkeep calls itself once the adapter has
-// archived an idle context's session.
-func (s *Store) ForgetSession(ctx context.Context, contextID, sessionID string, cutoff time.Time) error {
-	return s.ForgetContext(ctx, auth.Caller, contextID, sessionID, cutoff)
+// ForgetSession is for an owner's context whose session, sessionID, CMA no longer has. It removes that session, if the
+// context still has it, and deletes the owner's tasks of the context last updated before cutoff, with their message
+// IDs: they belong to the lost session and can never run again. A task the context started after cutoff, in a new
+// session, is kept. It is the kit's ForgetContext, which the kit's upkeep calls itself once the adapter has archived an
+// idle context's session.
+func (s *Store) ForgetSession(ctx context.Context, owner, contextID, sessionID string, cutoff time.Time) error {
+	return s.ForgetContext(ctx, owner, contextID, sessionID, cutoff)
+}
+
+// ForgetPausedBefore deletes the owner's tasks paused on a question (input-required) and last updated before cutoff,
+// with their message IDs, but those keep names. It is for an owner whose sessions were all let go of at cutoff (the
+// owner was removed, or retired to another agent): an answer to a task paused in one of them must find no task. keep
+// names the tasks whose answers already run in their sessions.
+func (s *Store) ForgetPausedBefore(ctx context.Context, owner string, cutoff time.Time, keep ...a2a.TaskID) error {
+	filter := `owner = ? AND state = ? AND updated_at < ?`
+	args := []any{owner, string(a2a.TaskStateInputRequired), cutoff.UnixNano()}
+	if len(keep) > 0 {
+		filter += ` AND id NOT IN (?` + strings.Repeat(`, ?`, len(keep)-1) + `)`
+		for _, id := range keep {
+			args = append(args, string(id))
+		}
+	}
+	if err := s.forgetPaused(ctx, filter, args...); err != nil {
+		return fmt.Errorf("forget the owner's paused tasks: %w", err)
+	}
+	return nil
+}
+
+// ForgetPausedTask deletes the owner's task id, with its message IDs, while it is paused on a question
+// (input-required). It is for a turn that paused in a session archived when the turn ended.
+func (s *Store) ForgetPausedTask(ctx context.Context, owner string, id a2a.TaskID) error {
+	if err := s.forgetPaused(ctx, `owner = ? AND id = ? AND state = ?`, owner, string(id), string(a2a.TaskStateInputRequired)); err != nil {
+		return fmt.Errorf("forget paused task %s: %w", id, err)
+	}
+	return nil
+}
+
+// forgetPaused deletes the tasks filter selects, and their message IDs, in one write.
+func (s *Store) forgetPaused(ctx context.Context, filter string, args ...any) error {
+	return s.Write(ctx, func(q kitstore.Querier) error {
+		if _, err := q.Exec(ctx, `DELETE FROM message_ids WHERE owner = ? AND task_id IN (SELECT id FROM a2a_tasks WHERE `+filter+`)`,
+			append([]any{args[0]}, args...)...); err != nil {
+			return err
+		}
+		_, err := q.Exec(ctx, `DELETE FROM a2a_tasks WHERE `+filter, args...)
+		return err
+	})
 }

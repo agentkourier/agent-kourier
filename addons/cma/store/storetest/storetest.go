@@ -49,6 +49,8 @@ func Run(t *testing.T, h Harness) {
 	}{
 		{"Sessions", testSessions},
 		{"ForgetSession", testForgetSession},
+		{"ForgetPaused", testForgetPaused},
+		{"Owners", testOwners},
 		{"Reopen", testReopen},
 	} {
 		t.Run(tc.name, func(t *testing.T) { tc.fn(t, h) })
@@ -61,12 +63,18 @@ func open(t *testing.T, h Harness) (*store.Store, *Clock) {
 	return h.Open(t, h.New(t), clk.Now), clk
 }
 
-// AsKourier is a context whose call runs as the adapter's one caller, as the caller check runs every call.
-func AsKourier() context.Context {
+// AsKourier is a context whose call runs as the legacy agent's caller, as the caller check runs its calls.
+func AsKourier() context.Context { return As(auth.Caller) }
+
+// As is a context whose call runs as owner, as the caller check runs the calls of the agent owner names.
+func As(owner string) context.Context {
 	ctx, callCtx := a2asrv.NewCallContext(context.Background(), nil)
-	callCtx.User = a2asrv.NewAuthenticatedUser(auth.Caller, nil)
+	callCtx.User = a2asrv.NewAuthenticatedUser(owner, nil)
 	return ctx
 }
+
+// otherOwner is a ClaudeManagedAgent's owner, beside the legacy agent's auth.Caller.
+const otherOwner = "claudemanagedagent:team-a/reviewer"
 
 // task is a task with a user message, as the adapter's server creates one.
 func task(id, contextID string, state a2a.TaskState) *a2a.Task {
@@ -77,12 +85,24 @@ func task(id, contextID string, state a2a.TaskState) *a2a.Task {
 
 func mustCreate(t *testing.T, s *store.Store, tk *a2a.Task) {
 	t.Helper()
-	if _, err := s.Create(AsKourier(), tk); err != nil {
+	mustCreateAs(AsKourier(), t, s, tk)
+}
+
+func mustCreateAs(ctx context.Context, t *testing.T, s *store.Store, tk *a2a.Task) {
+	t.Helper()
+	if _, err := s.Create(ctx, tk); err != nil {
 		t.Fatalf("Create %s: %v", tk.ID, err)
 	}
 }
 
+// sessions are the legacy agent's sessions, by context ID.
 func sessions(t *testing.T, s *store.Store) map[string]store.Session {
+	t.Helper()
+	return sessionsOf(t, s, auth.Caller)
+}
+
+// sessionsOf are owner's sessions, by context ID.
+func sessionsOf(t *testing.T, s *store.Store, owner string) map[string]store.Session {
 	t.Helper()
 	all, err := s.Sessions(context.Background())
 	if err != nil {
@@ -90,7 +110,9 @@ func sessions(t *testing.T, s *store.Store) map[string]store.Session {
 	}
 	out := map[string]store.Session{}
 	for _, ss := range all {
-		out[ss.ContextID] = ss
+		if ss.Owner == owner {
+			out[ss.ContextID] = ss
+		}
 	}
 	return out
 }
@@ -100,14 +122,14 @@ func testSessions(t *testing.T, h Harness) {
 	ctx := context.Background()
 	t0 := clk.Now()
 	for _, ss := range []store.Session{
-		{ContextID: "c1", SessionID: "sesn_1", LastActive: t0},
-		{ContextID: "c2", SessionID: "sesn_2", LastActive: t0.Add(time.Minute)},
+		{Owner: auth.Caller, ContextID: "c1", SessionID: "sesn_1", LastActive: t0},
+		{Owner: auth.Caller, ContextID: "c2", SessionID: "sesn_2", LastActive: t0.Add(time.Minute)},
 	} {
 		if err := s.PutSession(ctx, ss); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := s.PutSession(ctx, store.Session{ContextID: "c1", SessionID: "sesn_3", LastActive: t0.Add(time.Hour)}); err != nil {
+	if err := s.PutSession(ctx, store.Session{Owner: auth.Caller, ContextID: "c1", SessionID: "sesn_3", LastActive: t0.Add(time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
 	// A task's create leaves its context's activity alone, and a context with no session is none of Sessions'.
@@ -120,10 +142,10 @@ func testSessions(t *testing.T, h Harness) {
 		t.Fatalf("sessions = %+v", got)
 	}
 	// A touch for a session the context no longer has is dropped.
-	if err := s.TouchSession(ctx, "c1", "sesn_1", t0.Add(2*time.Hour)); err != nil {
+	if err := s.TouchSession(ctx, auth.Caller, "c1", "sesn_1", t0.Add(2*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.TouchSession(ctx, "c2", "sesn_2", t0.Add(3*time.Hour)); err != nil {
+	if err := s.TouchSession(ctx, auth.Caller, "c2", "sesn_2", t0.Add(3*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	got = sessions(t, s)
@@ -137,7 +159,7 @@ func testForgetSession(t *testing.T, h Harness) {
 	ctx := context.Background()
 	start := clk.Now()
 	clk.Advance(time.Second)
-	for _, ss := range []store.Session{{ContextID: "c1", SessionID: "sesn_1"}, {ContextID: "c2", SessionID: "sesn_2"}} {
+	for _, ss := range []store.Session{{Owner: auth.Caller, ContextID: "c1", SessionID: "sesn_1"}, {Owner: auth.Caller, ContextID: "c2", SessionID: "sesn_2"}} {
 		ss.LastActive = clk.Now()
 		if err := s.PutSession(ctx, ss); err != nil {
 			t.Fatal(err)
@@ -151,14 +173,14 @@ func testForgetSession(t *testing.T, h Harness) {
 	mustCreate(t, s, task("c1-after", "c1", a2a.TaskStateSubmitted)) // a turn that started after the archive
 
 	// A context whose session was replaced keeps its new session, and the tasks since.
-	if err := s.ForgetSession(ctx, "c2", "sesn_old", start); err != nil {
+	if err := s.ForgetSession(ctx, auth.Caller, "c2", "sesn_old", start); err != nil {
 		t.Fatal(err)
 	}
 	if got := sessions(t, s); got["c2"].SessionID != "sesn_2" {
 		t.Fatalf("forgetting a replaced session removed the context's current one: %+v", got)
 	}
 
-	if err := s.ForgetSession(ctx, "c1", "sesn_1", cutoff); err != nil {
+	if err := s.ForgetSession(ctx, auth.Caller, "c1", "sesn_1", cutoff); err != nil {
 		t.Fatal(err)
 	}
 	if got := sessions(t, s); len(got) != 1 || got["c2"].SessionID != "sesn_2" {
@@ -179,13 +201,63 @@ func testForgetSession(t *testing.T, h Harness) {
 	}
 }
 
+// Two owners' contexts with one context ID are two contexts: each owner's session, touch and forget leave the other's
+// alone. A session with no owner is refused.
+func testOwners(t *testing.T, h Harness) {
+	s, clk := open(t, h)
+	ctx := context.Background()
+	t0 := clk.Now()
+	for _, ss := range []store.Session{
+		{Owner: auth.Caller, ContextID: "c1", SessionID: "sesn_legacy", LastActive: t0},
+		{Owner: otherOwner, ContextID: "c1", SessionID: "sesn_other", LastActive: t0},
+	} {
+		if err := s.PutSession(ctx, ss); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.PutSession(ctx, store.Session{ContextID: "c2", SessionID: "sesn_none"}); err == nil {
+		t.Fatal("PutSession stored a session with no owner")
+	}
+	mustCreateAs(AsKourier(), t, s, task("legacy-done", "c1", a2a.TaskStateCompleted))
+	mustCreateAs(As(otherOwner), t, s, task("other-done", "c1", a2a.TaskStateCompleted))
+	clk.Advance(time.Minute)
+
+	if err := s.TouchSession(ctx, otherOwner, "c1", "sesn_other", t0.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.TouchSession(ctx, otherOwner, "c1", "sesn_legacy", t0.Add(2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	legacy, other := sessions(t, s), sessionsOf(t, s, otherOwner)
+	if len(legacy) != 1 || legacy["c1"].SessionID != "sesn_legacy" || !legacy["c1"].LastActive.Equal(t0) ||
+		len(other) != 1 || other["c1"].SessionID != "sesn_other" || !other["c1"].LastActive.Equal(t0.Add(time.Hour)) {
+		t.Fatalf("legacy sessions %+v, other's %+v; want one each, touched only by its own owner's touch", legacy, other)
+	}
+
+	if err := s.ForgetSession(ctx, otherOwner, "c1", "sesn_other", clk.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if got := sessionsOf(t, s, otherOwner); len(got) != 0 {
+		t.Fatalf("the other owner's sessions after its forget = %+v, want none", got)
+	}
+	if got := sessions(t, s); got["c1"].SessionID != "sesn_legacy" {
+		t.Fatalf("the legacy agent's sessions after another owner's forget = %+v, want sesn_legacy kept", got)
+	}
+	if _, err := s.Get(AsKourier(), "legacy-done"); err != nil {
+		t.Errorf("the legacy agent's task after another owner's forget: %v, want kept", err)
+	}
+	if _, err := s.Get(As(otherOwner), "other-done"); err == nil {
+		t.Error("the forgotten owner's task is kept")
+	}
+}
+
 func testReopen(t *testing.T, h Harness) {
 	clk := NewClock()
 	loc := h.New(t)
 	s := h.Open(t, loc, clk.Now)
 	kourier := AsKourier()
 	mustCreate(t, s, task("t1", "c1", a2a.TaskStateInputRequired))
-	if err := s.PutSession(context.Background(), store.Session{ContextID: "c1", SessionID: "sesn_1", LastActive: clk.Now()}); err != nil {
+	if err := s.PutSession(context.Background(), store.Session{Owner: auth.Caller, ContextID: "c1", SessionID: "sesn_1", LastActive: clk.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Close(); err != nil {
@@ -204,5 +276,71 @@ func testReopen(t *testing.T, h Harness) {
 	}
 	if got := sessions(t, again); got["c1"].SessionID != "sesn_1" || !got["c1"].LastActive.Equal(clk.Now()) {
 		t.Fatalf("sessions after reopen: %+v", got)
+	}
+}
+
+// The paused tasks of an archived session are forgotten, with their message IDs, while the context keeps its other
+// tasks: by context, those paused before a cutoff, and by task, a task while it is paused.
+func testForgetPaused(t *testing.T, h Harness) {
+	s, clk := open(t, h)
+	ctx := context.Background()
+	for _, tk := range []*a2a.Task{task("c1-paused", "c1", a2a.TaskStateInputRequired), task("c1-working", "c1", a2a.TaskStateWorking),
+		task("c1-done", "c1", a2a.TaskStateCompleted), task("c2-paused", "c2", a2a.TaskStateInputRequired),
+		task("c2-resumed", "c2", a2a.TaskStateInputRequired), task("c3-resumed", "c3", a2a.TaskStateInputRequired)} {
+		mustCreate(t, s, tk)
+	}
+	mustCreateAs(As(otherOwner), t, s, task("other-paused", "c1", a2a.TaskStateInputRequired))
+	cutoff := clk.Now().Add(time.Nanosecond)
+	clk.Advance(time.Minute)
+	mustCreate(t, s, task("c1-paused-after", "c1", a2a.TaskStateInputRequired))
+	kourier := AsKourier()
+	noMessage := func(what, messageID string) {
+		t.Helper()
+		if got, err := s.MessageTask(kourier, messageID); err != nil || got != nil {
+			t.Errorf("the message of %s: %+v, %v, want none", what, got, err)
+		}
+	}
+
+	if err := s.ForgetPausedBefore(ctx, auth.Caller, cutoff, "c2-resumed", "c3-resumed"); err != nil {
+		t.Fatal(err)
+	}
+	for id, kept := range map[string]bool{"c1-paused": false, "c2-paused": false, "c1-working": true, "c1-done": true,
+		"c2-resumed": true, "c3-resumed": true, "c1-paused-after": true} {
+		_, err := s.Get(kourier, a2a.TaskID(id))
+		if kept != (err == nil) {
+			t.Errorf("%s after ForgetPausedBefore: %v, want kept %v", id, err, kept)
+		}
+	}
+	noMessage("a forgotten paused task", "msg-c1-paused")
+	noMessage("a forgotten paused task", "msg-c2-paused")
+	if _, err := s.Get(As(otherOwner), "other-paused"); err != nil {
+		t.Errorf("another owner's paused task: %v, want kept", err)
+	}
+	if err := s.ForgetPausedBefore(ctx, auth.Caller, cutoff); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []a2a.TaskID{"c2-resumed", "c3-resumed"} {
+		if _, err := s.Get(kourier, id); err == nil {
+			t.Errorf("%s after a ForgetPausedBefore that keeps none: kept", id)
+		}
+	}
+
+	for _, id := range []a2a.TaskID{"c1-working", "c1-paused-after"} {
+		if err := s.ForgetPausedTask(ctx, auth.Caller, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.Get(kourier, "c1-working"); err != nil {
+		t.Errorf("a working task after ForgetPausedTask: %v, want kept", err)
+	}
+	if _, err := s.Get(kourier, "c1-paused-after"); err == nil {
+		t.Error("a paused task after ForgetPausedTask is kept")
+	}
+	noMessage("a task ForgetPausedTask forgot", "msg-c1-paused-after")
+	if err := s.ForgetPausedTask(ctx, auth.Caller, "other-paused"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Get(As(otherOwner), "other-paused"); err != nil {
+		t.Errorf("another owner's paused task after ForgetPausedTask of its ID: %v, want kept", err)
 	}
 }

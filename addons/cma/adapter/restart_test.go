@@ -35,7 +35,7 @@ type adapterRun struct {
 func startAdapter(t *testing.T, path string, fake *fakeBackend, clk *clock) *adapterRun {
 	t.Helper()
 	st := openStore(t, path, clk.now)
-	exec := &Executor{Backend: fake, Store: st, IdleTTL: time.Hour, now: clk.now}
+	exec := legacyExec(fake, &Executor{Store: st, IdleTTL: time.Hour, now: clk.now})
 	ctx := context.Background()
 	if err := exec.Restore(ctx); err != nil {
 		t.Fatalf("Restore: %v", err)
@@ -148,7 +148,7 @@ func TestRestartFailsTheTurnsItCutOff(t *testing.T) {
 	for i, c := range []string{"c1", "c2", "c3", "c4"} {
 		id := "sesn_" + c
 		fake.seed(id, c, clk.now())
-		if err := st.PutSession(ctx, store.Session{ContextID: c, SessionID: id, LastActive: clk.now().Add(time.Duration(i) * time.Second)}); err != nil {
+		if err := st.PutSession(ctx, store.Session{Owner: auth.Caller, ContextID: c, SessionID: id, LastActive: clk.now().Add(time.Duration(i) * time.Second)}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -198,7 +198,7 @@ func TestAFailedInterruptIsLogged(t *testing.T) {
 	}
 	fake.seed("sesn_c1", "c1", clk.now())
 	var logs bytes.Buffer
-	exec := &Executor{Backend: fake, Store: st, Log: slog.New(slog.NewJSONHandler(&logs, nil)), now: clk.now}
+	exec := legacyExec(fake, &Executor{Store: st, Log: slog.New(slog.NewJSONHandler(&logs, nil)), now: clk.now})
 	if err := exec.Restore(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -224,10 +224,10 @@ func TestRestorePrefersTheStoredSession(t *testing.T) {
 	// The store names the older session: a crash after creating the newer one, before storing it, left two.
 	fake.seed("sesn_stored", "c1", clk.now().Add(-time.Hour))
 	fake.seed("sesn_stray", "c1", clk.now().Add(-time.Minute))
-	if err := st.PutSession(ctx, store.Session{ContextID: "c1", SessionID: "sesn_stored", LastActive: clk.now().Add(-time.Hour)}); err != nil {
+	if err := st.PutSession(ctx, store.Session{Owner: auth.Caller, ContextID: "c1", SessionID: "sesn_stored", LastActive: clk.now().Add(-time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
-	exec := &Executor{Backend: fake, Store: st, now: clk.now}
+	exec := legacyExec(fake, &Executor{Store: st, now: clk.now})
 	if err := exec.Restore(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -245,14 +245,14 @@ func TestRestoreForgetsASessionCMANoLongerLists(t *testing.T) {
 	clk := newClock()
 	st := newStore(t, clk.now)
 	ctx := kourier(context.Background())
-	if err := st.PutSession(ctx, store.Session{ContextID: "c1", SessionID: "sesn_archived", LastActive: clk.now()}); err != nil {
+	if err := st.PutSession(ctx, store.Session{Owner: auth.Caller, ContextID: "c1", SessionID: "sesn_archived", LastActive: clk.now()}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.Create(ctx, &a2a.Task{ID: "old", ContextID: "c1", Status: a2a.TaskStatus{State: a2a.TaskStateInputRequired}}); err != nil {
 		t.Fatal(err)
 	}
 	clk.advance(time.Second)
-	exec := &Executor{Backend: fake, Store: st, now: clk.now}
+	exec := legacyExec(fake, &Executor{Store: st, now: clk.now})
 	if err := exec.Restore(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -273,7 +273,7 @@ func TestRestoreStoresAdoptedSessions(t *testing.T) {
 	clk := newClock()
 	st := newStore(t, clk.now)
 	fake.seed("sesn_1", "c1", clk.now().Add(-time.Minute))
-	exec := &Executor{Backend: fake, Store: st, now: clk.now}
+	exec := legacyExec(fake, &Executor{Store: st, now: clk.now})
 	if err := exec.Restore(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -289,7 +289,7 @@ func TestStoreFailureStopsRestore(t *testing.T) {
 	if err := st.Close(); err != nil {
 		t.Fatal(err)
 	}
-	exec := &Executor{Backend: fake, Store: st}
+	exec := legacyExec(fake, &Executor{Store: st})
 	if err := exec.Restore(context.Background()); err == nil {
 		t.Fatal("Restore succeeded on a closed store")
 	}
@@ -327,7 +327,7 @@ func TestArchivingASessionDeletesItsContextsTasks(t *testing.T) {
 func TestTaskOwnerIsTheCaller(t *testing.T) {
 	fake := newFake(script(say("ok"), idle(stopEndTurn)))
 	st := newStore(t, nil)
-	h := serve(t, &Executor{Backend: fake, Store: st}, st, nil)
+	h := serve(t, legacyExec(fake, &Executor{Store: st}), st, nil)
 	msg := userText("", "hi")
 	var id a2a.TaskID
 	for ev, err := range h.SendStreamingMessage(context.Background(), &a2a.SendMessageRequest{Message: msg}) {

@@ -51,9 +51,9 @@ func (o observed) Send(ctx context.Context, sessionID string, events ...Outbound
 	return err
 }
 
-func (o observed) Sessions(ctx context.Context) ([]SessionInfo, error) {
+func (o observed) AllSessions(ctx context.Context) ([]SessionInfo, error) {
 	return telemetry.Observe(ctx, o.tel, opListSessions, statusOf, func(ctx context.Context) ([]SessionInfo, error) {
-		return o.next.Sessions(ctx)
+		return o.next.AllSessions(ctx)
 	})
 }
 

@@ -29,7 +29,7 @@ func openSQLite(t *testing.T, path string) *Store {
 	return s
 }
 
-// asKourier is a context whose call runs as the adapter's one caller, as the caller check runs every call.
+// asKourier is a context whose call runs as the legacy agent's caller, as the caller check runs its calls.
 func asKourier() context.Context {
 	ctx, callCtx := a2asrv.NewCallContext(context.Background(), nil)
 	callCtx.User = a2asrv.NewAuthenticatedUser(auth.Caller, nil)
@@ -79,9 +79,13 @@ func testEveryWriteIsFenced(t *testing.T, s *Store) {
 		},
 		"SettleInterrupted":   func() error { _, err := s.SettleInterrupted(ctx, "interrupted"); return err },
 		"DeleteSettledBefore": func() error { _, err := s.DeleteSettledBefore(ctx, future); return err },
-		"PutSession":          func() error { return s.PutSession(ctx, Session{ContextID: "c1", SessionID: "sesn_1"}) },
-		"TouchSession":        func() error { return s.TouchSession(ctx, "c1", "sesn_1", future) },
-		"ForgetSession":       func() error { return s.ForgetSession(ctx, "c1", "sesn_1", future) },
+		"PutSession": func() error {
+			return s.PutSession(ctx, Session{Owner: auth.Caller, ContextID: "c1", SessionID: "sesn_1"})
+		},
+		"TouchSession":       func() error { return s.TouchSession(ctx, auth.Caller, "c1", "sesn_1", future) },
+		"ForgetSession":      func() error { return s.ForgetSession(ctx, auth.Caller, "c1", "sesn_1", future) },
+		"ForgetPausedBefore": func() error { return s.ForgetPausedBefore(ctx, auth.Caller, future, "t2") },
+		"ForgetPausedTask":   func() error { return s.ForgetPausedTask(ctx, auth.Caller, "t1") },
 	}
 	for name, write := range writes {
 		if err := write(); !errors.Is(err, errFenced) {

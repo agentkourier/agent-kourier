@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/agentkourier/agent-kourier/addons/cma/store"
+	"github.com/agentkourier/agent-kourier/addons/kit/auth"
 )
 
 // The adapter registers its own metrics in the telemetry the runtime serves and hands them to the executor: /metrics serves the sessions gauge, and a
@@ -20,7 +21,7 @@ func TestTheAdaptersOwnMetricsAreServed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.PutSession(t.Context(), store.Session{ContextID: "c-gone", SessionID: "sesn_gone", LastActive: time.Now()}); err != nil {
+	if err := st.PutSession(t.Context(), store.Session{Owner: auth.Caller, ContextID: "c-gone", SessionID: "sesn_gone", LastActive: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.Close(); err != nil {

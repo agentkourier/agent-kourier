@@ -24,7 +24,7 @@ import (
 )
 
 // serve serves exec on st as the kit's runtime serves a backend on the leader (Addon.Handler, behind telemetry.Extract),
-// with the caller check off, so that every request runs as the adapter's one caller, and returns an A2A client of it.
+// with the caller check off, so that every request runs as the legacy agent's caller, and returns an A2A client of it.
 // tel counts the turns, and may be nil. The server stops when the test ends.
 func serve(t *testing.T, exec *Executor, st *store.Store, tel *telemetry.Telemetry) *a2aclient.Client {
 	t.Helper()
@@ -41,10 +41,16 @@ func serveURL(t *testing.T, exec *Executor, st *store.Store, tel *telemetry.Tele
 // nil, before it serves it.
 func serveSeen(t *testing.T, exec *Executor, st *store.Store, tel *telemetry.Telemetry, requests chan<- context.Context) string {
 	t.Helper()
+	return serveAs(t, exec, st, tel, auth.Open{}, requests)
+}
+
+// serveAs serves exec as serveSeen does, with verifier as the caller check.
+func serveAs(t *testing.T, exec *Executor, st *store.Store, tel *telemetry.Telemetry, verifier auth.Verifier, requests chan<- context.Context) string {
+	t.Helper()
 	srv := httptest.NewServer(nil)
 	t.Cleanup(srv.Close)
 	url := srv.URL + runtime.A2APath
-	check := &auth.Check{Verifier: auth.Open{}, Log: slog.New(slog.DiscardHandler)}
+	check := &auth.Check{Verifier: verifier, Log: slog.New(slog.DiscardHandler)}
 	endpoint := telemetry.Extract(Addon("9.9.9-test", nil).Handler(exec, st, check, url, tel))
 	srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if requests != nil {
@@ -71,11 +77,29 @@ func dial(t *testing.T, url string, transport http.RoundTripper) *a2aclient.Clie
 	return c
 }
 
-// kourier is a context whose call runs as the adapter's one caller, for a test that reads the store itself.
-func kourier(ctx context.Context) context.Context {
+// kourier is a context whose call runs as the legacy agent's caller, for a test that reads the store itself.
+func kourier(ctx context.Context) context.Context { return as(ctx, auth.Caller) }
+
+// as is a context whose call runs as owner.
+func as(ctx context.Context, owner string) context.Context {
 	ctx, callCtx := a2asrv.NewCallContext(ctx, nil)
-	callCtx.User = a2asrv.NewAuthenticatedUser(auth.Caller, nil)
+	callCtx.User = a2asrv.NewAuthenticatedUser(owner, nil)
 	return ctx
+}
+
+// The agent and environment the fake's legacy agent runs, which the kit's tests configure as CMA_AGENT_ID and
+// CMA_ENVIRONMENT_ID.
+const (
+	fakeAgentID       = "agent_fake"
+	fakeEnvironmentID = "env_fake"
+)
+
+// legacyExec is e, on b's sessions, serving the legacy agent with b's sessions created on the fake's legacy agent and
+// environment, as Addon builds it.
+func legacyExec(b Backend, e *Executor) *Executor {
+	e.Sessions = b
+	e.ServeOwner(auth.Caller, Agent{AgentID: fakeAgentID, EnvironmentID: fakeEnvironmentID, Creator: b})
+	return e
 }
 
 // newStore is a SQLite store in the test's directory, stamped by now (nil is time.Now), closed when the test ends.
@@ -106,8 +130,9 @@ func corrupt(t *testing.T, s *store.Store, id string) {
 	}
 }
 
-// fakeBackend is a Managed Agents session service in memory. A stream receives only the events published after it
-// opened, as the real one does. respond scripts the agent: it returns the events that follow an outbound event.
+// fakeBackend is a Managed Agents workspace in memory. A stream receives only the events published after it opened,
+// as the real one does. respond scripts the agents: it returns the events that follow an outbound event. As a Creator
+// it creates the legacy agent's sessions (fakeAgentID, in fakeEnvironmentID); agent is the Agent of another.
 type fakeBackend struct {
 	mu         sync.Mutex
 	sessions   []string
@@ -126,11 +151,12 @@ type fakeBackend struct {
 	beforeSend   func(session string, events []Outbound)
 }
 
-// fakeSession is what the fake keeps of a session for Sessions and Archive.
+// fakeSession is what the fake keeps of a session for AllSessions and Archive.
 type fakeSession struct {
-	contextID  string
-	lastActive time.Time
-	archived   bool
+	contextID, owner       string
+	agentID, environmentID string
+	lastActive             time.Time
+	archived               bool
 }
 
 type sentEvent struct {
@@ -142,7 +168,23 @@ func newFake(respond func(session string, out Outbound) []Event) *fakeBackend {
 	return &fakeBackend{streams: map[string][]*fakeStream{}, records: map[string]*fakeSession{}, respond: respond}
 }
 
-func (f *fakeBackend) CreateSession(_ context.Context, _ string, metadata map[string]string) (string, error) {
+func (f *fakeBackend) CreateSession(ctx context.Context, title string, metadata map[string]string) (string, error) {
+	return fakeCreator{f, fakeAgentID, fakeEnvironmentID}.CreateSession(ctx, title, metadata)
+}
+
+// agent is the Agent whose sessions the fake creates on agentID, in environmentID.
+func (f *fakeBackend) agent(agentID, environmentID string) Agent {
+	return Agent{AgentID: agentID, EnvironmentID: environmentID, Creator: fakeCreator{f, agentID, environmentID}}
+}
+
+// fakeCreator creates the fake's sessions of one agent.
+type fakeCreator struct {
+	f                      *fakeBackend
+	agentID, environmentID string
+}
+
+func (c fakeCreator) CreateSession(_ context.Context, _ string, metadata map[string]string) (string, error) {
+	f := c.f
 	if f.beforeCreate != nil {
 		f.beforeCreate(metadata[contextMetadataKey])
 	}
@@ -154,24 +196,44 @@ func (f *fakeBackend) CreateSession(_ context.Context, _ string, metadata map[st
 	}
 	id := fmt.Sprintf("sesn_%d", len(f.sessions)+1)
 	f.sessions = append(f.sessions, id)
-	f.records[id] = &fakeSession{contextID: metadata[contextMetadataKey]}
+	f.records[id] = &fakeSession{contextID: metadata[contextMetadataKey], owner: metadata[ownerMetadataKey],
+		agentID: c.agentID, environmentID: c.environmentID}
 	return id, nil
 }
 
-// seed adds a session that exists before the adapter starts.
+// seed adds a session of the legacy agent that exists before the adapter starts, with no owner, as an earlier release
+// created it.
 func (f *fakeBackend) seed(id, contextID string, lastActive time.Time) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.records[id] = &fakeSession{contextID: contextID, lastActive: lastActive}
+	f.seedAs(id, contextID, "", fakeAgentID, fakeEnvironmentID, lastActive)
 }
 
-func (f *fakeBackend) Sessions(_ context.Context) ([]SessionInfo, error) {
+// seedAs adds a session of owner ("" for none) on agentID, in environmentID, that exists before the adapter starts.
+func (f *fakeBackend) seedAs(id, contextID, owner, agentID, environmentID string, lastActive time.Time) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.records[id] = &fakeSession{contextID: contextID, owner: owner, agentID: agentID, environmentID: environmentID, lastActive: lastActive}
+}
+
+// created is what the fake keeps of session id, which it must have.
+func (f *fakeBackend) created(t *testing.T, id string) fakeSession {
+	t.Helper()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	r, ok := f.records[id]
+	if !ok {
+		t.Fatalf("the fake has no session %s", id)
+	}
+	return *r
+}
+
+func (f *fakeBackend) AllSessions(_ context.Context) ([]SessionInfo, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var out []SessionInfo
 	for id, r := range f.records {
 		if !r.archived && r.contextID != "" {
-			out = append(out, SessionInfo{ID: id, ContextID: r.contextID, LastActive: r.lastActive})
+			out = append(out, SessionInfo{ID: id, ContextID: r.contextID, Owner: r.owner, AgentID: r.agentID,
+				EnvironmentID: r.environmentID, LastActive: r.lastActive})
 		}
 	}
 	return out, nil

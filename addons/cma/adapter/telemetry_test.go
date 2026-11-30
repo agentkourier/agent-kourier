@@ -12,12 +12,14 @@ import (
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/a2aproject/a2a-go/v2/a2aclient"
+	"github.com/a2aproject/a2a-go/v2/a2asrv"
 	"github.com/anthropics/anthropic-sdk-go/v2"
 	"go.opentelemetry.io/otel/codes"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"go.opentelemetry.io/otel/trace"
 
+	"github.com/agentkourier/agent-kourier/addons/kit/auth"
 	"github.com/agentkourier/agent-kourier/addons/kit/telemetry"
 )
 
@@ -64,15 +66,15 @@ func wantSeries(t *testing.T, tel *telemetry.Telemetry, want map[string]string) 
 func observedHandler(t *testing.T, fake *fakeBackend, tel *telemetry.Telemetry, stall time.Duration) (*Executor, *a2aclient.Client) {
 	t.Helper()
 	st := newStore(t, nil)
-	exec := &Executor{Backend: Observe(fake, tel), Store: st, Keepalive: time.Hour, ToolResultTimeout: stall}
+	exec := legacyExec(Observe(fake, tel), &Executor{Store: st, Keepalive: time.Hour, ToolResultTimeout: stall})
 	var err error
-	if exec.Metrics, err = NewMetrics(tel, exec.Contexts); err != nil {
+	if exec.Metrics, err = NewMetrics(tel, exec); err != nil {
 		t.Fatal(err)
 	}
 	return exec, serve(t, exec, st, tel)
 }
 
-// Each way a turn ends is counted under its outcome, and the calls it made under theirs.
+// Each way a turn ends is counted under its outcome, also under its agent's, and the calls it made under theirs.
 func TestTurnOutcomesAreCounted(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -83,13 +85,20 @@ func TestTurnOutcomesAreCounted(t *testing.T) {
 		{"input required", approvalScript, telemetry.TurnInputRequired},
 		{"failed", script(idle("retries_exhausted")), telemetry.TurnFailed},
 		{"timeout", script(toolUse("sevt_read", "read", nil, permissionAllow)), turnTimeout},
+		{"canceled", kitScript, telemetry.TurnCanceled},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tel := newTelemetry(t, nil)
 			_, h := observedHandler(t, newFake(tc.respond), tel, 100*time.Millisecond)
-			turn(t, h, userText("", "go"))
+			if tc.want == telemetry.TurnCanceled {
+				cancelHeld(t, h)
+			} else {
+				turn(t, h, userText("", "go"))
+			}
 			wantSeries(t, tel, map[string]string{
 				`agentkourier_cma_turns_total{outcome="` + string(tc.want) + `"}`:                                 "1",
+				`agentkourier_cma_agent_turns_total{agent="legacy",outcome="` + string(tc.want) + `"}`:            "1",
+				`agentkourier_cma_agent_sessions{agent="legacy"}`:                                                 "1",
 				`agentkourier_cma_operation_duration_seconds_count{operation="create_session",outcome="success"}`: "1",
 				`agentkourier_cma_operation_duration_seconds_count{operation="stream",outcome="success"}`:         "1",
 				`agentkourier_cma_sessions`: "1",
@@ -98,6 +107,66 @@ func TestTurnOutcomesAreCounted(t *testing.T) {
 				t.Error("the send is not timed")
 			}
 		})
+	}
+	// A turn whose context ended before it settled counted canceled, as the kit counts it, unless the add-on is
+	// stopping: then neither counts it, and the next leader counts it interrupted.
+	for _, tc := range []struct {
+		name     string
+		stopping bool
+		want     string
+	}{
+		{"cut", false, "1"},
+		{"cut by the stop", true, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tel := newTelemetry(t, nil)
+			fake := newFake(kitScript)
+			exec, _ := observedHandler(t, fake, tel, 0)
+			if tc.stopping {
+				exec.stopping = func() error { return context.Canceled }
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			ec := &a2asrv.ExecutorContext{TaskID: "task-cut", ContextID: "c-cut", Message: userText("c-cut", "hold"),
+				User: &a2asrv.User{Name: auth.Caller, Authenticated: true}}
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				for _, err := range exec.Execute(ctx, ec) {
+					_ = err // a cut turn may end on its context's error; only its count is checked
+				}
+			}()
+			waitUntil(t, "the message to be sent", func() bool { return len(fake.sentEvents()) == 1 })
+			cancel()
+			select {
+			case <-done:
+			case <-time.After(waitLimit):
+				t.Fatal("the cut turn did not end")
+			}
+			if got := series(t, tel, `agentkourier_cma_agent_turns_total{agent="legacy",outcome="canceled"}`); got != tc.want {
+				t.Fatalf("canceled turns of the legacy agent = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// cancelHeld starts a turn kitScript holds and cancels its task.
+func cancelHeld(t *testing.T, h *a2aclient.Client) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), waitLimit)
+	defer cancel()
+	var id a2a.TaskID
+	for ev, err := range h.SendStreamingMessage(ctx, &a2a.SendMessageRequest{Message: userText("", "hold")}) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := ev.(*a2a.TaskArtifactUpdateEvent); ok {
+			id = ev.TaskInfo().TaskID
+			break
+		}
+	}
+	if _, err := h.CancelTask(ctx, &a2a.CancelTaskRequest{ID: id}); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -240,13 +309,13 @@ func TestReplayIsCounted(t *testing.T) {
 	})
 }
 
-// The turn's span is a child of the caller's, whose trace context the request carries, and each call to the API a
-// child of the turn.
+// The turn's span is a child of the caller's, whose trace context the request carries, and names its agent; each call
+// to the API is a child of the turn.
 func TestTurnSpanIsTheCallersChild(t *testing.T) {
 	rec := tracetest.NewSpanRecorder()
 	tel := newTelemetry(t, sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(rec)))
 	st := newStore(t, nil)
-	exec := &Executor{Backend: Observe(newFake(script(say("ok"), idle(stopEndTurn))), tel), Store: st}
+	exec := legacyExec(Observe(newFake(script(say("ok"), idle(stopEndTurn))), tel), &Executor{Store: st})
 	traceID, _ := trace.TraceIDFromHex("4bf92f3577b34da6a3ce929d0e0e4736")
 	spanID, _ := trace.SpanIDFromHex("00f067aa0ba902b7")
 	h := dial(t, serveURL(t, exec, st, tel), traceparent{"00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"})
@@ -279,7 +348,8 @@ func TestTurnSpanIsTheCallersChild(t *testing.T) {
 	for _, a := range turnSpan.Attributes() {
 		attrs[string(a.Key)] = a.Value.AsString()
 	}
-	if attrs[telemetry.AttrTaskID] != string(task) || attrs[telemetry.AttrContextID] == "" || attrs[telemetry.AttrOutcome] != "completed" {
+	if attrs[telemetry.AttrTaskID] != string(task) || attrs[telemetry.AttrContextID] == "" || attrs[telemetry.AttrOutcome] != "completed" ||
+		attrs[attrAgent] != "legacy" {
 		t.Fatalf("turn attributes %v", attrs)
 	}
 	calls := 0
