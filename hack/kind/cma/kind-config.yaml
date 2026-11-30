@@ -1,0 +1,10 @@
+# kind config for the CMA tier (hack/kind/cma/run.sh): one node, labelled so that the scripts know this tooling made it.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: agent-kourier-cma
+networking:
+  apiServerAddress: "127.0.0.1"
+nodes:
+  - role: control-plane
+    labels:
+      agentkourier.agent-kourier.dev/owner: up-cma

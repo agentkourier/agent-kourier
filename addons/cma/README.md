@@ -116,3 +116,10 @@ go run .
 CI runs the same through `make cma-test` (with Postgres), which also runs the tests of the shared kit's packages it
 links (`addons/kit`) under the add-on's module graph, and `make cma-lint`, and `make cma-image` builds the image.
 
+`make e2e-cma`, from the repository root, runs the add-on in a kind cluster of its own against `cmd/fakecma`, a fake
+Managed Agents API, and spends nothing: two teams' `ClaudeManagedAgent`s under an allowlist that names one, each team's
+token refused at the other's path, a `helm upgrade` that allows the second team with no restart of the add-on, a delete,
+and the API types' validation table and corpus sent to the API server, where Go and the CRD's schema must agree. It needs
+Docker, kind, kubectl, Helm 4 and Go, and leaves the cluster up; `make e2e-cma-down` deletes it. `hack/kind/cma/run.sh`
+lists the steps. CI does not run it.
+

@@ -37,15 +37,15 @@ die() {
   exit 1
 }
 
-# use_tier full|fast: make the functions below act on that tier's cluster.
+# use_tier full|fast|ax|cma: make the functions below act on that tier's cluster.
 use_tier() {
   case "$1" in
-    full | fast | ax)
+    full | fast | ax | cma)
       CLUSTER=agent-kourier-$1
       [ "$1" != ax ] || CLUSTER=agent-kourier-ax-launcher
       OWNER_LABEL=agentkourier.agent-kourier.dev/owner=up-$1
       ;;
-    *) die "unknown tier '$1' (want full, fast or ax)" ;;
+    *) die "unknown tier '$1' (want full, fast, ax or cma)" ;;
   esac
 }
 
@@ -69,8 +69,8 @@ cluster_exists() {
 assert_context() {
   local tier=$1 name server kind_server
   case "${tier}" in
-    fast | full | ax) ;;
-    *) die "assert_context: unknown tier '${tier}' (want fast, full or ax)" ;;
+    fast | full | ax | cma) ;;
+    *) die "assert_context: unknown tier '${tier}' (want fast, full, ax or cma)" ;;
   esac
   name=$(kubectl config view --minify --context "${CTX}" -o 'jsonpath={.contexts[0].name}' 2>/dev/null) || name=
   server=$(kubectl config view --minify --context "${CTX}" -o 'jsonpath={.clusters[0].cluster.server}' 2>/dev/null) || server=

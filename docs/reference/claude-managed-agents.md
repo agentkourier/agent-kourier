@@ -249,7 +249,9 @@ reads it from the file `CMA_ALLOWLIST_FILE` names, a JSON object of namespaces:
 - A key is a namespace name. Each list is optional, names an ID once, and holds IDs of the shape and length a
   `ClaudeManagedAgent` may name. No other key is allowed.
 - The add-on reads the file again every `5s`<!--addon-limit:cma.allowlist-reload-->. A mounted ConfigMap changes in
-  place, after the kubelet's own delay, so an edit needs no restart. A change that drops an agent removes it, as a
+  place, so an edit needs no restart, but the kubelet updates the file only after a sync delay of its own, and the
+  add-on's next read picks the change up after that. On the repository's kind tier the two took about a minute (67 to
+  83 seconds from the `helm upgrade` to the agent's `Accepted` condition). A change that drops an agent removes it, as a
   deletion does.
 - A file it cannot read, or that breaks a rule, stops the add-on at start (exit code 2, with an error that names
   `CMA_ALLOWLIST_FILE`). On a reload the last good allowlist stays, and the failure is logged at WARN once until it

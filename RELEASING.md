@@ -45,6 +45,7 @@ tags their images with the same `vX.Y.Z`. The AX add-on image also contains the 
    E2E_SLACK_MODE=http E2E_CONFIG_SOURCE=crds E2E_STORE=postgres E2E_REPLICAS=2 make e2e-fast-up e2e-fast e2e-fast-down
    E2E_TEAMS=1 E2E_CONFIG_SOURCE=crds E2E_STORE=postgres E2E_REPLICAS=2 make e2e-fast-up e2e-fast e2e-teams e2e-fast-down       # Microsoft Teams
    E2E_TWO_APPS=1 E2E_CONFIG_SOURCE=crds E2E_STORE=postgres E2E_REPLICAS=2 make e2e-fast-up e2e-two-apps e2e-fast-down        # two Slack apps
+   make e2e-cma e2e-cma-down                                                     # the CMA add-on's managed agents
    ```
 
    `make e2e-fast` and `make e2e-full` read which route the Deployment is on and run the tests of that route. What the
@@ -80,6 +81,10 @@ tags their images with the same `vX.Y.Z`. The AX add-on image also contains the 
    10. The fast tier on Postgres with two replicas on the custom resource route, with a team's second Slack app
       (`E2E_TWO_APPS=1`): `make e2e-two-apps`, the `MC_` tests and the admission steps that upgrade the release with Helm.
       `make e2e-fast` leaves both the `TEAMS_` and the `MC_` tests out.
+   11. The CMA tier, a cluster of its own with no broker (`make e2e-cma`, `hack/kind/cma/run.sh`): one CMA add-on serving
+      two teams' `ClaudeManagedAgent`s on a fake Managed Agents API (the allowlist, each team's token refused at the other's
+      path, a `helm upgrade` that allows a team with no restart, a delete), then the API types' validation table and
+      corpus sent to the API server, where Go and the CRD's schema must agree.
 
    `make e2e-crs-scenarios` and `make e2e-crs-migration` say what they need and stop if the tier is not as they need it. A failure blocks the tag.
 
