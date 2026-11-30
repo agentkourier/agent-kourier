@@ -54,7 +54,7 @@ addons/kit              the add-ons' shared Go module (each requires it through 
 docs/                   the documentation site (mkdocs; docs/brand is the brand kit and is not published)
 test/{fakeslack,stubagent,e2e,fixtures,kindmanifests,chart,...}
 test/crdcorpus          valid and invalid objects that the CRD schemas and the broker's Validate must treat alike (`make crd-corpus` sends them to a real API server)
-hack/kind/              kind tier scripts (fast, full, ax, sandbox)
+hack/kind/              kind tier scripts (fast, full, ax, cma, sandbox)
 hack/{docs,release,postgres,crdhashes}  doc generators, release scripts, Postgres test helpers, the CRD schema hashes
 hack/{ci,github,security,clip}  CI tool installer and testhooks package selection, the add-on list's hold on the workflows and the chart (hack/ci/addonlist), PR label check, scan and workflow policy, the demo clip's recording
 hack/review             the PR review agent (a Claude Managed Agent) as ant apply files; REVIEW.md says how it reviews
@@ -85,7 +85,10 @@ golangci-lint runs as `go tool golangci-lint`, never a global install.
   that test skips; set by hand, it must name a cluster on this machine, where it makes and deletes a namespace and a cluster-wide policy and binding.
 - `make e2e-fast-up` / `e2e-full-up` / `e2e-ax-up` bring up the kind tiers (`hack/kind/`); `e2e-fast-down`,
   `e2e-full-down`, `e2e-ax-down` and `e2e-down` (all) tear them down. `e2e-fast` / `e2e-full` / `e2e-ax` run the E2E tests in that tier
-  as an in-cluster Job (`hack/kind/e2e-run.sh`).
+  as an in-cluster Job (`hack/kind/e2e-run.sh`). `make e2e-cma` brings up the CMA tier, a cluster of its own (`agent-kourier-cma`), or
+  reuses it, and runs its scenario (`hack/kind/cma/run.sh`: one CMA add-on serving two teams' `ClaudeManagedAgent`s on a fake Managed
+  Agents API, then the API types' validation table and corpus on the API server); CI does not run it. `e2e-cma-down` deletes it, and
+  `e2e-down` now deletes it too.
 - `E2E_CONFIG_SOURCE=crds make e2e-fast-up` (or `e2e-full-up`) runs the tier on custom resources: the CRDs first, then the same config as CRs and the
   release upgraded with `hack/kind/crds-values.yaml`, as the chart README says to move. The default, `files`, is the ConfigMap route, which each tier's values name (`config.source: files`) because the chart's own default is `crds`. The bring-up moves a tier
   between the two in place; `e2e-run.sh` reads the source from the Deployment, and the `CR_` tests skip on files. On custom resources the fast tier also serves the four webhook recipes of `examples/recipes` in their namespace (`hack/kind/webhook-values.yaml`), which the `WH_` tests drive through the fake vendors (`test/fakevendors`); they skip on files and with `E2E_TWO_APPS=1` or `E2E_TEAMS=1`. Run `make e2e-fast` on each source before

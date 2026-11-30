@@ -97,8 +97,8 @@ addons:
    still create one, which is refused with `IDNotAllowed`. There are no wildcards. An edit needs an upgrade of the
    release and no restart of the add-on, and takes effect in two steps: the kubelet first updates the file mounted in
    the add-on's pod, after a sync delay of its own, and the add-on's next read of the file, every 5 seconds, then picks
-   it up. On the repository's kind tier that took about a minute (67 to 83 seconds from the upgrade to the agent's
-   `Accepted` condition). An edit that drops an agent's namespace or ID stops serving it: its running turns fail and its
+   it up: about a minute on the repository's kind tier ([The allowlist](../reference/claude-managed-agents.md#the-allowlist)
+   has the measurement). An edit that drops an agent's namespace or ID stops serving it: its running turns fail and its
    sessions are archived.
 3. The most agents the add-on serves. An agent already served keeps its place, and a free place goes to the oldest
    waiting one ([Places at the cap](../reference/claude-managed-agents.md#places-at-the-cap)).

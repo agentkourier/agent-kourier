@@ -574,9 +574,9 @@ addons:
       # whose data passes 1 MiB (a Kubernetes rule, not checked here against Kubernetes). IDs of 30 characters make about 6.2 KiB of
       # JSON for a namespace that names 64 of each kind, so about 160 such namespaces reach 1 MiB. An edit needs no restart, and takes
       # effect in two steps: the kubelet first updates the mounted file in place, after a sync delay of its own, and the add-on's next
-      # read of the file, every 5 seconds, then picks it up. On the repository's kind tier that took about a minute (67 to 83 seconds
-      # from the helm upgrade to the agent's Accepted condition). On such a reload, a file it cannot read or that breaks a rule above
-      # leaves the last good allowlist in place.
+      # read of the file, every 5 seconds, then picks it up: about a minute on the repository's kind tier (the Claude Managed Agents
+      # add-on reference, under The allowlist, has the measurement). On such a reload, a file it cannot read or that breaks a rule
+      # above leaves the last good allowlist in place.
       allowlist: {}
       # The most agents the add-on serves, the single agent included (CMA_MAX_AGENTS), from 1 to 500: the values schema refuses others,
       # as the add-on does. The single agent takes the first place. An agent already served keeps its place, and a free place goes to

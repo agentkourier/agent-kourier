@@ -26,7 +26,7 @@
 #
 # Every kubectl and helm call names --context kind-agent-kourier-cma; assert_context aborts unless that is the local kind
 # cluster this tooling made.
-set -eEuo pipefail
+set -euo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 ROOT=$(cd "${HERE}/../../.." && pwd)
@@ -64,14 +64,22 @@ else
 fi
 
 scratch=$(mktemp -d)
+# Set once the context is known to be the tier's: from then on a failed run shows what the add-on said.
+IN_CLUSTER=
+# On any exit: a run that failed (a failed command, die or assert) prints the add-on's log and the ClaudeManagedAgents'
+# status columns, neither of which holds a token; then the probe Job and the scratch directory go.
 cleanup() {
+  local status=$?
+  if [ "${status}" -ne 0 ] && [ -n "${IN_CLUSTER}" ]; then
+    echo "--- the add-on (last 60 lines), after a failure (exit ${status})" >&2
+    "${K[@]}" -n agent-kourier logs -l "${ADDON_PODS}" --tail=60 >&2 2>/dev/null || true
+    "${K[@]}" get claudemanagedagents -A -o wide >&2 2>/dev/null || true
+  fi
   "${K[@]}" -n e2e delete job cma-probe --ignore-not-found --wait=false >/dev/null 2>&1 || true
   rm -rf "${scratch}"
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
-# On a failure, what the add-on said and what its resources say, for the reader.
-trap 'echo "--- the add-on (last 60 lines)" >&2; "${K[@]}" -n agent-kourier logs -l "${ADDON_PODS}" --tail=60 >&2 2>/dev/null || true; "${K[@]}" get claudemanagedagents -A -o wide >&2 2>/dev/null || true' ERR
 
 # digest TOKEN: the token's digest, as a ClaudeManagedAgent lists it.
 digest() { printf 'sha256:%s' "$(printf '%s' "$1" | "${SHA256[@]}" | cut -d' ' -f1)"; }
@@ -144,6 +152,7 @@ else
   [ -z "${previous}" ] || kubectl config use-context "${previous}" >/dev/null
 fi
 assert_context cma
+IN_CLUSTER=1
 "${K[@]}" annotate nodes -l "${OWNER_LABEL}" "${CHECKOUT_KEY}=${ROOT}" --overwrite >/dev/null
 
 echo "==> images: the CMA add-on (addons/cma/Dockerfile) and its fake (addons/cma/cmd/fakecma)"
