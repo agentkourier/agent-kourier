@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/agentkourier/agent-kourier/addons/cma/api/v1alpha1"
 	"github.com/agentkourier/agent-kourier/addons/kit/limitsdoc"
 )
 
@@ -74,16 +75,24 @@ func chartFile(t *testing.T, name string) []byte {
 	return raw
 }
 
-// bounds is a schema's minimum and maximum, or minItems and maxItems, unset when nil.
+// bounds is a schema's minimum and maximum, unset when nil.
 type bounds struct {
-	Minimum  *int `json:"minimum"`
-	Maximum  *int `json:"maximum"`
+	Minimum *int `json:"minimum"`
+	Maximum *int `json:"maximum"`
+}
+
+// idList is a schema for a list of IDs: its most items, and each item's shape and most characters.
+type idList struct {
 	MaxItems *int `json:"maxItems"`
+	Items    struct {
+		Pattern   string `json:"pattern"`
+		MaxLength *int   `json:"maxLength"`
+	} `json:"items"`
 }
 
 // TestChartManagedAgentsLimits holds the chart's schema for addons.cma.managedAgents to the add-on's limits, so that a render refuses
 // what the add-on would refuse at start: maxAgents and maxRunningTurnsPerAgent from 1 to their ceilings, and the allowlist's most
-// namespaces and IDs of a kind per namespace. The allowlist file's size, 1 MiB, is not a rule the schema can state; the chart's
+// namespaces, IDs of a kind per namespace, and each ID's shape and length, those of a ClaudeManagedAgent's IDs (package v1alpha1). The allowlist file's size, 1 MiB, is not a rule the schema can state; the chart's
 // values comment says it. It also holds the defaults that values.yaml writes for the two integer settings to the add-on's.
 func TestChartManagedAgentsLimits(t *testing.T) {
 	var s struct {
@@ -99,7 +108,7 @@ func TestChartManagedAgentsLimits(t *testing.T) {
 									Allowlist       struct {
 										MaxProperties        *int `json:"maxProperties"`
 										AdditionalProperties struct {
-											Properties map[string]bounds `json:"properties"`
+											Properties map[string]idList `json:"properties"`
 										} `json:"additionalProperties"`
 									} `json:"allowlist"`
 								} `json:"properties"`
@@ -131,9 +140,20 @@ func TestChartManagedAgentsLimits(t *testing.T) {
 		t.Errorf("values.schema.json addons.cma.managedAgents.allowlist.maxProperties = %v, want %d (maxAllowlistNamespaces)", deref(got), maxAllowlistNamespaces)
 	}
 	ids := m.Allowlist.AdditionalProperties.Properties
-	for _, key := range []string{agentIDsKey, environmentIDsKey, vaultIDsKey} {
-		if got := ids[key].MaxItems; deref(got) != maxAllowlistIDs {
+	for key, pattern := range map[string]string{
+		agentIDsKey:       v1alpha1.AgentIDPattern,
+		environmentIDsKey: v1alpha1.EnvironmentIDPattern,
+		vaultIDsKey:       v1alpha1.VaultIDPattern,
+	} {
+		list := ids[key]
+		if got := list.MaxItems; deref(got) != maxAllowlistIDs {
 			t.Errorf("values.schema.json addons.cma.managedAgents.allowlist.*.%s.maxItems = %v, want %d (maxAllowlistIDs)", key, deref(got), maxAllowlistIDs)
+		}
+		if got := list.Items.Pattern; got != pattern {
+			t.Errorf("values.schema.json addons.cma.managedAgents.allowlist.*.%s.items.pattern = %q, want %q (package v1alpha1)", key, got, pattern)
+		}
+		if got := list.Items.MaxLength; deref(got) != v1alpha1.MaxIDLength {
+			t.Errorf("values.schema.json addons.cma.managedAgents.allowlist.*.%s.items.maxLength = %v, want %d (v1alpha1.MaxIDLength)", key, deref(got), v1alpha1.MaxIDLength)
 		}
 	}
 	if len(ids) != 3 {

@@ -10,9 +10,12 @@ import (
 	"log/slog"
 	"maps"
 	"os"
+	"regexp"
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/agentkourier/agent-kourier/addons/cma/api/v1alpha1"
 )
 
 // The allowlist's limits. A file past one is refused: at start the adapter does not start, and on a reload it keeps the
@@ -37,6 +40,22 @@ const (
 	environmentIDsKey = "environmentIds"
 	vaultIDsKey       = "vaultIds"
 )
+
+// idShape is the shape of the IDs under one key of a namespace's entry: those a ClaudeManagedAgent may carry in the
+// field of that kind (package v1alpha1), so that the allowlist cannot name an ID that no ClaudeManagedAgent may, which
+// would load and then allow nothing.
+type idShape struct {
+	pattern *regexp.Regexp
+	what    string // the kind with its article, in a refusal: "is not <what>"
+	prefix  string
+}
+
+// idShapes are the shapes of the IDs under each key.
+var idShapes = map[string]idShape{
+	agentIDsKey:       {regexp.MustCompile(v1alpha1.AgentIDPattern), "an agent ID", "agent_"},
+	environmentIDsKey: {regexp.MustCompile(v1alpha1.EnvironmentIDPattern), "an environment ID", "env_"},
+	vaultIDsKey:       {regexp.MustCompile(v1alpha1.VaultIDPattern), "a vault ID", "vlt_"},
+}
 
 // Namespace is what the ClaudeManagedAgents of one namespace may name: the CMA agents, environments and vaults the
 // operator allows it. Each list is sorted, since its order in the file means nothing.
@@ -277,9 +296,10 @@ func parseNamespace(i int, raw json.RawMessage) (Namespace, error) {
 	return ns, nil
 }
 
-// parseIDs parses the list of IDs under key: at most maxAllowlistIDs, none empty or named twice, and each vault ID of a
-// vault's shape. Agent and environment IDs are not checked for a shape: one that is wrong matches no ClaudeManagedAgent.
-// The list it returns is sorted, once a refusal has named its entries by their positions in the file.
+// parseIDs parses the list of IDs under key: at most maxAllowlistIDs, none empty or named twice, and each of the shape
+// and the length (at most v1alpha1.MaxIDLength) that a ClaudeManagedAgent's ID of that kind must have: agent_, env_ or
+// vlt_ and then letters and digits. A refusal names an entry by its position and never shows it. The list it returns is
+// sorted, once a refusal has named its entries by their positions in the file.
 func parseIDs(key string, raw json.RawMessage) ([]string, error) {
 	var ids []string
 	if err := json.Unmarshal(raw, &ids); err != nil {
@@ -288,13 +308,16 @@ func parseIDs(key string, raw json.RawMessage) ([]string, error) {
 	if len(ids) > maxAllowlistIDs {
 		return nil, fmt.Errorf("%s names %d IDs, and a namespace may name at most %d", key, len(ids), maxAllowlistIDs)
 	}
+	shape := idShapes[key]
 	seen := make(map[string]int, len(ids))
 	for i, id := range ids {
 		switch {
 		case id == "":
 			return nil, fmt.Errorf("%s entry %d is empty", key, i+1)
-		case key == vaultIDsKey && !vaultID(id):
-			return nil, fmt.Errorf("%s entry %d is not a vault ID: vlt_ and then letters and digits", key, i+1)
+		case len(id) > v1alpha1.MaxIDLength:
+			return nil, fmt.Errorf("%s entry %d is longer than %d characters", key, i+1, v1alpha1.MaxIDLength)
+		case !shape.pattern.MatchString(id):
+			return nil, fmt.Errorf("%s entry %d is not %s: %s and then letters and digits", key, i+1, shape.what, shape.prefix)
 		}
 		if first, ok := seen[id]; ok {
 			return nil, fmt.Errorf("%s entry %d repeats entry %d", key, i+1, first)

@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/agentkourier/agent-kourier/addons/cma/api/v1alpha1"
 )
 
 // writeAllowlist writes content to a file of its own and returns its path.
@@ -40,6 +42,9 @@ func ids(prefix string, n int) string {
 	}
 	return "[" + strings.Join(out, ",") + "]"
 }
+
+// long is an ID of n bytes: prefix and then letters.
+func long(prefix string, n int) string { return prefix + strings.Repeat("a", n-len(prefix)) }
 
 // namespaces is an allowlist of n namespaces, each with an empty entry.
 func namespaces(n int) string {
@@ -151,6 +156,20 @@ func TestAllowlistRefused(t *testing.T) {
 			"the allowlist's namespace 1: agentIds entry 3 repeats entry 1"},
 		{"vault ID without the prefix", `{"team-a": {"vaultIds": ["vlt_a", "ghp_fake"]}}`,
 			"the allowlist's namespace 1: vaultIds entry 2 is not a vault ID: vlt_ and then letters and digits"},
+		{"vault ID that is only the prefix", `{"team-a": {"vaultIds": ["vlt_"]}}`,
+			"the allowlist's namespace 1: vaultIds entry 1 is not a vault ID: vlt_ and then letters and digits"},
+		{"vault ID with a dash", `{"team-a": {"vaultIds": ["vlt_a-b"]}}`,
+			"the allowlist's namespace 1: vaultIds entry 1 is not a vault ID: vlt_ and then letters and digits"},
+		{"agent ID without the prefix", `{"team-a": {"agentIds": ["agent_x", "env_x"]}}`,
+			"the allowlist's namespace 1: agentIds entry 2 is not an agent ID: agent_ and then letters and digits"},
+		{"agent ID that is only the prefix", `{"team-a": {"agentIds": ["agent_"]}}`,
+			"the allowlist's namespace 1: agentIds entry 1 is not an agent ID: agent_ and then letters and digits"},
+		{"agent ID with a space", `{"team-a": {"agentIds": ["agent_a b"]}}`,
+			"the allowlist's namespace 1: agentIds entry 1 is not an agent ID: agent_ and then letters and digits"},
+		{"environment ID without the prefix", `{"team-a": {"environmentIds": ["agent_x"]}}`,
+			"the allowlist's namespace 1: environmentIds entry 1 is not an environment ID: env_ and then letters and digits"},
+		{"environment ID with an underscore", `{"team-a": {"environmentIds": ["env_a_b"]}}`,
+			"the allowlist's namespace 1: environmentIds entry 1 is not an environment ID: env_ and then letters and digits"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := LoadAllowlist(writeAllowlist(t, tc.content))
@@ -184,6 +203,15 @@ func TestAllowlistLimits(t *testing.T) {
 		{"vault IDs at the cap", `{"team-a": {"vaultIds": ` + ids("vlt_", maxAllowlistIDs) + `}}`, ""},
 		{"vault IDs past the cap", `{"team-a": {"vaultIds": ` + ids("vlt_", maxAllowlistIDs+1) + `}}`,
 			fmt.Sprintf("the allowlist's namespace 1: vaultIds names %d IDs, and a namespace may name at most %d", maxAllowlistIDs+1, maxAllowlistIDs)},
+		{"agent ID at the length cap", `{"team-a": {"agentIds": ["` + long("agent_", v1alpha1.MaxIDLength) + `"]}}`, ""},
+		{"agent ID past the length cap", `{"team-a": {"agentIds": ["` + long("agent_", v1alpha1.MaxIDLength+1) + `"]}}`,
+			fmt.Sprintf("the allowlist's namespace 1: agentIds entry 1 is longer than %d characters", v1alpha1.MaxIDLength)},
+		{"environment ID at the length cap", `{"team-a": {"environmentIds": ["` + long("env_", v1alpha1.MaxIDLength) + `"]}}`, ""},
+		{"environment ID past the length cap", `{"team-a": {"environmentIds": ["` + long("env_", v1alpha1.MaxIDLength+1) + `"]}}`,
+			fmt.Sprintf("the allowlist's namespace 1: environmentIds entry 1 is longer than %d characters", v1alpha1.MaxIDLength)},
+		{"vault ID at the length cap", `{"team-a": {"vaultIds": ["` + long("vlt_", v1alpha1.MaxIDLength) + `"]}}`, ""},
+		{"vault ID past the length cap", `{"team-a": {"vaultIds": ["` + long("vlt_", v1alpha1.MaxIDLength+1) + `"]}}`,
+			fmt.Sprintf("the allowlist's namespace 1: vaultIds entry 1 is longer than %d characters", v1alpha1.MaxIDLength)},
 		{"file at the cap", padded(small, maxAllowlistBytes), ""},
 		{"file past the cap", padded(small, maxAllowlistBytes+1), "the allowlist is larger than 1 MiB"},
 	} {

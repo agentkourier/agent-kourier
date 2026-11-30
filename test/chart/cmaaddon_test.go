@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -54,6 +55,8 @@ var cmaManagedRefusals = func() []refusal {
 	allowlist := func(entry string) []string {
 		return []string{"--set-json", "addons.cma.managedAgents.allowlist=" + entry}
 	}
+	// long is an ID of one character more than the 128 a ClaudeManagedAgent's may have.
+	long := func(prefix string) string { return prefix + strings.Repeat("a", 129-len(prefix)) }
 	return []refusal{
 		// The single agent beside the managed agents, half set: the add-on needs both IDs or neither.
 		{"managed agents and an agent with no environment", []string{"--set", "addons.cma.agentId=agent_x"}, "addons.cma.agentId and addons.cma.environmentId name the single agent together", managed},
@@ -77,6 +80,16 @@ var cmaManagedRefusals = func() []refusal {
 		{"an empty ID", allowlist(`{"team-a":{"agentIds":[""]}}`), p + "/allowlist/team-a/agentIds/0", managed},
 		{"an ID that is not a string", allowlist(`{"team-a":{"agentIds":[7]}}`), p + "/allowlist/team-a/agentIds/0", managed},
 		{"an allowlist vault ID without its prefix", allowlist(`{"team-a":{"vaultIds":["ghp_x"]}}`), p + "/allowlist/team-a/vaultIds/0", managed},
+		{"an allowlist vault ID that is only its prefix", allowlist(`{"team-a":{"vaultIds":["vlt_"]}}`), p + "/allowlist/team-a/vaultIds/0", managed},
+		{"an allowlist vault ID with a dash", allowlist(`{"team-a":{"vaultIds":["vlt_a-b"]}}`), p + "/allowlist/team-a/vaultIds/0", managed},
+		{"an allowlist agent ID without its prefix", allowlist(`{"team-a":{"agentIds":["agent_x","env_x"]}}`), p + "/allowlist/team-a/agentIds/1", managed},
+		{"an allowlist agent ID that is only its prefix", allowlist(`{"team-a":{"agentIds":["agent_"]}}`), p + "/allowlist/team-a/agentIds/0", managed},
+		{"an allowlist agent ID with a space", allowlist(`{"team-a":{"agentIds":["agent_a b"]}}`), p + "/allowlist/team-a/agentIds/0", managed},
+		{"an allowlist environment ID without its prefix", allowlist(`{"team-a":{"environmentIds":["agent_x"]}}`), p + "/allowlist/team-a/environmentIds/0", managed},
+		{"an allowlist environment ID with an underscore", allowlist(`{"team-a":{"environmentIds":["env_a_b"]}}`), p + "/allowlist/team-a/environmentIds/0", managed},
+		{"an allowlist agent ID longer than 128", allowlist(`{"team-a":{"agentIds":["` + long("agent_") + `"]}}`), p + "/allowlist/team-a/agentIds/0", managed},
+		{"an allowlist environment ID longer than 128", allowlist(`{"team-a":{"environmentIds":["` + long("env_") + `"]}}`), p + "/allowlist/team-a/environmentIds/0", managed},
+		{"an allowlist vault ID longer than 128", allowlist(`{"team-a":{"vaultIds":["` + long("vlt_") + `"]}}`), p + "/allowlist/team-a/vaultIds/0", managed},
 		// The two integer settings' bounds, which addons/cma/config's TestChartManagedAgentsLimits holds to the add-on's.
 		{"no agents", []string{"--set", "addons.cma.managedAgents.maxAgents=0"}, p + "/maxAgents", managed},
 		{"more agents than the add-on takes", []string{"--set", "addons.cma.managedAgents.maxAgents=501"}, p + "/maxAgents", managed},
@@ -86,6 +99,27 @@ var cmaManagedRefusals = func() []refusal {
 		{"a managed agents setting the chart has not", []string{"--set", "addons.cma.managedAgents.namespaces={team-a}"}, "additional properties 'namespaces' not allowed", managed},
 	}
 }()
+
+// TestCMAManagedAgentsAllowlistIDsAtTheCap renders IDs of each kind at the 128 characters a ClaudeManagedAgent's may have,
+// which cmaManagedRefusals refuses at 129, into the allowlist file.
+func TestCMAManagedAgentsAllowlistIDsAtTheCap(t *testing.T) {
+	t.Parallel()
+	helmPath(t)
+	id := func(prefix string) string { return prefix + strings.Repeat("a", 128-len(prefix)) }
+	entry := fmt.Sprintf(`{"team-a":{"agentIds":[%q],"environmentIds":[%q],"vaultIds":[%q]}}`, id("agent_"), id("env_"), id("vlt_"))
+	objs := mustRender(t, "agent-kourier", "agent-kourier", "-f", values("cma-managed"),
+		"--set-json", "addons.cma.managedAgents.allowlist="+entry)
+	var cm corev1.ConfigMap
+	find(t, objs, "ConfigMap", "agent-kourier-cma-allowlist", &cm)
+	var got map[string]map[string][]string
+	if err := json.Unmarshal([]byte(cm.Data["allowlist.json"]), &got); err != nil {
+		t.Fatalf("allowlist.json: %v", err)
+	}
+	want := map[string][]string{"agentIds": {id("agent_")}, "environmentIds": {id("env_")}, "vaultIds": {id("vlt_")}}
+	if !reflect.DeepEqual(got["team-a"], want) {
+		t.Errorf("allowlist.json team-a = %v, want the three 128-character IDs", got["team-a"])
+	}
+}
 
 // TestCMAManagedAgents is the golden file of ci/cma-managed-values.yaml, said in assertions: with managed agents and no single agent,
 // the CRD, the ClusterRole, the allowlist mounted where CMA_ALLOWLIST_FILE names it, the ServiceAccount token, egress to the API server,

@@ -21,7 +21,20 @@ import (
 const (
 	maxDigests  = 4
 	maxVaultIDs = 16
-	maxIDLen    = 128
+	maxIDLen    = MaxIDLength
+)
+
+// MaxIDLength is maxIDLen, exported for the operator's allowlist (package config), which holds its IDs to the same cap
+// so that it cannot name an ID no ClaudeManagedAgent may carry.
+const MaxIDLength = 128
+
+// AgentIDPattern, EnvironmentIDPattern and VaultIDPattern are the literals of agentIDPattern, environmentIDPattern and
+// vaultIDPattern below, exported for the operator's allowlist (package config), which holds its IDs to the same shapes.
+// The chart's values schema copies them for the allowlist, and package config's tests hold the copies equal.
+const (
+	AgentIDPattern       = `^agent_[A-Za-z0-9]+$`
+	EnvironmentIDPattern = `^env_[A-Za-z0-9]+$`
+	VaultIDPattern       = `^vlt_[A-Za-z0-9]+$`
 )
 
 // The shapes of the IDs and digests; each literal equals the Pattern marker of its field. The ID prefixes are those of
@@ -32,9 +45,9 @@ const (
 // CMA_VAULT_IDS check already reads. Whether the agent, environment or vault exists is the API's to say when a session
 // is created. A digest is sha256: and the hex SHA-256 of a caller's token.
 var (
-	agentIDPattern       = regexp.MustCompile(`^agent_[A-Za-z0-9]+$`)
-	environmentIDPattern = regexp.MustCompile(`^env_[A-Za-z0-9]+$`)
-	vaultIDPattern       = regexp.MustCompile(`^vlt_[A-Za-z0-9]+$`)
+	agentIDPattern       = regexp.MustCompile(AgentIDPattern)
+	environmentIDPattern = regexp.MustCompile(EnvironmentIDPattern)
+	vaultIDPattern       = regexp.MustCompile(VaultIDPattern)
 	digestPattern        = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 )
 
