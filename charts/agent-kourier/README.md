@@ -823,3 +823,10 @@ If `podDisruptionBudget` is enabled, switch it off or to `maxUnavailable` before
 zero (see values.yaml).
 
 `store.type: sqlite` uses the Recreate strategy and is not affected.
+
+## Trademarks
+
+Agent Kourier is an independent open-source project, not affiliated with, sponsored by or endorsed by
+Anthropic, Slack (Salesforce), Microsoft, Google, Atlassian or Linear. Claude, Claude Managed Agents, Slack,
+Microsoft Teams, GitHub, Google AX, Jira, Bitbucket, Linear and the other product names here are their owners'
+names and marks.
