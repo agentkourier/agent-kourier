@@ -21,8 +21,8 @@ The guides assume you know Kubernetes and Helm, and link to [explanation](../exp
 - [Connect a generic A2A agent](connect-a2a-agent.md): any agent that streams A2A over JSON-RPC.
 - [Connect the AX add-on](connect-ax.md): a launcher the chart runs beside Agent Kourier that starts a Google AX Task
   from your template, with your agent image, for each turn (experimental).
-- [Connect Claude Managed Agents](connect-claude-managed-agents.md): an agent in Claude Managed Agents, through the
-  add-on the chart runs beside Agent Kourier (experimental).
+- [Connect Claude Managed Agents](connect-claude-managed-agents.md): agents in Claude Managed Agents, one per ClaudeManagedAgent a
+  team declares, through the add-on the chart runs beside Agent Kourier (experimental).
 - [Write an add-on on the kit](write-an-add-on.md): a new add-on in this repository, from the kit's reference backend
   to the tests that drive it on SQLite and Postgres.
 - [Let the agent ask questions](agent-questions.md): answers from the thread.

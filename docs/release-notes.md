@@ -42,7 +42,8 @@ add-on serves each accepted one at a path of its own, to the callers whose token
 - **Changes without a restart.** A new resource, a change of digests, vaults, agent or environment, a deletion, or an
   allowlist edit applies while the add-on runs and cuts no other agent's turns. A new agent or environment ID moves the
   agent's threads to new sessions, with no notice in the thread; a deletion fails the agent's running turns and archives
-  its sessions ([Changes while it is served](reference/claude-managed-agents.md#changes-while-it-is-served)).
+  its sessions; one whose archive fails waits for the upkeep, once idle for `SESSION_IDLE_TTL`, or the next
+  restart ([Changes while it is served](reference/claude-managed-agents.md#changes-while-it-is-served)).
 - **Places at the cap are kept.** An agent already served keeps its place, across restarts and a change of leader, as its
   `Accepted` condition says; a free place goes to the oldest waiting agent. After the cap is lowered, the oldest of
   those served keep their places ([Places at the cap](reference/claude-managed-agents.md#places-at-the-cap)).

@@ -4,7 +4,7 @@ Agent Kourier talks to every agent in one way: streaming A2A, through an AgentBa
 Binding do not serve A2A, and some teams want an agent to start from.
 
 An add-on is an optional component, kept and released in this repository, that does a job which does not belong in the
-broker. One add-on puts an A2A endpoint in front of an agent that has none, and another is an agent of its own that
+broker. One add-on puts A2A endpoints in front of agents that have none, and another is an agent of its own that
 serves A2A. A Binding reaches either like any other agent.
 
 ## What makes a component an add-on

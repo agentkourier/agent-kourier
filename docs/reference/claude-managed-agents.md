@@ -176,13 +176,14 @@ included. The single agent takes the first place, and the accepted `ClaudeManage
 - **Places are kept.** An agent already served keeps its place. A free place goes to the oldest waiting agent, by
   `creationTimestamp`, then namespace and name. A change to one agent, or to the allowlist, never takes another's place.
 - **Across restarts and takeovers.** An agent whose `Accepted` condition, as the leader last wrote it, is `True` holds
-  its place. A replica that restarts, or a standby that takes over, goes by that condition.
+  its place. A replica that restarts, or a standby that takes over, goes by that condition, even one the last leader
+  wrote before a later change, and by its own reading only for an agent with no condition written.
 - **The window before a status is written.** A change of places that the leader has not yet written to the status
   (writes come at most once every 10 seconds per object) is decided again by the replica that takes over, from its own
   reading of the cluster and the allowlist.
 - **A lowered cap.** The setting is read at start, so a lower value takes effect when the add-on restarts with it. When
   more agents hold places than it gives, the oldest of them keep theirs. The rest get `AgentLimitReached`, and the
-  restore lets go of their stored sessions, as of any agent not served ([Restarts](#restarts)).
+  restore archives their sessions and forgets their contexts, as of any agent not served ([Restarts](#restarts)).
 - **Past the cap.** An agent left out has `AgentLimitReached` and its path answers 404, even when it is older than one
   served. It is served once a place is free and no older agent waits.
 
@@ -200,7 +201,9 @@ Every change below takes effect without a restart, and none of them cuts a runni
 - **Deleted, or no longer accepted (a removal).** The path answers 404 from then on. Each running turn of the agent is
   interrupted in its session and fails with "The agent was removed from the adapter, so the adapter ended this turn."
   Each of its sessions is archived, a session a turn still holds once that turn ends, and its contexts are forgotten
-  with their tasks. A session that fails to archive keeps its context in the store, for the upkeep or the next restore.
+  with their tasks. A session that fails to archive is logged, and the removal does not try it again: it keeps its
+  context in the store, for the upkeep once it has been idle for `SESSION_IDLE_TTL`, or for the next restart or takeover
+  ([When the first reading is slow](#when-the-first-reading-is-slow) says when that one leaves it too).
   An agent loses acceptance when an allowlist change drops its namespace or one of its IDs, or when its spec turns
   invalid.
 - **Deleted and made again under its name.** The new object has another uid, so it is a new agent: it takes no session,
@@ -209,8 +212,10 @@ Every change below takes effect without a restart, and none of them cuts a runni
 - **Accepted again with the same uid.** An object that loses acceptance and regains it during one leader's lead is the
   same agent. Before it is served again the leader archives every session that Claude Managed Agents still lists for
   it, and forgets its stored contexts with their tasks, so it resumes none of them. It stays `Ready=False` with the
-  reason `Pending`, and its path answers 404, until that has succeeded. If a takeover comes between, the new leader
-  restores it as any served agent: a session that its removal failed to archive is kept.
+  reason `Pending`, and its path answers 404, until that has succeeded. If a takeover comes between, a session that its
+  removal failed to archive may be kept. A takeover while the object is still not accepted, whose first reading is in
+  time, tries that archive again with the other agents not served, and keeps the session only if it fails again. A
+  takeover once it is accepted again restores it as any served agent, and keeps the session.
 
 ### An answer to a paused task after a change
 
@@ -223,9 +228,9 @@ archived.
   or as a new object under its name, an answer finds no task.
 - **An answer whose turn already runs in its session** when the change comes keeps its task. On a retirement it ends in
   the old session; on a removal it fails as every running turn does.
-- **An answer that reached the add-on before a retirement, but has no session yet,** fails its task with "The agent's
-  session for this task has ended, so the adapter could not take the answer." Before a removal, it gets an error and
-  runs no turn.
+- **An answer that reached the add-on before a retirement, but has no session yet,** either fails its task with "The
+  agent's session for this task has ended, so the adapter could not take the answer.", or finds the task forgotten, as
+  after a retirement. Before a removal, it gets an error and runs no turn.
 - **A turn that pauses in a session being let go of** has its task forgotten once the pause is stored, so an answer to
   it finds no task.
 
@@ -466,8 +471,9 @@ and long, at least 32 random bytes (`openssl rand -hex 32`).
 
 With `CMA_AGENT_ID` and `CMA_ENVIRONMENT_ID` both unset, the add-on serves only `ClaudeManagedAgent`s:
 
-- `AUTH_TOKEN_FILE` is not needed. The add-on exits with code 1, once it has opened its store, when it is set:
-  `AUTH_TOKEN_FILE is set without CMA_AGENT_ID and CMA_ENVIRONMENT_ID`, since its tokens would open nothing.
+- `AUTH_TOKEN_FILE` is not needed. When it is set, the add-on exits with code 1: with
+  `AUTH_TOKEN_FILE is set without CMA_AGENT_ID and CMA_ENVIRONMENT_ID` once it has opened its store, since its tokens
+  would open nothing, or earlier, before it opens its store, when the file cannot be read or holds no token.
 - `/a2a` and `/a2a/.well-known/agent-card.json` answer 404, on the leader and on a standby.
 - `AUTH_DISABLED=true` opens nothing. It is still refused unless `LISTEN_ADDR` is a loopback address, and when it is
   accepted the add-on logs a WARN that it opens nothing. Each agent's path checks its digests whatever it is.

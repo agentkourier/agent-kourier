@@ -124,8 +124,8 @@ Without a broker, each of these is code in every agent that talks to chat:
   advertises streaming use the same `Binding`. Changing the runtime leaves the chat
   configuration as it is.
 - **Add-ons** (experimental). Optional components in this repository, released and signed under the same version and run
-  by an opt-in block of the chart. The Claude Managed Agents add-on is an A2A server in front of an agent in Claude
-  Managed Agents (each thread is a session, and `always_ask` tool calls wait on Approve and Deny in the thread). The AX
+  by an opt-in block of the chart. The Claude Managed Agents add-on is an A2A server in front of agents in Claude
+  Managed Agents, one per ClaudeManagedAgent a team declares (each thread is a session, and `always_ask` tool calls wait on Approve and Deny in the thread). The AX
   add-on runs a Google AX Task from a template for each accepted turn and reports its result in the thread. See
   [Add-ons](docs/explanation/add-ons.md),
   [Connect Claude Managed Agents](docs/how-to/connect-claude-managed-agents.md) and

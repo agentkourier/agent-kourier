@@ -58,6 +58,12 @@ endpoint (`PUBLIC_URL`) and the version.
 `OIDC`, if set, builds the verifier of an OIDC caller check (package `auth/oidc`). Without it
 the add-on does not read the `OIDC_*` variables.
 
+`CallerCheckOptional` lets the add-on start with no caller check: no `AUTH_TOKEN_FILE` and no OIDC. It then serves
+nothing at `/a2a` or its card, which answer 404, and only its agent endpoints (`AgentEndpoints`, below) take A2A
+requests, behind their digests; `AUTH_DISABLED` opens nothing. Without it, an add-on with no caller check is refused at
+start unless `AUTH_DISABLED=true`. An add-on that still serves an agent at `/a2a` should leave it unset: the Claude
+Managed Agents add-on sets it only when no single agent is configured.
+
 Echo has no command of its own. An add-on's `main` is one line, `runtime.Main`, with the version set at build time, as
 in `addons/ax/cmd/agent/main.go`:
 
@@ -152,19 +158,20 @@ inner one's hooks itself.
 | Hook | Implement it when | Used by |
 |---|---|---|
 | `MessageValidator` | The backend cannot take some messages. `ValidateMessage` checks a new message, or an answer to a paused task, before a turn starts. An error wrapping `runtime.ErrBusy` returns A2A code `-32004`, which lets the broker keep a new message queued for retry. Other errors return invalid parameters. In either case, the kit starts no turn, records no message ID, and leaves a paused task paused. | Echo, both add-ons |
-| `MessageAdmission` | A new message must reserve backend capacity. The kit holds the reservation through the turn and releases it after cleanup, or when dispatch fails. | AX (running slots) |
+| `MessageAdmission` | A new message must reserve backend capacity. The kit holds the reservation through the turn and releases it after cleanup, or when dispatch fails. | AX (running slots), Claude Managed Agents (each agent's running turns) |
 | `CancelAdmission` | The backend must record a cancellation decision before the SDK can cancel a turn. The hook can reject the request while the original turn continues. | AX (serializes cancellation with results) |
-| `Restorer` | The backend needs to reconcile its state on takeover before the kit fails interrupted turns. Its error stops the takeover. | Claude Managed Agents (sessions), AX (launch records and legacy paused turns) |
+| `Restorer` | The backend needs to reconcile its state on takeover before the kit fails interrupted turns. Its error stops the takeover. | Claude Managed Agents (its agents and their sessions), AX (launch records and legacy paused turns) |
 | `Interrupter` | The backend must act on the tasks a takeover failed, before the leader serves. | Claude Managed Agents (interrupts their sessions) |
 | `ContextReleaser` | The backend keeps a context outside the store. The upkeep calls `ReleaseContext` for each context idle past `SESSION_IDLE_TTL` with no turn running, then forgets the context and its tasks. An error leaves the context for the next sweep. Wrap `runtime.ErrContextBusy` when a turn of it has begun since the store listed it. Without the hook, the store deletes idle contexts in its own transaction. | Claude Managed Agents (archives the session) |
 | `IdleReporter` | The add-on counts what the store's own deletion of idle contexts removed. | Optional |
 | `TurnClassifier` | Some failed turns have an outcome of their own in the turns metric. | Claude Managed Agents and AX (timeouts) |
-| `Describer` | The `listening` log line should report settings of the add-on's own. | Optional |
+| `Describer` | The `listening` log line should report settings of the add-on's own. | Claude Managed Agents (its agent, bounds and timeout) |
 | `Readiness` | Another server answers for the add-on's readiness: `/readyz` is its handler. | Optional |
 | `Routes` | The add-on serves routes of its own beside the kit's. | Optional |
 | `LeaderRoutes` | A custom HTTP endpoint must run on the serving leader. Standbys route requests to the leader. The add-on authenticates the request. | AX (start and result callbacks) |
-| `LeaderWorker` | The leader runs background work that stops when its context ends. | AX (Task cleanup) |
-| `io.Closer` | The backend owns resources that need to close when the runtime stops. After stopping turns and leader work, the kit closes the backend before releasing the lease and closing the store. | AX (RPC connection and detached launch calls) |
+| `AgentEndpoints` | The add-on serves agents of its own under `/a2a/agents/`, each with its own card, its own caller (the owner of its tasks and contexts) and its own token digests, beside or instead of `/a2a`. The kit calls `MountAgents` once before it listens, on a standby too: the handler runs on the serving leader, and a standby forwards to it. `build` makes an endpoint at any time; `SetDigests` replaces its digests for the next request. The settings' caller check and `AUTH_DISABLED` do not apply to it. | Claude Managed Agents (one per `ClaudeManagedAgent`) |
+| `LeaderWorker` | The leader runs background work that stops when its context ends. | AX (Task cleanup), Claude Managed Agents (writes its agents' status) |
+| `io.Closer` | The backend owns resources that need to close when the runtime stops. After stopping turns and leader work, the kit closes the backend before releasing the lease and closing the store. | AX (RPC connection and detached launch calls), Claude Managed Agents (stops its watch of the cluster and its allowlist re-read) |
 
 ```go
 --8<-- "echo.go:validate"
