@@ -77,7 +77,9 @@ type Addon[S Store] struct {
 	// Settings are the add-on's own variables, read before the shared ones (settings.Spec.Vars).
 	Settings []settings.Var
 	// OIDC, if set, makes OIDC_ISSUER, OIDC_AUDIENCE and OIDC_SUBJECT a caller check of their own: it builds the
-	// verifier (package auth/oidc), which the kit does not link unless the add-on does.
+	// verifier (package auth/oidc), which the kit does not link unless the add-on does. The verifier must return the
+	// subject it was built with as the caller: an agent endpoint (AgentEndpoints) may not run as that subject, and the
+	// kit refuses one only by that name.
 	OIDC func(issuer, audience, subject string) (auth.Verifier, error)
 	// Card is what the agent card says of the add-on.
 	Card Card

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"iter"
 	"log/slog"
 	"net"
 	"net/http"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/a2aproject/a2a-go/v2/a2aclient"
+	"github.com/a2aproject/a2a-go/v2/a2asrv"
 
 	"github.com/agentkourier/agent-kourier/addons/kit/auth"
 	"github.com/agentkourier/agent-kourier/addons/kit/settings"
@@ -608,5 +610,83 @@ func TestALateAgentMountMountsNothing(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), `"msg":"mounted no agent endpoint: mount works only while MountAgents runs"`) {
 		t.Fatalf("the log = %s", logs.String())
+	}
+}
+
+// ending is agents whose turn of "await" runs until end is closed and then fails, as a backend that ends the turns of
+// an agent it removes does; any other turn is scripted's.
+type ending struct {
+	*agents
+	end chan struct{}
+}
+
+func (b ending) Execute(ctx context.Context, ec *a2asrv.ExecutorContext) iter.Seq2[a2a.Event, error] {
+	if len(ec.Message.Parts) == 0 || ec.Message.Parts[0] == nil || ec.Message.Parts[0].Text() != "await" {
+		return b.agents.Execute(ctx, ec)
+	}
+	return func(yield func(a2a.Event, error) bool) {
+		if !yield(a2a.NewSubmittedTask(ec, ec.Message), nil) || !yield(a2a.NewStatusUpdateEvent(ec, a2a.TaskStateWorking, nil), nil) {
+			return
+		}
+		select {
+		case <-b.end:
+			yield(a2a.NewStatusUpdateEvent(ec, a2a.TaskStateFailed, a2a.NewMessage(a2a.MessageRoleAgent, a2a.NewTextPart("removed"))), nil)
+		case <-ctx.Done():
+			yield(nil, ctx.Err())
+		}
+	}
+}
+
+// Close ends the endpoint for new requests alone: a stream it let in before stays open, and so does its turn, though
+// no request, the same caller's included, reaches the endpoint any more; the turn ends when the backend ends it, and
+// the stream with it.
+func TestAClosedAgentEndpointKeepsTheTurnsItLetIn(t *testing.T) {
+	b := ending{agents: &agents{scripted: &scripted{}, specs: []EndpointSpec{agentA}}, end: make(chan struct{})}
+	r := startRun(t, testAddon(newFakeStore(), b), nil, Options{})
+	ep := b.endpoint(agentA.Path)
+	ep.SetDigests(digestsOf(t, agentTokenA))
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	a := agentClient(t, r.base+agentA.Path, agentTokenA)
+	ids := make(chan a2a.TaskID, 1)
+	streamed := make(chan a2a.TaskState, 1)
+	go func() {
+		var last a2a.TaskState
+		for ev, err := range a.SendStreamingMessage(ctx, &a2a.SendMessageRequest{Message: message("m1", "await", "c1", "")}) {
+			if err != nil {
+				break
+			}
+			if id := taskOf(ev); id != "" {
+				select {
+				case ids <- id:
+				default:
+				}
+			}
+			if s := stateOf(ev); s != "" {
+				last = s
+			}
+		}
+		streamed <- last
+	}()
+	id := taskID(ctx, t, ids)
+
+	ep.Close()
+	if _, err := a.CancelTask(ctx, &a2a.CancelTaskRequest{ID: id}); err == nil {
+		t.Fatal("the caller's cancel through the closed endpoint was accepted")
+	}
+	select {
+	case got := <-streamed:
+		t.Fatalf("the stream ended on %q at the close, want it open", got)
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(b.end)
+	select {
+	case got := <-streamed:
+		if got != a2a.TaskStateFailed {
+			t.Fatalf("the stream ended on %q, want the backend's failed", got)
+		}
+	case <-ctx.Done():
+		t.Fatal("the stream did not end with its turn")
 	}
 }
