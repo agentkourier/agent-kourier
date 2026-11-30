@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -158,8 +159,9 @@ func Run[S Store](ctx context.Context, a Addon[S], cfg settings.Config, own sett
 		})
 	}
 	if r, ok := backend.(AgentEndpoints); ok {
-		build := func(spec EndpointSpec) *AgentEndpoint {
-			return agentEndpoint(a, shared, spec, cfg.AuthHeader, log, refusedIn(tel))
+		callers := newAgentCallers(cfg)
+		build := func(spec EndpointSpec) (*AgentEndpoint, error) {
+			return agentEndpoint(a, shared, spec, callers, cfg.AuthHeader, log, refusedIn(tel))
 		}
 		if err := mountAgents(r, local, mux, router, build, log); err != nil {
 			return err
@@ -365,72 +367,131 @@ func endpoint[S Store](a Addon[S], sh *shared, check *auth.Check, publicURL stri
 	return mux
 }
 
-// AgentEndpoint is one agent's A2A endpoint and its card (AgentEndpoints), behind a caller check of its own whose
-// verifier SetVerifier sets. Until it is set, and once it is set to nil, every request is refused with 401. The
-// settings' caller check does not apply to it: AUTH_DISABLED leaves it closed.
+// AgentEndpoint is one agent's A2A endpoint and its card (AgentEndpoints), behind a caller check of its own: a request
+// must carry, in AUTH_HEADER, a token whose digest is one of the endpoint's digests (SetDigests), and runs as the
+// endpoint's caller (EndpointSpec.Caller). Until digests are set, and while the set is empty, every request is refused
+// with 401. The settings' caller check does not apply to it: AUTH_DISABLED leaves it closed, and the tokens of
+// AUTH_TOKEN_FILE are not its own.
 type AgentEndpoint struct {
-	path     string
-	rpc      http.Handler // the JSON-RPC handler, behind the check
-	card     http.Handler // the card, behind the check
-	verifier swappable
+	path    string
+	caller  string
+	header  string
+	rpc     http.Handler // the JSON-RPC handler, behind the check
+	card    http.Handler // the card, behind the check
+	digests atomic.Pointer[auth.Digests]
+	closed  atomic.Bool
+	release func() // gives the caller back to the add-on's agents
+	once    sync.Once
 }
 
-// SetVerifier makes v the endpoint's verifier from the next request on. A request it lets in runs as the caller v
-// returns, the owner of the tasks it creates. A request already let in, and the turn it runs, go on: a turn that the
-// previous verifier let in can still be resubscribed to and canceled by a caller that v lets in, if it returns the
-// same caller.
-func (e *AgentEndpoint) SetVerifier(v auth.Verifier) { e.verifier.set(v) }
+// SetDigests makes set the endpoint's accepted digests from the next request on. A request already let in, and the
+// turn it runs, go on, and since the caller stays the endpoint's, a token of the new set can still resubscribe to and
+// cancel that turn.
+func (e *AgentEndpoint) SetDigests(set auth.Digests) { e.digests.Store(&set) }
 
-// ServeHTTP serves the endpoint at its path and its card at the path plus CardPath, and answers 404 on any other path.
+// Close ends the endpoint: from then on it answers 404, and its caller is free for another endpoint. Requests it has
+// let in, and their turns, go on. It may be called more than once.
+func (e *AgentEndpoint) Close() {
+	e.once.Do(func() {
+		e.closed.Store(true)
+		e.release()
+	})
+}
+
+// ServeHTTP serves the endpoint at its path and its card at the path plus CardPath, and answers 404 on any other path,
+// and on every path once it is closed.
 func (e *AgentEndpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	switch r.URL.Path {
-	case e.path:
+	switch {
+	case e.closed.Load():
+		http.NotFound(w, r)
+	case r.URL.Path == e.path:
 		e.rpc.ServeHTTP(w, r)
-	case e.path + CardPath:
+	case r.URL.Path == e.path+CardPath:
 		e.card.ServeHTTP(w, r)
 	default:
 		http.NotFound(w, r)
 	}
 }
 
-// agentEndpoint builds the endpoint spec describes over what sh shares. Its check names header (AUTH_HEADER, which
-// the verifiers an add-on sets are meant to read) in each refusal it logs to log, challenges with Bearer when header is
-// Authorization, and tells refused of each refusal.
-func agentEndpoint[S Store](a Addon[S], sh *shared, spec EndpointSpec, header string, log *slog.Logger, refused func(auth.Reason)) *AgentEndpoint {
-	e := &AgentEndpoint{path: spec.Path}
-	check := &auth.Check{Verifier: &e.verifier, Bearer: strings.EqualFold(header, "Authorization"), Header: header, Log: log, Refused: refused}
-	e.rpc = check.Wrap(sh.rpc())
-	e.card = check.Wrap(a2asrv.NewStaticAgentCardHandler(card(spec.Card, a.Version, spec.PublicURL)))
-	return e
-}
-
-// swappable is a verifier that another replaces atomically. Without one it refuses every request.
-type swappable struct {
-	v atomic.Pointer[auth.Verifier]
-}
-
-func (s *swappable) set(v auth.Verifier) {
-	if v == nil {
-		s.v.Store(nil)
-		return
-	}
-	s.v.Store(&v)
-}
+// agentVerifier is an endpoint's check: its digests, as its caller.
+type agentVerifier AgentEndpoint
 
 // Verify implements auth.Verifier.
-func (s *swappable) Verify(r *http.Request) (string, error) {
-	v := s.v.Load()
-	if v == nil {
-		return "", auth.ErrInvalid
+func (e *agentVerifier) Verify(r *http.Request) (string, error) {
+	var set auth.Digests
+	if d := e.digests.Load(); d != nil {
+		set = *d
 	}
-	return (*v).Verify(r)
+	return auth.DigestVerifier{Header: e.header, Set: set, Caller: e.caller}.Verify(r)
+}
+
+// agentCallers are the callers of the add-on's live agent endpoints, which no two share, and the callers no endpoint
+// may run as: the legacy endpoint's.
+type agentCallers struct {
+	reserved []string // auth.Caller, and the OIDC subject when OIDC is the check
+	mu       sync.Mutex
+	live     map[string]bool
+}
+
+func newAgentCallers(cfg settings.Config) *agentCallers {
+	c := &agentCallers{reserved: []string{auth.Caller}, live: map[string]bool{}}
+	if cfg.OIDCSubject != "" {
+		c.reserved = append(c.reserved, cfg.OIDCSubject)
+	}
+	return c
+}
+
+// claim makes caller a live endpoint's, and returns what gives it back. It refuses an empty caller, the legacy
+// endpoint's, and one that a live endpoint has.
+func (c *agentCallers) claim(caller string) (func(), error) {
+	if caller == "" {
+		return nil, errors.New("runtime: an agent endpoint needs a caller")
+	}
+	if slices.Contains(c.reserved, caller) {
+		return nil, fmt.Errorf("runtime: an agent endpoint cannot run as %q, the caller of the %s endpoint", caller, A2APath)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.live[caller] {
+		return nil, fmt.Errorf("runtime: an agent endpoint runs as %q already: close it first", caller)
+	}
+	c.live[caller] = true
+	return func() {
+		c.mu.Lock()
+		delete(c.live, caller)
+		c.mu.Unlock()
+	}, nil
+}
+
+// agentEndpoint builds the endpoint spec describes over what sh shares, once callers has given it spec.Caller. Its
+// check reads the token from header (AUTH_HEADER), challenges with Bearer when header is Authorization, logs each
+// refusal to log, and tells refused, and spec.Refused if set, of it.
+func agentEndpoint[S Store](a Addon[S], sh *shared, spec EndpointSpec, callers *agentCallers, header string, log *slog.Logger,
+	refused func(auth.Reason)) (*AgentEndpoint, error) {
+	release, err := callers.claim(spec.Caller)
+	if err != nil {
+		return nil, err
+	}
+	e := &AgentEndpoint{path: spec.Path, caller: spec.Caller, header: header, release: release}
+	tell := refused
+	if spec.Refused != nil {
+		tell = func(reason auth.Reason) {
+			refused(reason)
+			spec.Refused(reason)
+		}
+	}
+	check := &auth.Check{Verifier: (*agentVerifier)(e), Bearer: strings.EqualFold(header, "Authorization"), Header: header, Log: log, Refused: tell}
+	e.rpc = check.Wrap(sh.rpc())
+	e.card = check.Wrap(a2asrv.NewStaticAgentCardHandler(card(spec.Card, a.Version, spec.PublicURL)))
+	return e, nil
 }
 
 // mountAgents calls the backend's MountAgents with a mount that registers each prefix on local, the leader's
 // handler, and on mux, through router, as LeaderRoutes does, and with build. It refuses a prefix that is not a subtree
-// pattern under AgentsPath, has a wildcard, or comes twice; mount mounts nothing, and logs it, once MountAgents has
-// returned.
-func mountAgents(r AgentEndpoints, local, mux *http.ServeMux, router http.Handler, build func(EndpointSpec) *AgentEndpoint, log *slog.Logger) error {
+// pattern under AgentsPath, has a wildcard or a space, or comes twice; mount mounts nothing, and logs it, once
+// MountAgents has returned.
+func mountAgents(r AgentEndpoints, local, mux *http.ServeMux, router http.Handler, build func(EndpointSpec) (*AgentEndpoint, error),
+	log *slog.Logger) error {
 	var (
 		mu      sync.Mutex
 		done    bool
@@ -443,7 +504,7 @@ func mountAgents(r AgentEndpoints, local, mux *http.ServeMux, router http.Handle
 		switch {
 		case done:
 			log.Error("mounted no agent endpoint: mount works only while MountAgents runs", "prefix", prefix)
-		case !strings.HasPrefix(prefix, AgentsPath) || !strings.HasSuffix(prefix, "/") || strings.ContainsAny(prefix, "{}") || mounted[prefix]:
+		case !strings.HasPrefix(prefix, AgentsPath) || !strings.HasSuffix(prefix, "/") || strings.ContainsAny(prefix, "{} \t") || mounted[prefix]:
 			refused = append(refused, fmt.Sprintf("%q", prefix))
 		default:
 			mounted[prefix] = true
@@ -456,7 +517,7 @@ func mountAgents(r AgentEndpoints, local, mux *http.ServeMux, router http.Handle
 	done = true
 	if len(refused) > 0 {
 		return fmt.Errorf("runtime: the backend mounted agent endpoints at %s: each must be a subtree under %s, "+
-			"with no wildcard, mounted once", strings.Join(refused, ", "), AgentsPath)
+			"with no wildcard or space, mounted once", strings.Join(refused, ", "), AgentsPath)
 	}
 	return nil
 }

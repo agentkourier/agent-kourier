@@ -1,9 +1,12 @@
 package auth
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -73,9 +76,6 @@ func TestDigestsAccepts(t *testing.T) {
 	if (Digests{}).Accepts(tokenA) || NewDigests().Accepts("") {
 		t.Fatal("an empty set accepted a token")
 	}
-	if got := set.Len(); got != 2 {
-		t.Fatalf("Len = %d, want 2", got)
-	}
 }
 
 // NewDigests copies what it is given: changing the caller's slice later changes no set.
@@ -142,6 +142,11 @@ func TestDigestVerifierFailsClosed(t *testing.T) {
 		"no digests": {Header: "Authorization", Caller: "claudemanagedagent:team-a/triage"},
 	} {
 		t.Run(name, func(t *testing.T) {
+			req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/a2a", nil)
+			req.Header.Set("Authorization", "Bearer "+tokenA)
+			if caller, err := v.Verify(req); caller != "" || !errors.Is(err, ErrInvalid) {
+				t.Fatalf("Verify = %q, %v; want no caller and ErrInvalid", caller, err)
+			}
 			if status, _, _, reason := serve(t, &Check{Verifier: v, Bearer: true}, set); status != http.StatusUnauthorized || reason != ReasonInvalid {
 				t.Fatalf("status %d reason %q, want 401 invalid", status, reason)
 			}

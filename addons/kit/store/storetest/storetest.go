@@ -536,8 +536,12 @@ func testSettleInterruptedSkipsATask(t *testing.T, h Harness) {
 	log := &warnings{}
 	s, clk := openWith(t, h, store.TaskOptions{}, slog.New(log))
 	ctx := context.Background()
-	for _, id := range []string{"a-broken", "b-raced", "c-fine"} {
+	for _, id := range []string{"b-raced", "c-fine"} {
 		mustCreate(t, s, task(id, "c1", a2a.TaskStateWorking, nil))
+	}
+	// Another caller's, so that the settlement's owner of an unreadable task is read from its row.
+	if _, err := s.Create(other, task("a-broken", "c1", a2a.TaskStateWorking, nil)); err != nil {
+		t.Fatal(err)
 	}
 	// A record that is JSON, which Postgres keeps, but no task.
 	if err := s.Write(ctx, func(q store.Querier) error {
@@ -566,7 +570,7 @@ func testSettleInterruptedSkipsATask(t *testing.T, h Harness) {
 		!slices.Equal(done.Unreadable, []a2a.TaskInfo{{TaskID: "a-broken", ContextID: "c1"}}) || done.Interrupted() != 2 {
 		t.Fatalf("SettleInterrupted = %+v, want c-fine failed, a-broken failed unread and b-raced skipped", done)
 	}
-	if want := map[a2a.TaskID]string{"a-broken": "agent-kourier", "c-fine": "agent-kourier"}; !maps.Equal(done.Owners, want) {
+	if want := map[a2a.TaskID]string{"a-broken": "someone-else", "c-fine": "agent-kourier"}; !maps.Equal(done.Owners, want) {
 		t.Fatalf("SettleInterrupted's owners = %v, want the failed tasks' alone, unreadable ones too", done.Owners)
 	}
 	store.SetFenceForTest(s.DB, nil)

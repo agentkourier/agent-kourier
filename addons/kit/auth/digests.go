@@ -43,9 +43,6 @@ func NewDigests(ds ...Digest) Digests {
 	return Digests{digests: slices.Clone(ds)}
 }
 
-// Len is how many digests the set holds.
-func (d Digests) Len() int { return len(d.digests) }
-
 // Accepts reports whether token's digest is one of the set. It compares in constant time, as Tokens.Accepts does.
 func (d Digests) Accepts(token string) bool {
 	return matches(d.digests, sha256.Sum256([]byte(token)))

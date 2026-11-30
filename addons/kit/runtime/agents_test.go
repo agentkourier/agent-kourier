@@ -10,6 +10,8 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -20,6 +22,7 @@ import (
 	"github.com/a2aproject/a2a-go/v2/a2aclient"
 
 	"github.com/agentkourier/agent-kourier/addons/kit/auth"
+	"github.com/agentkourier/agent-kourier/addons/kit/settings"
 )
 
 // Fake agent tokens: obviously not real credentials.
@@ -29,17 +32,12 @@ const (
 	agentTokenB     = "fake-team-b-token"
 )
 
-// The two agents the tests serve, and the callers their checks run them as.
+// The two agents the tests serve, with the callers their requests run as.
 var (
 	agentA = EndpointSpec{Path: AgentsPath + "team-a/one", PublicURL: "http://kit.test/a2a/agents/team-a/one",
-		Card: Card{Name: "team-a/one", Description: "team A's agent"}}
+		Card: Card{Name: "team-a/one", Description: "team A's agent"}, Caller: "claudemanagedagent:team-a/one"}
 	agentB = EndpointSpec{Path: AgentsPath + "team-b/two", PublicURL: "http://kit.test/a2a/agents/team-b/two",
-		Card: Card{Name: "team-b/two", Description: "team B's agent"}}
-)
-
-const (
-	callerA = "claudemanagedagent:team-a/one"
-	callerB = "claudemanagedagent:team-b/two"
+		Card: Card{Name: "team-b/two", Description: "team B's agent"}, Caller: "claudemanagedagent:team-b/two"}
 )
 
 // agents is scripted with agent endpoints (AgentEndpoints), as a backend that serves several agents is: MountAgents
@@ -52,17 +50,23 @@ type agents struct {
 
 	mu    sync.Mutex
 	eps   map[string]*AgentEndpoint // by Path
-	build func(EndpointSpec) *AgentEndpoint
+	errs  []error                   // what build refused in MountAgents
+	build func(EndpointSpec) (*AgentEndpoint, error)
 	mount func(string, http.Handler)
 }
 
 var _ AgentEndpoints = (*agents)(nil)
 
-func (b *agents) MountAgents(mount func(prefix string, h http.Handler), build func(EndpointSpec) *AgentEndpoint) {
+func (b *agents) MountAgents(mount func(prefix string, h http.Handler), build func(EndpointSpec) (*AgentEndpoint, error)) {
 	b.mu.Lock()
 	b.eps, b.build, b.mount = map[string]*AgentEndpoint{}, build, mount
 	for _, spec := range b.specs {
-		b.eps[spec.Path] = build(spec)
+		ep, err := build(spec)
+		if err != nil {
+			b.errs = append(b.errs, err)
+			continue
+		}
+		b.eps[spec.Path] = ep
 	}
 	b.mu.Unlock()
 	prefixes := b.prefix
@@ -77,28 +81,57 @@ func (b *agents) MountAgents(mount func(prefix string, h http.Handler), build fu
 func (b *agents) dispatch(w http.ResponseWriter, r *http.Request) {
 	ep := b.endpoint(strings.TrimSuffix(r.URL.Path, CardPath))
 	if ep == nil {
+		ep = b.endpoint(r.URL.Path[:strings.LastIndex(r.URL.Path, "/")]) // a path under an endpoint's is the endpoint's to answer
+	}
+	if ep == nil {
 		http.NotFound(w, r)
 		return
 	}
 	ep.ServeHTTP(w, r)
 }
 
+// endpoint is the endpoint of path, or nil.
 func (b *agents) endpoint(path string) *AgentEndpoint {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.eps[path]
 }
 
-func (b *agents) add(spec EndpointSpec) *AgentEndpoint {
+// add builds the endpoint of spec and routes its path to it.
+func (b *agents) add(spec EndpointSpec) (*AgentEndpoint, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	ep := b.build(spec)
+	ep, err := b.build(spec)
+	if err != nil {
+		return nil, err
+	}
 	b.eps[spec.Path] = ep
+	return ep, nil
+}
+
+func (b *agents) mustAdd(t *testing.T, spec EndpointSpec) *AgentEndpoint {
+	t.Helper()
+	ep, err := b.add(spec)
+	if err != nil {
+		t.Fatalf("build %s: %v", spec.Path, err)
+	}
 	return ep
 }
 
-// verifierOf accepts tokens, read in Authorization, as caller.
-func verifierOf(t *testing.T, caller string, tokens ...string) auth.DigestVerifier {
+// started runs b as startRun does, and fails the test if build refused one of b's specs.
+func (b *agents) started(t *testing.T, st *fakeStore, env map[string]string, opts Options) *running {
+	t.Helper()
+	r := startRun(t, testAddon(st, b), env, opts)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(b.errs) > 0 {
+		t.Fatalf("build refused: %v", b.errs)
+	}
+	return r
+}
+
+// digestsOf is the set of tokens' digests.
+func digestsOf(t *testing.T, tokens ...string) auth.Digests {
 	t.Helper()
 	var ds []auth.Digest
 	for _, token := range tokens {
@@ -109,7 +142,46 @@ func verifierOf(t *testing.T, caller string, tokens ...string) auth.DigestVerifi
 		}
 		ds = append(ds, d)
 	}
-	return auth.DigestVerifier{Header: "Authorization", Set: auth.NewDigests(ds...), Caller: caller}
+	return auth.NewDigests(ds...)
+}
+
+// taskID is the first task ID ids gets, failing the test if none comes before ctx ends.
+func taskID(ctx context.Context, t *testing.T, ids <-chan a2a.TaskID) a2a.TaskID {
+	t.Helper()
+	select {
+	case id := <-ids:
+		return id
+	case <-ctx.Done():
+		t.Fatal("the turn's first event did not come")
+		return ""
+	}
+}
+
+// hold starts a turn that runs until it is canceled through c, and returns its task's ID and a channel that gets the
+// last state its stream yielded once the stream ends.
+func hold(ctx context.Context, t *testing.T, c *a2aclient.Client, messageID, contextID string) (a2a.TaskID, <-chan a2a.TaskState) {
+	t.Helper()
+	ids := make(chan a2a.TaskID, 1)
+	streamed := make(chan a2a.TaskState, 1)
+	go func() {
+		var last a2a.TaskState
+		for ev, err := range c.SendStreamingMessage(ctx, &a2a.SendMessageRequest{Message: message(messageID, "hold", contextID, "")}) {
+			if err != nil {
+				break
+			}
+			if id := taskOf(ev); id != "" {
+				select {
+				case ids <- id:
+				default:
+				}
+			}
+			if s := stateOf(ev); s != "" {
+				last = s
+			}
+		}
+		streamed <- last
+	}()
+	return taskID(ctx, t, ids), streamed
 }
 
 // agentClient is a client of the JSON-RPC endpoint at url, with token as its bearer.
@@ -162,14 +234,15 @@ func stateOf(ev a2a.Event) a2a.TaskState {
 }
 
 // Two agents' endpoints under AgentsPath each refuse the other's token, and the legacy endpoint's, with 401; each
-// sees only its own tasks, even of the same message and context IDs; and neither is the legacy endpoint's caller. An
-// endpoint built after Run has begun serving serves as one built in MountAgents does.
+// sees only its own tasks, even of the same message and context IDs; and neither the other agent nor the legacy
+// endpoint can read, follow, list or cancel a running turn of A's. An endpoint built after Run has begun serving
+// serves as one built in MountAgents does.
 func TestAgentEndpointsKeepTheirCallersApart(t *testing.T) {
 	st := newFakeStore()
 	b := &agents{scripted: &scripted{}, specs: []EndpointSpec{agentA}}
-	r := startRun(t, testAddon(st, b), nil, Options{})
-	b.endpoint(agentA.Path).SetVerifier(verifierOf(t, callerA, agentTokenA))
-	b.add(agentB).SetVerifier(verifierOf(t, callerB, agentTokenB))
+	r := b.started(t, st, nil, Options{})
+	b.endpoint(agentA.Path).SetDigests(digestsOf(t, agentTokenA))
+	b.mustAdd(t, agentB).SetDigests(digestsOf(t, agentTokenB))
 
 	for _, tc := range []struct {
 		name, path, token string
@@ -196,41 +269,174 @@ func TestAgentEndpointsKeepTheirCallersApart(t *testing.T) {
 	if err != nil || got.Status.State != a2a.TaskStateCompleted {
 		t.Fatalf("A's turn = %+v, %v", got, err)
 	}
-	if _, err := st.Get(asCaller(t.Context(), callerA), got.ID); err != nil {
+	if _, err := st.Get(asCaller(t.Context(), agentA.Caller), got.ID); err != nil {
 		t.Fatalf("A's task is not A's caller's: %v", err)
 	}
-	for name, c := range map[string]*a2aclient.Client{
+	others := map[string]*a2aclient.Client{
 		"B": agentClient(t, r.base+agentB.Path, agentTokenB), "the legacy endpoint": clientOf(t, r.base, fakeToken),
-	} {
+	}
+	for name, c := range others {
 		if _, err := c.GetTask(t.Context(), &a2a.GetTaskRequest{ID: got.ID}); !errors.Is(err, a2a.ErrTaskNotFound) {
 			t.Errorf("%s's GetTask of A's task = %v, want task not found", name, err)
 		}
 	}
 	// The same message and context IDs at B start B's own turn: they are no resend of A's.
-	other, err := send(t, agentClient(t, r.base+agentB.Path, agentTokenB), message("m1", "done", "c1", ""))
+	other, err := send(t, others["B"], message("m1", "done", "c1", ""))
 	if err != nil || other.ID == got.ID || other.Status.State != a2a.TaskStateCompleted {
 		t.Fatalf("B's turn of A's IDs = %+v, %v; want a task of its own", other, err)
 	}
 	if n := b.turnCount(); n != 2 {
 		t.Fatalf("the backend ran %d turns, want 2", n)
 	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	running, streamed := hold(ctx, t, a, "m2", "c2")
+	for name, c := range others {
+		if _, err := c.GetTask(ctx, &a2a.GetTaskRequest{ID: running}); !errors.Is(err, a2a.ErrTaskNotFound) {
+			t.Errorf("%s's GetTask of A's running task = %v, want task not found", name, err)
+		}
+		if _, err := c.CancelTask(ctx, &a2a.CancelTaskRequest{ID: running}); !errors.Is(err, a2a.ErrTaskNotFound) {
+			t.Errorf("%s's CancelTask of A's running task = %v, want task not found", name, err)
+		}
+		var followed error
+		for _, err := range c.SubscribeToTask(ctx, &a2a.SubscribeToTaskRequest{ID: running}) {
+			followed = err
+			break
+		}
+		if !errors.Is(followed, a2a.ErrTaskNotFound) {
+			t.Errorf("%s's SubscribeToTask of A's running task = %v, want task not found", name, followed)
+		}
+		listed, err := c.ListTasks(ctx, &a2a.ListTasksRequest{})
+		if err != nil {
+			t.Fatalf("%s's ListTasks: %v", name, err)
+		}
+		for _, task := range listed.Tasks {
+			if task.ID == got.ID || task.ID == running {
+				t.Errorf("%s's ListTasks lists A's task %s", name, task.ID)
+			}
+		}
+	}
+	if now, err := a.GetTask(ctx, &a2a.GetTaskRequest{ID: running}); err != nil || now.Status.State.Terminal() {
+		t.Fatalf("A's running task after the others tried it = %+v, %v; want it running", now, err)
+	}
+	if _, err := a.CancelTask(ctx, &a2a.CancelTaskRequest{ID: running}); err != nil {
+		t.Fatalf("A's CancelTask: %v", err)
+	}
+	if got := <-streamed; got != a2a.TaskStateCanceled {
+		t.Fatalf("A's stream ended on %q, want canceled", got)
+	}
+}
+
+// An agent endpoint never runs as the legacy endpoint's caller: build refuses a spec with no caller, with auth.Caller,
+// or with the caller of an endpoint not yet closed, and a token of AUTH_TOKEN_FILE whose digest an agent lists runs as
+// that agent, not as auth.Caller. A closed endpoint answers 404 and frees its caller for a new endpoint.
+func TestAnAgentEndpointRunsAsItsOwnCallerAlone(t *testing.T) {
+	st := newFakeStore()
+	b := &agents{scripted: &scripted{}, specs: []EndpointSpec{agentA}}
+	r := b.started(t, st, nil, Options{})
+	for name, caller := range map[string]string{"no caller": "", "the legacy caller": auth.Caller, "A's caller, live": agentA.Caller} {
+		spec := agentB
+		spec.Caller = caller
+		if _, err := b.add(spec); err == nil {
+			t.Errorf("build with %s accepted it", name)
+		}
+	}
+
+	legacy := clientOf(t, r.base, fakeToken)
+	theirs, err := send(t, legacy, message("m1", "done", "c1", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ep := b.endpoint(agentA.Path)
+	ep.SetDigests(digestsOf(t, fakeToken))
+	a := agentClient(t, r.base+agentA.Path, fakeToken)
+	if _, err := a.GetTask(t.Context(), &a2a.GetTaskRequest{ID: theirs.ID}); !errors.Is(err, a2a.ErrTaskNotFound) {
+		t.Fatalf("the legacy caller's task through A = %v, want task not found", err)
+	}
+	mine, err := send(t, a, message("m2", "done", "c2", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Get(asCaller(t.Context(), agentA.Caller), mine.ID); err != nil {
+		t.Fatalf("the token file's token at A did not run as A's caller: %v", err)
+	}
+	if _, err := legacy.GetTask(t.Context(), &a2a.GetTaskRequest{ID: mine.ID}); !errors.Is(err, a2a.ErrTaskNotFound) {
+		t.Fatalf("A's task through the legacy endpoint = %v, want task not found", err)
+	}
+	// An empty set refuses every token.
+	ep.SetDigests(auth.Digests{})
+	if got, _ := call(t, http.MethodPost, r.base+agentA.Path, fakeToken); got != http.StatusUnauthorized {
+		t.Fatalf("A with empty digests = %d, want 401", got)
+	}
+
+	ep.Close()
+	ep.Close() // twice is once
+	for _, path := range []string{agentA.Path, agentA.Path + CardPath} {
+		if got, _ := call(t, http.MethodPost, r.base+path, fakeToken); got != http.StatusNotFound {
+			t.Errorf("%s once closed = %d, want 404", path, got)
+		}
+	}
+	again := b.mustAdd(t, agentA)
+	again.SetDigests(digestsOf(t, agentTokenA))
+	if got, _ := call(t, http.MethodPost, r.base+agentA.Path, agentTokenA); got != http.StatusOK {
+		t.Fatalf("A's new endpoint = %d, want 200", got)
+	}
+}
+
+// The OIDC subject, the caller of the legacy endpoint under OIDC, is no agent's.
+func TestAgentCallersRefuseTheLegacyCallers(t *testing.T) {
+	callers := newAgentCallers(settings.Config{OIDCIssuer: "https://issuer.test", OIDCSubject: "system:serviceaccount:kourier:broker"})
+	for _, caller := range []string{"", auth.Caller, "system:serviceaccount:kourier:broker"} {
+		if _, err := callers.claim(caller); err == nil {
+			t.Errorf("claim(%q) accepted it", caller)
+		}
+	}
+	release, err := callers.claim(agentA.Caller)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := callers.claim(agentA.Caller); err == nil {
+		t.Fatal("a second claim of a live caller was accepted")
+	}
+	release()
+	if _, err := callers.claim(agentA.Caller); err != nil {
+		t.Fatalf("a claim after the release: %v", err)
+	}
 }
 
 // Each agent's card is its own, at its path plus CardPath, behind its own check: its name and description, its public
-// URL and the add-on's version. The legacy card stays the add-on's. Each refusal counts under the kit's reasons.
+// URL and the add-on's version. The legacy card stays the add-on's. Each refusal counts under the kit's reasons and is
+// told to the agent's EndpointSpec.Refused. An endpoint answers 404 on any path but its own two.
 func TestAnAgentsCardIsItsOwnBehindItsCheck(t *testing.T) {
-	b := &agents{scripted: &scripted{}, specs: []EndpointSpec{agentA, agentB}}
-	r := startRun(t, testAddon(newFakeStore(), b), nil, Options{})
-	b.endpoint(agentA.Path).SetVerifier(verifierOf(t, callerA, agentTokenA))
-	b.endpoint(agentB.Path).SetVerifier(verifierOf(t, callerB, agentTokenB))
+	var mu sync.Mutex
+	var refusedA []auth.Reason
+	specA := agentA
+	specA.Refused = func(reason auth.Reason) {
+		mu.Lock()
+		refusedA = append(refusedA, reason)
+		mu.Unlock()
+	}
+	b := &agents{scripted: &scripted{}, specs: []EndpointSpec{specA, agentB}}
+	r := b.started(t, newFakeStore(), nil, Options{})
+	b.endpoint(agentA.Path).SetDigests(digestsOf(t, agentTokenA))
+	b.endpoint(agentB.Path).SetDigests(digestsOf(t, agentTokenB))
 
 	for _, token := range []string{"", agentTokenB, fakeToken} {
 		if got, _ := call(t, http.MethodGet, r.base+agentA.Path+CardPath, token); got != http.StatusUnauthorized {
 			t.Errorf("A's card with %q = %d, want 401", token, got)
 		}
 	}
-	wantMetric(t, r.tel, `agentkourier_kit_auth_refused_total{reason="missing"}`, "1")
+	if got, _ := call(t, http.MethodGet, r.base+agentB.Path+CardPath, ""); got != http.StatusUnauthorized {
+		t.Errorf("B's card with no token = %d, want 401", got)
+	}
+	wantMetric(t, r.tel, `agentkourier_kit_auth_refused_total{reason="missing"}`, "2")
 	wantMetric(t, r.tel, `agentkourier_kit_auth_refused_total{reason="invalid"}`, "2")
+	mu.Lock()
+	if want := []auth.Reason{auth.ReasonMissing, auth.ReasonInvalid, auth.ReasonInvalid}; !slices.Equal(refusedA, want) {
+		t.Errorf("A's Refused was told %v, want %v: its own refusals alone", refusedA, want)
+	}
+	mu.Unlock()
 
 	for _, tc := range []struct {
 		path, token, name, description, url string
@@ -249,43 +455,36 @@ func TestAnAgentsCardIsItsOwnBehindItsCheck(t *testing.T) {
 			t.Errorf("the card at %s = %+v", tc.path, card)
 		}
 	}
+
+	ep := b.endpoint(agentA.Path)
+	for path, want := range map[string]int{
+		agentA.Path + "/more": http.StatusNotFound, agentB.Path: http.StatusNotFound, A2APath: http.StatusNotFound,
+		agentA.Path + CardPath: http.StatusOK,
+	} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
+		req.Header.Set("Authorization", "Bearer "+agentTokenA)
+		ep.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Errorf("A's endpoint at %s = %d, want %d", path, rec.Code, want)
+		}
+	}
 }
 
-// A new verifier applies to the next request alone: a stream that the old one let in goes on, and the execution it
-// follows can still be resubscribed to and canceled through the same endpoint with the new token.
-func TestAnAgentsNewVerifierKeepsItsRunningTurn(t *testing.T) {
+// New digests apply to the next request alone: a stream that the old ones let in goes on, and the execution it
+// follows can still be resubscribed to and canceled through the same endpoint with a token of the new set.
+func TestAnAgentsNewDigestsKeepItsRunningTurn(t *testing.T) {
 	b := &agents{scripted: &scripted{}, specs: []EndpointSpec{agentA}}
-	r := startRun(t, testAddon(newFakeStore(), b), nil, Options{})
+	r := b.started(t, newFakeStore(), nil, Options{})
 	ep := b.endpoint(agentA.Path)
-	ep.SetVerifier(verifierOf(t, callerA, agentTokenA))
+	ep.SetDigests(digestsOf(t, agentTokenA))
 
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	ids := make(chan a2a.TaskID, 1)
-	streamed := make(chan a2a.TaskState, 1)
-	old := agentClient(t, r.base+agentA.Path, agentTokenA)
-	go func() {
-		var last a2a.TaskState
-		for ev, err := range old.SendStreamingMessage(ctx, &a2a.SendMessageRequest{Message: message("m1", "hold", "c1", "")}) {
-			if err != nil {
-				break
-			}
-			if id := taskOf(ev); id != "" {
-				select {
-				case ids <- id:
-				default:
-				}
-			}
-			if s := stateOf(ev); s != "" {
-				last = s
-			}
-		}
-		streamed <- last
-	}()
-	id := <-ids
+	id, streamed := hold(ctx, t, agentClient(t, r.base+agentA.Path, agentTokenA), "m1", "c1")
 
-	// The old token out, a new one in, for the same caller.
-	ep.SetVerifier(verifierOf(t, callerA, agentTokenANext))
+	// The old token out, a new one in.
+	ep.SetDigests(digestsOf(t, agentTokenANext))
 	if got, _ := call(t, http.MethodPost, r.base+agentA.Path, agentTokenA); got != http.StatusUnauthorized {
 		t.Fatalf("the old token after the swap = %d, want 401", got)
 	}
@@ -312,11 +511,15 @@ func TestAnAgentsNewVerifierKeepsItsRunningTurn(t *testing.T) {
 		}
 		followed <- last
 	}()
-	<-subscribed
+	select {
+	case <-subscribed:
+	case <-ctx.Done():
+		t.Fatal("the resubscription got no event")
+	}
 	if got, err := next.CancelTask(ctx, &a2a.CancelTaskRequest{ID: id}); err != nil || got.Status.State != a2a.TaskStateCanceled {
 		t.Fatalf("CancelTask with the new token = %+v, %v", got, err)
 	}
-	for name, ch := range map[string]chan a2a.TaskState{"the stream the old token began": streamed, "the resubscription": followed} {
+	for name, ch := range map[string]<-chan a2a.TaskState{"the stream the old token began": streamed, "the resubscription": followed} {
 		select {
 		case got := <-ch:
 			if got != a2a.TaskStateCanceled {
@@ -328,35 +531,35 @@ func TestAnAgentsNewVerifierKeepsItsRunningTurn(t *testing.T) {
 	}
 }
 
-// AUTH_DISABLED turns the legacy endpoint's check off, never an agent's: an agent without a verifier refuses every
-// request, and one with a verifier refuses any token that it does not accept.
+// AUTH_DISABLED turns the legacy endpoint's check off, never an agent's: an agent without digests refuses every
+// request, and one with digests refuses any token they do not match.
 func TestAuthDisabledDoesNotOpenAgentPaths(t *testing.T) {
 	b := &agents{scripted: &scripted{}, specs: []EndpointSpec{agentA}}
-	r := startRun(t, testAddon(newFakeStore(), b), map[string]string{"AUTH_DISABLED": "true", "AUTH_TOKEN_FILE": ""}, Options{})
+	r := b.started(t, newFakeStore(), map[string]string{"AUTH_DISABLED": "true", "AUTH_TOKEN_FILE": ""}, Options{})
 	if got, _ := call(t, http.MethodPost, r.base+A2APath, ""); got != http.StatusOK {
 		t.Fatalf("the legacy endpoint with no token = %d, want 200: the check is off", got)
 	}
 	for _, token := range []string{"", agentTokenA, fakeToken} {
 		for _, path := range []string{agentA.Path, agentA.Path + CardPath} {
 			if got, _ := call(t, http.MethodPost, r.base+path, token); got != http.StatusUnauthorized {
-				t.Errorf("%s with %q and no verifier = %d, want 401", path, token, got)
+				t.Errorf("%s with %q and no digests = %d, want 401", path, token, got)
 			}
 		}
 	}
-	b.endpoint(agentA.Path).SetVerifier(verifierOf(t, callerA, agentTokenA))
+	b.endpoint(agentA.Path).SetDigests(digestsOf(t, agentTokenA))
 	for token, want := range map[string]int{"": http.StatusUnauthorized, agentTokenB: http.StatusUnauthorized, agentTokenA: http.StatusOK} {
 		if got, _ := call(t, http.MethodPost, r.base+agentA.Path, token); got != want {
 			t.Errorf("A with %q = %d, want %d", token, got, want)
 		}
 	}
-	// A nil verifier refuses everything again.
-	b.endpoint(agentA.Path).SetVerifier(nil)
+	// An empty set refuses everything again.
+	b.endpoint(agentA.Path).SetDigests(auth.Digests{})
 	if got, _ := call(t, http.MethodPost, r.base+agentA.Path, agentTokenA); got != http.StatusUnauthorized {
-		t.Errorf("A with its token and a nil verifier = %d, want 401", got)
+		t.Errorf("A with its token and no digests = %d, want 401", got)
 	}
 }
 
-// A backend that mounts a prefix outside AgentsPath, one that is no subtree, one with a wildcard, or one twice, stops
+// A backend that mounts a prefix outside AgentsPath, one that is no subtree, one with a wildcard or a space, or one twice, stops
 // Run before it listens.
 func TestRunRefusesAnAgentMountOutsideTheAgentsPath(t *testing.T) {
 	for name, prefixes := range map[string][]string{
@@ -366,6 +569,7 @@ func TestRunRefusesAnAgentMountOutsideTheAgentsPath(t *testing.T) {
 		"elsewhere":           {"/other/"},
 		"a wildcard":          {AgentsPath + "{ns}/"},
 		"a method":            {"POST " + AgentsPath},
+		"a space":             {AgentsPath + "team a/"},
 		"twice":               {AgentsPath, AgentsPath},
 		"one good, one wrong": {AgentsPath + "team-a/", "/metrics/"},
 	} {
@@ -393,12 +597,12 @@ func TestRunRefusesAnAgentMountOutsideTheAgentsPath(t *testing.T) {
 func TestALateAgentMountMountsNothing(t *testing.T) {
 	var logs syncBuffer
 	b := &agents{scripted: &scripted{}, prefix: []string{AgentsPath + "team-a/"}}
-	r := startRun(t, testAddon(newFakeStore(), b), nil, Options{Log: slog.New(slog.NewJSONHandler(&logs, nil))})
+	r := b.started(t, newFakeStore(), nil, Options{Log: slog.New(slog.NewJSONHandler(&logs, nil))})
 	b.mu.Lock()
 	mount := b.mount
 	b.mu.Unlock()
 	mount(AgentsPath+"team-b/", http.HandlerFunc(b.dispatch))
-	b.add(agentB).SetVerifier(verifierOf(t, callerB, agentTokenB))
+	b.mustAdd(t, agentB).SetDigests(digestsOf(t, agentTokenB))
 	if got, _ := call(t, http.MethodPost, r.base+agentB.Path, agentTokenB); got != http.StatusNotFound {
 		t.Fatalf("an agent under a late mount = %d, want 404", got)
 	}

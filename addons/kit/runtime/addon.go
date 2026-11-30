@@ -242,19 +242,21 @@ type LeaderRoutes interface {
 // its own card and its own caller check, under AgentsPath (cma: one per ClaudeManagedAgent). Run calls MountAgents
 // once, after Build and before it listens, on a standby too.
 //
-// mount registers h for prefix, a subtree pattern under AgentsPath with no wildcard ("/a2a/agents/"): h runs on the
-// serving leader, and a standby forwards to the leader what it would get, as for LeaderRoutes. mount works only while
-// MountAgents runs, and Run refuses to start when a prefix is outside AgentsPath, has no trailing slash or a wildcard,
-// or is mounted twice. h routes each request to an endpoint by its path; the backend answers 404 for a path with no
-// endpoint behind it.
+// mount registers h for prefix, a subtree pattern under AgentsPath with no wildcard or space ("/a2a/agents/"): h runs
+// on the serving leader, and a standby forwards to the leader what it would get, as for LeaderRoutes. mount works only
+// while MountAgents runs, and Run refuses to start when a prefix is outside AgentsPath, has no trailing slash, a
+// wildcard or a space, or is mounted twice. The backend's Routes and LeaderRoutes register nothing under AgentsPath. h
+// routes each request to an endpoint by its path; the backend answers 404 for a path with no endpoint behind it.
 //
 // build makes an endpoint, and may be called at any time, also once Run serves. Each endpoint has its own replay of
 // resent messages, its own a2a-go request handler, which keeps the executions of its turns, and its own caller check,
-// whose verifier SetVerifier replaces; the turns, the task store, the contexts' locks and the backend's message hooks
-// are shared with every other endpoint. An endpoint is meant to live as long as its agent: a new verifier needs no
-// new endpoint, and a new endpoint for a running agent would lose its executions' resubscribe and cancel.
+// whose digests SetDigests replaces; the turns, the task store, the contexts' locks and the backend's message hooks
+// are shared with every other endpoint. An endpoint is meant to live as long as its agent: new digests need no new
+// endpoint, and a new endpoint for a running agent would lose its executions' resubscribe and cancel. build refuses a
+// spec with no caller, with the caller of the endpoint at A2APath (auth.Caller, or the OIDC subject), or with the
+// caller of an endpoint not yet closed.
 type AgentEndpoints interface {
-	MountAgents(mount func(prefix string, h http.Handler), build func(EndpointSpec) *AgentEndpoint)
+	MountAgents(mount func(prefix string, h http.Handler), build func(EndpointSpec) (*AgentEndpoint, error))
 }
 
 // EndpointSpec is what build (AgentEndpoints) makes an endpoint of.
@@ -266,6 +268,11 @@ type EndpointSpec struct {
 	PublicURL string
 	// Card is what the card says of the agent; its version is the add-on's.
 	Card Card
+	// Caller is the user name every request the endpoint lets in runs as: the owner of its tasks, its message IDs and
+	// its contexts in the store (cma: claudemanagedagent:<namespace>/<name>). Required, and no other live endpoint's.
+	Caller string
+	// Refused, if set, is told the reason of each refusal of the endpoint's check, beside the add-on's count of them.
+	Refused func(auth.Reason)
 }
 
 // Readiness is a backend whose readiness is another server's: a non-nil Readyz serves
