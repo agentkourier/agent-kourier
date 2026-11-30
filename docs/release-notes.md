@@ -67,8 +67,9 @@ add-on serves each accepted one at a path of its own, to the callers whose token
 - **The add-on keeps the agent.** Its leader creates the agent in the workspace once the resource is accepted, tags it
   with the resource and the install (the UID of the `ClaudeManagedAgent` CRD), serves the resource on it, writes the
   definition again on each change and every 5 minutes, so an edit made in the Claude console lasts at most that long,
-  and archives it once two sweeps at least 60 seconds apart find no resource that defines it. An archive is final. A
-  definition change ends no session: each keeps the version it was created on
+  and archives it once two sweeps at least 60 seconds apart find no resource that defines it. An archive
+  [cannot be undone](https://platform.claude.com/docs/en/managed-agents/agent-setup#archive-an-agent). A definition change ends no session: the
+  Anthropic Go SDK's documentation says each keeps the version it was created on, which has not been tested here
   ([Defined agents](reference/claude-managed-agents.md#defined-agents)).
 - **Status.** `status.agentId` and `status.agentVersion`, and a `Synced` condition for a defined agent, with the reasons
   `Synced`, `Pending`, `AgentRefused` and `WorkspaceError`, whose messages never quote the definition or the workspace's
@@ -80,9 +81,11 @@ add-on serves each accepted one at a path of its own, to the callers whose token
 - **The API key writes agents.** With the same key, the add-on now creates, updates and archives the agents it defines,
   and only those: an agent without its install's tag is never touched.
 - **What the resource cannot hold.** Skills, multiagent, an execution identity, custom tools, metadata and the model's
-  `inferenceGeo`. Every write sends the agent's skills and execution identity empty, and every update its multiagent
-  setting; the Anthropic Go SDK's documentation says the API then resets them to its defaults. The same documentation says
-  a `model.effort`, once set, cannot be cleared. Neither has been tested here.
+  `inferenceGeo`. Every write sends no skills and the default execution identity (the service account), and every
+  update sends a null multiagent; the Anthropic Go SDK's documentation says the API then clears them or stores its
+  defaults. An update without `model.effort` keeps the agent's effort while its model stays the same, as the
+  [Claude Managed Agents documentation](https://platform.claude.com/docs/en/managed-agents/agent-setup#update-semantics) says, so a set effort is changed, not removed.
+  Neither has been tested here.
 - **MCP servers are reached by Anthropic**, not by the environment's worker, so a server only the cluster can reach is
   not reached ([MCP servers](reference/claude-managed-agents.md#mcp-servers)).
 - **New metrics.** `agentkourier_cma_agent_writes_total{op,outcome}` and `agentkourier_cma_foreign_agents{state}`, and

@@ -471,8 +471,9 @@ spec:
 3. Optional: at most 2,048 characters.
 4. Required, and listed in your namespace's `agentDefinitions.models`: lower-case letters, digits, `.` and `-`, at most
    128 characters. The model's object form only: a bare string is refused.
-5. Optional: `low`, `medium`, `high`, `xhigh` or `max`; left out, the model's default. Once set, it cannot be taken back:
-   an update without `effort` keeps the agent's last one, so set another level instead of removing it. `speed`,
+5. Optional: `low`, `medium`, `high`, `xhigh` or `max`; left out, the model's default. Once set, removing it does not
+   take it back: an update without `effort` keeps the agent's last one while the model stays the same, so set another
+   level instead ([Edit it](#6-edit-it)). `speed`,
    `standard` or `fast`, is optional too, and `standard` when left out.
 6. Optional: the system prompt, at most 100,000 characters.
 7. `url`, the only type, and the default. At most 20 servers, each with a `name` of its own, 1 to 255 characters.
@@ -509,10 +510,10 @@ kubectl -n team-a get claudemanagedagent pr-reviewer -o jsonpath='{.status.agent
 ```
 
 The leader makes the agent only once the resource is accepted: valid, allowed and within the cap. A resource refused
-gets no agent, and [`Accepted=False` says why](#4-read-its-status), as for an agent you reference. `IDNotAllowed` names the fields the
-allowlist does not let you use: `define agents (spec.agent)` when your namespace has no `agentDefinitions`,
-`spec.agent.model.id`, `spec.agent.mcpServers[<i>].url`, `spec.environmentId` or `spec.vaultIds[<i>]`. Change the field,
-or ask the platform team.
+gets no agent, and [`Accepted=False` says why](#4-read-its-status), as for an agent you reference. `IDNotAllowed` names
+the fields the allowlist does not let you use: `define agents (spec.agent)` when your namespace has no
+`agentDefinitions`, `spec.agent.model.id`, `spec.agent.mcpServers[<i>].url`, `spec.environmentId` or
+`spec.vaultIds[<i>]`. Change the field, or ask the platform team.
 
 Once it is accepted, a defined agent has a third condition, `Synced`, which says whether the agent in the workspace
 holds the resource's generation:
@@ -555,19 +556,22 @@ team: connect its agent, unchanged.
 Change the resource and apply it. The leader writes the new generation to the agent: `status.agentVersion` moves to the
 agent's new version, and `Synced` comes back to `True` with the new `observedGeneration`.
 
-- **Threads keep their version.** An edit does not end any session. The Anthropic Go SDK's documentation says that a
-  session created with an agent's ID runs the agent's latest version at that moment, and keeps it (not yet tested here):
-  a thread that already has a session goes on with the old prompt and tools, and a new thread gets the new version.
-- **The resource wins.** Each write sends the whole definition: a field you remove is sent empty (the description, the
-  system prompt, the tools, the MCP servers), and so are the settings the resource has no field for, on every write: no
-  skills, the default execution identity, and, on an update, no multiagent. The Anthropic Go SDK's documentation says the
-  API then clears them, or resets them to its defaults; this has not been tested here.
-- **Effort is the exception.** The Anthropic Go SDK's documentation says that the API keeps the agent's last
-  `model.effort` when an update leaves it out, and gives no way to clear it; this has not been tested here. To change it,
-  set another level.
+- **Threads keep their version.** An edit does not end any session. A session created with an agent's ID gets the
+  agent's [latest version](https://platform.claude.com/docs/en/managed-agents/sessions#creating-a-session) at that moment, and
+  the Anthropic Go SDK's documentation says it keeps it (not yet tested here): a thread that already has a session goes
+  on with the old prompt and tools, and a new thread gets the new version.
+- **The resource wins.** Each write sends the whole definition: a field you remove is sent null or empty (the
+  description, the system prompt, the tools, the MCP servers), and the settings the resource has no field for are sent
+  too, on every write: no skills, the default execution identity (the service account), and, on an update, a null
+  multiagent. The [Claude Managed Agents documentation](https://platform.claude.com/docs/en/managed-agents/agent-setup#update-semantics) says a null or empty
+  value clears a field, and the Anthropic Go SDK's that the service account is the default identity; this has not been
+  tested here.
+- **Effort is the exception.** The [Claude Managed Agents documentation](https://platform.claude.com/docs/en/managed-agents/agent-setup#update-semantics) says
+  that an update without `model.effort` keeps the agent's last effort while `model.id` stays the same, and resets it to
+  the new model's default when `model.id` changes; this has not been tested here. To change it, set another level.
 - **An edit made in the Claude console** lasts until the next write: the leader writes every definition again every 5
-  minutes, whether or not the resource changed. The Claude Managed Agents documentation says that an update that
-  changes nothing makes no new version; this has not been tested here.
+  minutes, whether or not the resource changed. The [Claude Managed Agents documentation](https://platform.claude.com/docs/en/managed-agents/agent-setup#update-semantics) says
+  that an update that changes nothing makes no new version; this has not been tested here.
 - **A refused edit** keeps the agent served on the version it has, with `Synced=False` and the reason `AgentRefused`.
   Fix the resource and apply.
 - **Moving between `agentId` and `agent`**, either way, changes the agent the resource is served on, and so archives its
@@ -582,8 +586,8 @@ kubectl -n team-a delete claudemanagedagent pr-reviewer
 
 The path stops at once, as for any agent: the running turns fail and the sessions are archived. The agent itself is
 archived about a minute later: the leader archives an agent it made once two of its sweeps, at least 60 seconds apart,
-find no resource that defines it. An archive is final. A resource applied again under the same name is a new resource,
-with a new agent.
+find no resource that defines it. An archive [cannot be undone](https://platform.claude.com/docs/en/managed-agents/agent-setup#archive-an-agent). A
+resource applied again under the same name is a new resource, with a new agent.
 
 An allowlist edit that no longer allows the resource, or a resource held out by the cap, stops serving it and keeps the
 agent: allowed again, the resource is served on the same agent.
