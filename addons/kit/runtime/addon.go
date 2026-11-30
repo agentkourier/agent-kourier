@@ -11,7 +11,8 @@
 // renew it within LEASE_RENEW_DEADLINE, ends the process at once with cluster.ExitLeadershipLost; one that stops on its
 // context hands the lease over once its requests have drained and its turns have stopped.
 //
-// /healthz, /readyz and /metrics are open; the A2A endpoint and its card are behind the caller check. A backend that
+// /healthz, /readyz and /metrics are open; the A2A endpoint and its card are behind the caller check, or, when an
+// add-on starts with none (Addon.CallerCheckOptional), not served. A backend that
 // implements AgentEndpoints serves agents of its own under AgentsPath, each behind a check of its own that the
 // settings' caller check (AUTH_DISABLED included) does not change. /readyz answers 200 on a standby, which forwards,
 // and on a leader once its takeover is done, until the add-on starts to stop.
@@ -81,6 +82,11 @@ type Addon[S Store] struct {
 	// subject it was built with as the caller: an agent endpoint (AgentEndpoints) may not run as that subject, and the
 	// kit refuses one only by that name.
 	OIDC func(issuer, audience, subject string) (auth.Verifier, error)
+	// CallerCheckOptional lets the add-on start with no caller check (settings.Spec.CallerCheckOptional): no
+	// AUTH_TOKEN_FILE and no OIDC. It then serves no endpoint at A2APath, nor its card, which answer 404, AUTH_DISABLED
+	// or not; only its agents' endpoints (AgentEndpoints), behind their digests, take A2A requests. Without it, an
+	// add-on with no caller check is refused at start, unless AUTH_DISABLED=true.
+	CallerCheckOptional bool
 	// Card is what the agent card says of the add-on.
 	Card Card
 	// Open opens the add-on's store on the configuration's SQLite file or Postgres database, applying its migrations.

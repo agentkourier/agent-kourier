@@ -361,3 +361,54 @@ func TestAdvertiseURLBracketsIPv6(t *testing.T) {
 		}
 	}
 }
+
+// With Spec.CallerCheckOptional an add-on may start with no caller check: NoCallerCheck is set when neither the token
+// file nor OIDC is, AUTH_DISABLED included, and never when one is. The other rules of the caller check hold as without
+// it.
+func TestCallerCheckOptional(t *testing.T) {
+	optional := func(s Spec) Spec { s.CallerCheckOptional = true; return s }
+	for _, tc := range []struct {
+		name      string
+		spec      Spec
+		overrides map[string]string
+		none      bool // NoCallerCheck
+		disabled  bool // AuthDisabled
+		err       string
+	}{
+		{name: "no check, token", spec: optional(tokenSpec), overrides: map[string]string{"AUTH_TOKEN_FILE": ""}, none: true},
+		{name: "no check, oidc", spec: optional(oidcSpec), overrides: map[string]string{"AUTH_TOKEN_FILE": ""}, none: true},
+		{name: "auth disabled and no check", spec: optional(tokenSpec), overrides: map[string]string{"AUTH_TOKEN_FILE": "", "AUTH_DISABLED": "true"},
+			none: true, disabled: true},
+		{name: "the token file", spec: optional(tokenSpec)},
+		{name: "oidc", spec: optional(oidcSpec), overrides: oidc(nil)},
+		{name: "auth disabled off loopback", spec: optional(tokenSpec), overrides: map[string]string{"AUTH_TOKEN_FILE": "", "AUTH_DISABLED": "true",
+			"LISTEN_ADDR": ":8090", "PUBLIC_URL": "http://addon.agents.svc:8090/a2a"},
+			err: `AUTH_DISABLED=true needs a loopback LISTEN_ADDR, and ":8090" is not one: anyone who reaches the adapter could run the agent`},
+		{name: "auth disabled with the token file", spec: optional(tokenSpec), overrides: map[string]string{"AUTH_DISABLED": "true"},
+			err: `AUTH_TOKEN_FILE is set with AUTH_DISABLED=true: unset one of them`},
+		{name: "part of oidc", spec: optional(oidcSpec), overrides: oidc(map[string]string{"OIDC_SUBJECT": ""}),
+			err: `OIDC_SUBJECT is required with the OIDC check: set OIDC_ISSUER, OIDC_AUDIENCE and OIDC_SUBJECT, or none of them`},
+		{name: "without the opt-in, token", spec: tokenSpec, overrides: map[string]string{"AUTH_TOKEN_FILE": ""},
+			err: `AUTH_TOKEN_FILE is required (or AUTH_DISABLED=true on a loopback LISTEN_ADDR)`},
+		{name: "without the opt-in, oidc", spec: oidcSpec, overrides: map[string]string{"AUTH_TOKEN_FILE": ""},
+			err: `a caller check is required: AUTH_TOKEN_FILE, or OIDC_ISSUER, OIDC_AUDIENCE and OIDC_SUBJECT (or AUTH_DISABLED=true on a loopback LISTEN_ADDR)`},
+		{name: "without the opt-in, auth disabled", spec: tokenSpec, overrides: map[string]string{"AUTH_TOKEN_FILE": "", "AUTH_DISABLED": "true"},
+			disabled: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, err := parse(env(tc.overrides), tc.spec)
+			if tc.err != "" {
+				if err == nil || err.Error() != tc.err {
+					t.Fatalf("Parse = %v, want\n%s", err, tc.err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Parse: %v", err)
+			}
+			if c.NoCallerCheck != tc.none || c.AuthDisabled != tc.disabled {
+				t.Fatalf("NoCallerCheck %v AuthDisabled %v, want %v %v", c.NoCallerCheck, c.AuthDisabled, tc.none, tc.disabled)
+			}
+		})
+	}
+}
