@@ -467,9 +467,12 @@ func (m *Manager) takeOver(lead context.Context, synced bool) error {
 		e.owned = true
 		agents = append(agents, e.agent)
 	}
+	// Restore lets go of the owners it does not serve. Until a listing succeeds, the defined agents are not served, so a
+	// cache that holds one is restored as an unsynced one is: the agents served alone, the others' sessions kept for
+	// the pass that serves them.
 	var err error
 	switch {
-	case synced:
+	case synced && (m.def.listed || len(m.def.defining) == 0):
 		err = m.opts.Owners.Restore(lead)
 	case len(agents) > 0 || m.opts.Legacy:
 		err = m.opts.Owners.RestoreAgents(lead, m.opts.Legacy, agents...)
@@ -512,6 +515,9 @@ func (m *Manager) pass(force bool) {
 	m.apply(sel)
 	m.publish(&sel)
 	if defining && m.defining() {
+		if m.updateAgents(sel) {
+			m.publish(&sel)
+		}
 		m.sweep()
 		m.schedule(sel)
 	}

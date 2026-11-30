@@ -40,7 +40,7 @@ func (c *fakeClock) advance(d time.Duration) {
 
 // fakeWorkspace is a workspace in memory that records each call in the journal ("ws list", "ws create <owner>", "ws
 // update <id>", "ws archive <id>"). A call fails with its error while one is set. An update that changes the definition
-// makes a new version.
+// makes a new version. An agent archived (by the add-on or outside it) is listed no more, and its update is refused.
 type fakeWorkspace struct {
 	j     *journal
 	clock *fakeClock
@@ -52,11 +52,17 @@ type fakeWorkspace struct {
 	archived                                  map[string]bool
 	listErr, createErr, updateErr, archiveErr error
 	foreign                                   int
+	// hidden are agents the next listing leaves out, once each.
+	hidden map[string]bool
+	// updateGate, when set, holds each update until it is closed.
+	updateGate chan struct{}
+	// onArchive, when set, runs at each archive, after it is recorded.
+	onArchive func(id string)
 }
 
 func newFakeWorkspace(j *journal, clock *fakeClock, seed ...WorkspaceAgent) *fakeWorkspace {
 	w := &fakeWorkspace{j: j, clock: clock, agents: map[string]WorkspaceAgent{}, defs: map[string]Definition{}, archived: map[string]bool{},
-		foreign: -1}
+		foreign: -1, hidden: map[string]bool{}}
 	for _, a := range seed {
 		w.agents[a.ID] = a
 	}
@@ -70,7 +76,14 @@ func (w *fakeWorkspace) List(context.Context) ([]WorkspaceAgent, error) {
 	if w.listErr != nil {
 		return nil, w.listErr
 	}
-	return slices.Collect(maps.Values(w.agents)), nil
+	var out []WorkspaceAgent
+	for id, a := range w.agents {
+		if !w.hidden[id] {
+			out = append(out, a)
+		}
+	}
+	clear(w.hidden)
+	return out, nil
 }
 
 func (w *fakeWorkspace) Create(_ context.Context, def Definition) (WorkspaceAgent, error) {
@@ -89,9 +102,18 @@ func (w *fakeWorkspace) Create(_ context.Context, def Definition) (WorkspaceAgen
 func (w *fakeWorkspace) Update(_ context.Context, id string, def Definition) (WorkspaceAgent, error) {
 	w.j.add("ws update %s", id)
 	w.mu.Lock()
+	gate := w.updateGate
+	w.mu.Unlock()
+	if gate != nil {
+		<-gate
+	}
+	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.updateErr != nil {
 		return WorkspaceAgent{}, w.updateErr
+	}
+	if w.archived[id] {
+		return WorkspaceAgent{}, &WorkspaceError{Refused: true, Status: 400, Type: "invalid_request_error"}
 	}
 	a, ok := w.agents[id]
 	if !ok {
@@ -108,13 +130,33 @@ func (w *fakeWorkspace) Update(_ context.Context, id string, def Definition) (Wo
 func (w *fakeWorkspace) Archive(_ context.Context, id string) error {
 	w.j.add("ws archive %s", id)
 	w.mu.Lock()
-	defer w.mu.Unlock()
 	if w.archiveErr != nil {
+		defer w.mu.Unlock()
 		return w.archiveErr
 	}
 	delete(w.agents, id)
 	w.archived[id] = true
+	hook := w.onArchive
+	w.mu.Unlock()
+	if hook != nil {
+		hook(id)
+	}
 	return nil
+}
+
+// archiveOutside archives agent id as the Claude console would: it is listed no more, and an update is refused.
+func (w *fakeWorkspace) archiveOutside(id string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	delete(w.agents, id)
+	w.archived[id] = true
+}
+
+// add adds a to the workspace, as a write outside the add-on, or an earlier one, would.
+func (w *fakeWorkspace) add(a WorkspaceAgent) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.agents[a.ID] = a
 }
 
 // set sets one of the workspace's errors under its lock.
@@ -617,9 +659,9 @@ func TestASwitchBetweenAgentIDAndAgentRetires(t *testing.T) {
 func TestAStandbyCallsNoWorkspace(t *testing.T) {
 	r := newStandbyRig(t, 100, object("team-a", "one", t0, definedSpec(modelOK)))
 	r.waitFor(t, "routed on the standby", func() bool { return r.routed("team-a/one") })
-	r.clock.advance(DefaultResync * 2)
-	time.Sleep(10 * 20 * time.Millisecond) // ten ticks
-	r.settled(t)
+	for _, d := range []time.Duration{0, writeBackoff, DefaultSweepGap, DefaultResync, DefaultResync} {
+		r.after(t, d)
+	}
 	if n := r.calls("ws"); n != 0 {
 		t.Fatalf("events %q, want no workspace call on a standby", r.j.all())
 	}
@@ -706,5 +748,172 @@ func TestAFailedSweepListingBacksOff(t *testing.T) {
 	r.after(t, DefaultSweepGap)
 	if !r.ws.isArchived("agent_w1") || r.calls("ws archive") != 1 {
 		t.Fatalf("events %q, want the agent archived once the sweeps agree", r.j.all())
+	}
+}
+
+// A takeover whose listing fails restores only the agents it serves (RestoreAgents), never every owner (Restore), so
+// that the defined agents, which it cannot serve yet, keep their sessions and stored contexts. Once a listing succeeds,
+// each is served and restored, and never removed or purged.
+func TestATakeoverThatCannotListKeepsTheDefinedAgentsSessions(t *testing.T) {
+	r := newStandbyRig(t, 100, object("team-a", "one", t0, definedSpec(modelOK)), object("team-a", "two", t0, spec("agent_a1", "env_a")))
+	r.waitFor(t, "both routed on the standby", func() bool { return r.routed("team-a/one") && r.routed("team-a/two") })
+	r.ws.set(func(w *fakeWorkspace) { w.listErr = &WorkspaceError{Status: 429} })
+	r.takeOver(t)
+	r.settled(t)
+	if r.index("restore") >= 0 || r.index("restore team-a/two uid-team-a-two") < 0 {
+		t.Fatalf("events %q, want the named agent restored alone, and no full restore", r.j.all())
+	}
+	if r.routed("team-a/one") {
+		t.Fatal("the defined agent is routed with no agent")
+	}
+	r.ws.set(func(w *fakeWorkspace) { w.listErr = nil })
+	r.after(t, writeBackoff)
+	r.waitFor(t, "one routed", func() bool { return r.routed("team-a/one") })
+	if r.index("restore team-a/one uid-team-a-one") < 0 || r.index("remove team-a/one uid-team-a-one") >= 0 ||
+		r.index("purge team-a/one uid-team-a-one") >= 0 || r.index("restore") >= 0 {
+		t.Fatalf("events %q, want one served and restored, never removed or purged, and no full restore", r.j.all())
+	}
+}
+
+// Without a defined agent in the cache, a takeover whose listing fails restores every owner, as before.
+func TestATakeoverThatCannotListWithNoDefinedAgentRestoresAll(t *testing.T) {
+	r := newStandbyRig(t, 100, object("team-a", "two", t0, spec("agent_a1", "env_a")))
+	r.ws.set(func(w *fakeWorkspace) { w.listErr = &WorkspaceError{Status: 429} })
+	r.takeOver(t)
+	if r.index("restore") < 0 {
+		t.Fatalf("events %q, want a full restore", r.j.all())
+	}
+}
+
+// A candidate is archived only once SweepGap has passed since a sweep first found it, even when another delete makes
+// a sweep come sooner.
+func TestASweepSoonerThanTheGapArchivesNothing(t *testing.T) {
+	r := newManagerRig(t, object("team-a", "a", t0, definedSpec(modelOK)), object("team-a", "b", t0, definedSpec(modelOK)))
+	r.waitFor(t, "both routed", func() bool { return r.routed("team-a/a") && r.routed("team-a/b") })
+	idA := r.agentOf("team-a/a").id
+	if err := r.dyn.Tracker().Delete(GVR, "team-a", "a"); err != nil {
+		t.Fatal(err)
+	}
+	r.waitFor(t, "a removed", func() bool { return r.index("remove team-a/a uid-team-a-a") >= 0 })
+	r.settled(t)
+	r.clock.advance(5 * time.Second)
+	if err := r.dyn.Tracker().Delete(GVR, "team-a", "b"); err != nil {
+		t.Fatal(err)
+	}
+	r.waitFor(t, "b removed", func() bool { return r.index("remove team-a/b uid-team-a-b") >= 0 })
+	r.settled(t)
+	if r.calls("ws archive "+idA) != 0 {
+		t.Fatalf("events %q, want a's agent kept until the sweep gap", r.j.all())
+	}
+	r.after(t, DefaultSweepGap-5*time.Second)
+	if !r.ws.isArchived(idA) {
+		t.Fatalf("events %q, want a's agent archived at the sweep gap", r.j.all())
+	}
+}
+
+// A write that could not be sent, then a new generation, is a write like any other: a failure of the new generation
+// is tried again after writeBackoff.
+func TestANewGenerationLiftsTheHold(t *testing.T) {
+	r := newStandbyRig(t, 100, object("team-a", "one", t0, definedSpec(modelOK)))
+	r.ws.set(func(w *fakeWorkspace) { w.createErr = errors.New("cannot send") })
+	r.takeOver(t)
+	r.settled(t)
+	r.ws.set(func(w *fakeWorkspace) { w.createErr = &WorkspaceError{Status: 503} })
+	r.editSpec(t, "team-a", "one", func(spec map[string]any) { spec["agent"].(map[string]any)["system"] = "Be brief." })
+	r.waitFor(t, "a create of the new generation", func() bool { return r.calls("ws create") == 2 })
+	r.settled(t)
+	r.ws.set(func(w *fakeWorkspace) { w.createErr = nil })
+	r.after(t, writeBackoff)
+	if n := r.calls("ws create"); n != 3 {
+		t.Fatalf("%d creates, want the new generation's failure tried again; events %q", n, r.j.all())
+	}
+}
+
+// A lead that ends during a sweep archives nothing more: the irreversible call checks the lead first.
+func TestADeposedSweepArchivesNothing(t *testing.T) {
+	r := newManagerRig(t, object("team-a", "a", t0, definedSpec(modelOK)), object("team-a", "b", t0, definedSpec(modelOK)))
+	r.waitFor(t, "both routed", func() bool { return r.routed("team-a/a") && r.routed("team-a/b") })
+	for _, name := range []string{"a", "b"} {
+		if err := r.dyn.Tracker().Delete(GVR, "team-a", name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.waitFor(t, "both removed", func() bool {
+		return r.j.count("remove team-a/a uid-team-a-a")+r.j.count("remove team-a/b uid-team-a-b") == 2
+	})
+	r.settled(t)
+	r.ws.set(func(w *fakeWorkspace) { w.onArchive = func(string) { r.cancelLead() } })
+	r.clock.advance(DefaultSweepGap)
+	r.settled(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	// The pass sees the lead live, sweeps, and the first archive ends the lead.
+	r.m.do(ctx, func() { r.m.sweep() })
+	r.settled(t)
+	if n := r.calls("ws archive"); n != 1 {
+		t.Fatalf("%d archives, want the one before the lead ended; events %q", n, r.j.all())
+	}
+}
+
+// An agent archived outside the add-on (in the console) answers updates refused and is listed no more: once two
+// listings at least SweepGap apart miss it, the owner gets a new agent, and is served on it. One listing that misses
+// it changes nothing.
+func TestAnAgentArchivedElsewhereIsMadeAgain(t *testing.T) {
+	r := newManagerRig(t, object("team-a", "one", t0, definedSpec(modelOK)))
+	r.waitFor(t, "routed", func() bool { return r.routed("team-a/one") })
+	r.ws.archiveOutside("agent_w1")
+	r.after(t, DefaultResync) // a resync, refused, and a sweep that misses it
+	r.after(t, 0)
+	if r.calls("ws create") != 1 || r.servedID(t, "team-a/one") != "agent_w1" {
+		t.Fatalf("events %q, want it kept after one listing missed it", r.j.all())
+	}
+	r.after(t, DefaultSweepGap) // the second listing that misses it
+	r.after(t, 0)               // the write it is due
+	r.waitFor(t, "served on a new agent", func() bool { return r.agentOf("team-a/one").id == "agent_w2" })
+	if got := r.servedID(t, "team-a/one"); got != "agent_w2" || r.index("retire team-a/one uid-team-a-one") < 0 {
+		t.Fatalf("served on %q; events %q; want agent_w2, with the old sessions retired", got, r.j.all())
+	}
+}
+
+// A listing that misses the agent an owner is served on, and lists another of its agents, switches nothing: the owner
+// keeps its agent, and nothing is retired. The other is a duplicate, archived after the sweep gap.
+func TestAListingGlitchSwitchesNothing(t *testing.T) {
+	r := newManagerRig(t, object("team-a", "one", t0, definedSpec(modelOK)))
+	r.waitFor(t, "routed", func() bool { return r.routed("team-a/one") })
+	r.ws.add(WorkspaceAgent{ID: "agent_newer", Version: 1, Owner: ownerOne, Install: rigInstall, Created: r.clock.Now().Add(time.Hour)})
+	r.ws.set(func(w *fakeWorkspace) { w.hidden["agent_w1"] = true })
+	r.after(t, DefaultResync)
+	r.after(t, 0)
+	if got := r.servedID(t, "team-a/one"); got != "agent_w1" || r.index("retire team-a/one uid-team-a-one") >= 0 {
+		t.Fatalf("served on %q; events %q; want agent_w1 and no retire", got, r.j.all())
+	}
+	r.after(t, DefaultSweepGap)
+	if !r.ws.isArchived("agent_newer") || r.ws.isArchived("agent_w1") {
+		t.Fatalf("events %q, want the other agent archived as a duplicate", r.j.all())
+	}
+}
+
+// Updates run after the served set is applied: a revocation in the same pass as an update due is applied while the
+// update still waits on the workspace.
+func TestAnUpdateWaitsBehindARevocation(t *testing.T) {
+	r := newManagerRig(t, object("team-a", "one", t0, definedSpec(modelOK)), object("team-a", "two", t0, spec("agent_a1", "env_a")))
+	r.waitFor(t, "both routed", func() bool { return r.routed("team-a/one") && r.routed("team-a/two") })
+	gate := make(chan struct{})
+	r.ws.set(func(w *fakeWorkspace) { w.updateGate = gate })
+	defer close(gate)
+	proceed := make(chan struct{})
+	go r.m.do(context.Background(), func() { <-proceed })
+	r.editSpec(t, "team-a", "one", func(spec map[string]any) { spec["agent"].(map[string]any)["system"] = "Be brief." })
+	if err := r.dyn.Tracker().Delete(GVR, "team-a", "two"); err != nil {
+		t.Fatal(err)
+	}
+	r.waitFor(t, "the informer to read both", func() bool {
+		one := r.m.watch.get("team-a/one")
+		return r.m.watch.get("team-a/two") == nil && one != nil && one.GetGeneration() == 2
+	})
+	close(proceed)
+	r.waitFor(t, "the update to start", func() bool { return r.calls("ws update agent_w1") == 1 })
+	if r.index("remove team-a/two uid-team-a-two") < 0 || r.routed("team-a/two") {
+		t.Fatalf("events %q, want two removed before the update", r.j.all())
 	}
 }

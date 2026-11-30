@@ -25,12 +25,15 @@ import (
 //     when the probe could not). Only an agent tagged with this install is ever read as the add-on's. Without the
 //     install, nothing is written and nothing is archived.
 //   - Index. The leader lists the workspace once it leads, and at each sweep, and indexes its install's agents by owner.
-//     An owner with several (a create whose answer was lost, and made again) is served on the one it already is, or at
-//     a takeover on the newest by creation; the others are left to the sweep. Until a listing succeeds nothing is
-//     written, and no defined agent is served.
+//     An owner keeps the agent it is served on, whatever a listing says; one that has none takes the newest of its
+//     agents by creation (several: a create whose answer was lost, and made again), and the others are left to the
+//     sweep. An owner loses its agent only when the workspace answers an update 404, when the sweep archives it, or when
+//     two listings at least SweepGap apart do not list it (archived in the console): it then gets a new agent, and the
+//     sessions on the old one are retired. Until a listing succeeds nothing is written, and no defined agent is served.
 //   - Writes. An accepted object that defines its agent is written to the workspace: a create when its owner has no
 //     agent, an update when its generation changed since the last write, or Resync after it, so that an edit made
-//     elsewhere is overwritten. It is served once it has an agent, on that agent's ID; a failed update leaves it served
+//     elsewhere is overwritten. Creates run before the pass applies the served set, updates after it, so that no
+//     update delays a removal. It is served once it has an agent, on that agent's ID; a failed update leaves it served
 //     on the version it has. A failed write is tried again after writeBackoff, then twice as long each time, up to
 //     writeBackoffCap, or at once for a new generation. One the Workspace could not even send (a definition it cannot
 //     write) is tried again only for a new generation. An object refused (its spec, the allowlist, the cap) is not
@@ -38,7 +41,8 @@ import (
 //   - Sweeps. The leader archives an agent of its install when, on two sweeps at least SweepGap apart, its owner is not
 //     an object of the synced cache that defines an agent, or its owner is served on another agent. A sweep runs at the
 //     takeover, in a pass after an object that defined an agent is gone or no longer defines one, every Resync, and
-//     SweepGap after an agent first became a candidate. An archive is final; one that fails is tried at the next sweep.
+//     SweepGap after an agent first became a candidate or first went unlisted. An archive is final, and is not sent once
+//     the lead has ended; one that fails is tried at the next sweep.
 //     The sessions of an agent swept are already let go of: the object's removal did it (Owners.Remove), or the
 //     takeover's restore, for an owner not served.
 //
@@ -115,6 +119,7 @@ type definer struct {
 	keys map[string]*written // by owner tag
 
 	candidates map[string]time.Time // by agent ID: when it became a candidate, in an unbroken run of sweeps
+	missing    map[string]time.Time // by agent ID, of the index's: when a listing first did not list it, in a run
 	sweptAt    time.Time            // the last sweep; zero before the first
 	sweepNow   bool                 // an object that defined an agent is gone, or defines none any more
 	defining   map[string]bool      // the owner tags of the objects that define an agent, at the last pass
@@ -137,7 +142,8 @@ type written struct {
 
 func newDefiner(ctx context.Context, install string) *definer {
 	return &definer{ctx: ctx, install: install, index: map[string]WorkspaceAgent{}, ours: map[string]WorkspaceAgent{},
-		keys: map[string]*written{}, candidates: map[string]time.Time{}, defining: map[string]bool{}}
+		keys: map[string]*written{}, candidates: map[string]time.Time{}, missing: map[string]time.Time{},
+		defining: map[string]bool{}}
 }
 
 // tagOf is the kourier_owner tag of the object namespace/name with uid.
@@ -193,9 +199,9 @@ func copyPolicy(p *v1alpha1.PermissionPolicy) *PermissionPolicy {
 // defining reports whether the loop acts on the workspace: a takeover has begun, and its lead has not ended.
 func (m *Manager) defining() bool { return m.def != nil && m.def.ctx.Err() == nil }
 
-// define writes each defined agent of sel that is served, as the package's lifecycle says, and serves it on its
-// agent's ID: one that has no agent yet is left out of sel's served agents, and its verdict stays accepted. objs are
-// the cache's objects, read for the sweep.
+// define makes the agent of each defined agent of sel that is served and has none, as the package's lifecycle says, and
+// serves each on its agent's ID: one that has no agent yet is left out of sel's served agents, and its verdict stays
+// accepted. objs are the cache's objects, read for the sweep. Updates wait for updateAgents, after the pass applies sel.
 func (m *Manager) define(sel *selection, objs []*unstructured.Unstructured) {
 	d, now := m.def, m.opts.Timings.Now()
 	d.fresh = false
@@ -212,7 +218,7 @@ func (m *Manager) define(sel *selection, objs []*unstructured.Unstructured) {
 		if a.Definition == nil {
 			continue
 		}
-		if ready {
+		if _, ok := d.index[a.Definition.Owner]; ready && !ok {
 			m.write(a, now)
 		}
 		if wa, ok := d.index[a.Definition.Owner]; ok {
@@ -222,6 +228,25 @@ func (m *Manager) define(sel *selection, objs []*unstructured.Unstructured) {
 		}
 		delete(sel.served, key)
 	}
+}
+
+// updateAgents writes, after the pass has applied sel, each defined agent of sel that is served on an agent and whose
+// update is due. It reports whether it wrote any.
+func (m *Manager) updateAgents(sel selection) bool {
+	d, now, wrote := m.def, m.opts.Timings.Now(), false
+	if !d.listed {
+		return false
+	}
+	for _, key := range slices.Sorted(maps.Keys(sel.served)) {
+		a := sel.served[key]
+		if a.Definition == nil || d.ctx.Err() != nil {
+			continue
+		}
+		if _, ok := d.index[a.Definition.Owner]; ok {
+			wrote = m.write(a, now) || wrote
+		}
+	}
+	return wrote
 }
 
 // definingTags are the owner tags of the objects of objs that define an agent, whatever else their spec holds, and
@@ -257,7 +282,7 @@ func (m *Manager) ready(now time.Time) bool {
 		}
 		d.install = uid
 	}
-	if err := m.refresh(); err != nil {
+	if err := m.refresh(now); err != nil {
 		m.failedList(now, "list the workspace's agents; no agent definition is written until a listing succeeds", err)
 		return false
 	}
@@ -272,9 +297,11 @@ func (m *Manager) failedList(now time.Time, what string, err error) {
 	m.log.Warn(what, "retry", d.retryAt.Sub(now), "error", err)
 }
 
-// refresh lists the workspace, and indexes its install's agents by owner: an owner keeps the agent it is served on,
-// while it is listed, or takes the newest. It counts the agents tagged with an owner and another install.
-func (m *Manager) refresh() error {
+// refresh lists the workspace at now, and indexes its install's agents by owner: an owner keeps the agent it is served
+// on, or takes the newest when it has none. An agent of the index that two listings at least SweepGap apart did not
+// list is dropped, with its owner's writes, so that the owner gets a new agent. It counts the agents tagged with an
+// owner and another install.
+func (m *Manager) refresh(now time.Time) error {
 	d := m.def
 	ctx, cancel := context.WithTimeout(d.ctx, workspaceTimeout)
 	defer cancel()
@@ -293,15 +320,36 @@ func (m *Manager) refresh() error {
 			foreign++
 		}
 	}
+	for _, owner := range slices.Sorted(maps.Keys(d.index)) {
+		wa := d.index[owner]
+		if _, ok := ours[wa.ID]; ok {
+			delete(d.missing, wa.ID)
+			continue
+		}
+		first, ok := d.missing[wa.ID]
+		if !ok {
+			d.missing[wa.ID] = now
+			continue
+		}
+		if now.Sub(first) < m.opts.Timings.SweepGap {
+			continue
+		}
+		m.log.Warn("the workspace no longer lists an agent the add-on made; it makes another", "owner", owner, "id", wa.ID)
+		delete(d.index, owner)
+		delete(d.keys, owner)
+		delete(d.missing, wa.ID)
+		delete(d.candidates, wa.ID)
+	}
 	for owner, was := range byOwner {
-		if cur, ok := d.index[owner]; ok && slices.ContainsFunc(was, func(wa WorkspaceAgent) bool { return wa.ID == cur.ID }) {
+		if _, ok := d.index[owner]; ok {
 			continue
 		}
 		d.index[owner] = slices.MaxFunc(was, func(a, b WorkspaceAgent) int {
 			return cmp.Or(a.Created.Compare(b.Created), cmp.Compare(a.ID, b.ID))
 		})
 	}
-	// An agent the index serves stays the index's, listed or not: a listing that lags a create must not make another.
+	// An agent the index serves stays the index's, listed or not: a listing that lags a create, or skips an agent once,
+	// must not make another.
 	for _, wa := range d.index {
 		ours[wa.ID] = wa
 	}
@@ -314,8 +362,8 @@ func (m *Manager) refresh() error {
 
 // write writes a's definition to the workspace when it is due: a create when a's owner has no agent, an update when
 // a's generation is not the one written or Resync has passed since the last write, unless a failed write of the same
-// generation waits.
-func (m *Manager) write(a Agent, now time.Time) {
+// generation waits. It reports whether it called the workspace.
+func (m *Manager) write(a Agent, now time.Time) bool {
 	d := m.def
 	owner := a.Definition.Owner
 	st := d.keys[owner]
@@ -325,13 +373,13 @@ func (m *Manager) write(a Agent, now time.Time) {
 	}
 	wa, indexed := d.index[owner]
 	if indexed && st.generation == a.Generation && now.Sub(st.at) < m.opts.Timings.Resync {
-		return
+		return false
 	}
 	if st.tried == a.Generation && (st.held || now.Before(st.retryAt)) {
-		return
+		return false
 	}
 	if st.tried != a.Generation {
-		st.tried, st.failures = a.Generation, 0
+		st.tried, st.failures, st.held = a.Generation, 0, false
 	}
 	def := *a.Definition
 	def.Install = d.install
@@ -356,14 +404,14 @@ func (m *Manager) write(a Agent, now time.Time) {
 			m.log.Info("made an agent in the workspace", "agent", a.Key(), "id", got.ID)
 		}
 	case indexed && errors.As(err, &wsErr) && wsErr.Status == http.StatusNotFound:
-		// Deleted outside the add-on: the owner gets a new agent, at once.
+		// Deleted outside the add-on: the owner gets a new agent, in the next pass, which schedule makes due at once.
 		m.wrote(op, OutcomeRefused)
 		m.log.Warn("the workspace no longer holds an agent the add-on made; it makes another", "agent", a.Key(), "id", wa.ID)
 		delete(d.index, owner)
 		delete(d.ours, wa.ID)
 		delete(d.candidates, wa.ID)
+		delete(d.missing, wa.ID)
 		st.tried = 0
-		m.write(a, now)
 	case errors.As(err, &wsErr):
 		st.failures++
 		st.retryAt = now.Add(doubling(writeBackoff, writeBackoffCap, st.failures))
@@ -387,6 +435,7 @@ func (m *Manager) write(a Agent, now time.Time) {
 		m.log.Error("the add-on cannot write an agent definition; it is tried again once the object's generation changes",
 			"agent", a.Key(), "op", op, "error", err)
 	}
+	return true
 }
 
 func (m *Manager) wrote(op, outcome string) {
@@ -403,7 +452,7 @@ func (m *Manager) sweep() {
 		return
 	}
 	if !d.fresh {
-		if err := m.refresh(); err != nil {
+		if err := m.refresh(now); err != nil {
 			m.failedList(now, "list the workspace's agents for a sweep", err)
 			return
 		}
@@ -423,6 +472,9 @@ func (m *Manager) sweep() {
 		if now.Sub(first) < m.opts.Timings.SweepGap {
 			candidates[id] = first
 			continue
+		}
+		if d.ctx.Err() != nil {
+			return // the lead has ended: no archive, which is final, is sent for it
 		}
 		ctx, cancel := context.WithTimeout(d.ctx, workspaceTimeout)
 		err := m.opts.Workspace.Archive(ctx, id)
@@ -449,7 +501,8 @@ func (m *Manager) sweep() {
 }
 
 // sweepDue reports whether a sweep is due at now: none has run in this lead, an object that defined an agent is gone,
-// Resync has passed since the last, or SweepGap since a candidate was first found; and no failed listing waits.
+// Resync has passed since the last, or SweepGap since a candidate was first found, or an agent of the index first went
+// unlisted; and no failed listing waits.
 func (m *Manager) sweepDue(now time.Time) bool {
 	d := m.def
 	if now.Before(d.retryAt) {
@@ -459,12 +512,14 @@ func (m *Manager) sweepDue(now time.Time) bool {
 }
 
 // sweepAt is when the next sweep is due, once one has run: Resync after the last, or SweepGap after the first sighting
-// of the oldest candidate, whichever comes first.
+// of the oldest candidate, or of the oldest agent of the index that went unlisted, whichever comes first.
 func (d *definer) sweepAt(resync, gap time.Duration) time.Time {
 	at := d.sweptAt.Add(resync)
-	for _, first := range d.candidates {
-		if f := first.Add(gap); f.Before(at) {
-			at = f
+	for _, firsts := range []map[string]time.Time{d.candidates, d.missing} {
+		for _, first := range firsts {
+			if f := first.Add(gap); f.Before(at) {
+				at = f
+			}
 		}
 	}
 	return at
