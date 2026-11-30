@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"time"
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
@@ -41,6 +42,28 @@ import (
 func (e *Executor) Restore(ctx context.Context) error {
 	e.owners.Lock()
 	defer e.owners.Unlock()
+	return e.restore(ctx, nil)
+}
+
+// RestoreOwners reconciles the owners named, those of them the executor serves, as Restore does, and nothing else: the
+// sessions and stored contexts of every other owner, served or not, are left as they are. It is the restore of an
+// owner that the leader serves after its takeover, before any request reaches it, or of the owners it could name at
+// the takeover. An unserved owner's contexts are let go of by a whole Restore, or by the upkeep once they are idle
+// (ReleaseContext). It lists the workspace's sessions once, and fails as Restore does. It waits for any other owner
+// call to return first.
+func (e *Executor) RestoreOwners(ctx context.Context, owners ...string) error {
+	e.owners.Lock()
+	defer e.owners.Unlock()
+	only := make(map[string]bool, len(owners))
+	for _, owner := range owners {
+		only[owner] = true
+	}
+	return e.restore(ctx, only)
+}
+
+// restore is Restore over the owners in only, or over every owner when only is nil: then the stored contexts of the
+// owners not served are let go of too. The caller holds the owner lock.
+func (e *Executor) restore(ctx context.Context, only map[string]bool) error {
 	stored, err := e.Store.Sessions(ctx)
 	if err != nil {
 		return fmt.Errorf("read the stored sessions: %w", err)
@@ -50,9 +73,14 @@ func (e *Executor) Restore(ctx context.Context) error {
 		return fmt.Errorf("list sessions: %w", err)
 	}
 	served := e.served()
+	if only != nil {
+		maps.DeleteFunc(served, func(owner string, _ Agent) bool { return !only[owner] })
+	}
 	known := map[string][]store.Session{}
 	for _, s := range stored {
-		known[s.Owner] = append(known[s.Owner], s)
+		if only == nil || only[s.Owner] {
+			known[s.Owner] = append(known[s.Owner], s)
+		}
 	}
 	listed := map[string][]SessionInfo{}
 	var superseded []SessionInfo
@@ -64,6 +92,9 @@ func (e *Executor) Restore(ctx context.Context) error {
 				continue // another install's, or an earlier release's of an agent this one does not run
 			}
 			owner = auth.Caller
+		}
+		if only != nil && !only[owner] {
+			continue
 		}
 		if agent, ok := served[owner]; ok && (info.AgentID != agent.AgentID || info.EnvironmentID != agent.EnvironmentID) {
 			superseded = append(superseded, info)
@@ -81,7 +112,7 @@ func (e *Executor) Restore(ctx context.Context) error {
 		total.add(n)
 	}
 	for owner, contexts := range known {
-		if _, ok := served[owner]; ok {
+		if _, ok := served[owner]; ok || only != nil {
 			continue
 		}
 		n, err := e.restoreUnserved(ctx, owner, contexts, listed[owner], now)
