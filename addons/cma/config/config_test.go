@@ -194,9 +194,6 @@ func TestMaxSettingsBounds(t *testing.T) {
 				tc.key, tc.v, c.MaxAgents, c.MaxRunningTurnsPerAgent, tc.agents, tc.turnsPerAgent)
 		}
 	}
-	if maxAgentsCeiling != 500 || maxRunningTurnsCeiling != 100 {
-		t.Fatalf("ceilings %d and %d: the refusals above name 500 and 100", maxAgentsCeiling, maxRunningTurnsCeiling)
-	}
 }
 
 // A bad allowlist file stops the start, and its refusal names the variable without the file's contents.

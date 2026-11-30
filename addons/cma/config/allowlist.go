@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"os"
 	"slices"
 	"sync"
@@ -38,9 +39,14 @@ const (
 )
 
 // Namespace is what the ClaudeManagedAgents of one namespace may name: the CMA agents, environments and vaults the
-// operator allows it.
+// operator allows it. Each list is sorted, since its order in the file means nothing.
 type Namespace struct {
 	agents, environments, vaults []string
+}
+
+// equal reports whether n and o allow the same IDs.
+func (n Namespace) equal(o Namespace) bool {
+	return slices.Equal(n.agents, o.agents) && slices.Equal(n.environments, o.environments) && slices.Equal(n.vaults, o.vaults)
 }
 
 // AllowsAgent reports whether the namespace may name the CMA agent id.
@@ -67,6 +73,11 @@ func (e Entries) Namespace(name string) (Namespace, bool) {
 // Len is how many namespaces the allowlist names.
 func (e Entries) Len() int { return len(e.namespaces) }
 
+// equal reports whether e and o allow the same namespaces the same IDs.
+func (e Entries) equal(o Entries) bool {
+	return maps.EqualFunc(e.namespaces, o.namespaces, Namespace.equal)
+}
+
 // Allowlist is the operator's allowlist, read from the file CMA_ALLOWLIST_FILE names: a JSON object whose keys are
 // namespaces and whose values are objects with any of the keys agentIds, environmentIds and vaultIds, each a list of
 // IDs, as in {"team-a": {"agentIds": ["agent_…"], "environmentIds": ["env_…"], "vaultIds": ["vlt_…"]}}. Any other key is
@@ -81,7 +92,7 @@ type Allowlist struct {
 	entries Entries
 	content []byte        // the file as last read, to tell a change from a re-read
 	failing string        // the reload error last logged, so a failure is logged once until it changes
-	changed chan struct{} // closed, and replaced, when a reload changes entries
+	changed chan struct{} // closed, and replaced, when a reload changes what entries allow
 }
 
 // LoadAllowlist reads the allowlist in path. It fails when the file cannot be read or is not a valid allowlist.
@@ -93,15 +104,16 @@ func LoadAllowlist(path string) (*Allowlist, error) {
 	return &Allowlist{path: path, entries: entries, content: content, changed: make(chan struct{})}, nil
 }
 
-// Current is the allowlist as last read.
+// Current is the allowlist as last read. To act on each change, call Changed before Current, so that a change between
+// the two calls closes the channel already taken rather than going unseen.
 func (a *Allowlist) Current() Entries {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 	return a.entries
 }
 
-// Changed returns a channel that is closed when a reload next changes the allowlist. Take Current after it closes, and
-// call Changed again for the change after that.
+// Changed returns a channel that is closed when a reload next changes what the allowlist allows: an edit of spaces, or
+// of the order of namespaces or IDs, is no change. Call it before Current, and again, before Current, once it closes.
 func (a *Allowlist) Changed() <-chan struct{} {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
@@ -142,7 +154,11 @@ func (a *Allowlist) reload(log *slog.Logger) {
 	if bytes.Equal(content, a.content) {
 		return
 	}
+	same := entries.equal(a.entries)
 	a.content, a.entries = content, entries
+	if same {
+		return
+	}
 	close(a.changed)
 	a.changed = make(chan struct{})
 	log.Info("reloaded the allowlist", "file", a.path, "namespaces", entries.Len())
@@ -263,6 +279,7 @@ func parseNamespace(i int, raw json.RawMessage) (Namespace, error) {
 
 // parseIDs parses the list of IDs under key: at most maxAllowlistIDs, none empty or named twice, and each vault ID of a
 // vault's shape. Agent and environment IDs are not checked for a shape: one that is wrong matches no ClaudeManagedAgent.
+// The list it returns is sorted, once a refusal has named its entries by their positions in the file.
 func parseIDs(key string, raw json.RawMessage) ([]string, error) {
 	var ids []string
 	if err := json.Unmarshal(raw, &ids); err != nil {
@@ -284,6 +301,7 @@ func parseIDs(key string, raw json.RawMessage) ([]string, error) {
 		}
 		seen[id] = i + 1
 	}
+	slices.Sort(ids)
 	return ids, nil
 }
 

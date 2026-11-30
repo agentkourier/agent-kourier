@@ -97,8 +97,7 @@ func TestAllowlistParses(t *testing.T) {
 	}
 }
 
-// An empty allowlist is a valid one: it serves no namespace. The chart refuses one, and an operator may still empty the
-// file of a running add-on.
+// An empty allowlist is a valid one: it allows no namespace, and an operator may empty the file of a running add-on.
 func TestEmptyAllowlist(t *testing.T) {
 	for _, content := range []string{"{}", " {}\n"} {
 		a, err := LoadAllowlist(writeAllowlist(t, content))
@@ -309,6 +308,43 @@ func TestAllowlistReloadKeepsTheLastGood(t *testing.T) {
 	}
 	if strings.Contains(out.String(), "reloaded the allowlist") {
 		t.Errorf("a file that reads as the last good one was logged as a change:\n%s", out.String())
+	}
+}
+
+// An edit that leaves the allowlist as it was, such as one of spaces or of the order of namespaces and IDs, is not a
+// change: Changed stays open and the allowlist is not logged as reloaded.
+func TestAllowlistReloadIgnoresAnEditThatChangesNothing(t *testing.T) {
+	path := writeAllowlist(t, `{"team-a": {"agentIds": ["agent_a", "agent_b"], "vaultIds": ["vlt_a"]}, "team-b": {}}`)
+	a, err := LoadAllowlist(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&out, nil))
+	changed := a.Changed()
+	for _, content := range []string{
+		"{\n  \"team-a\": {\"agentIds\": [\"agent_a\", \"agent_b\"], \"vaultIds\": [\"vlt_a\"]},\n  \"team-b\": {}\n}\n",
+		`{"team-b": {}, "team-a": {"vaultIds": ["vlt_a"], "agentIds": ["agent_b", "agent_a"]}}`,
+		`{"team-b": {"agentIds": []}, "team-a": {"vaultIds": ["vlt_a"], "agentIds": ["agent_b", "agent_a"], "environmentIds": null}}`,
+	} {
+		rewrite(t, path, content)
+		a.reload(log)
+		select {
+		case <-changed:
+			t.Fatalf("Changed closed after an edit that changes nothing: %s", content)
+		default:
+		}
+	}
+	if strings.Contains(out.String(), "reloaded the allowlist") {
+		t.Fatalf("an edit that changes nothing was logged as a reload:\n%s", out.String())
+	}
+
+	rewrite(t, path, `{"team-a": {"agentIds": ["agent_a"], "vaultIds": ["vlt_a"]}, "team-b": {}}`)
+	a.reload(log)
+	select {
+	case <-changed:
+	default:
+		t.Fatal("Changed did not close after an edit that drops an agent ID")
 	}
 }
 

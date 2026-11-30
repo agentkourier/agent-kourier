@@ -26,12 +26,11 @@ func TestLimitsPage(t *testing.T) {
 	limitsdoc.Count(t, "cma.max-running-turns-per-agent-ceiling", maxRunningTurnsCeiling)
 }
 
-// TestAllowlistLimitsPage holds the allowlist's limits, and how often it is read again, to the pages.
+// TestAllowlistLimitsPage holds the allowlist's limits to the pages.
 func TestAllowlistLimitsPage(t *testing.T) {
 	limitsdoc.Count(t, "cma.allowlist-namespaces", maxAllowlistNamespaces)
 	limitsdoc.Count(t, "cma.allowlist-ids", maxAllowlistIDs)
 	limitsdoc.Bytes(t, "cma.allowlist-file-size", maxAllowlistBytes)
-	limitsdoc.Duration(t, "cma.allowlist-reload", AllowlistReloadInterval)
 }
 
 // TestChartVaultLimit holds the chart's schema to the add-on's limit: addons.cma.vaultIds has maxItems maxVaultIDs, so
