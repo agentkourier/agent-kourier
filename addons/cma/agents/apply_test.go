@@ -150,6 +150,22 @@ func newManagerRig(t *testing.T, objs ...*unstructured.Unstructured) *managerRig
 // newManagerRigAt is newManagerRig serving at most maxAgents.
 func newManagerRigAt(t *testing.T, maxAgents int, objs ...*unstructured.Unstructured) *managerRig {
 	t.Helper()
+	r := newStandbyRig(t, maxAgents, objs...)
+	r.takeOver(t)
+	return r
+}
+
+// takeOver makes the rig's Manager take over, with the rig's lead.
+func (r *managerRig) takeOver(t *testing.T) {
+	t.Helper()
+	if err := r.m.Restore(r.lead); err != nil {
+		t.Fatalf("Restore: %v", err)
+	}
+}
+
+// newStandbyRig is a rig whose Manager has not taken over: a standby.
+func newStandbyRig(t *testing.T, maxAgents int, objs ...*unstructured.Unstructured) *managerRig {
+	t.Helper()
 	crd := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "apiextensions.k8s.io/v1", "kind": "CustomResourceDefinition"}}
 	crd.SetName(v1alpha1.CRDName)
 	all := []k8sruntime.Object{crd}
@@ -176,9 +192,6 @@ func newManagerRigAt(t *testing.T, maxAgents int, objs ...*unstructured.Unstruct
 	})
 	r.lead, r.cancelLead = context.WithCancel(context.Background())
 	t.Cleanup(r.cancelLead)
-	if err := m.Restore(r.lead); err != nil {
-		t.Fatalf("Restore: %v", err)
-	}
 	return r
 }
 
@@ -391,23 +404,101 @@ func TestAServedAgentKeepsItsPlaceAcrossARestart(t *testing.T) {
 	}
 }
 
-// The last selection's verdict comes before an object's status: an object it refused or left out holds no place,
-// whatever its status, which may not have been written yet; one it served holds its place without a status. An object
-// it has not decided holds a place when its status says Accepted.
+// rejected is obj with the status a leader writes when it does not serve it: Accepted is False, for reason.
+func rejected(obj *unstructured.Unstructured, reason string) *unstructured.Unstructured {
+	obj.Object["status"] = map[string]any{"conditions": []any{
+		map[string]any{"type": ConditionAccepted, "status": "False", "reason": reason, "observedGeneration": int64(1)}}}
+	return obj
+}
+
+// setStatus gives ns/name in the rig's cluster the Accepted condition of status of with, as the leader writes it.
+func (r *managerRig) setStatus(t *testing.T, ns, name string, with func(*unstructured.Unstructured) *unstructured.Unstructured) {
+	t.Helper()
+	obj, err := r.dyn.Tracker().Get(GVR, ns, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.dyn.Tracker().Update(GVR, with(obj.(*unstructured.Unstructured).DeepCopy()), ns); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Where to hold a place, the leader goes by its own verdict first, and the status only for an object it has not
+// decided; a standby goes by the Accepted condition the leader wrote first, and by its own verdict only for an object
+// that has none. An object neither decided nor accepted holds no place.
 func TestHoldingPrefersTheLastSelectionToTheStatus(t *testing.T) {
 	m := &Manager{}
 	refused := accepted(object("team-a", "refused", t0, spec("agent_a1", "env_a")))
-	served := object("team-a", "served", t0, spec("agent_a1", "env_a"))
+	servedNoStatus := object("team-a", "served-no-status", t0, spec("agent_a1", "env_a"))
+	servedRejected := rejected(object("team-a", "served-rejected", t0, spec("agent_a1", "env_a")), ReasonAgentLimitReached)
 	remade := accepted(object("team-a", "remade", t0, spec("agent_a1", "env_a")))
 	fresh := object("team-a", "fresh", t0, spec("agent_a1", "env_a"))
 	m.snap.Store(&snapshot{verdicts: map[string]verdict{
-		"team-a/refused": {namespace: "team-a", name: "refused", uid: refused.GetUID(), reason: ReasonAgentLimitReached},
-		"team-a/served":  {namespace: "team-a", name: "served", uid: served.GetUID()},
-		"team-a/remade":  {namespace: "team-a", name: "remade", uid: "an-older-uid", reason: ReasonIDNotAllowed},
+		"team-a/refused":          {namespace: "team-a", name: "refused", uid: refused.GetUID(), reason: ReasonAgentLimitReached},
+		"team-a/served-no-status": {namespace: "team-a", name: "served-no-status", uid: servedNoStatus.GetUID()},
+		"team-a/served-rejected":  {namespace: "team-a", name: "served-rejected", uid: servedRejected.GetUID()},
+		"team-a/remade":           {namespace: "team-a", name: "remade", uid: "an-older-uid", reason: ReasonIDNotAllowed},
 	}})
-	got := m.holding([]*unstructured.Unstructured{refused, served, remade, fresh})
-	want := map[string]types.UID{"team-a/served": served.GetUID(), "team-a/remade": remade.GetUID()}
-	if !maps.Equal(got, want) {
-		t.Fatalf("holding = %v, want %v", got, want)
+	objs := []*unstructured.Unstructured{refused, servedNoStatus, servedRejected, remade, fresh}
+	for _, tc := range []struct {
+		name    string
+		leading bool
+		want    []*unstructured.Unstructured
+	}{
+		{"leading", true, []*unstructured.Unstructured{servedNoStatus, servedRejected, remade}},
+		{"standby", false, []*unstructured.Unstructured{refused, servedNoStatus, remade}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			want := map[string]types.UID{}
+			for _, o := range tc.want {
+				want[o.GetNamespace()+"/"+o.GetName()] = o.GetUID()
+			}
+			if got := m.holding(objs, tc.leading); !maps.Equal(got, want) {
+				t.Fatalf("holding = %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+// A standby whose own order of events gave a place to another agent than the leader did takes over with the leader's:
+// the Accepted conditions the leader wrote decide, so the agent the leader served is served, and the one it left out
+// waits.
+func TestATakeoverKeepsTheLeadersPlaces(t *testing.T) {
+	invalid := spec("agent_a1", "env_a")
+	delete(invalid, "callerTokenDigests")
+	r := newStandbyRig(t, 1,
+		accepted(object("team-a", "a", t0.Add(time.Minute), spec("agent_a1", "env_a"))),
+		object("team-a", "x", t0, invalid),
+		object("team-a", "y", t0.Add(time.Hour), spec("agent_a1", "env_a")))
+	r.waitFor(t, "a routed on the standby", func() bool { return r.routed("team-a/a") })
+	// The standby sees a deleted first, and gives its place to y; then x turns valid.
+	if err := r.dyn.Tracker().Delete(GVR, "team-a", "a"); err != nil {
+		t.Fatal(err)
+	}
+	r.waitFor(t, "y routed on the standby", func() bool { return r.routed("team-a/y") })
+	r.editSpec(t, "team-a", "x", func(spec map[string]any) { spec["callerTokenDigests"] = []any{digestA} })
+	r.waitFor(t, "the standby to decide x", func() bool {
+		v, ok := r.m.snap.Load().verdicts["team-a/x"]
+		return ok && v.reason == ReasonAgentLimitReached
+	})
+	// The leader saw them in another order: it serves x, and left y out.
+	r.setStatus(t, "team-a", "x", accepted)
+	r.setStatus(t, "team-a", "y", func(u *unstructured.Unstructured) *unstructured.Unstructured {
+		return rejected(u, ReasonAgentLimitReached)
+	})
+	r.waitFor(t, "the statuses read", func() bool {
+		return r.m.watch.get("team-a/x").Object["status"] != nil && r.m.watch.get("team-a/y").Object["status"] != nil
+	})
+
+	r.takeOver(t)
+	r.settled(t)
+	if !r.routed("team-a/x") || r.routed("team-a/y") {
+		t.Fatalf("routed x %v, y %v; want x alone; events %q", r.routed("team-a/x"), r.routed("team-a/y"), r.j.all())
+	}
+	if v := r.m.snap.Load().verdicts["team-a/y"]; v.reason != ReasonAgentLimitReached {
+		t.Fatalf("y's verdict = %q, want %s", v.reason, ReasonAgentLimitReached)
+	}
+	if r.index("serve team-a/y uid-team-a-y") >= 0 {
+		t.Fatalf("events %q, want y never served", r.j.all())
 	}
 }

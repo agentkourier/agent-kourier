@@ -146,8 +146,9 @@ type Manager struct {
 	// the same uid (the allowlist allowed it again, or its spec turned valid again) is the same owner, and is purged
 	// before it is served. One made again under its key has another uid, and so is another owner, with nothing to
 	// purge. Neither covers a takeover: the restore that starts a lead lets go of what an owner not served has, but
-	// for the sessions CMA lists of an owner the store holds no context of at all (only a crash between creating a
-	// session and storing it leaves one), which stay unarchived (Restore).
+	// for the sessions CMA lists of an owner the store holds no context of at all (a crash between creating a session
+	// and storing it leaves one, and so does a failed archive of one by a restore or a purge), which stay unarchived
+	// (Restore).
 	removed   map[string]types.UID
 	lastFP    string
 	lastEpoch uint64
@@ -283,8 +284,10 @@ func (m *Manager) dispatch(w http.ResponseWriter, r *http.Request) {
 // An object made again under its name, while no replica led, has another uid, and so is another owner: the restore
 // lets go of the old owner's stored contexts, and of every session CMA lists for it, as of any owner not served. When
 // the store holds no context of the old owner, the sessions CMA lists for it stay unarchived, as for any owner the
-// store does not know: only a crash between creating a session and storing it leaves one. The purge of an agent
-// accepted again (removed) covers the same uid within a lead.
+// store does not know. Such a session, which CMA lists and the store does not hold, comes of a crash between creating
+// a session and storing it, or of a failed archive of one by an earlier restore of an owner not served, or by a purge
+// that did not succeed before its lead ended. The purge of an agent accepted again (removed) covers the same uid within
+// a lead.
 func (m *Manager) Restore(ctx context.Context) error {
 	synced := m.waitSynced(ctx)
 	if err := ctx.Err(); err != nil {
@@ -420,7 +423,8 @@ func (m *Manager) loop() {
 
 // takeOver serves every agent of the served set on the executor and restores them, with lead, the context of the lead
 // that the takeover starts; or, when the informer has not synced, restores the single agent alone. The served set is
-// applied first, as a standby applies it: its agents are routed before they are served and restored, which is safe,
+// applied first, as a standby applies it, before m.lead is set: so its places are those the Accepted conditions of the
+// last leader say (holding), not this replica's own as a standby. Its agents are routed before they are served and restored, which is safe,
 // as no request reaches an agent's endpoint before the takeover is done (the kit's router serves locally only once
 // its status is serving, which the runtime sets after Restore returns). From then on the loop acts on the executor
 // with lead, until lead ends or the lead is deposed.
@@ -469,20 +473,27 @@ func (m *Manager) pass(force bool) {
 	if !force && fp == m.lastFP && epoch == m.lastEpoch {
 		return
 	}
-	sel := selectServed(objs, m.opts.Allowlist.Current(), m.opts.Legacy, m.opts.MaxAgents, m.holding(objs))
+	// A takeover's first pass runs before m.lead is set, so it goes by the conditions the last leader wrote (holding).
+	sel := selectServed(objs, m.opts.Allowlist.Current(), m.opts.Legacy, m.opts.MaxAgents, m.holding(objs, m.leading()))
 	m.lastFP, m.lastEpoch, m.retry = fp, epoch, false
 	m.apply(sel)
 	m.publish(&sel)
 }
 
-// holding are the objects of objs that hold a place in the served set, by key and uid: each the last selection served,
-// and each the last selection did not decide whose status says Accepted, which a leader wrote when it served the
-// object, this replica before a restart or another before a change of leader. So an agent served keeps its place
-// across them, and an older one accepted later does not take it. The last selection's own verdict comes first: an
-// object it refused, or left out at the limit, holds no place whatever its status says, which may be stale. An object
-// made again under its name has no status, and holds none. A status that describes an older generation still holds
-// the place: the object is the same, and its new spec is decided as any is.
-func (m *Manager) holding(objs []*unstructured.Unstructured) map[string]types.UID {
+// holding are the objects of objs that hold a place in the served set, by key and uid. A place is the object's (its
+// uid's), whatever its spec has turned into since: a new spec is decided as any is, and an object refused frees its
+// place. So an Accepted condition that describes an older generation counts as one that describes the current one: the
+// leader that wrote it kept the object's place across the change, as long as it stayed accepted.
+//
+// Two sources say who holds a place: this replica's last selection, and the Accepted condition the leader wrote, True
+// for an object it served. The leader (leading) goes by its own selection first, which is the newest, and by the
+// condition only for an object it has not decided: after a restart, or one it has not seen under this uid. A standby
+// goes by the condition first, and by its own selection only for an object that has none: each replica reads the
+// cluster and its own allowlist file at its own times, so a standby's selection may have given a place to another agent
+// than the leader did, and the takeover, whose first pass runs before the lead begins, must keep the leader's. The
+// window left is a condition not written yet, or a stale one: a leader writes a change at most every status gap, and a
+// standby that takes over before it lands decides that object by its own selection, or a stale condition.
+func (m *Manager) holding(objs []*unstructured.Unstructured, leading bool) map[string]types.UID {
 	var last map[string]verdict
 	if s := m.snap.Load(); s != nil {
 		last = s.verdicts
@@ -490,13 +501,19 @@ func (m *Manager) holding(objs []*unstructured.Unstructured) map[string]types.UI
 	out := map[string]types.UID{}
 	for _, obj := range objs {
 		key, uid := obj.GetNamespace()+"/"+obj.GetName(), obj.GetUID()
-		if v, decided := last[key]; decided && v.uid == uid {
-			if v.reason == "" {
-				out[key] = uid
-			}
-			continue
+		v, decided := last[key]
+		decided = decided && v.uid == uid
+		c, written := byType(currentStatus(obj).conditions)[ConditionAccepted]
+		var held bool
+		switch {
+		case written && !leading:
+			held = c.Status == metav1.ConditionTrue
+		case decided:
+			held = v.reason == ""
+		case written:
+			held = c.Status == metav1.ConditionTrue
 		}
-		if c, ok := byType(currentStatus(obj).conditions)[ConditionAccepted]; ok && c.Status == metav1.ConditionTrue {
+		if held {
 			out[key] = uid
 		}
 	}

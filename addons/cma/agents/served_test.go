@@ -2,8 +2,10 @@ package agents
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -194,6 +196,30 @@ func TestServedAgentsKeepTheirPlaces(t *testing.T) {
 	sel = selectServed([]*unstructured.Unstructured{older, newer}, allow, false, 2, holding)
 	if len(sel.served) != 2 {
 		t.Fatalf("served %d, want the free place taken", len(sel.served))
+	}
+}
+
+// When more agents hold places than the limit gives (it was lowered at a restart), the oldest of them keep theirs: an
+// agent waiting, even older, takes none, and the newest holder waits.
+func TestALoweredLimitKeepsTheOldestHolders(t *testing.T) {
+	allow := allowlist(t, teamAAllowlist).Current()
+	// Named against their age, so that only the creation time orders them.
+	waiting := object("team-a", "a-waiting", t0, spec("agent_a1", "env_a"))
+	oldest := object("team-a", "z-oldest", t0.Add(time.Hour), spec("agent_a1", "env_a"))
+	middle := object("team-a", "y-middle", t0.Add(2*time.Hour), spec("agent_a1", "env_a"))
+	newest := object("team-a", "b-newest", t0.Add(3*time.Hour), spec("agent_a1", "env_a"))
+	holding := map[string]types.UID{}
+	for _, o := range []*unstructured.Unstructured{oldest, middle, newest} {
+		holding["team-a/"+o.GetName()] = o.GetUID()
+	}
+	sel := selectServed([]*unstructured.Unstructured{newest, waiting, middle, oldest}, allow, false, 2, holding)
+	if got := slices.Sorted(maps.Keys(sel.served)); !slices.Equal(got, []string{"team-a/y-middle", "team-a/z-oldest"}) {
+		t.Fatalf("served %v, want the two oldest holders", got)
+	}
+	for _, key := range []string{"team-a/b-newest", "team-a/a-waiting"} {
+		if r := sel.verdicts[key].reason; r != ReasonAgentLimitReached {
+			t.Fatalf("%s = %q, want %s", key, r, ReasonAgentLimitReached)
+		}
 	}
 }
 
