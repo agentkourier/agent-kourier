@@ -447,9 +447,11 @@ func (s *syncBuffer) String() string {
 }
 
 // A standby forwards a request through the runtime's own mux and middleware with the request and the answer in full
-// duplex: the leader answers before it has read the body, and the standby goes on sending the body after.
+// duplex: the leader answers before it has read the body, and the standby goes on sending the body after. It forwards
+// a request to an agent endpoint (AgentEndpoints) by its path too.
 func TestAStandbyForwardsInFullDuplexThroughItsMux(t *testing.T) {
 	leader := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Leader-Path", r.URL.Path)
 		if err := http.NewResponseController(w).EnableFullDuplex(); err != nil {
 			t.Error(err)
 		}
@@ -461,7 +463,7 @@ func TestAStandbyForwardsInFullDuplexThroughItsMux(t *testing.T) {
 	t.Cleanup(leader.Close)
 	st := newFakeStore()
 	st.other = &store.Lease{Holder: "kit-a", Address: leader.URL, Live: true}
-	r := startListening(t, testAddon(st, &scripted{}), map[string]string{"STORE": "postgres", "POSTGRES_DSN": "postgres://u:fake-password@db/kit",
+	r := startListening(t, testAddon(st, &agents{scripted: &scripted{}}), map[string]string{"STORE": "postgres", "POSTGRES_DSN": "postgres://u:fake-password@db/kit",
 		"ADVERTISE_URL": "http://127.0.0.1:1", "POD_NAME": "kit-b", "SQLITE_PATH": ""}, Options{})
 	waitUntil(t, "the standby to be ready", func() bool { return status(r.base+"/readyz") == http.StatusOK })
 
@@ -507,6 +509,23 @@ func TestAStandbyForwardsInFullDuplexThroughItsMux(t *testing.T) {
 	}
 	if got := metricOf(t, r.tel, `agentkourier_kit_forwarded_requests_total{outcome="forwarded"}`); got != "1" {
 		t.Fatalf("forwarded = %q", got)
+	}
+
+	agent, err := http.NewRequestWithContext(t.Context(), http.MethodPost, r.base+AgentsPath+"x", strings.NewReader("to the agent"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err = probeClient.Do(agent)
+	if err != nil {
+		t.Fatalf("the forwarded agent request: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	got, err = io.ReadAll(resp.Body)
+	if err != nil || string(got) != "to the agent" || resp.StatusCode != http.StatusOK || resp.Header.Get("X-Leader-Path") != AgentsPath+"x" {
+		t.Fatalf("the agent request's answer = %d %q (leader path %q), %v", resp.StatusCode, got, resp.Header.Get("X-Leader-Path"), err)
+	}
+	if got := metricOf(t, r.tel, `agentkourier_kit_forwarded_requests_total{outcome="forwarded"}`); got != "2" {
+		t.Fatalf("forwarded = %q, want the agent request's too", got)
 	}
 }
 

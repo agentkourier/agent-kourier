@@ -135,7 +135,8 @@ func Run[S Store](ctx context.Context, a Addon[S], cfg settings.Config, own sett
 	// The accept of a message and the upkeep's release of its context take the context's lock in turn. It is by context
 	// ID alone: two owners' contexts of one ID only wait on each other.
 	contexts := &keyLock[string]{}
-	local := endpoint(a, backend, st, tasks, running, contexts, check, cfg.PublicURL, tel)
+	shared := newShared(backend, st, tasks, running, contexts, tel)
+	local := endpoint(a, shared, check, cfg.PublicURL)
 
 	status := &cluster.Status{}
 	router := &cluster.Router{Local: telemetry.Extract(local), Status: status, Addon: a.Name, Noun: a.Noun,
@@ -155,6 +156,14 @@ func Run[S Store](ctx context.Context, a Addon[S], cfg settings.Config, own sett
 			local.Handle(pattern, handler)
 			mux.Handle(pattern, router)
 		})
+	}
+	if r, ok := backend.(AgentEndpoints); ok {
+		build := func(spec EndpointSpec) *AgentEndpoint {
+			return agentEndpoint(a, shared, spec, cfg.AuthHeader, log, refusedIn(tel))
+		}
+		if err := mountAgents(r, local, mux, router, build, log); err != nil {
+			return err
+		}
 	}
 	if opts.Routes != nil {
 		opts.Routes(mux)
@@ -311,34 +320,153 @@ func Run[S Store](ctx context.Context, a Addon[S], cfg settings.Config, own sett
 // nothing else of Run: no election, takeover, upkeep or stop, and each turn runs until it ends. publicURL is the
 // endpoint the card names; tel may be nil. It serves a backend in a test or a smoke run.
 func (a Addon[S]) Handler(backend Backend, st Store, check *auth.Check, publicURL string, tel *telemetry.Telemetry) *http.ServeMux {
-	return endpoint(a, backend, st, st, newTurns(context.Background(), backend, tel), &keyLock[string]{}, check, publicURL, tel)
+	return endpoint(a, newShared(backend, st, st, newTurns(context.Background(), backend, tel), &keyLock[string]{}, tel), check, publicURL)
 }
 
-// endpoint is the A2A endpoint at A2APath and its card under it, behind check. The turns run through running, a2a-go
-// writes the tasks through tasks, and the accept of a message holds its context's lock in contexts while it marks the
-// context active.
-func endpoint[S Store](a Addon[S], backend Backend, st Store, tasks taskstore.Store, running *turns, contexts *keyLock[string],
-	check *auth.Check, publicURL string, tel *telemetry.Telemetry) *http.ServeMux {
-	validator, _ := backend.(MessageValidator)
-	admission, _ := backend.(MessageAdmission)
-	cancelAdmission, _ := backend.(CancelAdmission)
-	handler := &a2asrv.InterceptedHandler{
-		Handler: &replayHandler{RequestHandler: a2asrv.NewHandler(running, a2asrv.WithTaskStore(tasks)), store: st, tel: tel,
-			validator: validator, admission: admission, cancelAdmission: cancelAdmission, life: running.life, contexts: contexts},
+// shared is what every A2A endpoint of the process shares: the turns, which run the backend, the task store a2a-go
+// writes through, the store, the contexts' locks, the telemetry, and the backend's message and cancel hooks.
+type shared struct {
+	st              Store
+	tasks           taskstore.Store
+	running         *turns
+	contexts        *keyLock[string]
+	tel             *telemetry.Telemetry
+	validator       MessageValidator // nil: every message reaches the backend
+	admission       MessageAdmission
+	cancelAdmission CancelAdmission
+}
+
+// newShared is what the endpoints of backend share. The turns run through running, a2a-go writes the tasks through
+// tasks, and the accept of a message holds its context's lock in contexts while it marks the context active.
+func newShared(backend Backend, st Store, tasks taskstore.Store, running *turns, contexts *keyLock[string], tel *telemetry.Telemetry) *shared {
+	s := &shared{st: st, tasks: tasks, running: running, contexts: contexts, tel: tel}
+	s.validator, _ = backend.(MessageValidator)
+	s.admission, _ = backend.(MessageAdmission)
+	s.cancelAdmission, _ = backend.(CancelAdmission)
+	return s
+}
+
+// rpc is a JSON-RPC handler of its own over what s shares: its own replay of resent messages, and its own a2a-go
+// request handler, which keeps the executions of the turns it starts, for their resubscribe and cancel. Every call runs
+// as the caller its check let in (auth.Interceptor).
+func (s *shared) rpc() http.Handler {
+	return a2asrv.NewJSONRPCHandler(&a2asrv.InterceptedHandler{
+		Handler: &replayHandler{RequestHandler: a2asrv.NewHandler(s.running, a2asrv.WithTaskStore(s.tasks)), store: s.st, tel: s.tel,
+			validator: s.validator, admission: s.admission, cancelAdmission: s.cancelAdmission, life: s.running.life, contexts: s.contexts},
 		Interceptors: []a2asrv.CallInterceptor{auth.Interceptor{}},
-	}
+	})
+}
+
+// endpoint is the A2A endpoint at A2APath and its card under it, behind check, over what sh shares.
+func endpoint[S Store](a Addon[S], sh *shared, check *auth.Check, publicURL string) *http.ServeMux {
 	mux := http.NewServeMux()
-	mux.Handle(A2APath+CardPath, check.Wrap(a2asrv.NewStaticAgentCardHandler(card(a, publicURL))))
-	mux.Handle(A2APath, check.Wrap(a2asrv.NewJSONRPCHandler(handler)))
+	mux.Handle(A2APath+CardPath, check.Wrap(a2asrv.NewStaticAgentCardHandler(card(a.Card, a.Version, publicURL))))
+	mux.Handle(A2APath, check.Wrap(sh.rpc()))
 	return mux
 }
 
-// card is the add-on's agent card: its endpoint, publicURL, and its version.
-func card[S Store](a Addon[S], publicURL string) *a2a.AgentCard {
-	return &a2a.AgentCard{Name: a.Card.Name, Description: a.Card.Description, Version: a.Version,
+// AgentEndpoint is one agent's A2A endpoint and its card (AgentEndpoints), behind a caller check of its own whose
+// verifier SetVerifier sets. Until it is set, and once it is set to nil, every request is refused with 401. The
+// settings' caller check does not apply to it: AUTH_DISABLED leaves it closed.
+type AgentEndpoint struct {
+	path     string
+	rpc      http.Handler // the JSON-RPC handler, behind the check
+	card     http.Handler // the card, behind the check
+	verifier swappable
+}
+
+// SetVerifier makes v the endpoint's verifier from the next request on. A request it lets in runs as the caller v
+// returns, the owner of the tasks it creates. A request already let in, and the turn it runs, go on: a turn that the
+// previous verifier let in can still be resubscribed to and canceled by a caller that v lets in, if it returns the
+// same caller.
+func (e *AgentEndpoint) SetVerifier(v auth.Verifier) { e.verifier.set(v) }
+
+// ServeHTTP serves the endpoint at its path and its card at the path plus CardPath, and answers 404 on any other path.
+func (e *AgentEndpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	switch r.URL.Path {
+	case e.path:
+		e.rpc.ServeHTTP(w, r)
+	case e.path + CardPath:
+		e.card.ServeHTTP(w, r)
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+// agentEndpoint builds the endpoint spec describes over what sh shares. Its check names header (AUTH_HEADER, which
+// the verifiers an add-on sets are meant to read) in each refusal it logs to log, challenges with Bearer when header is
+// Authorization, and tells refused of each refusal.
+func agentEndpoint[S Store](a Addon[S], sh *shared, spec EndpointSpec, header string, log *slog.Logger, refused func(auth.Reason)) *AgentEndpoint {
+	e := &AgentEndpoint{path: spec.Path}
+	check := &auth.Check{Verifier: &e.verifier, Bearer: strings.EqualFold(header, "Authorization"), Header: header, Log: log, Refused: refused}
+	e.rpc = check.Wrap(sh.rpc())
+	e.card = check.Wrap(a2asrv.NewStaticAgentCardHandler(card(spec.Card, a.Version, spec.PublicURL)))
+	return e
+}
+
+// swappable is a verifier that another replaces atomically. Without one it refuses every request.
+type swappable struct {
+	v atomic.Pointer[auth.Verifier]
+}
+
+func (s *swappable) set(v auth.Verifier) {
+	if v == nil {
+		s.v.Store(nil)
+		return
+	}
+	s.v.Store(&v)
+}
+
+// Verify implements auth.Verifier.
+func (s *swappable) Verify(r *http.Request) (string, error) {
+	v := s.v.Load()
+	if v == nil {
+		return "", auth.ErrInvalid
+	}
+	return (*v).Verify(r)
+}
+
+// mountAgents calls the backend's MountAgents with a mount that registers each prefix on local, the leader's
+// handler, and on mux, through router, as LeaderRoutes does, and with build. It refuses a prefix that is not a subtree
+// pattern under AgentsPath, has a wildcard, or comes twice; mount mounts nothing, and logs it, once MountAgents has
+// returned.
+func mountAgents(r AgentEndpoints, local, mux *http.ServeMux, router http.Handler, build func(EndpointSpec) *AgentEndpoint, log *slog.Logger) error {
+	var (
+		mu      sync.Mutex
+		done    bool
+		mounted = map[string]bool{}
+		refused []string
+	)
+	r.MountAgents(func(prefix string, h http.Handler) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch {
+		case done:
+			log.Error("mounted no agent endpoint: mount works only while MountAgents runs", "prefix", prefix)
+		case !strings.HasPrefix(prefix, AgentsPath) || !strings.HasSuffix(prefix, "/") || strings.ContainsAny(prefix, "{}") || mounted[prefix]:
+			refused = append(refused, fmt.Sprintf("%q", prefix))
+		default:
+			mounted[prefix] = true
+			local.Handle(prefix, h)
+			mux.Handle(prefix, router)
+		}
+	}, build)
+	mu.Lock()
+	defer mu.Unlock()
+	done = true
+	if len(refused) > 0 {
+		return fmt.Errorf("runtime: the backend mounted agent endpoints at %s: each must be a subtree under %s, "+
+			"with no wildcard, mounted once", strings.Join(refused, ", "), AgentsPath)
+	}
+	return nil
+}
+
+// card is an agent card: c's name, description and extensions, the endpoint publicURL, and version.
+func card(c Card, version, publicURL string) *a2a.AgentCard {
+	return &a2a.AgentCard{Name: c.Name, Description: c.Description, Version: version,
 		SupportedInterfaces: []*a2a.AgentInterface{a2a.NewAgentInterface(publicURL, a2a.TransportProtocolJSONRPC)},
 		DefaultInputModes:   []string{"text/plain"}, DefaultOutputModes: []string{"text/plain"},
-		Capabilities: a2a.AgentCapabilities{Streaming: true, Extensions: a.Card.Extensions}}
+		Capabilities: a2a.AgentCapabilities{Streaming: true, Extensions: c.Extensions}}
 }
 
 // newMux serves a2a, the A2A endpoint and its card, with /healthz and /readyz. /readyz is readyz when it is set, and
@@ -367,7 +495,7 @@ func newMux(a2a, readyz http.Handler, ready func() bool) *http.ServeMux {
 // callerCheck builds the check the settings name, which counts each refusal in tel, and for the token file the watch
 // that keeps its tokens current.
 func callerCheck[S Store](a Addon[S], cfg settings.Config, log *slog.Logger, tel *telemetry.Telemetry) (*auth.Check, func(context.Context), error) {
-	refused := func(reason auth.Reason) { tel.AuthRefused(string(reason)) }
+	refused := refusedIn(tel)
 	switch {
 	case cfg.AuthDisabled:
 		log.Warn("the caller check is off (AUTH_DISABLED=true): anything that reaches the loopback address can run the agent", "addr", cfg.ListenAddr)
@@ -390,6 +518,11 @@ func callerCheck[S Store](a Addon[S], cfg settings.Config, log *slog.Logger, tel
 			Bearer: strings.EqualFold(cfg.AuthHeader, "Authorization"), Log: log, Refused: refused}
 		return check, func(ctx context.Context) { tokens.Watch(ctx, auth.ReloadInterval) }, nil
 	}
+}
+
+// refusedIn counts each refusal of a caller check in tel.
+func refusedIn(tel *telemetry.Telemetry) func(auth.Reason) {
+	return func(reason auth.Reason) { tel.AuthRefused(string(reason)) }
 }
 
 func authMode(cfg settings.Config) string {

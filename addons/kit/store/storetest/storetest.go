@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -472,6 +473,9 @@ func testSettleInterrupted(t *testing.T, h Harness) {
 			t.Errorf("%s as returned: %+v, want failed with the message", tk.ID, tk.Status)
 		}
 	}
+	if want := map[a2a.TaskID]string{"sub": "agent-kourier", "work": "agent-kourier", "other-work": "someone-else"}; !maps.Equal(done.Owners, want) {
+		t.Errorf("SettleInterrupted's owners = %v, want %v", done.Owners, want)
+	}
 	for id, want := range map[string]a2a.TaskState{
 		"sub": a2a.TaskStateFailed, "work": a2a.TaskStateFailed, "ask": a2a.TaskStateInputRequired, "done": a2a.TaskStateCompleted,
 	} {
@@ -561,6 +565,9 @@ func testSettleInterruptedSkipsATask(t *testing.T, h Harness) {
 	if got := ids(done.Failed); !slices.Equal(got, []string{"c-fine"}) || done.Skipped != 1 ||
 		!slices.Equal(done.Unreadable, []a2a.TaskInfo{{TaskID: "a-broken", ContextID: "c1"}}) || done.Interrupted() != 2 {
 		t.Fatalf("SettleInterrupted = %+v, want c-fine failed, a-broken failed unread and b-raced skipped", done)
+	}
+	if want := map[a2a.TaskID]string{"a-broken": "agent-kourier", "c-fine": "agent-kourier"}; !maps.Equal(done.Owners, want) {
+		t.Fatalf("SettleInterrupted's owners = %v, want the failed tasks' alone, unreadable ones too", done.Owners)
 	}
 	store.SetFenceForTest(s.DB, nil)
 	if got, err := s.Get(kourier, "b-raced"); err != nil || got.Task.Status.State != a2a.TaskStateWorking || got.Version != 2 {

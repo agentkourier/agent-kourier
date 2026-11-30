@@ -11,8 +11,10 @@
 // renew it within LEASE_RENEW_DEADLINE, ends the process at once with cluster.ExitLeadershipLost; one that stops on its
 // context hands the lease over once its requests have drained and its turns have stopped.
 //
-// /healthz, /readyz and /metrics are open; the A2A endpoint and its card are behind the caller check. /readyz answers
-// 200 on a standby, which forwards, and on a leader once its takeover is done, until the add-on starts to stop.
+// /healthz, /readyz and /metrics are open; the A2A endpoint and its card are behind the caller check. A backend that
+// implements AgentEndpoints serves agents of its own under AgentsPath, each behind a check of its own that the
+// settings' caller check (AUTH_DISABLED included) does not change. /readyz answers 200 on a standby, which forwards,
+// and on a leader once its takeover is done, until the add-on starts to stop.
 package runtime
 
 import (
@@ -33,10 +35,12 @@ import (
 	"github.com/agentkourier/agent-kourier/addons/kit/telemetry"
 )
 
-// A2APath is the JSON-RPC endpoint's path; CardPath, the card's under it.
+// A2APath is the JSON-RPC endpoint's path; CardPath, the card's under it; AgentsPath, the subtree under which a
+// backend that implements AgentEndpoints serves its agents.
 const (
-	A2APath  = "/a2a"
-	CardPath = "/.well-known/agent-card.json"
+	A2APath    = "/a2a"
+	CardPath   = "/.well-known/agent-card.json"
+	AgentsPath = A2APath + "/agents/"
 )
 
 // ShutdownTimeout bounds the wait for the requests in flight at a graceful stop, and the flush of the spans after it;
@@ -232,6 +236,36 @@ type Routes interface {
 // The backend is responsible for authentication on these paths.
 type LeaderRoutes interface {
 	LeaderRoutes(register func(pattern string, handler http.Handler))
+}
+
+// AgentEndpoints is a backend that serves agents of its own beside the endpoint at A2APath, each an A2A endpoint with
+// its own card and its own caller check, under AgentsPath (cma: one per ClaudeManagedAgent). Run calls MountAgents
+// once, after Build and before it listens, on a standby too.
+//
+// mount registers h for prefix, a subtree pattern under AgentsPath with no wildcard ("/a2a/agents/"): h runs on the
+// serving leader, and a standby forwards to the leader what it would get, as for LeaderRoutes. mount works only while
+// MountAgents runs, and Run refuses to start when a prefix is outside AgentsPath, has no trailing slash or a wildcard,
+// or is mounted twice. h routes each request to an endpoint by its path; the backend answers 404 for a path with no
+// endpoint behind it.
+//
+// build makes an endpoint, and may be called at any time, also once Run serves. Each endpoint has its own replay of
+// resent messages, its own a2a-go request handler, which keeps the executions of its turns, and its own caller check,
+// whose verifier SetVerifier replaces; the turns, the task store, the contexts' locks and the backend's message hooks
+// are shared with every other endpoint. An endpoint is meant to live as long as its agent: a new verifier needs no
+// new endpoint, and a new endpoint for a running agent would lose its executions' resubscribe and cancel.
+type AgentEndpoints interface {
+	MountAgents(mount func(prefix string, h http.Handler), build func(EndpointSpec) *AgentEndpoint)
+}
+
+// EndpointSpec is what build (AgentEndpoints) makes an endpoint of.
+type EndpointSpec struct {
+	// Path is the endpoint's JSON-RPC path, under AgentsPath, such as /a2a/agents/team-a/triage. Its card is at Path
+	// plus CardPath; any other path answers 404.
+	Path string
+	// PublicURL is the endpoint the card names.
+	PublicURL string
+	// Card is what the card says of the agent; its version is the add-on's.
+	Card Card
 }
 
 // Readiness is a backend whose readiness is another server's: a non-nil Readyz serves

@@ -10,6 +10,10 @@
 //
 // With the check off (on a loopback address only), every request runs as Caller.
 //
+// An endpoint of an agent an add-on serves beside its own (runtime.AgentEndpoints) has a check of its own, which the
+// configuration does not pick: the request carries a token whose SHA-256 is one of the agent's digests
+// (DigestVerifier), and runs as the agent's caller.
+//
 // The caller a request runs as is the A2A call's authenticated user (Interceptor), which the add-on's task store
 // records as the owner of each task the call creates.
 package auth
