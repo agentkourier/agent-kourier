@@ -33,8 +33,9 @@ const HITLExtension = "https://kagent.dev/extensions/hitl/v1"
 const DefaultKeepalive = 60 * time.Second
 
 // DefaultMaxRunningTurns is how many turns of one agent run at once when Executor.MaxRunningTurns is not set. A message
-// that would start one more is answered busy (A2A -32004): Agent Kourier keeps its turn queued and sends it again after
-// a backoff.
+// that would start one more is answered busy (A2A -32004). Agent Kourier keeps a new message's turn queued and sends it
+// again after a backoff; it does not send an answer to a paused task again, but reopens the pause and tells the thread
+// that the agent was busy, so that the person answers again.
 const DefaultMaxRunningTurns = 8
 
 // ErrAgentNotServed is what a message, or a turn, of an owner the executor does not serve fails with: one that reached
@@ -77,14 +78,14 @@ type Executor struct {
 	Metrics *Metrics
 
 	now func() time.Time // nil is time.Now
-	// stopping is the add-on's stop: once it returns an error, the add-on is stopping. Nil never stops.
+	// stopping reports the add-on's stop on a signal: once it returns an error, the add-on is stopping. Nil never stops.
 	stopping func() error
 	mu       sync.Mutex
 	agents   map[string]*agentEntry         // the owners served, by owner
 	sessions map[sessionKey]*contextSession // Store's map, plus the turns running here
 	creating map[sessionKey]chan struct{}   // a session being created, closed once that is over
 	running  map[a2a.TaskID]*runningTurn    // the turns running here, by task
-	leaving  map[string]*contextSession     // sessions removed or retired from under their turns, by ID, until the last ends
+	leaving  map[string]leavingSession      // sessions removed or retired from under their turns, by ID, until the last ends
 }
 
 // Agent is an owner's CMA agent: the agent and environment its sessions run, and what creates them.
@@ -135,6 +136,13 @@ type runningTurn struct {
 }
 
 func (r *runningTurn) stop() { r.abortOnce.Do(func() { close(r.abort) }) }
+
+// hold records the session the turn was counted on. The caller holds the executor's mu; a nil turn holds none.
+func (r *runningTurn) hold(cs *contextSession) {
+	if r != nil {
+		r.session = cs
+	}
+}
 
 // agentRemovedText is the status message of a turn its agent's removal ended. It is fixed, and names nothing the
 // caller sent.
@@ -269,15 +277,12 @@ func (e *Executor) Execute(ctx context.Context, ec *a2asrv.ExecutorContext) iter
 			return
 		}
 		key := sessionKey{owner, ec.ContextID}
-		cs, err := e.acquire(ctx, owner, ec.ContextID)
+		cs, err := e.acquire(ctx, turn, owner, ec.ContextID)
 		if err != nil {
 			yield(nil, fmt.Errorf("start session: %w", err))
 			return
 		}
 		defer e.release(ctx, key, cs)
-		e.mu.Lock()
-		turn.session = cs
-		e.mu.Unlock()
 		session := cs.id
 		// Open the stream before sending: it delivers only what happens after it opens.
 		stream, err := e.Sessions.Stream(ctx, session)
@@ -337,9 +342,11 @@ func (e *Executor) endTurn(task a2a.TaskID, turn *runningTurn) {
 // FailedOutcome's to name, one that ended on an error failed, and one whose consumer stopped, or whose context ended,
 // before it settled was canceled. A turn the add-on's stop cut short is not counted, but for one that completed or
 // paused: the next leader counts it interrupted. The kit drops such a turn once its turns' lifetime has ended, after
-// the drain; the executor sees the stop from its start (Executor.stopping), so it drops only a turn whose own context
-// ended too, as the end of that lifetime ends each turn's. The two differ only for a turn whose context ended
-// otherwise during the drain: the kit counts it canceled, and this does not count it.
+// the drain; the executor sees a stop on a signal from its start (Executor.stopping), so it drops only a turn whose own
+// context ended too, as the end of that lifetime ends each turn's. The two differ for a turn whose context ended
+// otherwise during the drain, which the kit counts canceled and this does not count, and when the add-on stops because
+// its server failed: no signal came, so the turns that the end of the lifetime cuts are counted canceled here, and the
+// kit does not count them.
 type turnOutcome struct {
 	state            a2a.TaskState
 	status           a2a.TaskStatus
@@ -471,12 +478,13 @@ func (e *Executor) keepalive() time.Duration {
 // acquire returns the owner's context's session, creating and storing it on first use, and counts a turn on it until
 // release. A session it fails to store is still used: Restore finds it again by its metadata after a restart. An owner
 // the executor does not serve (one removed since its message was admitted) gets ErrAgentNotServed, and no session. A
-// session removed or retired from under its turns is never given out: it has left the map.
+// session removed or retired from under its turns is never given out: it has left the map. The session is turn's, for
+// Cancel, from the moment it is counted; turn is nil for none.
 //
 // The creation runs outside e.mu, so a slow CreateSession holds back no other context. Another turn of the same
 // context waits for it, and finds the session in the map and the store; if the creation failed, the turn tries one
 // of its own.
-func (e *Executor) acquire(ctx context.Context, owner, contextID string) (*contextSession, error) {
+func (e *Executor) acquire(ctx context.Context, turn *runningTurn, owner, contextID string) (*contextSession, error) {
 	key := sessionKey{owner, contextID}
 	for {
 		e.mu.Lock()
@@ -487,6 +495,7 @@ func (e *Executor) acquire(ctx context.Context, owner, contextID string) (*conte
 		}
 		if cs, ok := e.sessions[key]; ok {
 			cs.turns++
+			turn.hold(cs)
 			cs.lastActive = e.clock()
 			at := cs.lastActive
 			e.mu.Unlock()
@@ -509,7 +518,7 @@ func (e *Executor) acquire(ctx context.Context, owner, contextID string) (*conte
 		e.creating[key] = done
 		creator, generation := entry.agent.Creator, entry.generation
 		e.mu.Unlock()
-		return e.create(ctx, key, entry, creator, generation, done)
+		return e.create(ctx, turn, key, entry, creator, generation, done)
 	}
 }
 
@@ -518,7 +527,7 @@ func (e *Executor) acquire(ctx context.Context, owner, contextID string) (*conte
 // whose owner was removed while CMA created it (and perhaps served again since) is archived and forgotten instead, and
 // the turn gets ErrAgentNotServed; one whose owner was retired meanwhile is marked retired and kept out of the map, for
 // its turn's end to archive.
-func (e *Executor) create(ctx context.Context, key sessionKey, entry *agentEntry, creator Creator, generation int, done chan struct{}) (*contextSession, error) {
+func (e *Executor) create(ctx context.Context, turn *runningTurn, key sessionKey, entry *agentEntry, creator Creator, generation int, done chan struct{}) (*contextSession, error) {
 	defer close(done)
 	id, err := creator.CreateSession(ctx, "A2A context "+key.contextID, e.sessionMetadata(key))
 	if err != nil {
@@ -536,9 +545,10 @@ func (e *Executor) create(ctx context.Context, key sessionKey, entry *agentEntry
 	delete(e.creating, key)
 	removed := e.agents[key.owner] != entry
 	if !removed {
+		turn.hold(cs)
 		cs.retired = entry.generation != generation
 		if cs.retired {
-			e.leave(cs)
+			e.leave(key, cs)
 		} else {
 			if e.sessions == nil {
 				e.sessions = map[sessionKey]*contextSession{}
@@ -594,13 +604,20 @@ func (e *Executor) release(ctx context.Context, key sessionKey, cs *contextSessi
 	}
 }
 
-// leave records cs, which its turns hold and the map no longer does, until the last of them ends: the upkeep must not
-// archive it under them. The caller holds e.mu.
-func (e *Executor) leave(cs *contextSession) {
+// leavingSession is a session its turns hold and the map no longer does, and the context it is of.
+type leavingSession struct {
+	key sessionKey
+	cs  *contextSession
+}
+
+// leave records cs, the session of key, which its turns hold and the map no longer does, until the last of them ends:
+// the upkeep must not archive it under them, nor a removal, which marks it removed for its turns to archive. The
+// caller holds e.mu.
+func (e *Executor) leave(key sessionKey, cs *contextSession) {
 	if e.leaving == nil {
-		e.leaving = map[string]*contextSession{}
+		e.leaving = map[string]leavingSession{}
 	}
-	e.leaving[cs.id] = cs
+	e.leaving[cs.id] = leavingSession{key: key, cs: cs}
 }
 
 // touch stores a session's last activity, which the runtime's upkeep counts the idle time from.

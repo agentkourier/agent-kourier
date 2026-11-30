@@ -192,7 +192,7 @@ func TestResendAfterTheFirstSenderHungUpSendsOnce(t *testing.T) {
 func acquireAsync(ctx context.Context, e *Executor, contextID string) <-chan sentSession {
 	done := make(chan sentSession, 1)
 	go func() {
-		cs, err := e.acquire(ctx, auth.Caller, contextID)
+		cs, err := e.acquire(ctx, nil, auth.Caller, contextID)
 		done <- sentOf(cs, err)
 	}()
 	return done

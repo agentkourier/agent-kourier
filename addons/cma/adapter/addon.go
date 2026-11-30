@@ -43,7 +43,8 @@ func Addon(version string, newBackend NewBackend) runtime.Addon[*store.Store] {
 			}
 			cfg := config.From(env.Config, env.Settings)
 			api := Observe(newBackend(cfg), env.Telemetry)
-			// Build's context is the add-on's run, which its stop cancels (runtime.Run).
+			// Build's context is the one runtime.Run was given: runtime.Command's, which SIGINT and SIGTERM cancel. A stop
+			// because the server failed does not cancel it (Executor.stopping).
 			exec := &Executor{Sessions: api, Store: env.Store, IdleTTL: cfg.SessionIdleTTL,
 				ToolResultTimeout: cfg.ToolResultTimeout, Log: env.Log, stopping: ctx.Err}
 			exec.ServeOwner(auth.Caller, Agent{AgentID: cfg.AgentID, EnvironmentID: cfg.EnvironmentID, Creator: api})

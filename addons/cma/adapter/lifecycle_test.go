@@ -255,7 +255,7 @@ func TestRestoredSessionAgesFromItsLastActivity(t *testing.T) {
 func TestATurnThatBeganSinceTheListingKeepsItsSession(t *testing.T) {
 	fake := newFake(script(say("thinking")))
 	exec, clk, _ := newClockedExec(t, fake, time.Hour)
-	cs, err := exec.acquire(t.Context(), auth.Caller, "c1")
+	cs, err := exec.acquire(t.Context(), nil, auth.Caller, "c1")
 	if err != nil {
 		t.Fatal(err)
 	}
