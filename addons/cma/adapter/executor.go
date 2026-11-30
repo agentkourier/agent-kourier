@@ -42,8 +42,9 @@ const DefaultMaxRunningTurns = 8
 // the executor after its agent was removed.
 var ErrAgentNotServed = errors.New("the agent is not served")
 
-// errPausedSessionGone is what an answer to a paused task fails with when the context's session is gone from the map:
-// the task paused in a session that was let go of, and a new session has no call for the answer to decide.
+// errPausedSessionGone is acquire's refusal of an answer to a paused task when the context's session is gone from the
+// map: the task paused in a session that was let go of, and a new session has no call for the answer to decide.
+// Execute then fails the task with pausedSessionGoneText.
 var errPausedSessionGone = errors.New("the session the task paused in was let go of")
 
 // Executor runs A2A tasks as turns of Managed Agents sessions, as the kit's runtime runs a backend (package runtime):
@@ -96,10 +97,11 @@ type Executor struct {
 	creating map[sessionKey]chan struct{}   // a session being created, closed once that is over
 	running  map[a2a.TaskID]*runningTurn    // the turns running here, by task
 	leaving  map[string]leavingSession      // sessions out of the map that a turn, an owner call or the upkeep lets go of, by ID
-	// pausedLetGo names the executions whose turns ended in a session let go of, with their owners, until their own
-	// Cleanup forgets each task that paused. It is keyed by the execution, not the task: a2a-go cleans up a cancel of
-	// the task too, on an ExecutorContext of its own, and may do so before the execution's pause is stored.
-	pausedLetGo map[*a2asrv.ExecutorContext]string
+	// executions are the turns Execute started, by execution, until a2a-go cleans each up: a2a-go stores an
+	// execution's last event after Execute has returned. They are keyed by the execution, not the task: a2a-go cleans
+	// up a cancel of the task too, on an ExecutorContext of its own, and may do so before the execution's pause is
+	// stored.
+	executions map[*a2asrv.ExecutorContext]*runningTurn
 	// owners is held for the whole of each owner call (ServeOwner, RemoveOwner, RetireOwner, Restore), so that no two
 	// overlap. It is taken before mu, never while mu is held.
 	owners sync.Mutex
@@ -152,6 +154,9 @@ type runningTurn struct {
 	// session is the session the turn holds, once acquire has given it one; Cancel interrupts it. Guarded by the
 	// executor's mu.
 	session *contextSession
+	// letGo is set when the turn's session is let go of (an owner call, or a retirement during its creation): Cleanup
+	// forgets the task if the turn paused it. Guarded by the executor's mu.
+	letGo bool
 }
 
 func (r *runningTurn) stop() { r.abortOnce.Do(func() { close(r.abort) }) }
@@ -166,6 +171,10 @@ func (r *runningTurn) hold(cs *contextSession) {
 // agentRemovedText is the status message of a turn its agent's removal ended. It is fixed, and names nothing the
 // caller sent.
 const agentRemovedText = "The agent was removed from the adapter, so the adapter ended this turn."
+
+// pausedSessionGoneText is the status message of a task whose answer came after its session was let go of. It is
+// fixed, and names nothing the caller sent.
+const pausedSessionGoneText = "The agent's session for this task has ended, so the adapter could not take the answer."
 
 // attrAgent is the turn span's attribute that names its agent (agentLabel).
 const attrAgent = "agentkourier.cma.agent"
@@ -290,7 +299,7 @@ func (e *Executor) Execute(ctx context.Context, ec *a2asrv.ExecutorContext) iter
 			return
 		}
 		trace.SpanFromContext(ctx).SetAttributes(attribute.String(attrAgent, agentLabel(owner)))
-		turn := e.startTurn(ec.TaskID, owner, ec.StoredTask != nil && ec.StoredTask.Status.State == a2a.TaskStateInputRequired)
+		turn := e.startTurn(ec, owner)
 		defer e.endTurn(ec.TaskID, turn)
 		var o turnOutcome
 		defer func() { o.count(ctx, e, owner, turn.canceled.Load()) }()
@@ -302,15 +311,17 @@ func (e *Executor) Execute(ctx context.Context, ec *a2asrv.ExecutorContext) iter
 		}
 		key := sessionKey{owner, ec.ContextID}
 		cs, err := e.acquire(ctx, turn, owner, ec.ContextID)
+		if errors.Is(err, errPausedSessionGone) {
+			// Failed, not an error: an error would leave the task paused, for every answer to fail on again.
+			yield(a2a.NewStatusUpdateEvent(ec, a2a.TaskStateFailed,
+				a2a.NewMessageForTask(a2a.MessageRoleAgent, ec, a2a.NewTextPart(pausedSessionGoneText))), nil)
+			return
+		}
 		if err != nil {
 			yield(nil, fmt.Errorf("start session: %w", err))
 			return
 		}
-		defer func() {
-			if e.release(ctx, key, cs) {
-				e.markLetGo(ec, owner)
-			}
-		}()
+		defer e.release(ctx, key, cs)
 		session := cs.id
 		// Open the stream before sending: it delivers only what happens after it opens.
 		stream, err := e.Sessions.Stream(ctx, session)
@@ -344,15 +355,21 @@ func (e *Executor) Execute(ctx context.Context, ec *a2asrv.ExecutorContext) iter
 	}
 }
 
-// startTurn registers a running turn of task, which Cancel can mark canceled and RemoveOwner abort.
-func (e *Executor) startTurn(task a2a.TaskID, owner string, resume bool) *runningTurn {
+// startTurn registers the turn of ec, an execution of owner, which Cancel can mark canceled and RemoveOwner abort, and
+// which stays among the executions until Cleanup.
+func (e *Executor) startTurn(ec *a2asrv.ExecutorContext, owner string) *runningTurn {
+	resume := ec.StoredTask != nil && ec.StoredTask.Status.State == a2a.TaskStateInputRequired
 	turn := &runningTurn{owner: owner, resume: resume, abort: make(chan struct{})}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.running == nil {
 		e.running = map[a2a.TaskID]*runningTurn{}
 	}
-	e.running[task] = turn
+	e.running[ec.TaskID] = turn
+	if e.executions == nil {
+		e.executions = map[*a2asrv.ExecutorContext]*runningTurn{}
+	}
+	e.executions[ec] = turn
 	return turn
 }
 
@@ -581,6 +598,9 @@ func (e *Executor) create(ctx context.Context, turn *runningTurn, key sessionKey
 		turn.hold(cs)
 		cs.retired = entry.generation != generation
 		if cs.retired {
+			if turn != nil {
+				turn.letGo = true
+			}
 			e.leave(key, cs)
 		} else {
 			if e.sessions == nil {
@@ -607,11 +627,10 @@ func (e *Executor) sessionMetadata(key sessionKey) map[string]string {
 	return md
 }
 
-// release ends a turn that acquire counted on cs, the session of key, and reports whether the session is let go of:
-// its owner was removed, or retired, while the turn ran. The last turn of such a session archives it and forgets the
-// context, if the store still names the session.
-// A session the map no longer holds otherwise (a restore rebuilt the map) has its activity left as it is.
-func (e *Executor) release(ctx context.Context, key sessionKey, cs *contextSession) bool {
+// release ends a turn that acquire counted on cs, the session of key. The last turn of a session whose owner was
+// removed, or retired, while it ran archives it and forgets the context, if the store still names the session. A
+// session the map no longer holds otherwise (a restore rebuilt the map) has its activity left as it is.
+func (e *Executor) release(ctx context.Context, key sessionKey, cs *contextSession) {
 	e.mu.Lock()
 	cs.turns--
 	cs.lastActive = e.clock()
@@ -629,7 +648,6 @@ func (e *Executor) release(ctx context.Context, key sessionKey, cs *contextSessi
 		}
 	}
 	mapped := e.sessions[key] == cs
-	lettingGo := cs.removed || cs.retired
 	e.mu.Unlock()
 	switch {
 	case reason != "":
@@ -637,33 +655,44 @@ func (e *Executor) release(ctx context.Context, key sessionKey, cs *contextSessi
 	case mapped:
 		e.touch(context.WithoutCancel(ctx), key, cs.id, at)
 	}
-	return lettingGo
 }
 
-// markLetGo names ec, an execution of owner whose turn ended in a session let go of, for its Cleanup.
-func (e *Executor) markLetGo(ec *a2asrv.ExecutorContext, owner string) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if e.pausedLetGo == nil {
-		e.pausedLetGo = map[*a2asrv.ExecutorContext]string{}
+// letGoExecutions marks each execution of owner whose turn holds, or held, a session, all of which the owner call
+// lets go of, for Cleanup to forget its task if the turn paused it, and lists the tasks of those that answer a paused
+// task: each resumes in its own session, so the call keeps its task. A turn that holds no session yet gets a new one,
+// or none. The caller holds e.mu.
+func (e *Executor) letGoExecutions(owner string) (resuming []a2a.TaskID) {
+	for ec, turn := range e.executions {
+		if turn.owner != owner || turn.session == nil {
+			continue
+		}
+		turn.letGo = true
+		if turn.resume {
+			resuming = append(resuming, ec.TaskID)
+		}
 	}
-	e.pausedLetGo[ec] = owner
+	return resuming
 }
 
-// Cleanup runs once a2a-go has stored what an execution, or a cancel, yielded last (a2asrv.AgentExecutionCleaner). The
-// task of an execution whose turn ended in a session let go of is forgotten if its result paused it on a question: its
-// session is archived, so an answer to it must find no task. Forgetting it before then would fail a2a-go's write of the
-// pause. A cancel's cleanup, on an ExecutorContext of its own, forgets nothing.
+// Cleanup runs once a2a-go has stored what an execution, or a cancel, yielded last (a2asrv.AgentExecutionCleaner), and
+// ends the execution's record when it returns. The task of an execution whose session was let go of is forgotten if its
+// result paused it on a question: its session is archived, so an answer to it must find no task. Forgetting it before
+// then would fail a2a-go's write of the pause. A cancel's cleanup, on an ExecutorContext of its own, forgets nothing.
 func (e *Executor) Cleanup(ctx context.Context, ec *a2asrv.ExecutorContext, result a2a.SendMessageResult, _ error) {
 	e.mu.Lock()
-	owner, ok := e.pausedLetGo[ec]
-	delete(e.pausedLetGo, ec)
+	turn := e.executions[ec]
+	letGo := turn != nil && turn.letGo
 	e.mu.Unlock()
-	if task, paused := result.(*a2a.Task); !ok || !paused || task.Status.State != a2a.TaskStateInputRequired {
+	defer func() {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		delete(e.executions, ec)
+	}()
+	if task, paused := result.(*a2a.Task); !letGo || !paused || task.Status.State != a2a.TaskStateInputRequired {
 		return
 	}
-	if err := e.Store.ForgetPausedTask(context.WithoutCancel(ctx), owner, ec.TaskID); err != nil {
-		e.logger().Warn("forget the paused task of an archived session", "agent", agentLabel(owner), "task", ec.TaskID, "error", err)
+	if err := e.Store.ForgetPausedTask(context.WithoutCancel(ctx), turn.owner, ec.TaskID); err != nil {
+		e.logger().Warn("forget the paused task of an archived session", "agent", agentLabel(turn.owner), "task", ec.TaskID, "error", err)
 	}
 }
 

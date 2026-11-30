@@ -3,7 +3,9 @@ package adapter
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
@@ -14,6 +16,7 @@ import (
 	"github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/a2aproject/a2a-go/v2/a2aclient"
 	"github.com/a2aproject/a2a-go/v2/a2asrv"
+	"github.com/a2aproject/a2a-go/v2/a2asrv/taskstore"
 
 	"github.com/agentkourier/agent-kourier/addons/cma/store"
 	"github.com/agentkourier/agent-kourier/addons/kit/auth"
@@ -1688,7 +1691,8 @@ func TestAnAnswerRunningAtAnOwnerCallKeepsItsTask(t *testing.T) {
 }
 
 // An answer to a paused task that finds no session of the context in the map, as when its task was read just before an
-// owner call let go of the session, fails without creating a session: a new one has no call for it to decide.
+// owner call let go of the session, fails its task with fixed text without creating a session: a new one has no call
+// for it to decide, and a task left paused would fail every answer again.
 func TestAnAnswerWithNoSessionCreatesNone(t *testing.T) {
 	fake := newFake(approvalScript)
 	o := newOwnersExec(t, fake)
@@ -1703,8 +1707,16 @@ func TestAnAnswerWithNoSessionCreatesNone(t *testing.T) {
 	delete(o.sessions, sessionKey{ownerA, "c1"})
 	o.mu.Unlock()
 	r := ended(t, streamAsync(ctx, a, approvalReply(paused, true, "")), "the answer")
-	if r.err == nil && (r.status == nil || r.status.Status.State != a2a.TaskStateFailed) {
-		t.Fatalf("the answer ended %+v, want it failed", r.status)
+	if r.err != nil || r.status == nil || r.status.Status.State != a2a.TaskStateFailed {
+		t.Fatalf("the answer ended %v (status %+v), want the task failed", r.err, r.status)
+	}
+	got, err := o.st.Get(as(t.Context(), ownerA), paused.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Task.Status.State != a2a.TaskStateFailed || got.Task.Status.Message == nil ||
+		statusText(got.Task) != pausedSessionGoneText {
+		t.Fatalf("the stored task = %s (%+v), want failed with the fixed text", got.Task.Status.State, got.Task.Status.Message)
 	}
 	if n := len(fake.sessions); n != 1 {
 		t.Fatalf("%d sessions created, want the first alone", n)
@@ -1729,8 +1741,15 @@ func TestACancelsCleanupLeavesTheExecutionsPausedTask(t *testing.T) {
 		return err == nil
 	}
 
+	letGo := func(ec *a2asrv.ExecutorContext) {
+		turn := o.startTurn(ec, ownerA)
+		o.endTurn(ec.TaskID, turn)
+		o.mu.Lock()
+		turn.letGo = true
+		o.mu.Unlock()
+	}
 	execution := &a2asrv.ExecutorContext{TaskID: paused.ID, ContextID: "c1"}
-	o.markLetGo(execution, ownerA)
+	letGo(execution)
 	o.Cleanup(t.Context(), &a2asrv.ExecutorContext{TaskID: paused.ID, ContextID: "c1"}, nil, errors.New("interrupt failed"))
 	if !kept(paused.ID) {
 		t.Fatal("a cancel's cleanup forgot the execution's paused task")
@@ -1741,9 +1760,161 @@ func TestACancelsCleanupLeavesTheExecutionsPausedTask(t *testing.T) {
 	}
 
 	settled := &a2asrv.ExecutorContext{TaskID: other.ID, ContextID: "c2"}
-	o.markLetGo(settled, ownerA)
+	letGo(settled)
 	o.Cleanup(t.Context(), settled, &a2a.Task{ID: other.ID, ContextID: "c2", Status: a2a.TaskStatus{State: a2a.TaskStateCompleted}}, nil)
 	if !kept(other.ID) {
 		t.Fatal("the cleanup of an execution whose result is no pause forgot its task")
+	}
+}
+
+// pauseWriteHeld is the server's task store with the first write of a paused task held at g: a2a-go's consumer
+// stores an execution's last event after Execute has returned.
+type pauseWriteHeld struct {
+	*store.Store
+	g    *gate
+	once sync.Once
+}
+
+func (s *pauseWriteHeld) Update(ctx context.Context, req *taskstore.UpdateRequest) (taskstore.TaskVersion, error) {
+	if req.Task.Status.State == a2a.TaskStateInputRequired {
+		s.once.Do(s.g.hold)
+	}
+	return s.Store.Update(ctx, req)
+}
+
+// serveTasksAs serves exec as serveAs does, with a2a-go writing the tasks through st, and its callers named by the
+// owner header.
+func serveTasksAs(t *testing.T, exec *Executor, st runtime.Store, tel *telemetry.Telemetry) string {
+	t.Helper()
+	srv := httptest.NewServer(nil)
+	t.Cleanup(srv.Close)
+	url := srv.URL + runtime.A2APath
+	check := &auth.Check{Verifier: byHeader{}, Log: slog.New(slog.DiscardHandler)}
+	srv.Config.Handler = telemetry.Extract(Addon("9.9.9-test", nil).Handler(exec, st, check, url, tel))
+	return url
+}
+
+// A turn that pauses just before its owner's retirement, or removal, in a context where a turn of a session let go of
+// earlier still runs, so that the owner call keeps the context's tasks, and whose pause a2a-go stores after the call,
+// leaves no task once a2a-go has cleaned it up: its session is archived, and an answer finds no task.
+func TestATurnThatPausesJustBeforeAnOwnerCallLeavesNoTask(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		letGo func(t *testing.T, o *ownersExec, fake *fakeBackend)
+	}{
+		{"retirement", func(t *testing.T, o *ownersExec, fake *fakeBackend) {
+			if err := o.RetireOwner(t.Context(), ownerA, fake.agent("agent_a3", "env_a")); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"removal", func(t *testing.T, o *ownersExec, _ *fakeBackend) {
+			if err := o.RemoveOwner(t.Context(), ownerA); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := newFake(func(session string, out Outbound) []Event {
+				if out.Message != nil && *out.Message == "hold" {
+					return kitScript(session, out)
+				}
+				return approvalScript(session, out)
+			})
+			o := newOwnersExec(t, fake)
+			g := newGate(t)
+			url := serveTasksAs(t, o.Executor, &pauseWriteHeld{Store: o.st, g: g}, o.tel)
+			ctx, cancel := context.WithTimeout(t.Context(), 4*waitLimit)
+			defer cancel()
+			o.clk.ticking(time.Millisecond)
+			heldTask(ctx, t, o.client(t, ownerA), "c1")
+			if err := o.RetireOwner(t.Context(), ownerA, fake.agent("agent_a2", "env_a")); err != nil {
+				t.Fatal(err)
+			}
+			paused := streamAsync(ctx, dial(t, url, asOwner(ownerA)), userText("c1", "clean up"))
+			g.reached(t)
+			session := o.sessionOf(t, ownerA, "c1")
+			waitUntil(t, "the pausing turn's Execute to return", func() bool { return o.turnsOf(ownerA) == 1 })
+			tc.letGo(t, o, fake)
+			if !slices.Contains(fake.archivedSessions(), session) {
+				t.Fatalf("archived %v, want the paused turn's session %s", fake.archivedSessions(), session)
+			}
+			g.release()
+			r := ended(t, paused, "the pausing turn")
+			if r.err != nil || r.status == nil || r.status.Status.State != a2a.TaskStateInputRequired {
+				t.Fatalf("the pausing turn ended %v (status %+v), want input-required", r.err, r.status)
+			}
+			waitUntil(t, "the paused task to be forgotten", func() bool {
+				_, err := o.st.Get(as(t.Context(), ownerA), r.status.TaskID)
+				return errors.Is(err, a2a.ErrTaskNotFound)
+			})
+		})
+	}
+}
+
+// cleanedUp reports whether a2a-go has cleaned up every execution Execute started.
+func (o *ownersExec) cleanedUp() bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return len(o.executions) == 0
+}
+
+// Of two turns of one context in flight at a retirement, before either has a session, the one whose session CMA
+// creates across the retirement pauses in a retired session and leaves no task; the other, which then starts a session
+// on the new agent, keeps its paused task.
+func TestAPauseInASessionCreatedAcrossARetirementIsForgottenAlone(t *testing.T) {
+	fake := newFake(approvalScript)
+	g := newGate(t)
+	holdCreateOf(fake, "c1", g)
+	o := newOwnersExec(t, fake)
+	ctx, cancel := context.WithTimeout(t.Context(), 4*waitLimit)
+	defer cancel()
+	a := o.client(t, ownerA)
+	first := streamAsync(ctx, a, userText("c1", "clean up"))
+	g.reached(t)
+	second := streamAsync(ctx, a, userText("c1", "clean up too"))
+	waitUntil(t, "the second turn to start", func() bool { return o.turnsOf(ownerA) == 2 })
+	if err := o.RetireOwner(t.Context(), ownerA, fake.agent("agent_a2", "env_a")); err != nil {
+		t.Fatal(err)
+	}
+	g.release()
+	retired, renewed := ended(t, first, "the first turn"), ended(t, second, "the second turn")
+	for _, r := range []streamed{retired, renewed} {
+		if r.err != nil || r.status == nil || r.status.Status.State != a2a.TaskStateInputRequired {
+			t.Fatalf("a turn ended %v (status %+v), want input-required", r.err, r.status)
+		}
+	}
+	waitUntil(t, "a2a-go to clean up both turns", o.cleanedUp)
+	if _, err := o.st.Get(as(t.Context(), ownerA), retired.status.TaskID); !errors.Is(err, a2a.ErrTaskNotFound) {
+		t.Fatalf("the task paused in the retired session: %v, want task not found", err)
+	}
+	if _, err := o.st.Get(as(t.Context(), ownerA), renewed.status.TaskID); err != nil {
+		t.Fatalf("the task paused in the new agent's session: %v, want kept", err)
+	}
+	if s := o.sessionOf(t, ownerA, "c1"); fake.created(t, s).agentID != "agent_a2" {
+		t.Fatalf("c1's session = %s, want one on agent_a2", s)
+	}
+}
+
+// A turn of another owner that pauses in its session across an owner's retirement keeps its task.
+func TestARetirementLeavesAnotherOwnersPauseAlone(t *testing.T) {
+	fake := newFake(approvalScript)
+	g := newGate(t)
+	holdSendOf(fake, "clean up b", g)
+	o := newOwnersExec(t, fake)
+	ctx, cancel := context.WithTimeout(t.Context(), 4*waitLimit)
+	defer cancel()
+	other := streamAsync(ctx, o.client(t, ownerB), userText("c1", "clean up b"))
+	g.reached(t)
+	if err := o.RetireOwner(t.Context(), ownerA, fake.agent("agent_a2", "env_a")); err != nil {
+		t.Fatal(err)
+	}
+	g.release()
+	r := ended(t, other, "the other owner's turn")
+	if r.err != nil || r.status == nil || r.status.Status.State != a2a.TaskStateInputRequired {
+		t.Fatalf("the other owner's turn ended %v (status %+v), want input-required", r.err, r.status)
+	}
+	waitUntil(t, "a2a-go to clean up the turn", o.cleanedUp)
+	if _, err := o.st.Get(as(t.Context(), ownerB), r.status.TaskID); err != nil {
+		t.Fatalf("the other owner's paused task: %v, want kept", err)
 	}
 }

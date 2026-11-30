@@ -126,7 +126,7 @@ func (s *Store) ForgetSession(ctx context.Context, owner, contextID, sessionID s
 // ForgetPausedBefore deletes the owner's tasks paused on a question (input-required) and last updated before cutoff,
 // with their message IDs, but those keep names. It is for an owner whose sessions were all let go of at cutoff (the
 // owner was removed, or retired to another agent): an answer to a task paused in one of them must find no task. keep
-// names the tasks whose answers run already, which their own turns settle.
+// names the tasks whose answers already run in their sessions.
 func (s *Store) ForgetPausedBefore(ctx context.Context, owner string, cutoff time.Time, keep ...a2a.TaskID) error {
 	filter := `owner = ? AND state = ? AND updated_at < ?`
 	args := []any{owner, string(a2a.TaskStateInputRequired), cutoff.UnixNano()}

@@ -262,23 +262,13 @@ func (e *Executor) forget(ctx context.Context, owner, contextID, ref string, tur
 }
 
 // forgetPaused forgets, at an owner call that lets go of every session of owner, the owner's tasks paused on a question
-// before cutoff, whichever session they paused in, but those of the turns running here (keep): an answer that runs
-// already holds its session, or gets errPausedSessionGone, and its turn settles its task. The context's next turn runs
-// in a new session, which has no call for an answer to decide, so an answer must find no task.
+// before cutoff, whichever session they paused in, but those in keep: the answers that already run in their sessions,
+// whose turns end there. A turn that pauses in a session the call lets go of, before or after cutoff, has its task
+// forgotten by Cleanup (letGoExecutions). An answer that has no session yet finds none, and fails its task
+// (errPausedSessionGone). The context's next turn runs in a new session, which has no call for an answer to decide, so
+// an answer must find no task.
 func (e *Executor) forgetPaused(ctx context.Context, owner string, cutoff time.Time, keep []a2a.TaskID) error {
 	return e.Store.ForgetPausedBefore(ctx, owner, cutoff, keep...)
-}
-
-// runningTasks lists the tasks of owner's turns running here, answers to paused tasks among them. The caller holds
-// e.mu.
-func (e *Executor) runningTasks(owner string) []a2a.TaskID {
-	var ids []a2a.TaskID
-	for id, turn := range e.running {
-		if turn.owner == owner {
-			ids = append(ids, id)
-		}
-	}
-	return ids
 }
 
 // unleave ends the leaving records an owner call made for the idle sessions it archives, once each archive has
@@ -447,15 +437,16 @@ func (e *Executor) ReleaseContext(ctx context.Context, c kitstore.Context) error
 // creates a session (AdmitMessage, and a turn already past it, find no owner), each turn of it running here ends failed
 // with fixed text, and each of its sessions is archived and its context forgotten with its tasks. The owner's tasks
 // paused on a question are forgotten at once, whatever becomes of their sessions, so that an answer to one finds no
-// task, but those whose answers run already, which their turns settle. A session a turn still holds, one a retirement
-// or an earlier removal let go of too, is archived when that turn ends, and its context forgotten, keeping the turn's
-// task until TASK_RETENTION; a context whose session is being created, when the creation ends; a session the upkeep is
-// releasing, by that release. Every stored context of the owner is released, those with no session too. The tasks
-// forgotten are those last written before the removal; in a context a turn still runs in, only those paused on a
-// question, and the others stay until TASK_RETENTION. Other owners are untouched. A session that fails to archive keeps
-// its context in the store, recorded there if the store missed it, for the upkeep (ReleaseContext) or the next restore
-// to archive; the error names how many failed. An error reading or writing the store is returned too. While it archives
-// a session, the upkeep's release of the session's context is refused as busy.
+// task, but those whose answers already run in their sessions; a turn that pauses in a session the removal lets go of
+// has its task forgotten once a2a-go has stored the pause. A session a turn still holds, one a retirement or an earlier
+// removal let go of too, is archived when that turn ends, and its context forgotten, keeping the turn's task until
+// TASK_RETENTION; a context whose session is being created, when the creation ends; a session the upkeep is releasing,
+// by that release. Every stored context of the owner is released, those with no session too. The tasks forgotten are
+// those last written before the removal; in a context a turn still runs in, only those paused on a question, and the
+// others stay until TASK_RETENTION. Other owners are untouched. A session that fails to archive keeps its context in
+// the store, recorded there if the store missed it, for the upkeep (ReleaseContext) or the next restore to archive; the
+// error names how many failed. An error reading or writing the store is returned too. While it archives a session, the
+// upkeep's release of the session's context is refused as busy.
 //
 // ServeOwner, RemoveOwner, RetireOwner and Restore never overlap: each holds the executor's owner lock while it runs,
 // so a call made during another waits for it to return. Turns, Cancel and the upkeep run alongside them. The order of
@@ -466,7 +457,7 @@ func (e *Executor) RemoveOwner(ctx context.Context, owner string) error {
 	e.mu.Lock()
 	// The tasks forgotten are those written before now: the owner is served no more, and runs no new turn.
 	cutoff := e.clock()
-	keep := e.runningTasks(owner)
+	keep := e.letGoExecutions(owner)
 	delete(e.agents, owner)
 	for _, turn := range e.running {
 		if turn.owner == owner {
@@ -586,14 +577,15 @@ func (e *Executor) RemoveOwner(ctx context.Context, owner string) error {
 // lets go of its sessions on the old one: each session no turn holds is archived at once, and its context forgotten
 // with its tasks; each session a turn holds is archived when its last turn ends, keeping the task that turn ran, unless
 // it paused on a question. The owner's tasks paused on a question are forgotten at once, whatever becomes of their
-// sessions, so that an answer to one finds no task, but those whose answers run already, which their turns settle. The
-// context's next turn then starts a new session on agent, under the same A2A context ID, and so does a turn that starts
-// while the old session's turns still run. A session that fails to archive is logged, and its context's next turn
-// starts a new session all the same; the next restore archives the old one as superseded. The tasks forgotten are those
-// last written before the retirement; in a context a turn still runs in, only those paused on a question, and the
-// others stay until TASK_RETENTION. A context that fails to be forgotten does not stop the others: the error names
-// each. While it archives a session, the upkeep's release of the session's context is refused as busy. See RemoveOwner
-// for how the owner calls are made.
+// sessions, so that an answer to one finds no task, but those whose answers already run in their sessions; a turn that
+// pauses in a session the retirement lets go of has its task forgotten once a2a-go has stored the pause. The context's
+// next turn then starts a new session on agent, under the same A2A context ID, and so does a turn that starts while the
+// old session's turns still run. A session that fails to archive is logged, and its context's next turn starts a new
+// session all the same; the next restore archives the old one as superseded. The tasks forgotten are those last written
+// before the retirement; in a context a turn still runs in, only those paused on a question, and the others stay until
+// TASK_RETENTION. A context that fails to be forgotten does not stop the others: the error names each. While it
+// archives a session, the upkeep's release of the session's context is refused as busy. See RemoveOwner for how the
+// owner calls are made.
 func (e *Executor) RetireOwner(ctx context.Context, owner string, agent Agent) error {
 	e.owners.Lock()
 	defer e.owners.Unlock()
@@ -605,7 +597,7 @@ func (e *Executor) RetireOwner(ctx context.Context, owner string, agent Agent) e
 	}
 	// The tasks forgotten are those written before now: a turn that starts from here on runs in a new session.
 	cutoff := e.clock()
-	keep := e.runningTasks(owner)
+	keep := e.letGoExecutions(owner)
 	entry.agent = agent
 	entry.generation++
 	idle := map[sessionKey]*contextSession{}
