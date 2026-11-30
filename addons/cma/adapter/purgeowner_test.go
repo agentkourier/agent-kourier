@@ -1,13 +1,18 @@
 package adapter
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"testing"
+
+	"github.com/agentkourier/agent-kourier/addons/kit/runtime"
+	kitstore "github.com/agentkourier/agent-kourier/addons/kit/store"
 )
 
-// A purge archives every session of an unserved owner, those CMA lists and those the store holds, and forgets each of
-// its stored contexts, those with no session too; it leaves every other owner alone.
+// A purge archives every session CMA lists for an unserved owner, and forgets each of its stored contexts, those with
+// no session too; a stored session CMA no longer lists is forgotten without an archive, and counted as gone. It leaves
+// every other owner alone.
 func TestPurgeOwnerLetsGoOfEverythingAnUnservedOwnerHas(t *testing.T) {
 	fake := newFake(nil)
 	o := newOwnersExec(t, fake)
@@ -27,8 +32,8 @@ func TestPurgeOwnerLetsGoOfEverythingAnUnservedOwnerHas(t *testing.T) {
 	}
 	got := fake.archivedSessions()
 	slices.Sort(got)
-	if want := []string{"sesn_c1", "sesn_c2_unlisted", "sesn_c_unstored"}; !slices.Equal(got, want) {
-		t.Fatalf("archived %v, want %v", got, want)
+	if want := []string{"sesn_c1", "sesn_c_unstored"}; !slices.Equal(got, want) {
+		t.Fatalf("archived %v, want the listed sessions %v alone", got, want)
 	}
 	if c := o.contextsOf(t, ownerUnserved); len(c) != 0 {
 		t.Fatalf("the purged owner's contexts = %+v, want none", c)
@@ -36,7 +41,10 @@ func TestPurgeOwnerLetsGoOfEverythingAnUnservedOwnerHas(t *testing.T) {
 	if got := o.sessionOf(t, ownerB, "c1"); got != "sesn_b" {
 		t.Fatalf("ownerB's c1 = %q, want it kept", got)
 	}
-	wantSeries(t, o.tel, map[string]string{`agentkourier_cma_agent_sessions_archived_total{agent="team-c/gone",reason="removed"}`: "3"})
+	wantSeries(t, o.tel, map[string]string{
+		`agentkourier_cma_agent_sessions_archived_total{agent="team-c/gone",reason="removed"}`: "2",
+		`agentkourier_cma_agent_sessions_archived_total{agent="team-c/gone",reason="gone"}`:    "1",
+	})
 }
 
 // A purge of an owner that is served, or one of whose sessions is held (being let go of, or being created), fails and
@@ -121,5 +129,33 @@ func TestRestoreLeavesASessionBeingLetGoOf(t *testing.T) {
 	}
 	if got := o.sessionOf(t, ownerA, "c1"); got != "sesn_a_old" {
 		t.Fatalf("ownerA's c1 = %q, want it left for the holder to forget", got)
+	}
+}
+
+// While a purge archives a session, the upkeep's release of the session's context is refused as busy.
+func TestTheUpkeepWaitsForAPurge(t *testing.T) {
+	fake := newFake(nil)
+	o := newOwnersExec(t, fake)
+	now := o.clk.now()
+	fake.seedAs("sesn_c1", "c1", ownerUnserved, "agent_c", "env_c", now)
+	o.put(t, ownerUnserved, "c1", "sesn_c1")
+	entered, release := make(chan struct{}), make(chan struct{})
+	fake.beforeArchive = func(string) {
+		close(entered)
+		<-release
+	}
+	purged := make(chan error, 1)
+	go func() { purged <- o.PurgeOwner(context.WithoutCancel(t.Context()), ownerUnserved) }()
+	<-entered
+	err := o.ReleaseContext(t.Context(), kitstore.Context{Owner: ownerUnserved, ContextID: "c1", Ref: "sesn_c1", LastActive: now})
+	close(release)
+	if !errors.Is(err, runtime.ErrContextBusy) {
+		t.Fatalf("the upkeep's release during the purge = %v, want ErrContextBusy", err)
+	}
+	if err := <-purged; err != nil {
+		t.Fatalf("PurgeOwner: %v", err)
+	}
+	if got := fake.archivedSessions(); !slices.Equal(got, []string{"sesn_c1"}) {
+		t.Fatalf("archived %v, want the purge's archive alone", got)
 	}
 }

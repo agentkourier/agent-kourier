@@ -625,12 +625,14 @@ func (e *Executor) RemoveOwner(ctx context.Context, owner string) error {
 // creation, or the upkeep's release of it. The holder lets the session go; the caller tries again later.
 var ErrOwnerBusy = errors.New("a session of the agent is still being let go of")
 
-// PurgeOwner archives every session CMA lists for owner, and every session the store holds for it, and forgets each of
-// the owner's stored contexts with its tasks, those paused on a question included. It is for an owner the executor
-// does not serve, before it is served again for an agent re-made under the name of one removed: the new agent adopts
-// none of the old one's sessions, which RemoveOwner may have left (a session that failed to archive, or one a turn
-// held). It fails, and archives nothing, when the owner is served or a session of it is held (ErrOwnerBusy); it fails
-// too when a session fails to archive, which keeps its context, and when the store or CMA cannot be read or written. It holds the owner lock, as RemoveOwner does; while it archives a
+// PurgeOwner archives every session CMA lists for owner, and forgets each of the owner's stored contexts with its
+// tasks, those paused on a question included; a context whose stored session CMA no longer lists (archived, or gone)
+// is forgotten without an archive, and counted as gone, as a restore does. It is for an owner the executor does not
+// serve, before it is served again: a ClaudeManagedAgent removed and then accepted again with the same uid (the
+// allowlist allowed it again, or its spec turned valid again) adopts none of the sessions its removal may have left (a
+// session that failed to archive, or one a turn held). It fails, and archives nothing, when the owner is served or a
+// session of it is held (ErrOwnerBusy); it fails too when a session fails to archive, which keeps its context, and when
+// the store or CMA cannot be read or written. It holds the owner lock, as RemoveOwner does; while it archives a
 // session, the upkeep's release of the session's context is refused as busy.
 func (e *Executor) PurgeOwner(ctx context.Context, owner string) error {
 	e.owners.Lock()
@@ -644,19 +646,8 @@ func (e *Executor) PurgeOwner(ctx context.Context, owner string) error {
 	if err != nil {
 		return fmt.Errorf("purge agent %s: list sessions: %w", agentLabel(owner), err)
 	}
-	refs := map[string]string{} // context ID -> its stored session, or "" for none
-	for _, c := range contexts {
-		if c.Owner == owner {
-			refs[c.ContextID] = c.Ref
-		}
-	}
-	archive := map[string]*contextSession{} // session ID -> its record while it archives
+	archive := map[string]*contextSession{} // the owner's listed sessions, by ID, each recorded while it archives
 	keys := map[string]sessionKey{}
-	for contextID, ref := range refs {
-		if ref != "" {
-			archive[ref], keys[ref] = &contextSession{id: ref}, sessionKey{owner, contextID}
-		}
-	}
 	for _, info := range infos {
 		if info.Owner == owner {
 			archive[info.ID], keys[info.ID] = &contextSession{id: info.ID}, sessionKey{owner, info.ContextID}
@@ -675,24 +666,31 @@ func (e *Executor) PurgeOwner(ctx context.Context, owner string) error {
 	if err := e.forgetPaused(ctx, owner, cutoff, nil); err != nil {
 		errs = append(errs, err)
 	}
-	archived := map[string]bool{}
+	archived, failed := map[string]bool{}, 0
 	for id, cs := range archive {
 		archived[id] = e.archive(ctx, owner, id, ArchiveRemoved)
 		e.unleave(map[string]*contextSession{id: cs})
-	}
-	failed := 0
-	for _, ok := range archived {
-		if !ok {
+		if !archived[id] {
 			failed++
 		}
 	}
-	for contextID, ref := range refs {
-		if ref != "" && !archived[ref] {
+	forgotten := 0
+	for _, c := range contexts {
+		if c.Owner != owner {
 			continue
 		}
-		if err := e.forget(ctx, owner, contextID, ref, false, cutoff); err != nil {
-			errs = append(errs, err)
+		_, listed := archive[c.Ref]
+		if listed && !archived[c.Ref] {
+			continue // kept, for a later purge or the upkeep
 		}
+		if err := e.forget(ctx, owner, c.ContextID, c.Ref, false, cutoff); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if c.Ref != "" && !listed {
+			e.Metrics.SessionArchived(owner, ArchiveGone)
+		}
+		forgotten++
 	}
 	if failed > 0 {
 		errs = append(errs, fmt.Errorf("%d sessions failed to archive", failed))
@@ -700,8 +698,8 @@ func (e *Executor) PurgeOwner(ctx context.Context, owner string) error {
 	if err := errors.Join(errs...); err != nil {
 		return fmt.Errorf("purge agent %s: %w", agentLabel(owner), err)
 	}
-	e.logger().Info("let go of the sessions of a removed agent before its name is served again", "agent", agentLabel(owner),
-		"archived", len(archived), "contexts", len(refs))
+	e.logger().Info("let go of what a removed agent left before it is served again", "agent", agentLabel(owner),
+		"archived", len(archive), "contexts", forgotten)
 	return nil
 }
 
