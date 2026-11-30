@@ -9,9 +9,10 @@ import (
 	"github.com/agentkourier/agent-kourier/addons/kit/limitsdoc"
 )
 
-// TestLimitsPage holds the default of the adapter's own setting, TOOL_RESULT_TIMEOUT, and the most vaults
-// CMA_VAULT_IDS may name, to docs/reference/limits.md and the add-on's reference page. The defaults of the shared
-// settings are the kit's, which its tests hold.
+// TestLimitsPage holds the defaults of the adapter's own settings (TOOL_RESULT_TIMEOUT, CMA_MAX_AGENTS and
+// CMA_MAX_RUNNING_TURNS_PER_AGENT), the most the two integer settings may be set to, and the most vaults CMA_VAULT_IDS
+// may name, to docs/reference/limits.md and the add-on's reference page. The defaults of the shared settings are the
+// kit's, which its tests hold.
 func TestLimitsPage(t *testing.T) {
 	c, err := parse(env(nil))
 	if err != nil {
@@ -19,6 +20,18 @@ func TestLimitsPage(t *testing.T) {
 	}
 	limitsdoc.Duration(t, "cma.tool-result-timeout", c.ToolResultTimeout)
 	limitsdoc.Count(t, "cma.vault-ids", maxVaultIDs)
+	limitsdoc.Count(t, "cma.max-agents", c.MaxAgents)
+	limitsdoc.Count(t, "cma.max-agents-ceiling", maxAgentsCeiling)
+	limitsdoc.Count(t, "cma.max-running-turns-per-agent", c.MaxRunningTurnsPerAgent)
+	limitsdoc.Count(t, "cma.max-running-turns-per-agent-ceiling", maxRunningTurnsCeiling)
+}
+
+// TestAllowlistLimitsPage holds the allowlist's limits, and how often it is read again, to the pages.
+func TestAllowlistLimitsPage(t *testing.T) {
+	limitsdoc.Count(t, "cma.allowlist-namespaces", maxAllowlistNamespaces)
+	limitsdoc.Count(t, "cma.allowlist-ids", maxAllowlistIDs)
+	limitsdoc.Bytes(t, "cma.allowlist-file-size", maxAllowlistBytes)
+	limitsdoc.Duration(t, "cma.allowlist-reload", AllowlistReloadInterval)
 }
 
 // TestChartVaultLimit holds the chart's schema to the add-on's limit: addons.cma.vaultIds has maxItems maxVaultIDs, so
