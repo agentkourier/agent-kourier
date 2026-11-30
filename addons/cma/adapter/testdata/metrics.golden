@@ -36,7 +36,7 @@ agentkourier_cma_sessions_archived_total{reason="superseded"}
 # HELP agentkourier_cma_tasks_interrupted_total Tasks left submitted or working by a restart or a takeover, which the leader failed when it began to lead.
 # TYPE agentkourier_cma_tasks_interrupted_total counter
 agentkourier_cma_tasks_interrupted_total
-# HELP agentkourier_cma_turns_total Turns of a CMA session the adapter ran, by how they ended: completed, input_required (paused on a tool approval), failed, canceled, timeout (no sandbox tool result for TOOL_RESULT_TIMEOUT) or interrupted (failed by the leader after a restart or a takeover).
+# HELP agentkourier_cma_turns_total Turns of a CMA session the adapter ran, by how they ended: completed, input_required (paused on a tool approval), failed, canceled, timeout (no session event for TOOL_RESULT_TIMEOUT while the turn waited on a sandbox tool's result, or on the session to resume after a requires_action idle that came straight after one) or interrupted (failed by the leader after a restart or a takeover).
 # TYPE agentkourier_cma_turns_total counter
 agentkourier_cma_turns_total{outcome="canceled"}
 agentkourier_cma_turns_total{outcome="completed"}
