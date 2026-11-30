@@ -105,6 +105,34 @@ func TestServesTheSessionsAPI(t *testing.T) {
 	}
 }
 
+// TestServesTheAgentsAPI: the binary answers the fake's agent calls, as the add-on makes them to define agents, and an
+// archived agent takes no new session.
+func TestServesTheAgentsAPI(t *testing.T) {
+	base, _ := serving(t)
+	status, body := do(t, http.MethodPost, base+"/v1/agents",
+		`{"name":"one","model":{"id":"claude-sonnet-5-5"},"metadata":{"kourier_owner":"team-a/one/uid","kourier_install":"crd-uid"}}`)
+	var created struct {
+		ID      string
+		Version int64
+	}
+	if status != http.StatusOK || json.Unmarshal([]byte(body), &created) != nil || created.ID == "" || created.Version != 1 {
+		t.Fatalf("create = %d %s, want 200 with an agent at version 1", status, body)
+	}
+	if status, body := do(t, http.MethodPost, base+"/v1/agents/"+created.ID, `{"system":"be brief"}`); status != http.StatusOK ||
+		!strings.Contains(body, `"version":2`) {
+		t.Fatalf("update = %d %s, want 200 at version 2", status, body)
+	}
+	if status, body := do(t, http.MethodGet, base+"/v1/agents", ""); status != http.StatusOK || !strings.Contains(body, `"kourier_install":"crd-uid"`) {
+		t.Fatalf("list = %d %s, want 200 with the agent's tags", status, body)
+	}
+	if status, body := do(t, http.MethodPost, base+"/v1/agents/"+created.ID+"/archive", ""); status != http.StatusOK {
+		t.Fatalf("archive = %d %s, want 200", status, body)
+	}
+	if status, body := do(t, http.MethodPost, base+"/v1/sessions", `{"agent":"`+created.ID+`","environment_id":"env_kind1"}`); status != http.StatusBadRequest {
+		t.Fatalf("a session of the archived agent = %d %s, want 400", status, body)
+	}
+}
+
 // TestStopEndsOpenStreams: an event stream the add-on holds open does not hold up the stop, and the stream answers the
 // echo of a message before it.
 func TestStopEndsOpenStreams(t *testing.T) {

@@ -6,6 +6,7 @@ import (
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
 
+	"github.com/agentkourier/agent-kourier/addons/cma/agents"
 	"github.com/agentkourier/agent-kourier/addons/kit/telemetry"
 )
 
@@ -17,6 +18,10 @@ const (
 	opSend          telemetry.Operation = "send"
 	opListSessions  telemetry.Operation = "list_sessions"
 	opArchive       telemetry.Operation = "archive"
+	opCreateAgent   telemetry.Operation = "create_agent"
+	opUpdateAgent   telemetry.Operation = "update_agent"
+	opListAgents    telemetry.Operation = "list_agents"
+	opArchiveAgent  telemetry.Operation = "archive_agent"
 )
 
 // Observe returns b with each call timed (agentkourier_cma_operation_duration_seconds) and traced
@@ -64,11 +69,49 @@ func (o observed) Archive(ctx context.Context, sessionID string) error {
 	return err
 }
 
-// statusOf reads the HTTP status the API answered, from the error the SDK returns for one.
+// ObserveWorkspace returns w with each call timed and traced as Observe does a Backend's, under the operations
+// create_agent, update_agent, list_agents and archive_agent. Nil tel observes nothing.
+func ObserveWorkspace(w agents.Workspace, tel *telemetry.Telemetry) agents.Workspace {
+	return observedWorkspace{next: w, tel: tel}
+}
+
+type observedWorkspace struct {
+	next agents.Workspace
+	tel  *telemetry.Telemetry
+}
+
+func (o observedWorkspace) List(ctx context.Context) ([]agents.WorkspaceAgent, error) {
+	return telemetry.Observe(ctx, o.tel, opListAgents, statusOf, o.next.List)
+}
+
+func (o observedWorkspace) Create(ctx context.Context, def agents.Definition) (agents.WorkspaceAgent, error) {
+	return telemetry.Observe(ctx, o.tel, opCreateAgent, statusOf, func(ctx context.Context) (agents.WorkspaceAgent, error) {
+		return o.next.Create(ctx, def)
+	})
+}
+
+func (o observedWorkspace) Update(ctx context.Context, id string, def agents.Definition) (agents.WorkspaceAgent, error) {
+	return telemetry.Observe(ctx, o.tel, opUpdateAgent, statusOf, func(ctx context.Context) (agents.WorkspaceAgent, error) {
+		return o.next.Update(ctx, id, def)
+	})
+}
+
+func (o observedWorkspace) Archive(ctx context.Context, id string) error {
+	_, err := telemetry.Observe(ctx, o.tel, opArchiveAgent, statusOf, func(ctx context.Context) (struct{}, error) {
+		return struct{}{}, o.next.Archive(ctx, id)
+	})
+	return err
+}
+
+// statusOf reads the HTTP status the API answered, from the error the SDK returns for one, or the WorkspaceError
+// SDKAgents makes of it.
 func statusOf(err error) (int, bool) {
 	var apiErr *anthropic.Error
 	if errors.As(err, &apiErr) {
 		return apiErr.StatusCode, true
+	}
+	if wsErr := (*agents.WorkspaceError)(nil); errors.As(err, &wsErr) && wsErr.Status != 0 {
+		return wsErr.Status, true
 	}
 	return 0, false
 }
