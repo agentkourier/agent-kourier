@@ -1,12 +1,15 @@
 # Claude Managed Agents add-on
 
-The Claude Managed Agents add-on is an A2A server in front of one agent in Claude Managed Agents. Agent Kourier reaches
-it through an AgentBackend with the `a2a` dialect. The add-on turns each A2A turn into a turn of a session of the agent,
-through the Anthropic API.
+The Claude Managed Agents add-on is an A2A server in front of agents in Claude Managed Agents. It serves each
+`ClaudeManagedAgent` resource that a team declares in its own namespace, and that the operator's allowlist lets in, as an
+A2A agent of its own, at `/a2a/agents/<namespace>/<name>`. It can also serve one agent named in its settings at `/a2a`,
+the single agent, which is deprecated. Agent Kourier reaches each agent through an AgentBackend with the `a2a` dialect.
+The add-on turns each A2A turn into a turn of a session of that agent, through the Anthropic API.
 
-It is experimental: it was tested against a self-hosted environment with a Haiku agent. On a build before the release
-(22 and 23 November 2026) it was also tested on Postgres with two replicas, where a leader killed during an approval left
-the standby to take over and complete the same task. Cloud environments are untested.
+It is experimental: the single agent was tested against a self-hosted environment with a Haiku agent. On a build before
+the release (22 and 23 November 2026) it was also tested on Postgres with two replicas, where a leader killed during an
+approval left the standby to take over and complete the same task. The `ClaudeManagedAgent` resource is newer than those
+tests. Cloud environments are untested.
 
 [Connect Claude Managed Agents](../how-to/connect-claude-managed-agents.md) installs it.
 [Add-ons](../explanation/add-ons.md) says what an add-on is.
@@ -14,7 +17,8 @@ the standby to take over and complete the same task. Cloud environments are unte
 ```mermaid
 flowchart LR
   thread[Thread] <--> binding["Binding<br/>a2a dialect"]
-  binding <-- "A2A, streamed" --> addon["Add-on<br/>/a2a"]
+  binding <-- "A2A, streamed" --> addon["Add-on<br/>/a2a/agents/&lt;ns&gt;/&lt;name&gt;"]
+  cr["ClaudeManagedAgent<br/>(team namespace)"] -- "watched; status written" --- addon
   addon --- store[("tasks, message IDs,<br/>context → session<br/>(SQLite or Postgres)")]
   addon <-- "send events,<br/>event stream" --> api["Claude Managed Agents<br/>sessions"]
   api <--> worker["Self-hosted worker"] --> sandbox["Sandbox pod<br/>per session"]
@@ -27,7 +31,7 @@ translates. Claude Managed Agents owns the agent: the model loop, its tools and 
 
 | A2A (what Agent Kourier sees) | Claude Managed Agents (what the add-on does) |
 |---|---|
-| A context (one thread) | One session of the agent, created on the context's first message, with the context ID in its `a2a_context_id` metadata and the title `A2A context <id>`. Sessions run the agent's latest version in the configured environment, with the [vaults](#vaults) of `CMA_VAULT_IDS`. |
+| A context (one thread) | One session of the agent whose path the request reached, created on the context's first message, with the context ID in its `a2a_context_id` metadata and the title `A2A context <id>`. A `ClaudeManagedAgent`'s session also carries its owner in `a2a_owner` ([Caller check](#caller-check)). Sessions run the agent's latest version in its environment, with its [vaults](#vaults). Two agents' contexts with the same ID are two sessions. |
 | A task | One turn of that session. |
 | A message's text and data parts | One `user.message`. Data parts are sent as JSON text, and the parts are joined with newlines. A message with any other part, or with no text, is refused as invalid. |
 | Artifact text | `agent.message` text. Content blocks that are not text are not shown. |
@@ -38,9 +42,11 @@ translates. Claude Managed Agents owns the agent: the model loop, its tools and 
 | `completed` | The session idles with the stop reason `end_turn`. |
 | `failed` | The session terminates; idles with any other stop reason; idles on a call the turn cannot answer (below); its event stream ends before the turn does; or a sandbox tool, or a session that has not resumed after a `requires_action` idle that came straight after the tool's result, gets no event in time. |
 
-The agent card, at `/a2a/.well-known/agent-card.json`, names the endpoint `PUBLIC_URL` and advertises streaming over
-JSON-RPC and text input and output. It lists the human-in-the-loop extension, `https://kagent.dev/extensions/hitl/v1`,
-which is how Agent Kourier's `a2a` dialect knows to read the add-on's pauses as tool approvals.
+Each agent has its own agent card, at its path plus `/.well-known/agent-card.json`: the single agent's at
+`/a2a/.well-known/agent-card.json`, named `claude-managed-agent`, with the endpoint `PUBLIC_URL`; a `ClaudeManagedAgent`'s
+named `<namespace>/<name>`, with the endpoint in its `status.url`. A card advertises streaming over JSON-RPC and text
+input and output. It lists the human-in-the-loop extension, `https://kagent.dev/extensions/hitl/v1`, which is how Agent
+Kourier's `a2a` dialect knows to read the add-on's pauses as tool approvals.
 
 ## A turn with an approval
 
@@ -100,23 +106,175 @@ tool, so neither is timed.
 The add-on also sends a `working` update after each `60s`<!--addon-limit:cma.keepalive--> without a session event, so
 that Agent Kourier, which cuts a stream silent for 5 minutes, keeps a slow turn's stream open.
 
+## The ClaudeManagedAgent resource
+
+`ClaudeManagedAgent`, group `cma.agentkourier.dev`, version `v1alpha1`, is namespaced and has a status subresource. A
+team creates one in its own namespace for each agent it wants served. The add-on reads them only with `CMA_ALLOWLIST_FILE`
+set (the chart's `addons.cma.managedAgents.enabled`), in every namespace.
+
+```yaml
+apiVersion: cma.agentkourier.dev/v1alpha1
+kind: ClaudeManagedAgent
+metadata:
+  name: pr-reviewer
+  namespace: team-a
+spec:
+  agentId: agent_0123456789
+  environmentId: env_0123456789
+  vaultIds: [vlt_0123456789]
+  callerTokenDigests:
+    - sha256:<64 lower-case hex digits>
+status:
+  url: http://agent-kourier-cma.agent-kourier.svc:8090/a2a/agents/team-a/pr-reviewer
+  conditions:
+    - {type: Accepted, status: "True", reason: Accepted, observedGeneration: 1}
+    - {type: Ready, status: "True", reason: Served, observedGeneration: 1}
+```
+
+| Field | Required | What it is |
+|---|---|---|
+| `spec.agentId` | Yes | The agent each new session runs: `agent_` and then ASCII letters and digits, at most `128`<!--addon-limit:cma.id-length--> characters. |
+| `spec.environmentId` | Yes | The environment each new session runs in: `env_` and then letters and digits, at most 128 characters. |
+| `spec.vaultIds` | No | The [vaults](#vaults) each new session is created with, in order: each `vlt_` and then letters and digits, at most 128 characters, none twice, at most `16`<!--addon-limit:cma.vault-ids--> of them. A writer replaces the list whole. |
+| `spec.callerTokenDigests` | Yes | The SHA-256 digests of the tokens that may call the agent ([Caller check](#caller-check)): each `sha256:` and then 64 lower-case hex digits, none twice, `1` to `4`<!--addon-limit:cma.caller-digests--> of them. |
+| `status.url` | Written by the add-on | The agent's A2A URL, for the `url` of an `a2a` AgentBackend: `PUBLIC_URL` without its trailing `/a2a`, then `/a2a/agents/<namespace>/<name>`. Written once the agent is accepted, and removed when it is not. |
+| `status.conditions` | Written by the add-on | `Accepted` and `Ready`, each with the `observedGeneration` of the object it describes. |
+
+The CRD's schema refuses a create or update that breaks one of the rules above. The add-on checks the same rules again
+before it serves an object, and refuses one that breaks them with `InvalidSpec`. `kubectl get claudemanagedagents` shows
+the columns Accepted, Ready and URL.
+
+### Conditions
+
+| Condition | Status | Reason | When |
+|---|---|---|---|
+| `Accepted` | `True` | `Accepted` | The spec is valid, the allowlist lets the namespace name each ID, and the agent holds a place. |
+| `Accepted` | `False` | `InvalidSpec` | The object does not decode, or breaks a rule of the spec above. The message names each field and its problem. |
+| `Accepted` | `False` | `IDNotAllowed` | The [allowlist](#the-allowlist) does not name the namespace, or does not let it name the ID in a field. The message names the fields (`spec.agentId`, `spec.environmentId`, `spec.vaultIds[<i>]`), never an ID. |
+| `Accepted` | `False` | `AgentLimitReached` | Every place under `CMA_MAX_AGENTS` is held ([Places at the cap](#places-at-the-cap)). |
+| `Ready` | `True` | `Served` | The add-on serves the agent at `status.url`. |
+| `Ready` | `False` | `Pending` | Accepted, and the leader has not yet restored the agent's sessions. A try that fails is made again every `10s`<!--addon-limit:cma.retry-->, and the agent's path answers 404 until one succeeds. |
+| `Ready` | `False` | `NotAccepted` | Not served, for the reason `Accepted` names. Its path answers 404. |
+
+An object is refused for the first of `InvalidSpec`, `IDNotAllowed` and `AgentLimitReached` that it meets, in that order.
+One object's refusal changes nothing for another.
+
+Each message is fixed text that the add-on composes and that names fields, never a value of the spec, cut to
+`1024`<!--addon-limit:cma.status-message-bytes--> bytes at a character boundary and marked with `…`. A team reads its
+agent's status in its own namespace and needs no access to the add-on's logs.
+
+Only the leader writes status, with a server-side apply of the status subresource under the field manager
+`agent-kourier-cma`, and only a status that differs from the one the object holds, at most once every
+`10s`<!--addon-limit:cma.status-gap--> per object. A write that fails is tried again with a growing wait
+([Limits](limits.md#claude-managed-agents-add-on)). An object being deleted gets no status.
+
+### Places at the cap
+
+The add-on serves at most `CMA_MAX_AGENTS` agents, `100`<!--addon-limit:cma.max-agents--> by default, the single agent
+included. The single agent takes the first place, and the accepted `ClaudeManagedAgent`s the rest.
+
+- **Places are kept.** An agent already served keeps its place. A free place goes to the oldest waiting agent, by
+  `creationTimestamp`, then namespace and name. A change to one agent, or to the allowlist, never takes another's place.
+- **Across restarts and takeovers.** An agent whose `Accepted` condition, as the leader last wrote it, is `True` holds
+  its place. A replica that restarts, or a standby that takes over, goes by that condition, even one the last leader
+  wrote before a later change, and by its own reading only for an agent with no condition written.
+- **The window before a status is written.** A change of places that the leader has not yet written to the status
+  (writes come at most once every 10 seconds per object) is decided again by the replica that takes over, from its own
+  reading of the cluster and the allowlist.
+- **A lowered cap.** The setting is read at start, so a lower value takes effect when the add-on restarts with it. When
+  more agents hold places than it gives, the oldest of them keep theirs. The rest get `AgentLimitReached`, and the
+  restore archives their sessions and forgets their contexts, as of any agent not served ([Restarts](#restarts)).
+- **Past the cap.** An agent left out has `AgentLimitReached` and its path answers 404, even when it is older than one
+  served. It is served once a place is free and no older agent waits.
+
+### Changes while it is served
+
+Every change below takes effect without a restart, and none of them cuts a running turn of another agent.
+
+- **Caller digests.** The next request is checked against the new list: a removed digest is refused from then on. A
+  turn already running goes on.
+- **Vaults.** Sessions created from then on carry the new list. Existing sessions keep theirs.
+- **Agent or environment (a retirement).** The agent's sessions on the old agent or environment are archived: each one
+  no turn holds at once, and each other one when its last running turn ends. The context's next turn runs in a new
+  session on the new agent, under the same A2A context ID, so the thread carries on with no notice and without the old
+  history. A session that fails to archive is logged, and the next restore archives it as superseded.
+- **Deleted, or no longer accepted (a removal).** The path answers 404 from then on. Each running turn of the agent is
+  interrupted in its session and fails with "The agent was removed from the adapter, so the adapter ended this turn."
+  Each of its sessions is archived, a session a turn still holds once that turn ends, and its contexts are forgotten
+  with their tasks. A session that fails to archive is logged, and the removal does not try it again: it keeps its
+  context in the store, for the upkeep once it has been idle for `SESSION_IDLE_TTL`, or for the next restart or takeover
+  ([When the first reading is slow](#when-the-first-reading-is-slow) says when that one leaves it too).
+  An agent loses acceptance when an allowlist change drops its namespace or one of its IDs, or when its spec turns
+  invalid.
+- **Deleted and made again under its name.** The new object has another uid, so it is a new agent: it takes no session,
+  context or task of the old one, whether a leader runs throughout, a takeover comes between, or no replica leads
+  meanwhile. It also has no status yet, so at the cap it waits for a free place like any other.
+- **Accepted again with the same uid.** An object that loses acceptance and regains it during one leader's lead is the
+  same agent. Before it is served again the leader archives every session that Claude Managed Agents still lists for
+  it, and forgets its stored contexts with their tasks, so it resumes none of them. It stays `Ready=False` with the
+  reason `Pending`, and its path answers 404, until that has succeeded. If a takeover comes between, a session that its
+  removal failed to archive may be kept. A takeover while the object is still not accepted, whose first reading is in
+  time, tries that archive again with the other agents not served, and keeps the session only if it fails again. A
+  takeover once it is accepted again restores it as any served agent, and keeps the session.
+
+### An answer to a paused task after a change
+
+A retirement or a removal forgets the agent's tasks paused on an approval, since the sessions they paused in are
+archived.
+
+- **After a retirement** the path is still served, so an answer reaches the add-on and finds no task: A2A answers that
+  the task was not found.
+- **After a removal** the path answers 404 while the agent is not served. Once it is served again, under the same uid
+  or as a new object under its name, an answer finds no task.
+- **An answer whose turn already runs in its session** when the change comes keeps its task. On a retirement it ends in
+  the old session; on a removal it fails as every running turn does.
+- **An answer that reached the add-on before a retirement, but has no session yet,** either fails its task with "The
+  agent's session for this task has ended, so the adapter could not take the answer.", or finds the task forgotten, as
+  after a retirement. Before a removal, it gets an error and runs no turn.
+- **A turn that pauses in a session being let go of** has its task forgotten once the pause is stored, so an answer to
+  it finds no task.
+
+## The allowlist
+
+The operator's allowlist says which Claude Managed Agents IDs each namespace's `ClaudeManagedAgent`s may name. The add-on
+reads it from the file `CMA_ALLOWLIST_FILE` names, a JSON object of namespaces:
+
+```json
+{"team-a": {"agentIds": ["agent_0123456789"], "environmentIds": ["env_0123456789"], "vaultIds": ["vlt_0123456789"]}}
+```
+
+- A `ClaudeManagedAgent` is accepted only when its namespace is a key and its `agentId`, its `environmentId` and every
+  one of its `vaultIds` are in that namespace's lists. Any namespace may create one; one the allowlist does not name
+  gets `IDNotAllowed`. There are no wildcards.
+- A key is a namespace name. Each list is optional, names an ID once, and holds IDs of the shape and length a
+  `ClaudeManagedAgent` may name. No other key is allowed.
+- The add-on reads the file again every `5s`<!--addon-limit:cma.allowlist-reload-->. A mounted ConfigMap changes in
+  place, after the kubelet's own delay, so an edit needs no restart. A change that drops an agent removes it, as a
+  deletion does.
+- A file it cannot read, or that breaks a rule, stops the add-on at start (exit code 2, with an error that names
+  `CMA_ALLOWLIST_FILE`). On a reload the last good allowlist stays, and the failure is logged at WARN once until it
+  changes. An error never shows what the file holds: it names a namespace or an ID by its position, and a syntax error
+  by its byte offset.
+
+[Limits](limits.md#claude-managed-agents-add-on) has the most namespaces, IDs and bytes.
+
 ## Vaults
 
 An MCP server that needs a credential, such as a token in a `static_bearer`, gets it from a vault. The Managed Agents API
-takes a session's vaults only when it creates the session. The add-on creates each session with the vaults that
-`CMA_VAULT_IDS` names, in its order, and with none when it is unset, which leaves its sessions no credential for such a
-server.
+takes a session's vaults only when it creates the session. The add-on creates each session of a `ClaudeManagedAgent` with
+the vaults of its `spec.vaultIds`, and each session of the single agent with those of `CMA_VAULT_IDS`, in order, and with
+none when the list is empty, which leaves its sessions no credential for such a server.
 
-At start the add-on checks each ID's shape only: `vlt_` and then letters and digits, none twice, and at most
+The add-on checks each ID's shape only: `vlt_` and then letters and digits, none twice, and at most
 `16`<!--addon-limit:cma.vault-ids--> of them. Whether each vault exists is the API's to say when it creates a session. A
 message whose session the API does not create, for a vault it does not know or any other reason, fails with the API's
-error, and the context's next message tries to create the session again.
+error, and the context's next message tries again.
 
-A session keeps the vaults it was created with. After a change to `CMA_VAULT_IDS` and a restart, every session the add-on
-[restores](#restarts), from its store or adopted from the agent's sessions, keeps the vaults it had, and only a context
-that needs a new session gets the new list. To move a thread to the new vaults, archive its session in Claude Managed
-Agents and restart the add-on: when no other session of the agent carries the context, the restart forgets it, and its
-next message starts a new session, without the old history.
+A session keeps the vaults it was created with. A change to a `ClaudeManagedAgent`'s `spec.vaultIds` reaches the sessions
+it creates from then on. A change to `CMA_VAULT_IDS` needs a restart, and then reaches only the sessions created after
+it: every session the add-on [restores](#restarts), from its store or adopted, keeps the vaults it had. To move a thread
+to the new vaults, archive its session in Claude Managed Agents and restart the add-on: when no other session of the
+agent carries the context, the restart forgets it, and its next message starts a new session, without the old history.
 
 The Claude Managed Agents documentation says that a vault's credentials are re-resolved periodically, in running sessions
 too, so a credential rotated in its vault reaches sessions that already carry the vault. The add-on plays no part in
@@ -124,8 +282,9 @@ that, and it has not been tested here.
 
 ## Restarts
 
-The store keeps the A2A tasks, the message ID that started or joined each task, and each context's session, so a
-restart loses none of them. Its migrations are applied at start.
+The store keeps the A2A tasks, the message ID that started or joined each task, and each context's session, each under
+its agent's owner ([Caller check](#caller-check)), so a restart loses none of them. Its migrations are applied at start.
+A store that a release before the `ClaudeManagedAgent` wrote opens as it is, and its rows are the single agent's.
 
 A store that an earlier version of the add-on wrote, which kept each context's session in a table of its own, is
 refused. The add-on logs that the store holds an earlier layout and exits with code 1, before it writes to the store.
@@ -136,16 +295,24 @@ own, or delete that claim so that the chart makes a new one.
 
 At start, before it serves, the add-on:
 
-1. Loads each context's session from the store and checks it against the agent's unarchived, unterminated sessions in
-   the environment that carry a context ID. It does not start if either cannot be read.
+1. Waits for its first reading of every `ClaudeManagedAgent`, with `CMA_ALLOWLIST_FILE` set, and decides which it serves.
+2. Lists the workspace's unarchived, unterminated sessions that carry a context ID, once, and groups them by the owner in
+   their `a2a_owner` metadata. A session without one is the single agent's when it runs that agent in its environment,
+   and otherwise none of this add-on's. Each agent served is checked against its own sessions only. It does not start if
+   the store or the listing cannot be read.
     - A stored session that is still listed is kept, and the context's other listed sessions are archived.
     - A context the store lacks adopts the session listed for it (the one active last, when there are several; the
       others are archived).
-    - A stored session that is no longer listed (archived, terminated, or in another environment) is replaced: when
-      another session is listed for its context, the context adopts that one (the one active last, when there are
-      several; the others are archived) and keeps its tasks. When none is, the context is forgotten with its tasks,
-      and its next message starts a new session.
-2. Fails each task left `submitted` or `working` with the agent message "Interrupted by an adapter restart." and sends
+    - A stored session that is no longer listed (archived, terminated, or on another agent or environment) is replaced:
+      when another session is listed for its context, the context adopts that one (the one active last, when there are
+      several; the others are archived) and keeps its tasks. When none is, the context is forgotten with its tasks, and
+      its next message starts a new session.
+    - A session of an agent served, on another agent or environment than the one it is served on, is archived as
+      superseded.
+    - The stored contexts of an owner not served, such as a `ClaudeManagedAgent` deleted while no replica led, are
+      archived and forgotten, with that owner's other listed sessions.
+    - Listed sessions of an owner that the store holds no context of are left alone: they may be another install's.
+3. Fails each task left `submitted` or `working` with the agent message "Interrupted by an adapter restart." and sends
    its session `user.interrupt` (a failed interrupt is logged). Each task is failed in a write of its own.
 
     A task whose stored record does not decode is failed by its state alone, so that `TASK_RETENTION` deletes it, and
@@ -159,9 +326,28 @@ At start, before it serves, the add-on:
 | Each context's session: the thread's next turn continues it | |
 | The record of message IDs: a resend joins its first send's task | |
 
+### When the first reading is slow
+
+The wait in step 1 lasts at most `30s`<!--addon-limit:cma.sync-wait-->. Past it the add-on logs a WARN, restores the
+single agent alone, if there is one, and serves. Each `ClaudeManagedAgent` is then restored once the add-on has read it,
+and only then served: until then its path answers 404. Such a takeover leaves three things undone:
+
+- **Cut-off turns of a later agent.** Its tasks are failed, but its sessions are not interrupted, and run on until they
+  idle.
+- **Agents deleted while no replica led.** Their stored contexts wait for the upkeep, which archives and forgets each
+  once it has been idle for `SESSION_IDLE_TTL`.
+- **Sessions the store never held.** A session that Claude Managed Agents lists for an owner not served, and that the
+  store holds no context of, is not archived. A crash between creating a session and storing it leaves one, and so does
+  a failed archive. This holds after a synced reading too.
+
+An API server that does not answer at start does not stop the add-on: it logs a WARN, and reads the
+`ClaudeManagedAgent`s once the API server answers.
+
+### Resends
+
 Agent Kourier sends a message again, with the same ID, when it cannot tell whether the first send arrived. A message
-whose ID the store has recorded joins that message's task instead of starting a second turn. It gets the task as it
-stands if the task has settled or paused, and the rest of its stream otherwise.
+whose ID the store has recorded for the same agent joins that message's task instead of starting a second turn. It gets
+the task as it stands if the task has settled or paused, and the rest of its stream otherwise.
 
 A resend that arrives before the first send's turn has answered anything waits for it, even when the first sender has
 hung up, so the message reaches the session once. A resend that names another context or another task than its first
@@ -171,7 +357,7 @@ send's is refused as invalid.
 
 A session holds its sandbox until it is archived. `SESSION_IDLE_TTL` archives a context's session once the context has
 been inactive for that long with no turn running, checked every `1m`<!--addon-limit:kit.upkeep-interval-->. It also
-deletes the context's tasks from before the archive with their message IDs.
+deletes the context's tasks from before the archive with their message IDs. It applies to every agent alike.
 
 The store keeps when each context was last active, so the clock survives a restart and a takeover. A context is active
 when a message for it was accepted, or a turn of it started or ended. A message refused as invalid, or a resend of one
@@ -219,12 +405,13 @@ pool of four beside it. Copy the file with its `-wal` file, which holds commits 
 chart gives them a rolling update that starts a new pod before it takes an old one away, and at 2 replicas and more a
 PodDisruptionBudget with `maxUnavailable: 1`.
 
-The replicas elect a leader through a lease row in the add-on's database, not a Kubernetes Lease, so the add-on needs no
-RBAC. The leader serves A2A, and every write it makes checks the lease's epoch in the same transaction, so a leader that
-has lost the lease cannot write.
+The replicas elect a leader through a lease row in the add-on's database, not a Kubernetes Lease, so the election needs
+no RBAC. The leader serves A2A and writes the `ClaudeManagedAgent`s' status, and every write it makes to its store checks
+the lease's epoch in the same transaction, so a leader that has lost the lease cannot write.
 
-A standby forwards each A2A request and the agent card to the leader's `ADVERTISE_URL`, streaming the answer through
-unbuffered. The caller check runs on the leader.
+Every replica reads the `ClaudeManagedAgent`s and keeps its routes, so a standby that takes over serves at once. A
+standby forwards each A2A request and agent card, of every agent, to the leader's `ADVERTISE_URL`, streaming the answer
+through unbuffered. The caller check runs on the leader.
 
 The add-on answers 503 with `Retry-After` (the election's retry period, at least 1 second):
 
@@ -246,32 +433,90 @@ and a paused approval survives.
 
 ## Caller check
 
-A request to `/a2a` or to the agent card must carry one of the tokens in `AUTH_TOKEN_FILE`. Otherwise the add-on
-answers 401 (with `WWW-Authenticate: Bearer` when the header is `Authorization`) and logs `refused an A2A request` with
-the reason `missing` or `invalid`, never the value it was given.
+Each agent has a check of its own, and tasks are kept apart by caller: the caller a request passes as owns the tasks,
+contexts and message IDs it creates, and every read and write made for a request is limited to its caller's. A
+`ClaudeManagedAgent` is the caller `claudemanagedagent:<namespace>/<name>/<uid>`, and the single agent is the caller
+`agent-kourier`. So `tasks/get`, `tasks/list`, a resubscribe, a cancel and a message with a known context ID see only
+the calling agent's tasks and contexts, whatever IDs the request names, and a context ID another agent knows starts a
+new session.
 
-Agent Kourier sends the token when it fetches the card, as with every request to the endpoint. `/healthz`, `/readyz` and
-`/metrics` need no token.
-
+- **A `ClaudeManagedAgent`'s callers** are the tokens whose SHA-256 digests its `spec.callerTokenDigests` lists. A
+  request to its path, or to its card, must carry one. The add-on hashes the token it is given and compares the digest
+  with each of the agent's in constant time. A token of another agent, or one in `AUTH_TOKEN_FILE`, is refused at its
+  path. A change of the digests applies to the next request.
+- **The single agent's callers** are the tokens in `AUTH_TOKEN_FILE`, at `/a2a` and its card. Every token in the file is
+  the same caller, so any accepted token reaches every task of the single agent: the tokens exist to be rotated, not to
+  tell callers apart. The add-on keeps only each token's SHA-256.
+- **A refusal** is 401 (with `WWW-Authenticate: Bearer` when the header is `Authorization`), logged as
+  `refused an A2A request` with the reason `missing` or `invalid`, never the value it was given.
 - **The header.** With `AUTH_HEADER` unset, the token comes as `Authorization: Bearer <token>` (the scheme in any case),
   which is what a Binding's `identity.tokenSecretRef` sends. With another header name, the header's whole value is the
-  token, which an AgentBackend `headers` entry with a `valueSecretRef` sends. The add-on does not start, and the chart's
-  values schema refuses `addons.cma.auth.header`, when the name is one of the other headers Agent Kourier reserves for
-  the Binding's identity, in any case: `Proxy-Authorization`, `Cookie`, `X-User-Id`, `X-Agent-Name`, `X-Share-Token`
-  or `X-Kagent-Insecure-Runtime-Identity`. An AgentBackend may not set them, so none of them would ever carry the token.
-- **The file.** One token per line. Lines that are blank or start with `#` are skipped, and trailing whitespace (a CR
-  included) is stripped. The add-on does not start with a file it cannot read or that holds no token. It reads the file
-  again every `5s`<!--addon-limit:kit.token-reload-->, because a mounted Secret changes by swapping a symlink. A read
-  that fails or finds no token keeps the last good tokens, and is logged once until the failure changes.
-- **The comparison.** The add-on keeps only each token's SHA-256 and compares the digest of the presented token with
-  every one in constant time.
-- **One caller.** Tasks are kept apart by caller: the caller a request passes as owns the tasks it creates, and every
-  read and write made for a request is limited to its caller's tasks. The add-on has no check but the token file, and
-  every accepted token is the same caller, Agent Kourier. So any accepted token reaches every task: the tokens exist to
-  be rotated, not to tell callers apart.
-- **Off.** `AUTH_DISABLED=true` turns the check off, and is refused unless `LISTEN_ADDR` is a loopback address
-  (`127.0.0.0/8`, `::1` or `localhost`) and `AUTH_TOKEN_FILE` is unset. The chart has the add-on listen on every
-  interface of its pod and never sets it.
+  token, which an AgentBackend `headers` entry with a `valueSecretRef` sends. The one header serves every agent. The
+  add-on does not start, and the chart's values schema refuses `addons.cma.auth.header`, when the name is one of the
+  other headers Agent Kourier reserves for the Binding's identity, in any case: `Proxy-Authorization`, `Cookie`,
+  `X-User-Id`, `X-Agent-Name`, `X-Share-Token` or `X-Kagent-Insecure-Runtime-Identity`. An AgentBackend may not set
+  them, so none of them would ever carry the token.
+- **The token file.** One token per line. Lines that are blank or start with `#` are skipped, and trailing whitespace (a
+  CR included) is stripped. The add-on does not start with a file it cannot read or that holds no token. It reads the
+  file again every `5s`<!--addon-limit:kit.token-reload-->, because a mounted Secret changes by swapping a symlink. A
+  read that fails or finds no token keeps the last good tokens, and is logged once until the failure changes.
+- **Agent Kourier sends the token when it fetches the card**, as with every request to the endpoint. `/healthz`,
+  `/readyz` and `/metrics` need no token.
+
+**Weak tokens.** A digest is not a secret: anyone who can read the `ClaudeManagedAgent` can read it, and a short or
+guessable token can be found from it offline. The add-on cannot tell a weak token from its digest. Make each token random
+and long, at least 32 random bytes (`openssl rand -hex 32`).
+
+### With managed agents alone
+
+With `CMA_AGENT_ID` and `CMA_ENVIRONMENT_ID` both unset, the add-on serves only `ClaudeManagedAgent`s:
+
+- `AUTH_TOKEN_FILE` is not needed. When it is set, the add-on exits with code 1: with
+  `AUTH_TOKEN_FILE is set without CMA_AGENT_ID and CMA_ENVIRONMENT_ID` once it has opened its store, since its tokens
+  would open nothing, or earlier, before it opens its store, when the file cannot be read or holds no token.
+- `/a2a` and `/a2a/.well-known/agent-card.json` answer 404, on the leader and on a standby.
+- `AUTH_DISABLED=true` opens nothing. It is still refused unless `LISTEN_ADDR` is a loopback address, and when it is
+  accepted the add-on logs a WARN that it opens nothing. Each agent's path checks its digests whatever it is.
+
+### Turning the check off
+
+`AUTH_DISABLED=true` turns off the single agent's check, and is refused unless `LISTEN_ADDR` is a loopback address
+(`127.0.0.0/8`, `::1` or `localhost`) and `AUTH_TOKEN_FILE` is unset. It never turns off a `ClaudeManagedAgent`'s. The
+chart has the add-on listen on every interface of its pod and never sets it.
+
+## Kubernetes API and RBAC
+
+With `CMA_ALLOWLIST_FILE` set, every replica calls the Kubernetes API with its ServiceAccount's token. It needs, and the
+chart's ClusterRole `<fullname>-cma-<namespace>` grants:
+
+- `list` and `watch` on `claudemanagedagents` in every namespace, for the informer every replica runs;
+- `patch` on `claudemanagedagents/status`, for the leader's status writes;
+- `get` on the CRD `claudemanagedagents.cma.agentkourier.dev`, by name, so that it can tell at start that the CRD is
+  missing.
+
+It reads no Secret, in any namespace: a `ClaudeManagedAgent` holds digests, not tokens. With `rbac.create: false`, grant
+the same rules yourself.
+
+At start the add-on gets the CRD, lists one `ClaudeManagedAgent` and opens a watch, each within
+`10s`<!--addon-limit:cma.probe-timeout-->. A CRD that is not installed, or a call the API server denies, stops it with
+exit code 1 and an error that names the cause. Any other failure is logged at WARN, and the add-on starts.
+
+Turn managed agents on in one add-on per cluster. Two add-ons that read `ClaudeManagedAgent`s would both serve every
+one, under the same owners, and both write its status.
+
+Without `CMA_ALLOWLIST_FILE` the add-on never calls the Kubernetes API, and the chart mounts no token in its pod.
+
+## One workspace, many teams
+
+The add-on has one `ANTHROPIC_API_KEY`, so every agent it serves creates its sessions in that key's workspace, and the
+teams behind them share that workspace's billing and rate limits. The add-on bounds each agent's running turns
+(`CMA_MAX_RUNNING_TURNS_PER_AGENT`), not its use of the API.
+
+Two add-ons on one workspace, in two clusters, do not share a `ClaudeManagedAgent`'s sessions, even under the same
+namespace and name: each object's uid is part of its owner, and a restore leaves alone the sessions of an owner its store
+does not hold. Two installs that serve the same single agent (the same `CMA_AGENT_ID` and `CMA_ENVIRONMENT_ID`) on one
+workspace do share its sessions: a session without an owner on that agent is the single agent's in both, and a context
+the store lacks adopts it.
 
 ## Endpoints
 
@@ -279,14 +524,16 @@ All on one port, 8090 in the chart, named `http` on the Service:
 
 | Path | What it serves |
 |---|---|
-| `/a2a` | A2A JSON-RPC, behind the caller check |
-| `/a2a/.well-known/agent-card.json` | The agent card, behind the caller check |
+| `/a2a/agents/<namespace>/<name>` | A `ClaudeManagedAgent`'s A2A JSON-RPC, behind its digests; 404 while the agent is not served |
+| `/a2a/agents/<namespace>/<name>/.well-known/agent-card.json` | Its agent card, behind its digests |
+| `/a2a` | The single agent's A2A JSON-RPC, behind `AUTH_TOKEN_FILE`; 404 without a single agent |
+| `/a2a/.well-known/agent-card.json` | The single agent's card, behind `AUTH_TOKEN_FILE`; 404 without a single agent |
 | `/healthz` | 200 once the add-on listens: the process is alive. The chart's liveness probe asks it. |
 | `/readyz` | 200 once the add-on serves, which on a leader is only after its start-up work, until it starts to stop. 503 before then. Once it stops, a request that was already read gets 503 while a new one is refused (the listener has closed). The chart's startup and readiness probes ask it. |
 | `/metrics` | Prometheus metrics |
 
-On Postgres, `/readyz` answers 200 on a standby too, since a standby forwards to the leader, so every replica is behind
-the Service.
+Any other path under `/a2a/agents/` answers 404. On Postgres, `/readyz` answers 200 on a standby too, since a standby
+forwards to the leader, so every replica is behind the Service.
 
 ## Command line
 
@@ -294,22 +541,40 @@ The binary takes one flag, `--version`, which prints its version, and no argumen
 setting it cannot use stops it with exit code 2. It exits with 1 for a failure once it runs, logged as
 `adapter stopped`, with 5 when a leader on Postgres loses the lease, and with 0 once a stop has finished.
 
+Some refusals of the settings come only once the add-on has opened its store, and exit with 1, logged as
+`adapter stopped` with the error: `AUTH_TOKEN_FILE` set with no single agent; and, with `CMA_ALLOWLIST_FILE` set, a
+`PUBLIC_URL` that does not end in `/a2a`, a Kubernetes client that cannot be made (outside a pod), a CRD that is not
+installed, or an API server that denies the add-on.
+
 ## Settings
 
 The add-on reads its settings from its environment, and an empty value is an unset one. A setting it cannot use stops it
-at start with an error that names the variable. The error never shows the value of `POSTGRES_DSN` or `AUTH_HEADER`.
+at start with an error that names the variable, with exit code 2, or with 1 for the refusals that
+[Command line](#command-line) names. The error never shows the value of `POSTGRES_DSN` or `AUTH_HEADER`, nor what the
+allowlist file holds.
 
 Every duration is a Go duration, such as `90s` or `720h`, of zero or more unless the row says otherwise.
 
 ### The add-on's own
 
+The add-on serves the single agent, `ClaudeManagedAgent`s, or both. With neither `CMA_AGENT_ID` nor
+`CMA_ALLOWLIST_FILE` it does not start, and its error names both ways.
+
 | Variable | Default | What it does | Chart value |
 |---|---|---|---|
-| `CMA_AGENT_ID` | Required | The agent to run. Sessions use its latest version. | `addons.cma.agentId` |
-| `CMA_ENVIRONMENT_ID` | Required | The environment sessions run in. | `addons.cma.environmentId` |
-| `ANTHROPIC_API_KEY` | None | The API key, read by the Anthropic Go SDK. The SDK reads its other `ANTHROPIC_*` variables too, such as `ANTHROPIC_BASE_URL`. | `addons.cma.anthropicApiKeySecret`; the others through `addons.cma.extraEnv` |
-| `TOOL_RESULT_TIMEOUT` | `10m`<!--addon-limit:cma.tool-result-timeout--> | How long a turn waits, with no session event, on a tool the sandbox runs, or for the session to resume after a `requires_action` idle that came straight after its result ([A sandbox that never starts](#a-sandbox-that-never-starts)). `0` waits for ever. | `addons.cma.toolResultTimeout` |
-| `CMA_VAULT_IDS` | None | The [vaults](#vaults) each new session is created with, separated by commas, in order: the Claude Managed Agents documentation says the first vault with a credential for an MCP server wins (not tested here). Space around an ID is dropped. Each ID is `vlt_` and then letters and digits, none twice, at most `16`<!--addon-limit:cma.vault-ids-->. A session keeps the vaults it was created with. | `addons.cma.vaultIds`, a list |
+| `CMA_ALLOWLIST_FILE` | None | The [allowlist](#the-allowlist) file. Set, the add-on serves the `ClaudeManagedAgent`s it allows, and needs the Kubernetes API ([RBAC](#kubernetes-api-and-rbac)) and a `PUBLIC_URL` that ends in `/a2a`. | Set to the file of the ConfigMap `<fullname>-cma-allowlist`, from `addons.cma.managedAgents.allowlist`, with `addons.cma.managedAgents.enabled` |
+| `CMA_MAX_AGENTS` | `100`<!--addon-limit:cma.max-agents--> | The most agents served, the single agent included ([Places at the cap](#places-at-the-cap)). A whole number from 1 to `500`<!--addon-limit:cma.max-agents-ceiling-->. | `addons.cma.managedAgents.maxAgents`, with `managedAgents.enabled` |
+| `CMA_MAX_RUNNING_TURNS_PER_AGENT` | `8`<!--addon-limit:cma.max-running-turns-per-agent--> | The most turns each agent runs at once, the single agent included. A message that would start one more is answered busy (`-32004`). Each agent counts apart, so one agent at its bound holds back no other. A whole number from 1 to `100`<!--addon-limit:cma.max-running-turns-per-agent-ceiling-->. | `addons.cma.managedAgents.maxRunningTurnsPerAgent`, with `managedAgents.enabled`; otherwise `addons.cma.extraEnv` |
+| `ANTHROPIC_API_KEY` | None | The API key, read by the Anthropic Go SDK, for every agent. The SDK reads its other `ANTHROPIC_*` variables too, such as `ANTHROPIC_BASE_URL`. | `addons.cma.anthropicApiKeySecret`; the others through `addons.cma.extraEnv` |
+| `TOOL_RESULT_TIMEOUT` | `10m`<!--addon-limit:cma.tool-result-timeout--> | How long a turn waits, with no session event, on a tool the sandbox runs, or for the session to resume after a `requires_action` idle that came straight after its result ([A sandbox that never starts](#a-sandbox-that-never-starts)). `0` waits for ever. Every agent alike. | `addons.cma.toolResultTimeout` |
+| `CMA_AGENT_ID` | None | Deprecated. The single agent, served at `/a2a`. Sessions use its latest version. Set with `CMA_ENVIRONMENT_ID`, or neither. | `addons.cma.agentId` |
+| `CMA_ENVIRONMENT_ID` | None | Deprecated. The environment the single agent's sessions run in. | `addons.cma.environmentId` |
+| `CMA_VAULT_IDS` | None | Deprecated, with the single agent. The [vaults](#vaults) each new session of the single agent is created with, separated by commas, in order: the Claude Managed Agents documentation says the first vault with a credential for an MCP server wins (not tested here). Space around an ID is dropped. Each ID is `vlt_` and then letters and digits, none twice, at most `16`<!--addon-limit:cma.vault-ids-->. Refused without the single agent. | `addons.cma.vaultIds`, a list |
+
+While the single agent is served, the add-on logs at WARN at start that it is deprecated
+(`the single agent of CMA_AGENT_ID and CMA_ENVIRONMENT_ID is deprecated`), and `helm install` and `helm upgrade` print a
+note. It will be removed no earlier than two minor releases after the release that deprecated it. `AUTH_TOKEN_FILE` is its
+caller check alone, and is required with it, unless `AUTH_DISABLED=true`.
 
 ### Every add-on's
 
@@ -328,23 +593,33 @@ text cut to `300 bytes`<!--addon-limit:kit.log-error-bytes--> ([Limits](limits.m
 it was sent, a message's text or a tool's input.
 
 Metrics are on `/metrics`, with the prefix `agentkourier_cma_`. With `serviceMonitor.enabled` the chart adds a
-ServiceMonitor of the add-on's own.
+ServiceMonitor of the add-on's own. The families without an `agent` label count every agent together.
 
 | Metric | Type | What it counts |
 |---|---|---|
 | `agentkourier_cma_turns_total{outcome}` | Counter | Turns, by how they ended: `completed`, `input_required` (paused on a tool approval), `failed`, `canceled`, `timeout` (no session event for `TOOL_RESULT_TIMEOUT` while the turn waited on a tool the sandbox runs, or on the session to resume after a `requires_action` idle that came straight after its result), or `interrupted` (failed by the leader after a restart or a takeover) |
 | `agentkourier_cma_operation_duration_seconds{operation,outcome}` | Histogram | Calls to the Managed Agents API, `create_session`, `stream` (timed while it opens), `send`, `list_sessions` or `archive`, by `success`, `cancelled`, `timeout`, the HTTP status the API answered, or `error` |
-| `agentkourier_cma_auth_refused_total{reason}` | Counter | Requests the caller check refused, by `missing` or `invalid` |
+| `agentkourier_cma_auth_refused_total{reason}` | Counter | Requests a caller check refused, by `missing` or `invalid` |
 | `agentkourier_cma_sessions` | Gauge | Contexts with a session: on the leader, every context the store holds; on a standby, 0 |
-| `agentkourier_cma_sessions_archived_total{reason}` | Counter | Sessions the add-on let go of, by `idle` (archived after `SESSION_IDLE_TTL`), `superseded` (a context's extra session, archived at start or takeover) or `gone` (a stored session no longer listed, forgotten at start or takeover, not archived) |
+| `agentkourier_cma_sessions_archived_total{reason}` | Counter | Sessions the add-on let go of, by `idle` (archived after `SESSION_IDLE_TTL`), `superseded` (a context's extra session, or one on an agent or environment its agent no longer runs, archived at start or takeover), `gone` (a stored session no longer listed, forgotten at start or takeover, not archived), `removed` (a session of an agent the add-on stopped serving) or `retired` (a session of an agent whose agent or environment changed) |
+| `agentkourier_cma_agent_turns_total{agent,outcome}` | Counter | Turns, by agent and by the outcomes of `agentkourier_cma_turns_total` |
+| `agentkourier_cma_agent_sessions{agent}` | Gauge | Contexts with a session, by agent, as `agentkourier_cma_sessions` counts them |
+| `agentkourier_cma_agent_sessions_archived_total{agent,reason}` | Counter | Sessions let go of, by agent and by the reasons of `agentkourier_cma_sessions_archived_total` |
+| `agentkourier_cma_agent_busy_total{agent}` | Counter | Messages answered busy (`-32004`) because their agent already ran `CMA_MAX_RUNNING_TURNS_PER_AGENT` turns |
+| `agentkourier_cma_agent_auth_refused_total{agent,reason}` | Counter | Requests a `ClaudeManagedAgent`'s check refused, by the agent whose path they reached, and by `missing` or `invalid`. Refusals at `/a2a` are counted only in `agentkourier_cma_auth_refused_total`. |
+| `agentkourier_cma_agents{state}` | Gauge | Agents by state: `served` (the single agent, and each `ClaudeManagedAgent` this replica routes to), `pending` (accepted, not yet restored by the leader), `invalid_spec`, `id_not_allowed` and `agent_limit_reached` (not accepted, for the reason its `Accepted` condition names) |
 | `agentkourier_cma_message_replays_total` | Counter | Resent messages that joined their first send's task |
 | `agentkourier_cma_tasks_interrupted_total` | Counter | Tasks a restart or takeover failed |
 | `agentkourier_cma_leader` | Gauge | 1 on the leader (on SQLite, the only replica), 0 on a standby |
 | `agentkourier_cma_leader_takeovers_total` | Counter | Times this replica became the leader |
 | `agentkourier_cma_forwarded_requests_total{outcome}` | Counter | Requests a standby forwarded to the leader, or could not: `forwarded`, `failed`, `cancelled`, `no_leader` or `loop` (a request another standby forwarded) |
 
-Each turn is a span, `agentkourier.cma.turn`, a child of the trace context Agent Kourier sends with the request, and
-each call to the Managed Agents API a span `agentkourier.cma.backend.<operation>` under it.
+The `agent` label is `legacy` for the single agent and `<namespace>/<name>` for a `ClaudeManagedAgent`. The series of an
+agent the add-on removes are dropped from the families with that label; the families without it keep their counts.
+
+Each turn is a span, `agentkourier.cma.turn`, a child of the trace context Agent Kourier sends with the request, with the
+attribute `agentkourier.cma.agent` (the `agent` label's value), and each call to the Managed Agents API a span
+`agentkourier.cma.backend.<operation>` under it.
 
 ## Limits
 
@@ -360,5 +635,8 @@ each call to the Managed Agents API a span `agentkourier.cma.backend.<operation>
 - **Session errors are only logged.** A `session.error` event is written to the add-on's log; the turn goes on until the
   session idles or terminates.
 - **A restart fails the turns in flight**, and keeps paused approvals.
+- **A bounded number of agents and turns.** At most `CMA_MAX_AGENTS` agents, and `CMA_MAX_RUNNING_TURNS_PER_AGENT`
+  running turns for each.
+- **One workspace.** Every agent shares the add-on's API key.
 - **One replica on SQLite.**
 - **Self-hosted environments only.** Cloud environments are untested.

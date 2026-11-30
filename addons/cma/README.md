@@ -1,22 +1,37 @@
 # Claude Managed Agents add-on
 
 Agent Kourier talks to agents over A2A. Claude Managed Agents (CMA) has no A2A endpoint: it runs the agent loop and
-exposes sessions through the Anthropic API. This add-on is an A2A server in front of one CMA agent, so a Binding drives
-it with the existing `a2a` dialect and no change to Agent Kourier. It is a Go module of its own, released with Agent
+exposes sessions through the Anthropic API. This add-on is an A2A server in front of CMA agents, so a Binding drives
+them with the existing `a2a` dialect and no change to Agent Kourier. It is a Go module of its own, released with Agent
 Kourier as the image `ghcr.io/agentkourier/agent-kourier-cma`, and the chart runs it with `addons.cma`.
 
-It is experimental. It was tested against a self-hosted CMA environment (the sandbox runs in your own cluster) with a
-Haiku agent, and, on a build before the release (22 and 23 November 2026), on Postgres with two replicas, where a leader
-killed during an approval left the standby to take over and complete the same task. It has not been run against a cloud
-environment.
+It serves two kinds of agent:
+
+- **Managed agents** (`addons.cma.managedAgents.enabled`). A team declares each agent as a `ClaudeManagedAgent`
+  (`cma.agentkourier.dev/v1alpha1`) in its own namespace: the CMA agent and environment, its vaults, and the SHA-256
+  digests of the tokens that may call it. The add-on serves it at `/a2a/agents/<namespace>/<name>` once the operator's
+  allowlist lets that namespace use those IDs, and writes the URL to the resource's `status.url`. Each agent has its own
+  callers, its own sessions and its own bound on running turns. The add-on watches the resource and writes its status; it
+  has no right to read Secrets through the Kubernetes API.
+- **The single agent** (`addons.cma.agentId` and `environmentId`), served at `/a2a` behind the token in
+  `addons.cma.auth.tokenSecret`. It is deprecated: it still works, the add-on logs a WARN at start and the chart prints a
+  note, and it will be removed no earlier than two minor releases after the release that deprecated it.
+
+It is experimental. The single agent was tested against a self-hosted CMA environment (the sandbox runs in your own
+cluster) with a Haiku agent, and, on a build before the release (22 and 23 November 2026), on Postgres with two replicas,
+where a leader killed during an approval left the standby to take over and complete the same task. It has not been run
+against a cloud environment. Managed agents are tested here against client-go's fake dynamic client and a fake CMA, and
+the chart's rendering of them against golden files; no run against a live CMA is recorded here.
 
 The documentation site has the user's pages:
 
 - [Add-ons](../../docs/explanation/add-ons.md): what an add-on is.
-- [Connect Claude Managed Agents](../../docs/how-to/connect-claude-managed-agents.md): install it with the chart, and
-  the AgentBackend and Binding that reach it.
+- [Connect Claude Managed Agents](../../docs/how-to/connect-claude-managed-agents.md): the platform team installs it with
+  the chart and an allowlist, and a team declares its ClaudeManagedAgent, AgentBackend and Binding;
+  [the single agent](../../docs/how-to/connect-claude-managed-agents.md#the-single-agent-deprecated) and how to move from it.
 - [Claude Managed Agents add-on](../../docs/reference/claude-managed-agents.md): how A2A maps to sessions and turns,
-  restarts, replicas, the caller check, every setting and the telemetry.
+  [the ClaudeManagedAgent resource](../../docs/reference/claude-managed-agents.md#the-claudemanagedagent-resource), the
+  allowlist, restarts, replicas, the caller check, RBAC, every setting and the telemetry.
 - [Limits](../../docs/reference/limits.md#claude-managed-agents-add-on): the add-on's own limits, and
   [those every add-on shares](../../docs/reference/limits.md#every-add-on), each with its value.
 
@@ -25,8 +40,8 @@ This file keeps the developer's notes: running the add-on by hand, and its tests
 ## Run it with Slack on kind
 
 `kind/` holds what the end-to-end test used: Agent Kourier and the add-on in a kind cluster, both installed by the chart
-(`addons.cma`) from images built here, with Agent Kourier's config in a ConfigMap. Run the commands from the repository
-root.
+(`addons.cma`) from images built here, with Agent Kourier's config in a ConfigMap. It runs the deprecated single agent;
+for managed agents, follow the how-to above. Run the commands from the repository root.
 
 1. Create a CMA agent with bash set to `always_ask` (so approvals show up) and a self-hosted environment whose worker
    runs in your cluster.
@@ -84,7 +99,8 @@ cd addons/cma && go test -race ./...
 ```
 
 `livecheck` is a separate module that drives a running adapter with Agent Kourier's own A2A client and `a2a` dialect, the
-code a Binding uses. Its offline test runs against a scripted backend, behind the caller check; its live scenarios (`text`, `allowed`, `approve`,
+code a Binding uses. `ADAPTER_URL` plays the AgentBackend's `url` and `ADAPTER_TOKEN` the Binding's token: `/a2a` and its
+token for the single agent, as below, or a ClaudeManagedAgent's path and one of its caller tokens. Its offline test runs against a scripted backend, behind the caller check; its live scenarios (`text`, `allowed`, `approve`,
 `continuity`, `deny`, `cancel`) need an agent with bash set to `always_ask` and spend model tokens. `ONLY=text,deny`
 runs a subset.
 
