@@ -36,7 +36,7 @@ translates. Claude Managed Agents owns the agent: the model loop, its tools and 
 | `tool_approval_response` | One `user.tool_confirmation` per call. A denial passes its reason on as the deny message. |
 | Cancel | `user.interrupt`, and the task is canceled. |
 | `completed` | The session idles with the stop reason `end_turn`. |
-| `failed` | The session terminates; idles with any other stop reason; idles on a call the turn cannot answer (below); its event stream ends before the turn does; or a sandbox tool gets no event in time. |
+| `failed` | The session terminates; idles with any other stop reason; idles on a call the turn cannot answer (below); its event stream ends before the turn does; or a sandbox tool, or a session that has not resumed after a `requires_action` idle that came straight after the tool's result, gets no event in time. |
 
 The agent card, at `/a2a/.well-known/agent-card.json`, names the endpoint `PUBLIC_URL` and advertises streaming over
 JSON-RPC and text input and output. It lists the human-in-the-loop extension, `https://kagent.dev/extensions/hitl/v1`,
@@ -308,7 +308,7 @@ Every duration is a Go duration, such as `90s` or `720h`, of zero or more unless
 | `CMA_AGENT_ID` | Required | The agent to run. Sessions use its latest version. | `addons.cma.agentId` |
 | `CMA_ENVIRONMENT_ID` | Required | The environment sessions run in. | `addons.cma.environmentId` |
 | `ANTHROPIC_API_KEY` | None | The API key, read by the Anthropic Go SDK. The SDK reads its other `ANTHROPIC_*` variables too, such as `ANTHROPIC_BASE_URL`. | `addons.cma.anthropicApiKeySecret`; the others through `addons.cma.extraEnv` |
-| `TOOL_RESULT_TIMEOUT` | `10m`<!--addon-limit:cma.tool-result-timeout--> | How long a turn waits, with no session event, on a tool the sandbox runs. `0` waits for ever. | `addons.cma.toolResultTimeout` |
+| `TOOL_RESULT_TIMEOUT` | `10m`<!--addon-limit:cma.tool-result-timeout--> | How long a turn waits, with no session event, on a tool the sandbox runs, or for the session to resume after a `requires_action` idle that came straight after its result ([A sandbox that never starts](#a-sandbox-that-never-starts)). `0` waits for ever. | `addons.cma.toolResultTimeout` |
 | `CMA_VAULT_IDS` | None | The [vaults](#vaults) each new session is created with, separated by commas, in order: the Claude Managed Agents documentation says the first vault with a credential for an MCP server wins (not tested here). Space around an ID is dropped. Each ID is `vlt_` and then letters and digits, none twice, at most `16`<!--addon-limit:cma.vault-ids-->. A session keeps the vaults it was created with. | `addons.cma.vaultIds`, a list |
 
 ### Every add-on's
@@ -332,7 +332,7 @@ ServiceMonitor of the add-on's own.
 
 | Metric | Type | What it counts |
 |---|---|---|
-| `agentkourier_cma_turns_total{outcome}` | Counter | Turns, by how they ended: `completed`, `input_required` (paused on a tool approval), `failed`, `canceled`, `timeout` (no session event for `TOOL_RESULT_TIMEOUT` while the turn waited on a tool the sandbox runs), or `interrupted` (failed by the leader after a restart or a takeover) |
+| `agentkourier_cma_turns_total{outcome}` | Counter | Turns, by how they ended: `completed`, `input_required` (paused on a tool approval), `failed`, `canceled`, `timeout` (no session event for `TOOL_RESULT_TIMEOUT` while the turn waited on a tool the sandbox runs, or on the session to resume after a `requires_action` idle that came straight after its result), or `interrupted` (failed by the leader after a restart or a takeover) |
 | `agentkourier_cma_operation_duration_seconds{operation,outcome}` | Histogram | Calls to the Managed Agents API, `create_session`, `stream` (timed while it opens), `send`, `list_sessions` or `archive`, by `success`, `cancelled`, `timeout`, the HTTP status the API answered, or `error` |
 | `agentkourier_cma_auth_refused_total{reason}` | Counter | Requests the caller check refused, by `missing` or `invalid` |
 | `agentkourier_cma_sessions` | Gauge | Contexts with a session: on the leader, every context the store holds; on a standby, 0 |
