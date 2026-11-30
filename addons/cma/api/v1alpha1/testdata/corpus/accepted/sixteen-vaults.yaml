@@ -1,0 +1,28 @@
+# the most vaults
+apiVersion: cma.agentkourier.dev/v1alpha1
+kind: ClaudeManagedAgent
+metadata:
+  name: sixteen-vaults
+  namespace: team-a
+spec:
+  agentId: agent_011CZkYpogX7uDKUyvBTophP
+  environmentId: env_011CZkZ9X2dpNyB7HsEFoRfW
+  vaultIds:
+    - vlt_00
+    - vlt_01
+    - vlt_02
+    - vlt_03
+    - vlt_04
+    - vlt_05
+    - vlt_06
+    - vlt_07
+    - vlt_08
+    - vlt_09
+    - vlt_10
+    - vlt_11
+    - vlt_12
+    - vlt_13
+    - vlt_14
+    - vlt_15
+  callerTokenDigests:
+    - sha256:de7b3ff4fe2c0d2f03e9077723f14a24911c1e6a4a849da8c49ac54699ab8d25
