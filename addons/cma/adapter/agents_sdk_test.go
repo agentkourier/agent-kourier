@@ -209,13 +209,16 @@ func TestSDKAgentsUpdateSendsEveryField(t *testing.T) {
 	}
 	body := writes.last(t)
 	want := map[string]string{
-		"name":        `"bare"`,
-		"description": `null`,
-		"system":      `null`,
-		"model":       `{"id":"claude-haiku-5-5","speed":"standard"}`,
-		"mcp_servers": `[]`,
-		"tools":       `[]`,
-		"metadata":    `{"kourier_owner":"` + testOwner + `","kourier_install":"` + testInstall + `"}`,
+		"name":               `"bare"`,
+		"description":        `null`,
+		"system":             `null`,
+		"model":              `{"id":"claude-haiku-5-5","speed":"standard"}`,
+		"mcp_servers":        `[]`,
+		"tools":              `[]`,
+		"metadata":           `{"kourier_owner":"` + testOwner + `","kourier_install":"` + testInstall + `"}`,
+		"skills":             `[]`,
+		"execution_identity": `{"type":"service_account"}`,
+		"multiagent":         `null`,
 	}
 	for field, w := range want {
 		if got, ok := body[field]; !ok || !sameJSON(t, got, []byte(w)) {
@@ -224,6 +227,72 @@ func TestSDKAgentsUpdateSendsEveryField(t *testing.T) {
 	}
 	if v, ok := body["version"]; ok {
 		t.Errorf("the update sent version %s; it must be unconditional", v)
+	}
+}
+
+// A create sends what the definition has and the defaults of what it cannot have (no skills, the service account),
+// and leaves out an empty description or system prompt, and multiagent, so that the API stores none.
+func TestSDKAgentsCreateSendsDefaults(t *testing.T) {
+	ws, _, writes := workspace(t)
+	if _, err := ws.Create(t.Context(), agents.Definition{Name: "bare", Model: agents.Model{ID: "claude-haiku-5-5"},
+		Owner: testOwner, Install: testInstall}); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	body := writes.last(t)
+	want := map[string]string{
+		"name":               `"bare"`,
+		"model":              `{"id":"claude-haiku-5-5","speed":"standard"}`,
+		"mcp_servers":        `[]`,
+		"tools":              `[]`,
+		"skills":             `[]`,
+		"execution_identity": `{"type":"service_account"}`,
+		"metadata":           `{"kourier_owner":"` + testOwner + `","kourier_install":"` + testInstall + `"}`,
+	}
+	for field, w := range want {
+		if got, ok := body[field]; !ok || !sameJSON(t, got, []byte(w)) {
+			t.Errorf("%s = %s (sent %v), want %s", field, got, ok, w)
+		}
+	}
+	for _, field := range []string{"description", "system", "multiagent"} {
+		if v, ok := body[field]; ok {
+			t.Errorf("the create sent %s %s; want it left out", field, v)
+		}
+	}
+}
+
+// An update resets what an edit made elsewhere set and a definition cannot have: skills, the execution identity and
+// multiagent go back to the API's defaults.
+func TestSDKAgentsUpdateResetsWhatADefinitionCannotHave(t *testing.T) {
+	ws, fake, _ := workspace(t)
+	ctx := t.Context()
+	def := fullDefinition()
+	created, err := ws.Create(ctx, def)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ws.Client.Beta.Agents.Update(ctx, created.ID, anthropic.BetaAgentUpdateParams{
+		Skills: []anthropic.BetaManagedAgentsSkillParamsUnion{{OfAnthropic: &anthropic.BetaManagedAgentsAnthropicSkillParams{SkillID: "xlsx"}}},
+		ExecutionIdentity: anthropic.BetaManagedAgentsExecutionIdentityParamsUnion{
+			OfAWSRole: &anthropic.BetaManagedAgentsAWSRoleExecutionIdentityParams{RoleARN: "arn:aws:iam::123456789012:role/runner"}},
+	}, option.WithJSONSet("multiagent", map[string]any{"type": "coordinator", "agents": []any{}})); err != nil {
+		t.Fatalf("the console-style edit: %v", err)
+	}
+	if edited, _ := fake.Agent(created.ID); edited.Version != 2 || string(edited.Skills) == "[]" ||
+		!strings.Contains(string(edited.ExecutionIdentity), "aws_role") || string(edited.Multiagent) == "null" {
+		t.Fatalf("the console-style edit left %+v", edited)
+	}
+	restored, err := ws.Update(ctx, created.ID, def)
+	if err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	agent, _ := fake.Agent(created.ID)
+	if !sameJSON(t, agent.Skills, []byte(`[]`)) || !sameJSON(t, agent.ExecutionIdentity, []byte(`{"type":"service_account"}`)) ||
+		!sameJSON(t, agent.Multiagent, []byte(`null`)) {
+		t.Errorf("after the update: skills %s, execution identity %s, multiagent %s; want the defaults", agent.Skills,
+			agent.ExecutionIdentity, agent.Multiagent)
+	}
+	if restored.Version != 3 {
+		t.Errorf("version = %d, want 3", restored.Version)
 	}
 }
 
@@ -482,39 +551,61 @@ func TestSDKAgentsArchiveIsFinal(t *testing.T) {
 	}
 }
 
-// A definition SDKAgents cannot write as it is (without its tags, or with a tool, a tool config or a policy the API
-// does not have) fails before any call, so that no agent is made the add-on could not find again or that differs from
-// the resource.
+// A definition SDKAgents cannot write as it is (without a name or its tags, or with a tool, a tool config or a policy
+// the API does not have) fails before any call, so that no agent is made the add-on could not find again or that
+// differs from the resource. The error names the field's position, never the value.
 func TestSDKAgentsRefusesADefinitionItCannotWrite(t *testing.T) {
+	const leak = "leaked-value"
 	cases := map[string]func(*agents.Definition){
+		"no name":             func(d *agents.Definition) { d.Name = "" },
 		"no owner":            func(d *agents.Definition) { d.Owner = "" },
 		"no install":          func(d *agents.Definition) { d.Install = "" },
-		"a custom tool":       func(d *agents.Definition) { d.Tools[0].Type = "custom" },
-		"an unknown tool":     func(d *agents.Definition) { d.Tools[0].Configs[0].Name = "shell" },
-		"an unknown policy":   func(d *agents.Definition) { d.Tools[1].DefaultConfig.PermissionPolicy.Type = "never" },
-		"domains on bash":     func(d *agents.Definition) { d.Tools[0].Configs[0].AllowedDomains = []string{"example.com"} },
-		"domains on mcp tool": func(d *agents.Definition) { d.Tools[1].Configs[0].BlockedDomains = []string{"example.com"} },
+		"a custom tool":       func(d *agents.Definition) { d.Tools[0].Type = "custom-" + leak },
+		"an unknown tool":     func(d *agents.Definition) { d.Tools[0].Configs[0].Name = "shell-" + leak },
+		"an unknown policy":   func(d *agents.Definition) { d.Tools[1].DefaultConfig.PermissionPolicy.Type = "never-" + leak },
+		"an unknown policy 2": func(d *agents.Definition) { d.Tools[1].Configs[0].PermissionPolicy.Type = "never-" + leak },
+		"domains on bash":     func(d *agents.Definition) { d.Tools[0].Configs[0].AllowedDomains = []string{leak + ".example.com"} },
+		"domains on mcp tool": func(d *agents.Definition) { d.Tools[1].Configs[0].BlockedDomains = []string{leak + ".example.com"} },
 	}
 	for name, change := range cases {
 		t.Run(name, func(t *testing.T) {
 			ws, _, writes := workspace(t)
 			def := fullDefinition()
 			change(&def)
-			_, err := ws.Create(t.Context(), def)
-			if err == nil {
-				t.Fatal("Create took it")
-			}
-			if wsErr := (*agents.WorkspaceError)(nil); errors.As(err, &wsErr) {
-				t.Errorf("Create = %v, a WorkspaceError; want an error of the definition", err)
-			}
-			_, err = ws.Update(t.Context(), "agent_1", def)
-			if err == nil {
-				t.Fatal("Update took it")
+			_, createErr := ws.Create(t.Context(), def)
+			_, updateErr := ws.Update(t.Context(), "agent_1", def)
+			for call, err := range map[string]error{"Create": createErr, "Update": updateErr} {
+				if err == nil {
+					t.Fatalf("%s took it", call)
+				}
+				if wsErr := (*agents.WorkspaceError)(nil); errors.As(err, &wsErr) {
+					t.Errorf("%s = %v, a WorkspaceError; want an error of the definition", call, err)
+				}
+				if strings.Contains(err.Error(), leak) {
+					t.Errorf("%s = %q quotes the definition", call, err)
+				}
 			}
 			if writes.count() != 0 {
 				t.Errorf("%d writes reached the API", writes.count())
 			}
 		})
+	}
+}
+
+// Empty domain lists are left out, as the API refuses an empty list, and are no error on a tool that takes none.
+func TestSDKAgentsLeavesOutEmptyDomainLists(t *testing.T) {
+	ws, fake, _ := workspace(t)
+	def := fullDefinition()
+	def.Tools[0].Configs[0].AllowedDomains = []string{} // bash
+	def.Tools[0].Configs[7].BlockedDomains = []string{} // web_search
+	def.Tools[1].Configs[0].AllowedDomains = []string{} // an MCP tool
+	created, err := ws.Create(t.Context(), def)
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	agent, _ := fake.Agent(created.ID)
+	if strings.Contains(string(agent.Tools), "blocked_domains") || strings.Count(string(agent.Tools), "allowed_domains") != 1 {
+		t.Errorf("tools = %s, want only web_fetch's allowed_domains", agent.Tools)
 	}
 }
 

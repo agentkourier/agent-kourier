@@ -9,6 +9,7 @@ import (
 	"regexp"
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
+	"github.com/anthropics/anthropic-sdk-go/v2/option"
 	"github.com/anthropics/anthropic-sdk-go/v2/packages/param"
 
 	"github.com/agentkourier/agent-kourier/addons/cma/agents"
@@ -29,13 +30,23 @@ const listPageSize = 100
 var errorTypePattern = regexp.MustCompile(`^[a-z_]{1,64}$`)
 
 // SDKAgents is the agents.Workspace over the Anthropic Go SDK: the agents of the client's workspace. Create and Update
-// send every field of the definition, every time, so that the workspace holds the definition and nothing else: an
-// absent description or system prompt is sent as null, absent tools or MCP servers as an empty list, and an absent
-// speed as standard. An absent effort is left out, which on an update keeps the agent's effort: the API has no way to
-// clear it. Update sends no version, so it applies whatever the agent holds.
+// write every field of the definition, every time, and reset the fields the definition does not have, so that the
+// resource wins over an edit made elsewhere:
+//   - absent tools and MCP servers are sent as empty lists, which clears them;
+//   - an absent description or system prompt is left out on a create and sent as null on an update, which clears it;
+//   - an absent speed is sent as standard, the API's default;
+//   - skills are sent as an empty list, which clears them (SDK v2.15.0 betaagent.go:6791);
+//   - the execution identity is sent as service_account, which the API documents as storing its default
+//     (betaagent.go:6522-6523 for a create, :6797-6798 for an update);
+//   - on an update, multiagent is sent as null, which the API documents as clearing it (betaagent.go:6805-6806); a
+//     create leaves it out, so the agent has none.
 //
-// A definition with no Owner or Install, or with a tool, tool config or permission policy the API does not have,
-// fails before any call with an error that is not a *agents.WorkspaceError.
+// One field survives an edit made elsewhere: an absent effort is left out, and on an update that keeps the agent's
+// effort, as the API documents no way to clear it (betaagent.go:3366-3368). Update sends no version, so it applies
+// whatever the agent holds.
+//
+// A definition with no Name, Owner or Install, or with a tool, tool config or permission policy the API does not have,
+// fails before any call with an error that is not a *agents.WorkspaceError and that names positions, never values.
 type SDKAgents struct {
 	Client anthropic.Client
 }
@@ -64,13 +75,19 @@ func (s *SDKAgents) Create(ctx context.Context, def agents.Definition) (agents.W
 		return agents.WorkspaceAgent{}, err
 	}
 	params := anthropic.BetaAgentNewParams{
-		Name:        def.Name,
-		Description: text(def.Description),
-		Model:       model(def.Model),
-		System:      text(def.System),
-		MCPServers:  mcpServers(def.MCPServers),
-		Tools:       make([]anthropic.BetaAgentNewParamsToolUnion, 0, len(tools)),
-		Metadata:    tags(def),
+		Name:              def.Name,
+		Model:             model(def.Model),
+		MCPServers:        mcpServers(def.MCPServers),
+		Tools:             make([]anthropic.BetaAgentNewParamsToolUnion, 0, len(tools)),
+		Skills:            []anthropic.BetaManagedAgentsSkillParamsUnion{},
+		ExecutionIdentity: defaultIdentity(),
+		Metadata:          tags(def),
+	}
+	if def.Description != "" {
+		params.Description = anthropic.String(def.Description)
+	}
+	if def.System != "" {
+		params.System = anthropic.String(def.System)
 	}
 	for _, t := range tools {
 		params.Tools = append(params.Tools, anthropic.BetaAgentNewParamsToolUnion{OfAgentToolset20260401: t.agent, OfMCPToolset: t.mcp})
@@ -89,18 +106,21 @@ func (s *SDKAgents) Update(ctx context.Context, id string, def agents.Definition
 		return agents.WorkspaceAgent{}, err
 	}
 	params := anthropic.BetaAgentUpdateParams{
-		Name:        anthropic.String(def.Name),
-		Description: text(def.Description),
-		Model:       model(def.Model),
-		System:      text(def.System),
-		MCPServers:  mcpServers(def.MCPServers),
-		Tools:       make([]anthropic.BetaAgentUpdateParamsToolUnion, 0, len(tools)),
-		Metadata:    tags(def),
+		Name:              anthropic.String(def.Name),
+		Description:       clearable(def.Description),
+		Model:             model(def.Model),
+		System:            clearable(def.System),
+		MCPServers:        mcpServers(def.MCPServers),
+		Tools:             make([]anthropic.BetaAgentUpdateParamsToolUnion, 0, len(tools)),
+		Skills:            []anthropic.BetaManagedAgentsSkillParamsUnion{},
+		ExecutionIdentity: defaultIdentity(),
+		Metadata:          tags(def),
 	}
 	for _, t := range tools {
 		params.Tools = append(params.Tools, anthropic.BetaAgentUpdateParamsToolUnion{OfAgentToolset20260401: t.agent, OfMCPToolset: t.mcp})
 	}
-	agent, err := s.Client.Beta.Agents.Update(ctx, id, params)
+	// The multiagent union has no null variant, so the null that clears it is set in the body.
+	agent, err := s.Client.Beta.Agents.Update(ctx, id, params, option.WithJSONSet("multiagent", nil))
 	if err != nil {
 		return agents.WorkspaceAgent{}, workspaceError(err)
 	}
@@ -147,8 +167,14 @@ func tags(def agents.Definition) map[string]string {
 	return map[string]string{kourierOwnerKey: def.Owner, kourierInstallKey: def.Install}
 }
 
-// text is s, or null when it is empty, which clears the field.
-func text(s string) param.Opt[string] {
+// defaultIdentity is the execution identity the API stores by default: the service account.
+func defaultIdentity() anthropic.BetaManagedAgentsExecutionIdentityParamsUnion {
+	return anthropic.BetaManagedAgentsExecutionIdentityParamsUnion{
+		OfServiceAccount: &anthropic.BetaManagedAgentsServiceAccountExecutionIdentityParams{}}
+}
+
+// clearable is s, or null when it is empty, which clears the field on an update.
+func clearable(s string) param.Opt[string] {
 	if s == "" {
 		return param.Null[string]()
 	}
@@ -182,10 +208,14 @@ type toolset struct {
 	mcp   *anthropic.BetaManagedAgentsMCPToolsetParams
 }
 
-// writable is def's tools in the API's form, or an error if def cannot be written as it is: it lacks a tag, without
-// which the add-on would never find the agent again, or it names a tool type, a tool or a permission policy the API
-// does not have, or domains on a tool other than web_fetch and web_search.
+// writable is def's tools in the API's form, or an error if def cannot be written as it is: it has no name, or lacks
+// a tag, without which the add-on would never find the agent again, or it names a tool type, a tool or a permission
+// policy the API does not have, or domains on a tool other than web_fetch and web_search. The error names the field's
+// position, never a value of the definition.
 func writable(def agents.Definition) ([]toolset, error) {
+	if def.Name == "" {
+		return nil, errors.New("an agent definition needs a name")
+	}
 	if def.Owner == "" || def.Install == "" {
 		return nil, errors.New("an agent definition needs its owner and install tags")
 	}
@@ -199,7 +229,7 @@ func writable(def agents.Definition) ([]toolset, error) {
 		case agents.ToolTypeMCPToolset:
 			t.mcp, err = mcpToolset(tool)
 		default:
-			err = fmt.Errorf("type %q is not a toolset the add-on writes", tool.Type)
+			err = errors.New("type: a toolset type the add-on does not write")
 		}
 		if err != nil {
 			return nil, fmt.Errorf("tools[%d]: %w", i, err)
@@ -238,8 +268,8 @@ func agentToolConfig(c agents.ToolConfig) (anthropic.BetaManagedAgentsAgentToolC
 		return out, err
 	}
 	on := enabled(c.Enabled)
-	if (c.AllowedDomains != nil || c.BlockedDomains != nil) && c.Name != "web_fetch" && c.Name != "web_search" {
-		return out, fmt.Errorf("tool %q takes no domains", c.Name)
+	if (len(c.AllowedDomains) > 0 || len(c.BlockedDomains) > 0) && c.Name != "web_fetch" && c.Name != "web_search" {
+		return out, errors.New("domains on a tool that takes none")
 	}
 	switch c.Name {
 	case "bash":
@@ -267,17 +297,17 @@ func agentToolConfig(c agents.ToolConfig) (anthropic.BetaManagedAgentsAgentToolC
 		v.PermissionPolicy.OfAlwaysAllow, v.PermissionPolicy.OfAlwaysAsk, v.PermissionPolicy.OfAuto = allow, ask, auto
 		out.OfGrep = v
 	case "web_fetch":
-		v := &anthropic.BetaManagedAgentsWebFetchToolConfigParams{Enabled: on, AllowedDomains: c.AllowedDomains,
-			BlockedDomains: c.BlockedDomains}
+		v := &anthropic.BetaManagedAgentsWebFetchToolConfigParams{Enabled: on, AllowedDomains: domains(c.AllowedDomains),
+			BlockedDomains: domains(c.BlockedDomains)}
 		v.PermissionPolicy.OfAlwaysAllow, v.PermissionPolicy.OfAlwaysAsk, v.PermissionPolicy.OfAuto = allow, ask, auto
 		out.OfWebFetch = v
 	case "web_search":
-		v := &anthropic.BetaManagedAgentsWebSearchToolConfigParams{Enabled: on, AllowedDomains: c.AllowedDomains,
-			BlockedDomains: c.BlockedDomains}
+		v := &anthropic.BetaManagedAgentsWebSearchToolConfigParams{Enabled: on, AllowedDomains: domains(c.AllowedDomains),
+			BlockedDomains: domains(c.BlockedDomains)}
 		v.PermissionPolicy.OfAlwaysAllow, v.PermissionPolicy.OfAlwaysAsk, v.PermissionPolicy.OfAuto = allow, ask, auto
 		out.OfWebSearch = v
 	default:
-		return out, fmt.Errorf("%q is not a tool of the agent toolset", c.Name)
+		return out, errors.New("name: not a tool of the agent toolset")
 	}
 	return out, nil
 }
@@ -294,8 +324,8 @@ func mcpToolset(tool agents.Tool) (*anthropic.BetaManagedAgentsMCPToolsetParams,
 		}
 	}
 	for i, c := range tool.Configs {
-		if c.AllowedDomains != nil || c.BlockedDomains != nil {
-			return nil, fmt.Errorf("configs[%d]: an MCP tool takes no domains", i)
+		if len(c.AllowedDomains) > 0 || len(c.BlockedDomains) > 0 {
+			return nil, fmt.Errorf("configs[%d]: domains on an MCP tool, which takes none", i)
 		}
 		config := anthropic.BetaManagedAgentsMCPToolConfigParams{Name: c.Name, Enabled: enabled(c.Enabled)}
 		p := &config.PermissionPolicy
@@ -306,6 +336,14 @@ func mcpToolset(tool agents.Tool) (*anthropic.BetaManagedAgentsMCPToolsetParams,
 		out.Configs = append(out.Configs, config)
 	}
 	return out, nil
+}
+
+// domains is list, or nil when it is empty: the API refuses an empty list, and nil leaves the field out.
+func domains(list []string) []string {
+	if len(list) == 0 {
+		return nil
+	}
+	return list
 }
 
 // enabled is b as the API's optional flag: left out when nil.
@@ -332,5 +370,5 @@ func policy(p *agents.PermissionPolicy) (*anthropic.BetaManagedAgentsAlwaysAllow
 	case "auto":
 		return nil, nil, &anthropic.BetaManagedAgentsAutoPolicyParam{}, nil
 	}
-	return nil, nil, nil, fmt.Errorf("permission policy %q is not one the API has", p.Type)
+	return nil, nil, nil, errors.New("permissionPolicy: a type the API does not have")
 }

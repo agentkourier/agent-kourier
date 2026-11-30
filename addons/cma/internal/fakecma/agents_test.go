@@ -143,6 +143,43 @@ func TestAgentUpdate(t *testing.T) {
 	assertJSON(t, "tools", got.Tools, `[]`)
 }
 
+// The fake keeps skills, the execution identity and multiagent as a write sends them; an agent no write named them on
+// has none, the service account and none, and so does one a write sent null.
+func TestAgentSkillsIdentityAndMultiagent(t *testing.T) {
+	fake := fakecma.New()
+	url, client := agentsAPI(t, fake)
+	created, err := client.Beta.Agents.New(t.Context(), newAgent("one", "claude-sonnet-5-5"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := fake.Agent(created.ID)
+	assertJSON(t, "skills", got.Skills, `[]`)
+	assertJSON(t, "execution_identity", got.ExecutionIdentity, `{"type":"service_account"}`)
+	assertJSON(t, "multiagent", got.Multiagent, `null`)
+	if status, body := post(t, url+"/v1/agents/"+created.ID, `{"skills":[{"type":"anthropic","skill_id":"xlsx"}],
+		"execution_identity":{"type":"aws_role","role_arn":"arn:aws:iam::123456789012:role/runner"},
+		"multiagent":{"type":"coordinator","agents":[]}}`); status != http.StatusOK || !strings.Contains(body, `"skill_id":"xlsx"`) {
+		t.Fatalf("edit = %d %s", status, body)
+	}
+	got, _ = fake.Agent(created.ID)
+	assertJSON(t, "skills", got.Skills, `[{"type":"anthropic","skill_id":"xlsx"}]`)
+	assertJSON(t, "execution_identity", got.ExecutionIdentity, `{"type":"aws_role","role_arn":"arn:aws:iam::123456789012:role/runner"}`)
+	assertJSON(t, "multiagent", got.Multiagent, `{"type":"coordinator","agents":[]}`)
+	if got.Version != 2 {
+		t.Errorf("version = %d after the edit, want 2", got.Version)
+	}
+	if status, body := post(t, url+"/v1/agents/"+created.ID, `{"skills":null,"execution_identity":null,"multiagent":null}`); status != http.StatusOK {
+		t.Fatalf("reset = %d %s", status, body)
+	}
+	got, _ = fake.Agent(created.ID)
+	assertJSON(t, "skills", got.Skills, `[]`)
+	assertJSON(t, "execution_identity", got.ExecutionIdentity, `{"type":"service_account"}`)
+	assertJSON(t, "multiagent", got.Multiagent, `null`)
+	if got.Version != 3 {
+		t.Errorf("version = %d after the reset, want 3", got.Version)
+	}
+}
+
 // Metadata set to null is deleted; the other keys stay.
 func TestAgentMetadataNullDeletes(t *testing.T) {
 	fake := fakecma.New()

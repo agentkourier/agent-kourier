@@ -15,8 +15,9 @@ type Workspace interface {
 	List(ctx context.Context) ([]WorkspaceAgent, error)
 	// Create makes an agent of def, tagged with its Owner and Install.
 	Create(ctx context.Context, def Definition) (WorkspaceAgent, error)
-	// Update writes def to agent id, every field, whatever the agent holds: the definition wins over an edit made
-	// elsewhere.
+	// Update writes def to agent id, every field, whatever the agent holds, and resets the fields a Definition does
+	// not have (skills, execution identity, multiagent) to the API's defaults, so that the definition wins over an
+	// edit made elsewhere. An edit of the effort survives when def has no Effort: the API has no way to clear it.
 	Update(ctx context.Context, id string, def Definition) (WorkspaceAgent, error)
 	// Archive archives agent id, for good: it takes no update and no new session afterwards. An agent the workspace no
 	// longer holds counts as archived.
@@ -46,9 +47,10 @@ const (
 
 // Definition is an agent as the add-on writes it to the workspace: a ClaudeManagedAgent's spec.agent, in the Agents
 // API's structure, with the tags that make the agent the add-on's. A string or list left empty, and a pointer left nil,
-// is absent: the write clears it, or leaves the API's default.
+// is absent: the write clears it, or leaves the API's default; an absent Model.Effort alone keeps the agent's.
 type Definition struct {
-	// Name is the agent's name, which the API requires.
+	// Name is the agent's name, which the API requires: the caller sets it (a default included), and a write of a
+	// Definition without one fails before any call.
 	Name string
 	// Description and System are the agent's description and system prompt.
 	Description, System string
