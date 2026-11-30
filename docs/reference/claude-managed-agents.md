@@ -247,7 +247,7 @@ reads it from the file `CMA_ALLOWLIST_FILE` names, a JSON object of namespaces:
   one of its `vaultIds` are in that namespace's lists. Any namespace may create one; one the allowlist does not name
   gets `IDNotAllowed`. There are no wildcards.
 - A key is a namespace name. Each list is optional, names an ID once, and holds IDs of the shape and length a
-  `ClaudeManagedAgent` may name. No other key is allowed.
+  `ClaudeManagedAgent` may name. The one other key allowed is `agentDefinitions`.
 - The add-on reads the file again every `5s`<!--addon-limit:cma.allowlist-reload-->. A mounted ConfigMap changes in
   place, so an edit needs no restart, but the kubelet updates the file only after a sync delay of its own, and the
   add-on's next read picks the change up after that. On the repository's kind tier the two took about a minute (67 to
@@ -255,8 +255,8 @@ reads it from the file `CMA_ALLOWLIST_FILE` names, a JSON object of namespaces:
   deletion does.
 - A file it cannot read, or that breaks a rule, stops the add-on at start (exit code 2, with an error that names
   `CMA_ALLOWLIST_FILE`). On a reload the last good allowlist stays, and the failure is logged at WARN once until it
-  changes. An error never shows what the file holds: it names a namespace or an ID by its position, and a syntax error
-  by its byte offset.
+  changes. An error never shows what the file holds: it names a namespace or an entry of one of its lists by its
+  position, and a syntax error by its byte offset.
 
 [Limits](limits.md#claude-managed-agents-add-on) has the most namespaces, IDs and bytes.
 
