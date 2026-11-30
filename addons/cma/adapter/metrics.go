@@ -155,6 +155,18 @@ func (m *Metrics) Busy(owner string) {
 	}
 }
 
+// ForgetAgent drops owner's series by agent (its turns, busy answers, refused requests and archives), once it is
+// removed, so that the agents that come and go do not grow the scrape for good. The totals not by agent keep their
+// counts. An archive counted after it, of a session a turn of the removed agent still held, starts the series anew.
+func (m *Metrics) ForgetAgent(owner string) {
+	if m != nil {
+		label := prometheus.Labels{"agent": agentLabel(owner)}
+		for _, vec := range []*prometheus.CounterVec{m.agentArchived, m.agentTurns, m.agentBusy, m.agentRefused} {
+			vec.DeletePartialMatch(label)
+		}
+	}
+}
+
 // AuthRefused counts a request to owner's endpoint its caller check refused, for reason; the kit counts it too, in
 // agentkourier_cma_auth_refused_total. It is the auth.Check Refused of an agent's endpoint.
 func (m *Metrics) AuthRefused(owner string, reason auth.Reason) {

@@ -52,3 +52,32 @@ func TestMetricFamiliesAreUnchanged(t *testing.T) {
 	}
 	telemetrytest.Families(t, tel.Registry(), "agentkourier_cma_", "testdata/metrics.golden")
 }
+
+// An agent removed has its series by agent forgotten, so that the agents that come and go do not grow the scrape for
+// good; another agent's stay, and so do the totals not by agent.
+func TestARemovedAgentsSeriesAreForgotten(t *testing.T) {
+	tel := newTelemetry(t, nil)
+	exec := &Executor{}
+	var err error
+	if exec.Metrics, err = NewMetrics(tel, exec, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, owner := range []string{ownerA, ownerB} {
+		exec.Metrics.Turn(owner, telemetry.TurnCompleted)
+		exec.Metrics.Busy(owner)
+		exec.Metrics.AuthRefused(owner, auth.ReasonInvalid)
+		exec.Metrics.SessionArchived(owner, ArchiveRemoved)
+	}
+	exec.Metrics.ForgetAgent(ownerA)
+	wantSeries(t, tel, map[string]string{
+		`agentkourier_cma_agent_turns_total{agent="team-a/reviewer",outcome="completed"}`:          "",
+		`agentkourier_cma_agent_busy_total{agent="team-a/reviewer"}`:                               "",
+		`agentkourier_cma_agent_auth_refused_total{agent="team-a/reviewer",reason="invalid"}`:      "",
+		`agentkourier_cma_agent_sessions_archived_total{agent="team-a/reviewer",reason="removed"}`: "",
+		`agentkourier_cma_agent_turns_total{agent="team-b/reviewer",outcome="completed"}`:          "1",
+		`agentkourier_cma_agent_busy_total{agent="team-b/reviewer"}`:                               "1",
+		`agentkourier_cma_agent_auth_refused_total{agent="team-b/reviewer",reason="invalid"}`:      "1",
+		`agentkourier_cma_agent_sessions_archived_total{agent="team-b/reviewer",reason="removed"}`: "1",
+		`agentkourier_cma_sessions_archived_total{reason="removed"}`:                               "2",
+	})
+}
