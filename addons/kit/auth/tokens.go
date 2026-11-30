@@ -25,7 +25,7 @@ type Tokens struct {
 	log  *slog.Logger
 
 	mu      sync.RWMutex
-	digests [][sha256.Size]byte
+	digests []Digest
 	content []byte // the file as last read, to tell a change from a re-read
 	failing string // the reload error last logged, so a failure is logged once until it changes
 }
@@ -41,12 +41,12 @@ func LoadTokens(path string, log *slog.Logger) (*Tokens, error) {
 	return t, nil
 }
 
-func read(path string) ([]byte, [][sha256.Size]byte, error) {
+func read(path string) ([]byte, []Digest, error) {
 	content, err := os.ReadFile(path) //nolint:gosec // the path is the operator's AUTH_TOKEN_FILE
 	if err != nil {
 		return nil, nil, fmt.Errorf("read the token file: %w", err)
 	}
-	var digests [][sha256.Size]byte
+	var digests []Digest
 	for _, line := range strings.Split(string(content), "\n") {
 		token := strings.TrimRight(line, " \t\r")
 		if trimmed := strings.TrimSpace(token); trimmed == "" || strings.HasPrefix(trimmed, "#") {
@@ -104,8 +104,13 @@ func (t *Tokens) Accepts(token string) bool {
 	got := sha256.Sum256([]byte(token))
 	t.mu.RLock()
 	defer t.mu.RUnlock()
+	return matches(t.digests, got)
+}
+
+// matches reports whether got is one of set, comparing it with every digest in constant time.
+func matches(set []Digest, got Digest) bool {
 	match := 0
-	for _, want := range t.digests {
+	for _, want := range set {
 		match |= subtle.ConstantTimeCompare(got[:], want[:])
 	}
 	return match == 1
@@ -122,19 +127,25 @@ type TokenVerifier struct {
 
 // Verify implements Verifier.
 func (v TokenVerifier) Verify(r *http.Request) (string, error) {
-	value := r.Header.Get(v.Header)
-	if value == "" {
-		return "", ErrMissing
-	}
-	token := value
-	if strings.EqualFold(v.Header, "Authorization") {
-		var err error
-		if token, err = Bearer(value); err != nil {
-			return "", err
-		}
+	token, err := credential(r, v.Header)
+	if err != nil {
+		return "", err
 	}
 	if !v.Tokens.Accepts(token) {
 		return "", ErrInvalid
 	}
 	return Caller, nil
+}
+
+// credential is the token a request carries in header: the Bearer token of Authorization, or any other header's whole
+// value. It is ErrMissing when the header is absent or empty.
+func credential(r *http.Request, header string) (string, error) {
+	value := r.Header.Get(header)
+	if value == "" {
+		return "", ErrMissing
+	}
+	if strings.EqualFold(header, "Authorization") {
+		return Bearer(value)
+	}
+	return value, nil
 }

@@ -17,10 +17,19 @@ type Settlement struct {
 	Unreadable []a2a.TaskInfo
 	// Skipped counts the tasks that changed since it read them, which it left as they are.
 	Skipped int
+	// Owners is the owner of each task in Failed and Unreadable, by task ID: the caller that created it.
+	Owners map[a2a.TaskID]string
 }
 
 // Interrupted counts the tasks it failed, readable or not.
 func (s Settlement) Interrupted() int { return len(s.Failed) + len(s.Unreadable) }
+
+func (s *Settlement) owned(id, owner string) {
+	if s.Owners == nil {
+		s.Owners = map[a2a.TaskID]string{}
+	}
+	s.Owners[a2a.TaskID(id)] = owner
+}
 
 // SettleInterrupted fails each task a restart or a takeover left submitted or working, with an agent message of text.
 // A task paused on a question or an approval (input-required) survives, and its answer resumes it.
@@ -45,16 +54,16 @@ func (s *Store) SettlePaused(ctx context.Context, text string) (Settlement, erro
 
 func (s *Store) settle(ctx context.Context, text string, states []any) (Settlement, error) {
 	type interrupted struct {
-		id, contextID string
-		version       int64
-		raw           []byte
+		id, contextID, owner string
+		version              int64
+		raw                  []byte
 	}
 	var found []interrupted
 	err := s.Write(ctx, func(q Querier) error {
-		return q.Query(ctx, `SELECT id, context_id, version, payload FROM a2a_tasks WHERE state IN (`+marks(len(states))+`) ORDER BY id`, states,
+		return q.Query(ctx, `SELECT id, context_id, owner, version, payload FROM a2a_tasks WHERE state IN (`+marks(len(states))+`) ORDER BY id`, states,
 			func(scan func(...any) error) error {
 				var it interrupted
-				if err := scan(&it.id, &it.contextID, &it.version, &it.raw); err != nil {
+				if err := scan(&it.id, &it.contextID, &it.owner, &it.version, &it.raw); err != nil {
 					return err
 				}
 				found = append(found, it)
@@ -95,8 +104,10 @@ func (s *Store) settle(ctx context.Context, text string, states []any) (Settleme
 			done.Skipped++
 		case task == nil:
 			done.Unreadable = append(done.Unreadable, a2a.TaskInfo{TaskID: a2a.TaskID(it.id), ContextID: it.contextID})
+			done.owned(it.id, it.owner)
 		default:
 			done.Failed = append(done.Failed, task)
+			done.owned(it.id, it.owner)
 		}
 	}
 	return done, nil

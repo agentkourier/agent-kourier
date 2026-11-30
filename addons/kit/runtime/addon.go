@@ -11,8 +11,10 @@
 // renew it within LEASE_RENEW_DEADLINE, ends the process at once with cluster.ExitLeadershipLost; one that stops on its
 // context hands the lease over once its requests have drained and its turns have stopped.
 //
-// /healthz, /readyz and /metrics are open; the A2A endpoint and its card are behind the caller check. /readyz answers
-// 200 on a standby, which forwards, and on a leader once its takeover is done, until the add-on starts to stop.
+// /healthz, /readyz and /metrics are open; the A2A endpoint and its card are behind the caller check. A backend that
+// implements AgentEndpoints serves agents of its own under AgentsPath, each behind a check of its own that the
+// settings' caller check (AUTH_DISABLED included) does not change. /readyz answers 200 on a standby, which forwards,
+// and on a leader once its takeover is done, until the add-on starts to stop.
 package runtime
 
 import (
@@ -33,10 +35,12 @@ import (
 	"github.com/agentkourier/agent-kourier/addons/kit/telemetry"
 )
 
-// A2APath is the JSON-RPC endpoint's path; CardPath, the card's under it.
+// A2APath is the JSON-RPC endpoint's path; CardPath, the card's under it; AgentsPath, the subtree under which a
+// backend that implements AgentEndpoints serves its agents.
 const (
-	A2APath  = "/a2a"
-	CardPath = "/.well-known/agent-card.json"
+	A2APath    = "/a2a"
+	CardPath   = "/.well-known/agent-card.json"
+	AgentsPath = A2APath + "/agents/"
 )
 
 // ShutdownTimeout bounds the wait for the requests in flight at a graceful stop, and the flush of the spans after it;
@@ -73,7 +77,9 @@ type Addon[S Store] struct {
 	// Settings are the add-on's own variables, read before the shared ones (settings.Spec.Vars).
 	Settings []settings.Var
 	// OIDC, if set, makes OIDC_ISSUER, OIDC_AUDIENCE and OIDC_SUBJECT a caller check of their own: it builds the
-	// verifier (package auth/oidc), which the kit does not link unless the add-on does.
+	// verifier (package auth/oidc), which the kit does not link unless the add-on does. The verifier must return the
+	// subject it was built with as the caller: an agent endpoint (AgentEndpoints) may not run as that subject, and the
+	// kit refuses one only by that name.
 	OIDC func(issuer, audience, subject string) (auth.Verifier, error)
 	// Card is what the agent card says of the add-on.
 	Card Card
@@ -232,6 +238,43 @@ type Routes interface {
 // The backend is responsible for authentication on these paths.
 type LeaderRoutes interface {
 	LeaderRoutes(register func(pattern string, handler http.Handler))
+}
+
+// AgentEndpoints is a backend that serves agents of its own beside the endpoint at A2APath, each an A2A endpoint with
+// its own card and its own caller check, under AgentsPath (cma: one per ClaudeManagedAgent). Run calls MountAgents
+// once, after Build and before it listens, on a standby too.
+//
+// mount registers h for prefix, a subtree pattern under AgentsPath with no wildcard or space ("/a2a/agents/"): h runs
+// on the serving leader, and a standby forwards to the leader what it would get, as for LeaderRoutes. mount works only
+// while MountAgents runs, and Run refuses to start when a prefix is outside AgentsPath, has no trailing slash, a
+// wildcard or a space, or is mounted twice. The backend's Routes and LeaderRoutes register nothing under AgentsPath. h
+// routes each request to an endpoint by its path; the backend answers 404 for a path with no endpoint behind it.
+//
+// build makes an endpoint, and may be called at any time, also once Run serves. Each endpoint has its own replay of
+// resent messages, its own a2a-go request handler, which keeps the executions of its turns, and its own caller check,
+// whose digests SetDigests replaces; the turns, the task store, the contexts' locks and the backend's message hooks
+// are shared with every other endpoint. An endpoint is meant to live as long as its agent: new digests need no new
+// endpoint, and a new endpoint for a running agent would lose its executions' resubscribe and cancel. build refuses a
+// spec with no caller, with the caller of the endpoint at A2APath (auth.Caller, or the OIDC subject), or with the
+// caller of an endpoint not yet closed.
+type AgentEndpoints interface {
+	MountAgents(mount func(prefix string, h http.Handler), build func(EndpointSpec) (*AgentEndpoint, error))
+}
+
+// EndpointSpec is what build (AgentEndpoints) makes an endpoint of.
+type EndpointSpec struct {
+	// Path is the endpoint's JSON-RPC path, under AgentsPath, such as /a2a/agents/team-a/triage. Its card is at Path
+	// plus CardPath; any other path answers 404.
+	Path string
+	// PublicURL is the endpoint the card names.
+	PublicURL string
+	// Card is what the card says of the agent; its version is the add-on's.
+	Card Card
+	// Caller is the user name every request the endpoint lets in runs as: the owner of its tasks, its message IDs and
+	// its contexts in the store (cma: claudemanagedagent:<namespace>/<name>). Required, and no other live endpoint's.
+	Caller string
+	// Refused, if set, is told the reason of each refusal of the endpoint's check, beside the add-on's count of them.
+	Refused func(auth.Reason)
 }
 
 // Readiness is a backend whose readiness is another server's: a non-nil Readyz serves
