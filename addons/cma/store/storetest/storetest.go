@@ -285,29 +285,44 @@ func testForgetPaused(t *testing.T, h Harness) {
 	s, clk := open(t, h)
 	ctx := context.Background()
 	for _, tk := range []*a2a.Task{task("c1-paused", "c1", a2a.TaskStateInputRequired), task("c1-working", "c1", a2a.TaskStateWorking),
-		task("c1-done", "c1", a2a.TaskStateCompleted), task("c2-paused", "c2", a2a.TaskStateInputRequired)} {
+		task("c1-done", "c1", a2a.TaskStateCompleted), task("c2-paused", "c2", a2a.TaskStateInputRequired),
+		task("c2-resumed", "c2", a2a.TaskStateInputRequired), task("c3-resumed", "c3", a2a.TaskStateInputRequired)} {
 		mustCreate(t, s, tk)
 	}
 	mustCreateAs(As(otherOwner), t, s, task("other-paused", "c1", a2a.TaskStateInputRequired))
 	cutoff := clk.Now().Add(time.Nanosecond)
 	clk.Advance(time.Minute)
 	mustCreate(t, s, task("c1-paused-after", "c1", a2a.TaskStateInputRequired))
+	kourier := AsKourier()
+	noMessage := func(what, messageID string) {
+		t.Helper()
+		if got, err := s.MessageTask(kourier, messageID); err != nil || got != nil {
+			t.Errorf("the message of %s: %+v, %v, want none", what, got, err)
+		}
+	}
 
-	if err := s.ForgetPausedBefore(ctx, auth.Caller, "c1", cutoff); err != nil {
+	if err := s.ForgetPausedBefore(ctx, auth.Caller, cutoff, "c2-resumed", "c3-resumed"); err != nil {
 		t.Fatal(err)
 	}
-	kourier := AsKourier()
-	for id, kept := range map[string]bool{"c1-paused": false, "c1-working": true, "c1-done": true, "c2-paused": true, "c1-paused-after": true} {
+	for id, kept := range map[string]bool{"c1-paused": false, "c2-paused": false, "c1-working": true, "c1-done": true,
+		"c2-resumed": true, "c3-resumed": true, "c1-paused-after": true} {
 		_, err := s.Get(kourier, a2a.TaskID(id))
 		if kept != (err == nil) {
 			t.Errorf("%s after ForgetPausedBefore: %v, want kept %v", id, err, kept)
 		}
 	}
-	if got, _ := s.MessageTask(kourier, "msg-c1-paused"); got != nil {
-		t.Error("the message of a forgotten paused task is kept")
-	}
+	noMessage("a forgotten paused task", "msg-c1-paused")
+	noMessage("a forgotten paused task", "msg-c2-paused")
 	if _, err := s.Get(As(otherOwner), "other-paused"); err != nil {
-		t.Errorf("another owner's paused task of the context: %v, want kept", err)
+		t.Errorf("another owner's paused task: %v, want kept", err)
+	}
+	if err := s.ForgetPausedBefore(ctx, auth.Caller, cutoff); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []a2a.TaskID{"c2-resumed", "c3-resumed"} {
+		if _, err := s.Get(kourier, id); err == nil {
+			t.Errorf("%s after a ForgetPausedBefore that keeps none: kept", id)
+		}
 	}
 
 	for _, id := range []a2a.TaskID{"c1-working", "c1-paused-after"} {
@@ -321,13 +336,11 @@ func testForgetPaused(t *testing.T, h Harness) {
 	if _, err := s.Get(kourier, "c1-paused-after"); err == nil {
 		t.Error("a paused task after ForgetPausedTask is kept")
 	}
-	if got, _ := s.MessageTask(kourier, "msg-c1-paused-after"); got != nil {
-		t.Error("the message of a task ForgetPausedTask forgot is kept")
-	}
-	if err := s.ForgetPausedTask(ctx, otherOwner, "c1-paused"); err != nil {
+	noMessage("a task ForgetPausedTask forgot", "msg-c1-paused-after")
+	if err := s.ForgetPausedTask(ctx, auth.Caller, "other-paused"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.Get(As(otherOwner), "other-paused"); err != nil {
-		t.Errorf("another owner's paused task: %v, want kept", err)
+		t.Errorf("another owner's paused task after ForgetPausedTask of its ID: %v, want kept", err)
 	}
 }

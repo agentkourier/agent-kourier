@@ -82,8 +82,10 @@ func testEveryWriteIsFenced(t *testing.T, s *Store) {
 		"PutSession": func() error {
 			return s.PutSession(ctx, Session{Owner: auth.Caller, ContextID: "c1", SessionID: "sesn_1"})
 		},
-		"TouchSession":  func() error { return s.TouchSession(ctx, auth.Caller, "c1", "sesn_1", future) },
-		"ForgetSession": func() error { return s.ForgetSession(ctx, auth.Caller, "c1", "sesn_1", future) },
+		"TouchSession":       func() error { return s.TouchSession(ctx, auth.Caller, "c1", "sesn_1", future) },
+		"ForgetSession":      func() error { return s.ForgetSession(ctx, auth.Caller, "c1", "sesn_1", future) },
+		"ForgetPausedBefore": func() error { return s.ForgetPausedBefore(ctx, auth.Caller, future, "t2") },
+		"ForgetPausedTask":   func() error { return s.ForgetPausedTask(ctx, auth.Caller, "t1") },
 	}
 	for name, write := range writes {
 		if err := write(); !errors.Is(err, errFenced) {

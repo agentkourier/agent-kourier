@@ -13,6 +13,7 @@ import (
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/a2aproject/a2a-go/v2/a2aclient"
+	"github.com/a2aproject/a2a-go/v2/a2asrv"
 
 	"github.com/agentkourier/agent-kourier/addons/cma/store"
 	"github.com/agentkourier/agent-kourier/addons/kit/auth"
@@ -1560,24 +1561,28 @@ func TestARetirementThenRemovalDuringAFailedReleaseArchivesOnce(t *testing.T) {
 	wantSeries(t, o.tel, map[string]string{`agentkourier_cma_agent_sessions_archived_total{agent="team-a/reviewer",reason="removed"}`: "1"})
 }
 
-// A task paused in a session before a turn of the session ran across its owner's retirement, or removal, is forgotten
-// when that turn ends and the session is archived: its answer finds no task.
-func TestAPausedTaskOfASessionLetGoGoesWhenItsLastTurnEnds(t *testing.T) {
+// A task paused in a session that another turn holds at its owner's retirement, or removal, is forgotten at once: an
+// answer to it finds no task, or no agent, rather than resuming in a session on another agent.
+func TestAPausedTaskOfAHeldSessionIsForgottenAtOnce(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		letGo func(t *testing.T, o *ownersExec, fake *fakeBackend)
 		end   func(fake *fakeBackend, session string, g *gate)
+		// refused reports the answer's error as the one wanted: a removed owner's answer is refused before any task is
+		// looked up.
+		refused func(error) bool
 	}{
 		{"retirement", func(t *testing.T, o *ownersExec, fake *fakeBackend) {
 			if err := o.RetireOwner(t.Context(), ownerA, fake.agent("agent_a2", "env_a")); err != nil {
 				t.Fatal(err)
 			}
-		}, func(fake *fakeBackend, session string, _ *gate) { fake.publish(session, idle(stopEndTurn)) }},
+		}, func(fake *fakeBackend, session string, _ *gate) { fake.publish(session, idle(stopEndTurn)) },
+			func(err error) bool { return errors.Is(err, a2a.ErrTaskNotFound) }},
 		{"removal", func(t *testing.T, o *ownersExec, _ *fakeBackend) {
 			if err := o.RemoveOwner(t.Context(), ownerA); err != nil {
 				t.Fatal(err)
 			}
-		}, func(_ *fakeBackend, _ string, g *gate) { g.release() }},
+		}, func(_ *fakeBackend, _ string, g *gate) { g.release() }, func(err error) bool { return err != nil }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fake := newFake(func(session string, out Outbound) []Event {
@@ -1608,16 +1613,137 @@ func TestAPausedTaskOfASessionLetGoGoesWhenItsLastTurnEnds(t *testing.T) {
 				return slices.ContainsFunc(fake.sentEvents(), func(ev sentEvent) bool { return ev.out.Message != nil && *ev.out.Message == "hold" })
 			})
 			tc.letGo(t, o, fake)
-			if _, err := o.st.Get(as(t.Context(), ownerA), paused.ID); err != nil {
-				t.Fatalf("the paused task while the session's turn runs: %v, want kept", err)
+			if _, err := o.st.Get(as(t.Context(), ownerA), paused.ID); !errors.Is(err, a2a.ErrTaskNotFound) {
+				t.Fatalf("the paused task while the session's turn runs: %v, want task not found", err)
+			}
+			var answer error
+			for _, err := range a.SendStreamingMessage(t.Context(), &a2a.SendMessageRequest{Message: approvalReply(paused, true, "")}) {
+				if err != nil {
+					answer = err
+				}
+			}
+			if !tc.refused(answer) {
+				t.Fatalf("the answer while the session's turn runs = %v, want it refused", answer)
 			}
 			tc.end(fake, session, g)
 			ended(t, held, "the held turn")
 			waitUntil(t, "the session to be archived", func() bool { return slices.Contains(fake.archivedSessions(), session) })
-			waitUntil(t, "the paused task to be forgotten", func() bool {
-				_, err := o.st.Get(as(t.Context(), ownerA), paused.ID)
-				return errors.Is(err, a2a.ErrTaskNotFound)
-			})
 		})
+	}
+}
+
+// An answer to a paused task that runs in its session at its owner's retirement, or removal, keeps its task, which its
+// turn settles: completed in the old session, or failed by the removal.
+func TestAnAnswerRunningAtAnOwnerCallKeepsItsTask(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		letGo func(t *testing.T, o *ownersExec, fake *fakeBackend)
+		want  a2a.TaskState
+	}{
+		{"retirement", func(t *testing.T, o *ownersExec, fake *fakeBackend) {
+			if err := o.RetireOwner(t.Context(), ownerA, fake.agent("agent_a2", "env_a")); err != nil {
+				t.Fatal(err)
+			}
+		}, a2a.TaskStateCompleted},
+		{"removal", func(t *testing.T, o *ownersExec, _ *fakeBackend) {
+			if err := o.RemoveOwner(t.Context(), ownerA); err != nil {
+				t.Fatal(err)
+			}
+		}, a2a.TaskStateFailed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := newFake(approvalScript)
+			g := newGate(t) // holds the answer's send to its session
+			fake.beforeSend = func(_ string, events []Outbound) {
+				if len(events) == 1 && events[0].Confirmation != nil {
+					g.hold()
+				}
+			}
+			o := newOwnersExec(t, fake)
+			ctx, cancel := context.WithTimeout(t.Context(), 4*waitLimit)
+			defer cancel()
+			a := o.client(t, ownerA)
+			o.clk.ticking(time.Millisecond)
+			paused, _ := turn(t, a, userText("c1", "clean up"))
+			if paused.Status.State != a2a.TaskStateInputRequired {
+				t.Fatalf("the first turn = %s, want input-required", paused.Status.State)
+			}
+			session := o.sessionOf(t, ownerA, "c1")
+			answer := streamAsync(ctx, a, approvalReply(paused, true, ""))
+			g.reached(t)
+			o.clk.advance(time.Second) // the paused task is from well before the owner call
+			tc.letGo(t, o, fake)
+			if _, err := o.st.Get(as(t.Context(), ownerA), paused.ID); err != nil {
+				t.Fatalf("the task an answer resumes at the owner call: %v, want kept", err)
+			}
+			g.release()
+			ended(t, answer, "the answer")
+			waitUntil(t, "the answer's task to settle", func() bool {
+				got, err := o.st.Get(as(t.Context(), ownerA), paused.ID)
+				return err == nil && got.Task.Status.State == tc.want
+			})
+			waitUntil(t, "the session to be archived", func() bool { return slices.Contains(fake.archivedSessions(), session) })
+		})
+	}
+}
+
+// An answer to a paused task that finds no session of the context in the map, as when its task was read just before an
+// owner call let go of the session, fails without creating a session: a new one has no call for it to decide.
+func TestAnAnswerWithNoSessionCreatesNone(t *testing.T) {
+	fake := newFake(approvalScript)
+	o := newOwnersExec(t, fake)
+	ctx, cancel := context.WithTimeout(t.Context(), 4*waitLimit)
+	defer cancel()
+	a := o.client(t, ownerA)
+	paused, _ := turn(t, a, userText("c1", "clean up"))
+	if paused.Status.State != a2a.TaskStateInputRequired {
+		t.Fatalf("the first turn = %s, want input-required", paused.Status.State)
+	}
+	o.mu.Lock()
+	delete(o.sessions, sessionKey{ownerA, "c1"})
+	o.mu.Unlock()
+	r := ended(t, streamAsync(ctx, a, approvalReply(paused, true, "")), "the answer")
+	if r.err == nil && (r.status == nil || r.status.Status.State != a2a.TaskStateFailed) {
+		t.Fatalf("the answer ended %+v, want it failed", r.status)
+	}
+	if n := len(fake.sessions); n != 1 {
+		t.Fatalf("%d sessions created, want the first alone", n)
+	}
+	if slices.ContainsFunc(fake.sentEvents(), func(ev sentEvent) bool { return ev.out.Confirmation != nil }) {
+		t.Fatal("the answer was sent to a session")
+	}
+}
+
+// The cleanup of a cancel of a task, which a2a-go runs on an ExecutorContext of its own, perhaps before the
+// execution's, leaves the paused task of an execution that ended in a session let go of to that execution's cleanup,
+// which forgets it only when its result is the pause.
+func TestACancelsCleanupLeavesTheExecutionsPausedTask(t *testing.T) {
+	fake := newFake(approvalScript)
+	o := newOwnersExec(t, fake)
+	a := o.client(t, ownerA)
+	paused, _ := turn(t, a, userText("c1", "clean up"))
+	other, _ := turn(t, a, userText("c2", "clean up"))
+	ctx := as(t.Context(), ownerA)
+	kept := func(id a2a.TaskID) bool {
+		_, err := o.st.Get(ctx, id)
+		return err == nil
+	}
+
+	execution := &a2asrv.ExecutorContext{TaskID: paused.ID, ContextID: "c1"}
+	o.markLetGo(execution, ownerA)
+	o.Cleanup(t.Context(), &a2asrv.ExecutorContext{TaskID: paused.ID, ContextID: "c1"}, nil, errors.New("interrupt failed"))
+	if !kept(paused.ID) {
+		t.Fatal("a cancel's cleanup forgot the execution's paused task")
+	}
+	o.Cleanup(t.Context(), execution, paused, nil)
+	if kept(paused.ID) {
+		t.Fatal("the execution's cleanup kept its paused task")
+	}
+
+	settled := &a2asrv.ExecutorContext{TaskID: other.ID, ContextID: "c2"}
+	o.markLetGo(settled, ownerA)
+	o.Cleanup(t.Context(), settled, &a2a.Task{ID: other.ID, ContextID: "c2", Status: a2a.TaskStatus{State: a2a.TaskStateCompleted}}, nil)
+	if !kept(other.ID) {
+		t.Fatal("the cleanup of an execution whose result is no pause forgot its task")
 	}
 }

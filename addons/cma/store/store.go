@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
@@ -122,15 +123,21 @@ func (s *Store) ForgetSession(ctx context.Context, owner, contextID, sessionID s
 	return s.ForgetContext(ctx, owner, contextID, sessionID, cutoff)
 }
 
-// ForgetPausedBefore deletes the owner's tasks of contextID paused on a question (input-required) and last updated
-// before cutoff, with their message IDs. It is for a context whose session was archived while a turn still runs in it
-// on another session: the context is forgotten keeping its tasks, for that turn, and its paused tasks, whose session
-// is gone, are deleted, so that an answer to one finds no task.
-func (s *Store) ForgetPausedBefore(ctx context.Context, owner, contextID string, cutoff time.Time) error {
-	err := s.forgetPaused(ctx, `owner = ? AND context_id = ? AND state = ? AND updated_at < ?`,
-		owner, contextID, string(a2a.TaskStateInputRequired), cutoff.UnixNano())
-	if err != nil {
-		return fmt.Errorf("forget the paused tasks of context %s: %w", contextID, err)
+// ForgetPausedBefore deletes the owner's tasks paused on a question (input-required) and last updated before cutoff,
+// with their message IDs, but those keep names. It is for an owner whose sessions were all let go of at cutoff (the
+// owner was removed, or retired to another agent): an answer to a task paused in one of them must find no task. keep
+// names the tasks whose answers run already, which their own turns settle.
+func (s *Store) ForgetPausedBefore(ctx context.Context, owner string, cutoff time.Time, keep ...a2a.TaskID) error {
+	filter := `owner = ? AND state = ? AND updated_at < ?`
+	args := []any{owner, string(a2a.TaskStateInputRequired), cutoff.UnixNano()}
+	if len(keep) > 0 {
+		filter += ` AND id NOT IN (?` + strings.Repeat(`, ?`, len(keep)-1) + `)`
+		for _, id := range keep {
+			args = append(args, string(id))
+		}
+	}
+	if err := s.forgetPaused(ctx, filter, args...); err != nil {
+		return fmt.Errorf("forget the owner's paused tasks: %w", err)
 	}
 	return nil
 }

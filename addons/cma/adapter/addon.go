@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
+	"github.com/a2aproject/a2a-go/v2/a2asrv"
 
 	"github.com/agentkourier/agent-kourier/addons/cma/config"
 	"github.com/agentkourier/agent-kourier/addons/cma/store"
@@ -73,6 +74,8 @@ var (
 	_ runtime.ContextReleaser  = (*addonBackend)(nil)
 	_ runtime.TurnClassifier   = (*addonBackend)(nil)
 	_ runtime.Describer        = (*addonBackend)(nil)
+
+	_ a2asrv.AgentExecutionCleaner = (*addonBackend)(nil)
 )
 
 // LogAttrs are the agent, the environment and the tool result timeout.
