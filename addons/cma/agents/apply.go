@@ -499,8 +499,9 @@ func (m *Manager) leading() bool { return m.lead != nil && m.lead.Err() == nil }
 // pass recomputes the served set and applies what changed, unless nothing it reads has changed since the last pass,
 // no definition's work is due, and force is unset. It does nothing while the informer has not synced: an empty cache
 // would read as every agent removed. It writes at most one update of a defined agent, after it has applied the served
-// set, and nudges the loop for the next while more are due: so each change of the cache or the allowlist (a revoked
-// digest, an object deleted) waits for at most one update, not for a whole resync.
+// set, and, after a pass that wrote one, nudges the loop for the next if more are due. So a change of the cache or the
+// allowlist (a revoked digest, an object deleted) waits for the pass in flight (its creates, at most one update, and its
+// sweep), not for a whole resync. A due create or sweep with no update waits for the ticker.
 func (m *Manager) pass(force bool) {
 	if m.watch == nil || !m.watch.synced() {
 		return
