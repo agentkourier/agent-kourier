@@ -242,9 +242,9 @@ func TestSchemaCopiesTheGoRules(t *testing.T) {
 		{"spec.environmentId", "pattern", root.at(t, "spec.environmentId").str("pattern"), environmentIDPattern.String()},
 		{"spec.vaultIds[]", "pattern", root.at(t, "spec.vaultIds[]").str("pattern"), vaultIDPattern.String()},
 		{"spec.callerTokenDigests[]", "pattern", root.at(t, "spec.callerTokenDigests[]").str("pattern"), digestPattern.String()},
-		{"spec.agentId", "maxLength", root.at(t, "spec.agentId").num("maxLength"), maxIDLen},
-		{"spec.environmentId", "maxLength", root.at(t, "spec.environmentId").num("maxLength"), maxIDLen},
-		{"spec.vaultIds[]", "maxLength", root.at(t, "spec.vaultIds[]").num("maxLength"), maxIDLen},
+		{"spec.agentId", "maxLength", root.at(t, "spec.agentId").num("maxLength"), MaxIDLength},
+		{"spec.environmentId", "maxLength", root.at(t, "spec.environmentId").num("maxLength"), MaxIDLength},
+		{"spec.vaultIds[]", "maxLength", root.at(t, "spec.vaultIds[]").num("maxLength"), MaxIDLength},
 		{"spec.vaultIds", "maxItems", root.at(t, "spec.vaultIds").num("maxItems"), maxVaultIDs},
 		{"spec.vaultIds", "minItems", root.at(t, "spec.vaultIds").num("minItems"), -1},
 		{"spec.callerTokenDigests", "minItems", root.at(t, "spec.callerTokenDigests").num("minItems"), 1},
@@ -440,7 +440,7 @@ func TestSchemaAgreesWithValidate(t *testing.T) {
 				out = append(out, p+rest)
 			}
 		}
-		for _, n := range []int{maxIDLen - 1, maxIDLen, maxIDLen + 1, 600} {
+		for _, n := range []int{MaxIDLength - 1, MaxIDLength, MaxIDLength + 1, 600} {
 			out = append(out, prefix+strings.Repeat("a", n-len(prefix)), prefix+strings.Repeat("é", n-len(prefix)))
 		}
 		return out

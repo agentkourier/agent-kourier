@@ -160,6 +160,8 @@ func TestAllowlistRefused(t *testing.T) {
 			"the allowlist's namespace 1: vaultIds entry 1 is not a vault ID: vlt_ and then letters and digits"},
 		{"vault ID with a dash", `{"team-a": {"vaultIds": ["vlt_a-b"]}}`,
 			"the allowlist's namespace 1: vaultIds entry 1 is not a vault ID: vlt_ and then letters and digits"},
+		{"vault ID with a trailing newline", `{"team-a": {"vaultIds": ["vlt_a\n"]}}`,
+			"the allowlist's namespace 1: vaultIds entry 1 is not a vault ID: vlt_ and then letters and digits"},
 		{"agent ID without the prefix", `{"team-a": {"agentIds": ["agent_x", "env_x"]}}`,
 			"the allowlist's namespace 1: agentIds entry 2 is not an agent ID: agent_ and then letters and digits"},
 		{"agent ID that is only the prefix", `{"team-a": {"agentIds": ["agent_"]}}`,

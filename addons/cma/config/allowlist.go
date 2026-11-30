@@ -54,7 +54,7 @@ type idShape struct {
 var idShapes = map[string]idShape{
 	agentIDsKey:       {regexp.MustCompile(v1alpha1.AgentIDPattern), "an agent ID", "agent_"},
 	environmentIDsKey: {regexp.MustCompile(v1alpha1.EnvironmentIDPattern), "an environment ID", "env_"},
-	vaultIDsKey:       {regexp.MustCompile(v1alpha1.VaultIDPattern), "a vault ID", "vlt_"},
+	vaultIDsKey:       {vaultIDPattern, "a vault ID", "vlt_"},
 }
 
 // Namespace is what the ClaudeManagedAgents of one namespace may name: the CMA agents, environments and vaults the

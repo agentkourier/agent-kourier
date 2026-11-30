@@ -11,10 +11,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/agentkourier/agent-kourier/addons/cma/api/v1alpha1"
 	"github.com/agentkourier/agent-kourier/addons/kit/settings"
 )
 
@@ -140,7 +142,7 @@ func parseVaultIDs(v string, earlier settings.Values) ([]string, error) {
 		switch {
 		case id == "":
 			return nil, fmt.Errorf("CMA_VAULT_IDS entry %d is empty: separate the vault IDs with single commas", i+1)
-		case !vaultID(id):
+		case !vaultIDPattern.MatchString(id):
 			return nil, fmt.Errorf("CMA_VAULT_IDS entry %d is not a vault ID: vlt_ and then letters and digits", i+1)
 		}
 		if first, ok := seen[id]; ok {
@@ -156,23 +158,7 @@ func parseVaultIDs(v string, earlier settings.Values) ([]string, error) {
 	return ids, nil
 }
 
-// vaultID reports whether id has the shape of a vault ID: vlt_ and then one or more ASCII letters and digits. The
-// API's examples have that shape (vlt_011CZkZDLs7fYzm1hXNPeRjv); whether the vault exists is the API's to say when a
-// session is created.
-func vaultID(id string) bool {
-	rest, ok := strings.CutPrefix(id, "vlt_")
-	if !ok || rest == "" {
-		return false
-	}
-	for _, r := range rest {
-		if !alphanumeric(r) {
-			return false
-		}
-	}
-	return true
-}
-
-// alphanumeric reports whether r is an ASCII letter or digit.
-func alphanumeric(r rune) bool {
-	return 'a' <= r && r <= 'z' || 'A' <= r && r <= 'Z' || '0' <= r && r <= '9'
-}
+// vaultIDPattern is the shape of a vault ID, the one a ClaudeManagedAgent's must have (v1alpha1.VaultIDPattern): vlt_
+// and then one or more ASCII letters and digits. CMA_VAULT_IDS and the allowlist's vaultIds both hold their IDs to it;
+// whether the vault exists is the API's to say when a session is created.
+var vaultIDPattern = regexp.MustCompile(v1alpha1.VaultIDPattern)

@@ -15,17 +15,17 @@ import (
 //   - maxDigests 4: a token's rotation holds two digests for a while, the old one and the new one.
 //   - maxVaultIDs 16: the cap that CMA_VAULT_IDS has for the add-on's legacy single agent (addons/cma/config). The
 //     Managed Agents API documents no limit of its own.
-//   - maxIDLen 128 bytes, for an agent, environment or vault ID: the IDs in the Anthropic Go SDK's tests are 30 bytes
-//     or fewer, and the SDK states no length. The cap keeps one team's object from holding megabytes that every replica
-//     keeps in memory. The IDs are ASCII, so the schema's count of characters is the same number.
+//   - MaxIDLength, below.
 const (
 	maxDigests  = 4
 	maxVaultIDs = 16
-	maxIDLen    = MaxIDLength
 )
 
-// MaxIDLength is maxIDLen, exported for the operator's allowlist (package config), which holds its IDs to the same cap
-// so that it cannot name an ID no ClaudeManagedAgent may carry.
+// MaxIDLength is the most bytes of an agent, environment or vault ID, 128: the IDs in the Anthropic Go SDK's tests are
+// 30 bytes or fewer, and the SDK states no length. The cap keeps one team's object from holding megabytes that every
+// replica keeps in memory. The IDs are ASCII, so the schema's count of characters is the same number. It is exported
+// for the operator's allowlist (package config), which holds its IDs to the same cap so that it cannot name an ID no
+// ClaudeManagedAgent may carry.
 const MaxIDLength = 128
 
 // AgentIDPattern, EnvironmentIDPattern and VaultIDPattern are the literals of agentIDPattern, environmentIDPattern and
@@ -75,13 +75,13 @@ func (p *problems) meta(m metav1.ObjectMeta) {
 	}
 }
 
-// id checks a required ID: prefix and then letters and digits, at most maxIDLen bytes.
+// id checks a required ID: prefix and then letters and digits, at most MaxIDLength bytes.
 func (p *problems) id(path, v string, shape *regexp.Regexp, prefix string) {
 	switch {
 	case v == "":
 		p.add(path, "required")
-	case len(v) > maxIDLen:
-		p.add(path, "is longer than %d characters", maxIDLen)
+	case len(v) > MaxIDLength:
+		p.add(path, "is longer than %d characters", MaxIDLength)
 	case !shape.MatchString(v):
 		p.add(path, "must be %s and then letters and digits", prefix)
 	}
@@ -125,7 +125,7 @@ func (a *ClaudeManagedAgent) Validate() error {
 	s := &a.Spec
 	p.id("spec.agentId", s.AgentID, agentIDPattern, "agent_")
 	p.id("spec.environmentId", s.EnvironmentID, environmentIDPattern, "env_")
-	p.list("spec.vaultIds", s.VaultIDs, 0, maxVaultIDs, maxIDLen, vaultIDPattern, "vlt_ and then letters and digits")
+	p.list("spec.vaultIds", s.VaultIDs, 0, maxVaultIDs, MaxIDLength, vaultIDPattern, "vlt_ and then letters and digits")
 	p.list("spec.callerTokenDigests", s.CallerTokenDigests, 1, maxDigests, 0, digestPattern, "sha256: and then 64 lower-case hex digits")
 	return errors.Join(p...)
 }

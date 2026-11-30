@@ -51,9 +51,9 @@ func TestValidate(t *testing.T) {
 		{"16 vaults", func(a *ClaudeManagedAgent) { a.Spec.VaultIDs = vaults(maxVaultIDs) }, nil},
 		{"4 digests", func(a *ClaudeManagedAgent) { a.Spec.CallerTokenDigests = []string{digestA, digestB, digestC, digestD} }, nil},
 		{"IDs at the length cap", func(a *ClaudeManagedAgent) {
-			a.Spec.AgentID = "agent_" + strings.Repeat("a", maxIDLen-len("agent_"))
-			a.Spec.EnvironmentID = "env_" + strings.Repeat("a", maxIDLen-len("env_"))
-			a.Spec.VaultIDs = []string{"vlt_" + strings.Repeat("a", maxIDLen-len("vlt_"))}
+			a.Spec.AgentID = "agent_" + strings.Repeat("a", MaxIDLength-len("agent_"))
+			a.Spec.EnvironmentID = "env_" + strings.Repeat("a", MaxIDLength-len("env_"))
+			a.Spec.VaultIDs = []string{"vlt_" + strings.Repeat("a", MaxIDLength-len("vlt_"))}
 		}, nil},
 		{"short IDs, as the SDK's fixtures write them", func(a *ClaudeManagedAgent) {
 			a.Spec.AgentID, a.Spec.EnvironmentID, a.Spec.VaultIDs = "agent_1", "env_1", []string{"vlt_1"}
@@ -65,12 +65,12 @@ func TestValidate(t *testing.T) {
 		{"agentId with a dash", func(a *ClaudeManagedAgent) { a.Spec.AgentID = "agent_01-2" }, []string{"spec.agentId"}},
 		{"agentId with a trailing newline", func(a *ClaudeManagedAgent) { a.Spec.AgentID = "agent_012\n" }, []string{"spec.agentId"}},
 		{"agentId past the length cap", func(a *ClaudeManagedAgent) {
-			a.Spec.AgentID = "agent_" + strings.Repeat("a", maxIDLen-len("agent_")+1)
+			a.Spec.AgentID = "agent_" + strings.Repeat("a", MaxIDLength-len("agent_")+1)
 		}, []string{"spec.agentId"}},
 		{"environmentId missing", func(a *ClaudeManagedAgent) { a.Spec.EnvironmentID = "" }, []string{"spec.environmentId"}},
 		{"environmentId ill-shaped", func(a *ClaudeManagedAgent) { a.Spec.EnvironmentID = "environment_1" }, []string{"spec.environmentId"}},
 		{"environmentId past the length cap", func(a *ClaudeManagedAgent) {
-			a.Spec.EnvironmentID = "env_" + strings.Repeat("a", maxIDLen-len("env_")+1)
+			a.Spec.EnvironmentID = "env_" + strings.Repeat("a", MaxIDLength-len("env_")+1)
 		}, []string{"spec.environmentId"}},
 
 		{"17 vaults", func(a *ClaudeManagedAgent) { a.Spec.VaultIDs = vaults(maxVaultIDs + 1) }, []string{"spec.vaultIds"}},
@@ -80,7 +80,7 @@ func TestValidate(t *testing.T) {
 		{"a vault with another kind's prefix", func(a *ClaudeManagedAgent) { a.Spec.VaultIDs = []string{"vlt_1", "agent_1"} }, []string{"spec.vaultIds[1]"}},
 		{"an empty vault", func(a *ClaudeManagedAgent) { a.Spec.VaultIDs = []string{""} }, []string{"spec.vaultIds[0]"}},
 		{"a vault past the length cap", func(a *ClaudeManagedAgent) {
-			a.Spec.VaultIDs = []string{"vlt_" + strings.Repeat("a", maxIDLen-len("vlt_")+1)}
+			a.Spec.VaultIDs = []string{"vlt_" + strings.Repeat("a", MaxIDLength-len("vlt_")+1)}
 		}, []string{"spec.vaultIds[0]"}},
 		{"a repeated vault", func(a *ClaudeManagedAgent) { a.Spec.VaultIDs = []string{"vlt_1", "vlt_2", "vlt_1"} }, []string{"spec.vaultIds[2]"}},
 

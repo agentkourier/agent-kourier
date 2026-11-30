@@ -12,5 +12,5 @@ import (
 func TestLimitsPage(t *testing.T) {
 	limitsdoc.Count(t, "cma.caller-digests", maxDigests)
 	limitsdoc.Count(t, "cma.vault-ids", maxVaultIDs)
-	limitsdoc.Count(t, "cma.id-length", maxIDLen)
+	limitsdoc.Count(t, "cma.id-length", MaxIDLength)
 }
