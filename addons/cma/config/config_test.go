@@ -1,6 +1,7 @@
 package config
 
 import (
+	"bytes"
 	"fmt"
 	"log/slog"
 	"reflect"
@@ -53,6 +54,7 @@ func TestDefaults(t *testing.T) {
 			LogLevel: slog.LevelInfo,
 		},
 		AgentID: "agent_test", EnvironmentID: "env_test", ToolResultTimeout: 10 * time.Minute,
+		MaxAgents: 100, MaxRunningTurnsPerAgent: 8,
 	}
 	if !reflect.DeepEqual(c, want) {
 		t.Fatalf("Parse =\n%+v\nwant\n%+v", c, want)
@@ -60,7 +62,9 @@ func TestDefaults(t *testing.T) {
 }
 
 func TestEverySetting(t *testing.T) {
+	allowlist := writeAllowlist(t, `{"team-a": {"agentIds": ["agent_011a"]}}`)
 	c, err := parse(env(map[string]string{
+		"CMA_ALLOWLIST_FILE": allowlist, "CMA_MAX_AGENTS": "500", "CMA_MAX_RUNNING_TURNS_PER_AGENT": "1",
 		"LISTEN_ADDR": ":9000", "PUBLIC_URL": "http://cma.agents.svc:9000/a2a",
 		"SESSION_IDLE_TTL": "0", "TOOL_RESULT_TIMEOUT": "90s", "CMA_VAULT_IDS": "vlt_011CZkZDLs7fYzm1hXNPeRjv,vlt_02b",
 		"AUTH_HEADER": "x-kourier-token",
@@ -80,8 +84,16 @@ func TestEverySetting(t *testing.T) {
 			AdvertiseURL: "http://10.0.0.7:9000", PodName: "cma-0", LogLevel: slog.LevelDebug,
 		},
 		AgentID: "agent_test", EnvironmentID: "env_test", ToolResultTimeout: 90 * time.Second,
-		VaultIDs: []string{"vlt_011CZkZDLs7fYzm1hXNPeRjv", "vlt_02b"},
+		VaultIDs:  []string{"vlt_011CZkZDLs7fYzm1hXNPeRjv", "vlt_02b"},
+		MaxAgents: 500, MaxRunningTurnsPerAgent: 1,
 	}
+	if c.Allowlist == nil {
+		t.Fatal("Allowlist = nil, want the file's")
+	}
+	if teamA, ok := c.Allowlist.Current().Namespace("team-a"); !ok || !teamA.AllowsAgent("agent_011a") {
+		t.Fatalf("Allowlist team-a = %+v, %v; want agent_011a", teamA, ok)
+	}
+	want.Allowlist = c.Allowlist
 	if !reflect.DeepEqual(c, want) {
 		t.Fatalf("Parse =\n%+v\nwant\n%+v", c, want)
 	}
@@ -94,8 +106,30 @@ func TestRefused(t *testing.T) {
 		overrides map[string]string
 		want      string // the whole error
 	}{
-		{"no agent", map[string]string{"CMA_AGENT_ID": ""}, "CMA_AGENT_ID is required"},
-		{"no environment", map[string]string{"CMA_ENVIRONMENT_ID": ""}, "CMA_ENVIRONMENT_ID is required"},
+		{"agent without environment", map[string]string{"CMA_ENVIRONMENT_ID": ""},
+			"CMA_ENVIRONMENT_ID is required with CMA_AGENT_ID: the single agent needs both"},
+		{"environment without agent", map[string]string{"CMA_AGENT_ID": ""},
+			"CMA_AGENT_ID is required with CMA_ENVIRONMENT_ID: the single agent needs both"},
+		{"neither agent nor allowlist", map[string]string{"CMA_AGENT_ID": "", "CMA_ENVIRONMENT_ID": ""}, neither},
+		{"allowlist without agent", map[string]string{"CMA_AGENT_ID": "", "CMA_ENVIRONMENT_ID": "", "CMA_ALLOWLIST_FILE": "/run/allowlist.json"},
+			notServedYet},
+		{"allowlist with half an agent", map[string]string{"CMA_ENVIRONMENT_ID": "", "CMA_ALLOWLIST_FILE": "/run/allowlist.json"},
+			"CMA_ENVIRONMENT_ID is required with CMA_AGENT_ID: the single agent needs both"},
+		{"allowlist file missing", map[string]string{"CMA_ALLOWLIST_FILE": "/nonexistent/allowlist.json"},
+			"CMA_ALLOWLIST_FILE: read the allowlist: open /nonexistent/allowlist.json: no such file or directory"},
+		{"vaults without agent", map[string]string{"CMA_AGENT_ID": "", "CMA_ENVIRONMENT_ID": "", "CMA_VAULT_IDS": "vlt_a"},
+			"CMA_VAULT_IDS is set without CMA_AGENT_ID and CMA_ENVIRONMENT_ID: it names the single agent's vaults\n" + neither},
+		{"max agents zero", map[string]string{"CMA_MAX_AGENTS": "0"}, `CMA_MAX_AGENTS "0" is not a whole number from 1 to 500`},
+		{"max agents past the ceiling", map[string]string{"CMA_MAX_AGENTS": "501"}, `CMA_MAX_AGENTS "501" is not a whole number from 1 to 500`},
+		{"max agents negative", map[string]string{"CMA_MAX_AGENTS": "-1"}, `CMA_MAX_AGENTS "-1" is not a whole number from 1 to 500`},
+		{"max agents not a number", map[string]string{"CMA_MAX_AGENTS": "many"}, `CMA_MAX_AGENTS "many" is not a whole number from 1 to 500`},
+		{"max agents a fraction", map[string]string{"CMA_MAX_AGENTS": "1.5"}, `CMA_MAX_AGENTS "1.5" is not a whole number from 1 to 500`},
+		{"max turns zero", map[string]string{"CMA_MAX_RUNNING_TURNS_PER_AGENT": "0"},
+			`CMA_MAX_RUNNING_TURNS_PER_AGENT "0" is not a whole number from 1 to 100`},
+		{"max turns past the ceiling", map[string]string{"CMA_MAX_RUNNING_TURNS_PER_AGENT": "101"},
+			`CMA_MAX_RUNNING_TURNS_PER_AGENT "101" is not a whole number from 1 to 100`},
+		{"max turns not a number", map[string]string{"CMA_MAX_RUNNING_TURNS_PER_AGENT": "8x"},
+			`CMA_MAX_RUNNING_TURNS_PER_AGENT "8x" is not a whole number from 1 to 100`},
 		{"tool timeout negative", map[string]string{"TOOL_RESULT_TIMEOUT": "-5s"}, `TOOL_RESULT_TIMEOUT "-5s" is not a duration of zero or more`},
 		{"tool timeout not a duration", map[string]string{"TOOL_RESULT_TIMEOUT": "10"}, `TOOL_RESULT_TIMEOUT "10" is not a Go duration such as 90s or 720h`},
 		{"vault ID without the prefix", map[string]string{"CMA_VAULT_IDS": "vlt_a,ghp_fake"},
@@ -116,8 +150,8 @@ func TestRefused(t *testing.T) {
 			fmt.Sprintf("CMA_VAULT_IDS entry %d is empty: separate the vault IDs with single commas", maxVaultIDs+1)},
 		{"over the cap with a bad entry", map[string]string{"CMA_VAULT_IDS": vaults(maxVaultIDs) + ",ghp_fake"},
 			fmt.Sprintf("CMA_VAULT_IDS entry %d is not a vault ID: vlt_ and then letters and digits", maxVaultIDs+1)},
-		{"own before shared", map[string]string{"CMA_AGENT_ID": "", "LOG_LEVEL": "chatty"},
-			"CMA_AGENT_ID is required\n" + `LOG_LEVEL "chatty" is not debug, info, warn or error`},
+		{"own before shared", map[string]string{"CMA_AGENT_ID": "", "CMA_ENVIRONMENT_ID": "", "LOG_LEVEL": "chatty"},
+			neither + "\n" + `LOG_LEVEL "chatty" is not debug, info, warn or error`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := parse(env(tc.overrides))
@@ -128,6 +162,74 @@ func TestRefused(t *testing.T) {
 				t.Errorf("error =\n%s\nwant\n%s", err, tc.want)
 			}
 		})
+	}
+}
+
+// neither and notServedYet are the refusals of a start that has no single agent.
+const (
+	neither = "set CMA_AGENT_ID and CMA_ENVIRONMENT_ID to serve the single agent (deprecated), " +
+		"or CMA_ALLOWLIST_FILE to serve ClaudeManagedAgent resources"
+	notServedYet = "CMA_ALLOWLIST_FILE is set without CMA_AGENT_ID and CMA_ENVIRONMENT_ID: " +
+		"managed agents are not served yet, so the single agent is still required"
+)
+
+// The integer settings at their bounds.
+func TestMaxSettingsBounds(t *testing.T) {
+	for _, tc := range []struct {
+		key, v                string
+		agents, turnsPerAgent int
+	}{
+		{"CMA_MAX_AGENTS", "1", 1, 8},
+		{"CMA_MAX_AGENTS", "500", 500, 8},
+		{"CMA_MAX_AGENTS", " 42 ", 42, 8},
+		{"CMA_MAX_RUNNING_TURNS_PER_AGENT", "1", 100, 1},
+		{"CMA_MAX_RUNNING_TURNS_PER_AGENT", "100", 100, 100},
+	} {
+		c, err := parse(env(map[string]string{tc.key: tc.v}))
+		if err != nil {
+			t.Fatalf("%s=%q: %v", tc.key, tc.v, err)
+		}
+		if c.MaxAgents != tc.agents || c.MaxRunningTurnsPerAgent != tc.turnsPerAgent {
+			t.Errorf("%s=%q: MaxAgents %d, MaxRunningTurnsPerAgent %d; want %d and %d",
+				tc.key, tc.v, c.MaxAgents, c.MaxRunningTurnsPerAgent, tc.agents, tc.turnsPerAgent)
+		}
+	}
+}
+
+// A bad allowlist file stops the start, and its refusal names the variable without the file's contents.
+func TestBadAllowlistFileRefused(t *testing.T) {
+	const canary = "agent_fakeCanaryOfAnotherTeam"
+	path := writeAllowlist(t, `{"team-a": {"agentIds": ["`+canary+`", "`+canary+`"]}}`)
+	_, err := parse(env(map[string]string{"CMA_ALLOWLIST_FILE": path}))
+	want := "CMA_ALLOWLIST_FILE: the allowlist's namespace 1: agentIds entry 2 repeats entry 1"
+	if err == nil || err.Error() != want {
+		t.Fatalf("error %v, want %s", err, want)
+	}
+}
+
+// The single agent is the one CMA_AGENT_ID and CMA_ENVIRONMENT_ID name, which the adapter warns is deprecated.
+func TestLegacyIsDeprecated(t *testing.T) {
+	c, err := parse(env(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.Legacy() {
+		t.Fatal("Legacy = false with CMA_AGENT_ID and CMA_ENVIRONMENT_ID set")
+	}
+	var out bytes.Buffer
+	c.WarnDeprecated(slog.New(slog.NewTextHandler(&out, nil)))
+	if got := out.String(); strings.Count(got, "\n") != 1 || !strings.Contains(got, "level=WARN") || !strings.Contains(got, "deprecated") {
+		t.Fatalf("logged %q, want one WARN line that says deprecated", got)
+	}
+
+	out.Reset()
+	managed := Config{MaxAgents: 100, MaxRunningTurnsPerAgent: 8}
+	if managed.Legacy() {
+		t.Fatal("Legacy = true with no agent")
+	}
+	managed.WarnDeprecated(slog.New(slog.NewTextHandler(&out, nil)))
+	if out.Len() != 0 {
+		t.Fatalf("logged %q with no single agent, want nothing", out.String())
 	}
 }
 
@@ -230,8 +332,12 @@ func TestOwnVarsDeclared(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
-	if !agentID.Declared(own) || !environmentID.Declared(own) || !toolResultTimeout.Declared(own) || !vaultIDs.Declared(own) {
-		t.Fatalf("declared: agent %v, environment %v, tool result timeout %v, vault IDs %v",
-			agentID.Declared(own), environmentID.Declared(own), toolResultTimeout.Declared(own), vaultIDs.Declared(own))
+	for _, v := range []interface {
+		Key() string
+		Declared(settings.Values) bool
+	}{agentID, environmentID, toolResultTimeout, vaultIDs, allowlistFile, maxAgents, maxRunningTurns} {
+		if !v.Declared(own) {
+			t.Errorf("%s is not declared", v.Key())
+		}
 	}
 }
