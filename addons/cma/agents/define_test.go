@@ -299,6 +299,9 @@ func TestADefinedAgentIsMadeTaggedAndServed(t *testing.T) {
 	if r.index("ws list") > r.index("ws create "+ownerOne) {
 		t.Fatalf("events %q, want the workspace listed before any write", r.j.all())
 	}
+	if r.index("restore") < 0 {
+		t.Fatalf("events %q, want a takeover that listed to restore every owner", r.j.all())
+	}
 	if got := r.agentOf("team-a/one"); got != (agentStatus{id: "agent_w1", version: 1, defined: true, syncReason: ReasonSynced, syncMessage: syncedText}) {
 		t.Fatalf("status %+v, want agent_w1, version 1, Synced", got)
 	}
@@ -901,8 +904,9 @@ func TestAnUpdateWaitsBehindARevocation(t *testing.T) {
 	gate := make(chan struct{})
 	r.ws.set(func(w *fakeWorkspace) { w.updateGate = gate })
 	defer close(gate)
-	proceed := make(chan struct{})
-	go r.m.do(context.Background(), func() { <-proceed })
+	entered, proceed := make(chan struct{}), make(chan struct{})
+	go r.m.do(context.Background(), func() { close(entered); <-proceed })
+	<-entered
 	r.editSpec(t, "team-a", "one", func(spec map[string]any) { spec["agent"].(map[string]any)["system"] = "Be brief." })
 	if err := r.dyn.Tracker().Delete(GVR, "team-a", "two"); err != nil {
 		t.Fatal(err)
@@ -916,4 +920,110 @@ func TestAnUpdateWaitsBehindARevocation(t *testing.T) {
 	if r.index("remove team-a/two uid-team-a-two") < 0 || r.routed("team-a/two") {
 		t.Fatalf("events %q, want two removed before the update", r.j.all())
 	}
+}
+
+// A sweep sooner than SweepGap after a listing first missed an agent the owner is served on keeps it, though the
+// sweep's listing misses it too: the owner keeps its agent, and nothing is retired.
+func TestAnAgentMissedWithinTheGapIsKept(t *testing.T) {
+	r := newManagerRig(t, object("team-a", "one", t0, definedSpec(modelOK)), object("team-a", "other", t0, definedSpec(modelOK)))
+	r.waitFor(t, "both routed", func() bool { return r.routed("team-a/one") && r.routed("team-a/other") })
+	r.ws.archiveOutside("agent_w1")
+	r.after(t, DefaultResync) // a sweep whose listing misses it
+	r.clock.advance(5 * time.Second)
+	if err := r.dyn.Tracker().Delete(GVR, "team-a", "other"); err != nil {
+		t.Fatal(err)
+	}
+	r.waitFor(t, "other removed", func() bool { return r.index("remove team-a/other uid-team-a-other") >= 0 })
+	r.settled(t)
+	r.after(t, 0)
+	if got := r.servedID(t, "team-a/one"); got != "agent_w1" || r.calls("ws create") != 2 || r.index("retire team-a/one uid-team-a-one") >= 0 {
+		t.Fatalf("served on %q; events %q; want agent_w1 kept and nothing retired within the gap", got, r.j.all())
+	}
+}
+
+// A listing that lists the agent again ends the run of misses: a later miss starts another, which must last SweepGap
+// on its own.
+func TestAnAgentListedAgainStartsANewRunOfMisses(t *testing.T) {
+	r := newManagerRig(t, object("team-a", "one", t0, definedSpec(modelOK)), object("team-a", "other", t0, definedSpec(modelOK)))
+	r.waitFor(t, "both routed", func() bool { return r.routed("team-a/one") && r.routed("team-a/other") })
+	r.ws.set(func(w *fakeWorkspace) { w.hidden["agent_w1"] = true })
+	r.after(t, DefaultResync) // a sweep whose listing misses it, at T
+	r.clock.advance(10 * time.Second)
+	if err := r.dyn.Tracker().Delete(GVR, "team-a", "other"); err != nil {
+		t.Fatal(err)
+	}
+	// The sweep the delete makes lists it again, at T+10s, and finds other's agent a candidate.
+	r.waitFor(t, "other removed", func() bool { return r.index("remove team-a/other uid-team-a-other") >= 0 })
+	r.settled(t)
+	r.ws.set(func(w *fakeWorkspace) { w.hidden["agent_w1"] = true })
+	r.after(t, DefaultSweepGap) // the candidate's sweep, at T+70s, misses it again
+	r.after(t, 0)
+	if !r.ws.isArchived("agent_w2") {
+		t.Fatalf("events %q, want other's agent archived by the sweep at the gap", r.j.all())
+	}
+	if got := r.servedID(t, "team-a/one"); got != "agent_w1" || r.calls("ws create") != 2 || r.index("retire team-a/one uid-team-a-one") >= 0 {
+		t.Fatalf("served on %q; events %q; want agent_w1 kept, as the second run of misses is younger than the gap", got, r.j.all())
+	}
+}
+
+// A resync writes one update per pass: a revocation that comes while an update waits is applied before the next.
+func TestARevocationGetsInBetweenUpdates(t *testing.T) {
+	r := newManagerRig(t, object("team-a", "a", t0, definedSpec(modelOK)), object("team-a", "b", t0, definedSpec(modelOK)),
+		object("team-a", "two", t0, spec("agent_a1", "env_a")))
+	r.waitFor(t, "all routed", func() bool { return r.routed("team-a/a") && r.routed("team-a/b") && r.routed("team-a/two") })
+	r.settled(t)
+	gate := make(chan struct{})
+	r.ws.set(func(w *fakeWorkspace) { w.updateGate = gate })
+	defer close(gate)
+	r.clock.advance(DefaultResync) // both resyncs due; the tick passes
+	r.waitFor(t, "the first update to start", func() bool { return r.calls("ws update") == 1 })
+	if err := r.dyn.Tracker().Delete(GVR, "team-a", "two"); err != nil {
+		t.Fatal(err)
+	}
+	r.waitFor(t, "the informer to read it", func() bool { return r.m.watch.get("team-a/two") == nil })
+	gate <- struct{}{}
+	r.waitFor(t, "the second update to start", func() bool { return r.calls("ws update") == 2 })
+	second := r.index("ws update agent_w2")
+	if remove := r.index("remove team-a/two uid-team-a-two"); remove < 0 || remove > second {
+		t.Fatalf("events %q, want two removed before the second update", r.j.all())
+	}
+}
+
+// After an update answers 404 the owner has no agent until the next pass makes one: its status names none, and is
+// not Synced.
+func TestAnAgentDeletedElsewhereIsPendingUntilMadeAgain(t *testing.T) {
+	r := newManagerRig(t, object("team-a", "one", t0, definedSpec(modelOK)))
+	r.waitFor(t, "routed", func() bool { return r.routed("team-a/one") })
+	r.settled(t)
+	r.ws.forget("agent_w1")
+	var got agentStatus
+	done := make(chan struct{})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if !r.m.do(ctx, func() {
+		defer close(done)
+		r.clock.advance(DefaultResync)
+		r.m.pass(true) // the pass that makes the agent again is the next
+		got = r.m.snap.Load().agents["team-a/one"]
+	}) {
+		t.Fatal("the loop took no pass")
+	}
+	<-done
+	if r.calls("ws update agent_w1") != 1 {
+		t.Fatalf("events %q, want the resync's update", r.j.all())
+	}
+	if got != (agentStatus{defined: true, syncReason: ReasonPending, syncMessage: syncPendingText}) {
+		t.Fatalf("status %+v after the 404, want no agent and Pending", got)
+	}
+	r.waitFor(t, "served on a new agent", func() bool { return r.agentOf("team-a/one").id == "agent_w2" })
+}
+
+// The updates of a resync follow one another with no wait for the loop's tick: each pass that writes one, while more
+// are due, makes the loop pass again at once.
+func TestAResyncDoesNotWaitForTheTick(t *testing.T) {
+	r := newManagerRigWith(t, rigOptions{retry: time.Hour}, object("team-a", "a", t0, definedSpec(modelOK)),
+		object("team-a", "b", t0, definedSpec(modelOK)), object("team-a", "c", t0, definedSpec(modelOK)))
+	r.waitFor(t, "all routed", func() bool { return r.routed("team-a/a") && r.routed("team-a/b") && r.routed("team-a/c") })
+	r.after(t, DefaultResync)
+	r.waitFor(t, "three updates", func() bool { return r.calls("ws update") == 3 })
 }

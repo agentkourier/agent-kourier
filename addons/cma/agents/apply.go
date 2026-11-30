@@ -298,14 +298,17 @@ func (m *Manager) dispatch(w http.ResponseWriter, r *http.Request) {
 // Restore is the takeover's (runtime.Restorer): it waits for the informer's first sync, up to SyncWait, then serves
 // every agent of the served set on the executor and restores them all (Owners.Restore). If the informer has not
 // synced by then it restores the single agent alone, if there is one, and each ClaudeManagedAgent is served and restored
-// once the informer has it, before its path is routed. From then on the loop acts on the executor, with ctx, the lead's
-// context, until it ends.
+// once the informer has it, before its path is routed. So does a synced takeover whose first listing of the workspace
+// fails while the cache holds an object that defines its agent: it restores the agents it serves alone (the single
+// agent, and the ClaudeManagedAgents that name theirs), and each defined agent is served and restored once a listing
+// succeeds. From then on the loop acts on the executor, with ctx, the lead's context, until it ends.
 //
-// A takeover before the sync leaves two things undone that a synced one does. The sessions of the turns a restart cut
-// off are interrupted at the takeover (runtime.Interrupter) only for the agents restored then: a ClaudeManagedAgent
-// restored later has its cut-off turns failed, but its session is not interrupted, and runs on until it idles. And the
-// stored contexts of a ClaudeManagedAgent deleted while no replica led are not let go of by any restore: the upkeep
-// archives and forgets each once it has been idle for SESSION_IDLE_TTL.
+// Such a partial restore, before the sync or without a listing, leaves two things undone that a full one does, and
+// nothing does them later in the lead. The sessions of the turns a restart cut off are interrupted at the takeover
+// (runtime.Interrupter) only for the agents restored then: a ClaudeManagedAgent restored later has its cut-off turns
+// failed, but its session is not interrupted, and runs on until it idles. And the stored contexts of a
+// ClaudeManagedAgent deleted while no replica led are not let go of by any restore: the upkeep archives and forgets each
+// once it has been idle for SESSION_IDLE_TTL.
 //
 // An object made again under its name, while no replica led, has another uid, and so is another owner: the restore
 // lets go of the old owner's stored contexts, and of every session CMA lists for it, as of any owner not served. When
@@ -493,16 +496,18 @@ func (m *Manager) takeOver(lead context.Context, synced bool) error {
 // checked before each owner call, so that a pass stops acting on the executor as soon as the lead ends.
 func (m *Manager) leading() bool { return m.lead != nil && m.lead.Err() == nil }
 
-// pass recomputes the served set and applies what changed, unless nothing it reads has changed since the last pass
-// and force is unset. It does nothing while the informer has not synced: an empty cache would read as every agent
-// removed.
+// pass recomputes the served set and applies what changed, unless nothing it reads has changed since the last pass,
+// no definition's work is due, and force is unset. It does nothing while the informer has not synced: an empty cache
+// would read as every agent removed. It writes at most one update of a defined agent, after it has applied the served
+// set, and nudges the loop for the next while more are due: so each change of the cache or the allowlist (a revoked
+// digest, an object deleted) waits for at most one update, not for a whole resync.
 func (m *Manager) pass(force bool) {
 	if m.watch == nil || !m.watch.synced() {
 		return
 	}
 	objs := m.watch.list()
 	fp, epoch := fingerprint(objs), m.allowEpoch.Load()
-	if !force && fp == m.lastFP && epoch == m.lastEpoch {
+	if !force && fp == m.lastFP && epoch == m.lastEpoch && !m.definitionsDue() {
 		return
 	}
 	// A takeover's first pass runs before m.lead is set, so it goes by the conditions the last leader wrote (holding).
@@ -515,11 +520,15 @@ func (m *Manager) pass(force bool) {
 	m.apply(sel)
 	m.publish(&sel)
 	if defining && m.defining() {
-		if m.updateAgents(sel) {
+		updated := m.updateAgents(sel)
+		if updated {
 			m.publish(&sel)
 		}
 		m.sweep()
 		m.schedule(sel)
+		if updated && m.definitionsDue() {
+			m.nudge()
+		}
 	}
 }
 
@@ -788,14 +797,15 @@ func (m *Manager) agentStatuses(verdicts map[string]verdict) map[string]agentSta
 			continue
 		}
 		as := agentStatus{defined: true, syncReason: ReasonPending, syncMessage: syncPendingText}
-		if wa, ok := m.def.index[def.Owner]; ok {
+		wa, indexed := m.def.index[def.Owner]
+		if indexed {
 			as.id, as.version = wa.ID, wa.Version
 		}
 		switch st := m.def.keys[def.Owner]; {
 		case st == nil:
 		case st.reason != "":
 			as.syncReason, as.syncMessage = st.reason, st.message
-		case st.generation == v.generation:
+		case indexed && st.generation == v.generation: // an owner whose agent is gone (404) is Pending until made again
 			as.syncReason, as.syncMessage = ReasonSynced, syncedText
 		}
 		out[key] = as

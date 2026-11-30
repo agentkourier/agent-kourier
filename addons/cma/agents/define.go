@@ -32,8 +32,8 @@ import (
 //     sessions on the old one are retired. Until a listing succeeds nothing is written, and no defined agent is served.
 //   - Writes. An accepted object that defines its agent is written to the workspace: a create when its owner has no
 //     agent, an update when its generation changed since the last write, or Resync after it, so that an edit made
-//     elsewhere is overwritten. Creates run before the pass applies the served set, updates after it, so that no
-//     update delays a removal. It is served once it has an agent, on that agent's ID; a failed update leaves it served
+//     elsewhere is overwritten. Creates run before the pass applies the served set, and updates after it, one per pass,
+//     so that a removal waits for at most one update. It is served once it has an agent, on that agent's ID; a failed update leaves it served
 //     on the version it has. A failed write is tried again after writeBackoff, then twice as long each time, up to
 //     writeBackoffCap, or at once for a new generation. One the Workspace could not even send (a definition it cannot
 //     write) is tried again only for a new generation. An object refused (its spec, the allowlist, the cap) is not
@@ -230,10 +230,11 @@ func (m *Manager) define(sel *selection, objs []*unstructured.Unstructured) {
 	}
 }
 
-// updateAgents writes, after the pass has applied sel, each defined agent of sel that is served on an agent and whose
-// update is due. It reports whether it wrote any.
+// updateAgents writes, after the pass has applied sel, the first defined agent of sel, by key, that is served on an
+// agent and whose update is due: one update per pass, so that the loop applies each change that comes between two.
+// It reports whether it wrote one.
 func (m *Manager) updateAgents(sel selection) bool {
-	d, now, wrote := m.def, m.opts.Timings.Now(), false
+	d, now := m.def, m.opts.Timings.Now()
 	if !d.listed {
 		return false
 	}
@@ -242,11 +243,11 @@ func (m *Manager) updateAgents(sel selection) bool {
 		if a.Definition == nil || d.ctx.Err() != nil {
 			continue
 		}
-		if _, ok := d.index[a.Definition.Owner]; ok {
-			wrote = m.write(a, now) || wrote
+		if _, ok := d.index[a.Definition.Owner]; ok && m.write(a, now) {
+			return true
 		}
 	}
-	return wrote
+	return false
 }
 
 // definingTags are the owner tags of the objects of objs that define an agent, whatever else their spec holds, and

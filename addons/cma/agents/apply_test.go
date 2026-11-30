@@ -156,6 +156,8 @@ type rigOptions struct {
 	seed []WorkspaceAgent
 	// allowlist is the allowlist's content: teamAAllowlist when empty.
 	allowlist string
+	// retry is the loop's tick: 20ms when zero.
+	retry time.Duration
 }
 
 func newManagerRig(t *testing.T, objs ...*unstructured.Unstructured) *managerRig {
@@ -212,7 +214,7 @@ func newStandbyRigWith(t *testing.T, o rigOptions, objs ...*unstructured.Unstruc
 	m, err := New(Options{Client: r.dyn, Allowlist: allowlist(t, content), MaxAgents: cmp.Or(o.maxAgents, 100), PublicBase: "http://kourier.test",
 		Owners: r.owners, OwnerOf: func(a Agent) string { return a.Key() + "/" + string(a.UID) }, Workspace: r.ws,
 		Wrote: func(op, outcome string) { r.j.add("wrote %s %s", op, outcome) }, Foreign: func(n int) { r.ws.setForeign(n) },
-		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Timings: Timings{Retry: 20 * time.Millisecond, SyncWait: 5 * time.Second,
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Timings: Timings{Retry: cmp.Or(o.retry, 20*time.Millisecond), SyncWait: 5 * time.Second,
 			Now: r.clock.Now}})
 	if err != nil {
 		t.Fatal(err)
