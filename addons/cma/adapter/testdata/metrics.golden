@@ -23,7 +23,18 @@ agentkourier_cma_agent_turns_total{agent="legacy",outcome="failed"}
 agentkourier_cma_agent_turns_total{agent="legacy",outcome="input_required"}
 agentkourier_cma_agent_turns_total{agent="legacy",outcome="interrupted"}
 agentkourier_cma_agent_turns_total{agent="legacy",outcome="timeout"}
-# HELP agentkourier_cma_agents Agents by state: served (the legacy agent, and each ClaudeManagedAgent this replica routes to), pending (a ClaudeManagedAgent accepted whose sessions the leader has not yet restored), and invalid_spec, id_not_allowed and agent_limit_reached (a ClaudeManagedAgent not accepted, for the reason its Accepted condition names).
+# HELP agentkourier_cma_agent_writes_total Writes of the leader to the workspace's agents, for the ClaudeManagedAgents that define theirs (spec.agent), by op (create, update or archive) and outcome: ok, refused (the workspace refused it with a 4xx other than 408, 409 and 429), or error (any other failure, or a definition the add-on could not send).
+# TYPE agentkourier_cma_agent_writes_total counter
+agentkourier_cma_agent_writes_total{op="archive",outcome="error"}
+agentkourier_cma_agent_writes_total{op="archive",outcome="ok"}
+agentkourier_cma_agent_writes_total{op="archive",outcome="refused"}
+agentkourier_cma_agent_writes_total{op="create",outcome="error"}
+agentkourier_cma_agent_writes_total{op="create",outcome="ok"}
+agentkourier_cma_agent_writes_total{op="create",outcome="refused"}
+agentkourier_cma_agent_writes_total{op="update",outcome="error"}
+agentkourier_cma_agent_writes_total{op="update",outcome="ok"}
+agentkourier_cma_agent_writes_total{op="update",outcome="refused"}
+# HELP agentkourier_cma_agents Agents by state: served (the legacy agent, and each ClaudeManagedAgent this replica routes to), pending (a ClaudeManagedAgent accepted whose sessions the leader has not yet restored, or, for one that defines its agent, whose agent it has not yet made), and invalid_spec, id_not_allowed and agent_limit_reached (a ClaudeManagedAgent not accepted, for the reason its Accepted condition names).
 # TYPE agentkourier_cma_agents gauge
 agentkourier_cma_agents{state="agent_limit_reached"}
 agentkourier_cma_agents{state="id_not_allowed"}
@@ -34,6 +45,9 @@ agentkourier_cma_agents{state="served"}
 # TYPE agentkourier_cma_auth_refused_total counter
 agentkourier_cma_auth_refused_total{reason="invalid"}
 agentkourier_cma_auth_refused_total{reason="missing"}
+# HELP agentkourier_cma_foreign_agents Agents of the workspace that carry the add-on's owner tag and another install's tag, as the leader's last listing found them, by state: orphaned (left by another cluster on the same workspace, or by this one before its ClaudeManagedAgent CRD was made again). The add-on never writes or archives them.
+# TYPE agentkourier_cma_foreign_agents gauge
+agentkourier_cma_foreign_agents{state="orphaned"}
 # HELP agentkourier_cma_forwarded_requests_total Requests to the A2A endpoint or the agent card that this replica, a standby, forwarded or could not, by outcome: forwarded, failed, cancelled, no_leader or loop.
 # TYPE agentkourier_cma_forwarded_requests_total counter
 agentkourier_cma_forwarded_requests_total{outcome="cancelled"}
@@ -53,10 +67,14 @@ agentkourier_cma_message_replays_total
 # HELP agentkourier_cma_operation_duration_seconds Duration of the adapter's calls to the Managed Agents API (create_session, stream (opening it), send, list_sessions, archive; and, for the agents it defines, create_agent, update_agent, list_agents, archive_agent), by outcome: success, cancelled, timeout, the HTTP status the API answered, or error.
 # TYPE agentkourier_cma_operation_duration_seconds histogram
 agentkourier_cma_operation_duration_seconds{operation="archive",outcome="success"}
+agentkourier_cma_operation_duration_seconds{operation="archive_agent",outcome="success"}
+agentkourier_cma_operation_duration_seconds{operation="create_agent",outcome="success"}
 agentkourier_cma_operation_duration_seconds{operation="create_session",outcome="success"}
+agentkourier_cma_operation_duration_seconds{operation="list_agents",outcome="success"}
 agentkourier_cma_operation_duration_seconds{operation="list_sessions",outcome="success"}
 agentkourier_cma_operation_duration_seconds{operation="send",outcome="success"}
 agentkourier_cma_operation_duration_seconds{operation="stream",outcome="success"}
+agentkourier_cma_operation_duration_seconds{operation="update_agent",outcome="success"}
 # HELP agentkourier_cma_sessions A2A contexts that have a CMA session in this replica's map: the leader's are every context the store holds; a standby's are none.
 # TYPE agentkourier_cma_sessions gauge
 agentkourier_cma_sessions

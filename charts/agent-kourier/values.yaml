@@ -565,12 +565,12 @@ addons:
       enabled: false
       # The operator's allowlist: each namespace whose ClaudeManagedAgents the add-on may serve, with the CMA IDs they may name, as
       #   team-a: {agentIds: [agent_011...], environmentIds: [env_011...], vaultIds: [vlt_011...]}
-      # A ClaudeManagedAgent is served only when its namespace is a key here and its agentId, environmentId and every one of its
-      # vaultIds are in that namespace's lists. A namespace left out may still create one, which is not served. Required, with at least
-      # one namespace, when enabled. A key is a namespace name; each list is optional and names an ID once, at most 64 of them, each ID
-      # of the shape a ClaudeManagedAgent's must have (agent_, env_ or vlt_ and then letters and digits, at most 128 characters); at most
-      # 500 namespaces; no other key but agentDefinitions, below (the values schema refuses each of these, as the add-on does at
-      # start). No wildcards.
+      # A ClaudeManagedAgent is served only when its namespace is a key here and its agentId (for one that defines its agent, its
+      # model and MCP server hosts, below), environmentId and every one of its vaultIds are in that namespace's lists. A namespace
+      # left out may still create one, which is not served. Required, with at least one namespace, when enabled. A key is a
+      # namespace name; each list is optional and names an ID once, at most 64 of them, each ID of the shape a ClaudeManagedAgent's
+      # must have (agent_, env_ or vlt_ and then letters and digits, at most 128 characters); at most 500 namespaces; no other key
+      # but agentDefinitions, below (the values schema refuses each of these, as the add-on does at start). No wildcards.
       # An entry may also carry agentDefinitions, which lets that namespace's ClaudeManagedAgents define their agent in the resource
       # (spec.agent) rather than name one made in the Claude console (spec.agentId), within two bounds:
       #   team-a: {environmentIds: [env_011...], agentDefinitions: {models: [claude-sonnet-5-5], mcpServerHosts: [mcp.example.com]}}

@@ -1,7 +1,8 @@
 // Command adapter serves Claude Managed Agents agents as A2A agents, on the kit's runtime (package runtime, which owns
 // the command's flag, exit codes, settings, caller check, store, leader election and stop): the single agent of
 // CMA_AGENT_ID and CMA_ENVIRONMENT_ID (deprecated) at /a2a, and, with CMA_ALLOWLIST_FILE, each ClaudeManagedAgent of the
-// cluster that the allowlist allows at /a2a/agents/<namespace>/<name> (package agents).
+// cluster that the allowlist allows at /a2a/agents/<namespace>/<name> (package agents), the agent each defines
+// (spec.agent) made and kept in the workspace by the leader.
 //
 // It is configured through its environment (the kit's package settings holds the variables every add-on shares, package
 // config the adapter's own, and package telemetry the OTEL_* ones) and reads credentials as the Anthropic Go SDK does
@@ -25,6 +26,7 @@ import (
 	"k8s.io/client-go/rest"
 
 	"github.com/agentkourier/agent-kourier/addons/cma/adapter"
+	"github.com/agentkourier/agent-kourier/addons/cma/agents"
 	"github.com/agentkourier/agent-kourier/addons/cma/store"
 	"github.com/agentkourier/agent-kourier/addons/kit/runtime"
 )
@@ -33,7 +35,7 @@ import (
 var version = "dev"
 
 func main() {
-	runtime.Main(addon(os.Getenv, adapter.API{NewBackend: newBackend, Kubernetes: inCluster}))
+	runtime.Main(addon(os.Getenv, adapter.API{NewBackend: newBackend, Kubernetes: inCluster, NewWorkspace: newWorkspace}))
 }
 
 // addon is the adapter at version, over api, for the environment getenv reads. The caller check of /a2a is the single
@@ -49,6 +51,10 @@ func addon(getenv func(string) string, api adapter.API) runtime.Addon[*store.Sto
 func newBackend(agentID, environmentID string, vaultIDs []string) adapter.Backend {
 	return &adapter.SDK{Client: anthropic.NewClient(), AgentID: agentID, EnvironmentID: environmentID, VaultIDs: vaultIDs}
 }
+
+// newWorkspace is the Managed Agents workspace's agents over the Anthropic Go SDK, as newBackend reaches the API, for
+// the ClaudeManagedAgents that define their agent.
+func newWorkspace() agents.Workspace { return &adapter.SDKAgents{Client: anthropic.NewClient()} }
 
 // inCluster is the Kubernetes client of the adapter's ServiceAccount, from the token and the API server address the
 // kubelet mounts.

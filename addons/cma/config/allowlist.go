@@ -34,16 +34,9 @@ const (
 	maxAllowlistModels = 64
 	// maxAllowlistMCPHosts is the most MCP server hosts one namespace's agentDefinitions may name.
 	maxAllowlistMCPHosts = 64
-	// maxModelIDLength is the most characters of a model ID, the most a ClaudeManagedAgent's spec.agent.model.id may have
-	// (package v1alpha1 gets the same limit with spec.agent).
-	maxModelIDLength = 128
 	// maxHostLength is the most characters of a DNS name (RFC 1035), and so of an MCP server host.
 	maxHostLength = 253
 )
-
-// modelIDPattern is the shape of a model ID: the one a ClaudeManagedAgent's spec.agent.model.id must have (package
-// v1alpha1 gets the same pattern with spec.agent), so that the allowlist cannot name a model no ClaudeManagedAgent may.
-const modelIDPattern = `^[a-z0-9][a-z0-9.-]*$`
 
 // hostPattern is the shape of an MCP server host: a lower-case DNS name, labels of 1 to 63 letters, digits and '-' that
 // start and end with a letter or digit, joined by dots. It has no scheme, port, path, trailing dot or wildcard.
@@ -86,7 +79,7 @@ var idShapes = map[string]listShape{
 
 // The shapes of agentDefinitions' two lists.
 var (
-	modelsShape = listShape{maxAllowlistModels, "model IDs", regexp.MustCompile(modelIDPattern), maxModelIDLength,
+	modelsShape = listShape{maxAllowlistModels, "model IDs", regexp.MustCompile(v1alpha1.ModelIDPattern), v1alpha1.MaxModelIDLength,
 		"a model ID: lower-case letters, digits, '.' and '-', starting with a letter or digit"}
 	mcpHostsShape = listShape{maxAllowlistMCPHosts, "hosts", regexp.MustCompile(hostPattern), maxHostLength,
 		"a host name: a lower-case DNS name, with no scheme, port, path or wildcard"}

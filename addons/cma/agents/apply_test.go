@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -131,15 +132,30 @@ func (e *fakeEndpoint) Close() {
 	e.j.add("close %s routed=%v", e.key, routed)
 }
 
-// managerRig is a Manager on a fake API server holding objs, with fake owners and endpoints, that has taken over with
-// lead.
+// managerRig is a Manager on a fake API server holding objs, with fake owners and endpoints, a fake workspace and a
+// clock the test moves, that has taken over with lead.
 type managerRig struct {
 	m          *Manager
 	dyn        *dynamicfake.FakeDynamicClient
 	owners     *fakeOwners
+	ws         *fakeWorkspace
+	clock      *fakeClock
 	j          *journal
 	lead       context.Context
 	cancelLead context.CancelFunc
+}
+
+// rigInstall is the uid of the rig's CRD: the install's ID.
+const rigInstall = "uid-crd-install"
+
+// rigOptions are what a rig is made with beside its objects.
+type rigOptions struct {
+	maxAgents int
+	noInstall bool // the CRD has no uid
+	// seed are agents the workspace holds before the rig starts.
+	seed []WorkspaceAgent
+	// allowlist is the allowlist's content: teamAAllowlist when empty.
+	allowlist string
 }
 
 func newManagerRig(t *testing.T, objs ...*unstructured.Unstructured) *managerRig {
@@ -150,7 +166,13 @@ func newManagerRig(t *testing.T, objs ...*unstructured.Unstructured) *managerRig
 // newManagerRigAt is newManagerRig serving at most maxAgents.
 func newManagerRigAt(t *testing.T, maxAgents int, objs ...*unstructured.Unstructured) *managerRig {
 	t.Helper()
-	r := newStandbyRig(t, maxAgents, objs...)
+	return newManagerRigWith(t, rigOptions{maxAgents: maxAgents}, objs...)
+}
+
+// newManagerRigWith is a rig made with o that has taken over.
+func newManagerRigWith(t *testing.T, o rigOptions, objs ...*unstructured.Unstructured) *managerRig {
+	t.Helper()
+	r := newStandbyRigWith(t, o, objs...)
 	r.takeOver(t)
 	return r
 }
@@ -166,19 +188,32 @@ func (r *managerRig) takeOver(t *testing.T) {
 // newStandbyRig is a rig whose Manager has not taken over: a standby.
 func newStandbyRig(t *testing.T, maxAgents int, objs ...*unstructured.Unstructured) *managerRig {
 	t.Helper()
+	return newStandbyRigWith(t, rigOptions{maxAgents: maxAgents}, objs...)
+}
+
+// newStandbyRigWith is a standby rig made with o.
+func newStandbyRigWith(t *testing.T, o rigOptions, objs ...*unstructured.Unstructured) *managerRig {
+	t.Helper()
 	crd := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "apiextensions.k8s.io/v1", "kind": "CustomResourceDefinition"}}
 	crd.SetName(v1alpha1.CRDName)
+	if !o.noInstall {
+		crd.SetUID(rigInstall)
+	}
 	all := []k8sruntime.Object{crd}
 	for _, o := range objs {
 		all = append(all, o)
 	}
-	r := &managerRig{j: &journal{}}
+	r := &managerRig{j: &journal{}, clock: &fakeClock{now: t0.Add(24 * time.Hour)}}
+	r.ws = newFakeWorkspace(r.j, r.clock, o.seed...)
 	r.dyn = dynamicfake.NewSimpleDynamicClientWithCustomListKinds(k8sruntime.NewScheme(),
 		map[schema.GroupVersionResource]string{GVR: v1alpha1.Kind + "List", crdGVR: "CustomResourceDefinitionList"}, all...)
 	r.owners = &fakeOwners{j: r.j}
-	m, err := New(Options{Client: r.dyn, Allowlist: allowlist(t, teamAAllowlist), MaxAgents: maxAgents, PublicBase: "http://kourier.test",
-		Owners: r.owners, OwnerOf: func(a Agent) string { return a.Key() + "/" + string(a.UID) },
-		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Timings: Timings{Retry: 20 * time.Millisecond, SyncWait: 5 * time.Second}})
+	content := cmp.Or(o.allowlist, teamAAllowlist)
+	m, err := New(Options{Client: r.dyn, Allowlist: allowlist(t, content), MaxAgents: cmp.Or(o.maxAgents, 100), PublicBase: "http://kourier.test",
+		Owners: r.owners, OwnerOf: func(a Agent) string { return a.Key() + "/" + string(a.UID) }, Workspace: r.ws,
+		Wrote: func(op, outcome string) { r.j.add("wrote %s %s", op, outcome) }, Foreign: func(n int) { r.ws.setForeign(n) },
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Timings: Timings{Retry: 20 * time.Millisecond, SyncWait: 5 * time.Second,
+			Now: r.clock.Now}})
 	if err != nil {
 		t.Fatal(err)
 	}

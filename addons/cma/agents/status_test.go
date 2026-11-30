@@ -119,3 +119,72 @@ func TestDoubling(t *testing.T) {
 		}
 	}
 }
+
+// The status says which agent an accepted object is served on: the spec's for one it names, with no version and no
+// Synced condition; the one the leader made for one it defines, with its version and Synced. A defined agent with no
+// agent yet is Pending, with a message that points at Synced. An object not accepted has no agent and no Synced. The
+// status round-trips through the object, and same tells each field apart.
+func TestStatusShowsTheAgent(t *testing.T) {
+	served := map[string]bool{"team-a/one": true}
+	for _, tc := range []struct {
+		name         string
+		reason       string
+		routed       map[string]bool
+		agent        agentStatus
+		wantID       string
+		wantVersion  int64
+		wantReady    string
+		readyText    string
+		wantSynced   string // "" for none, else its status
+		syncedReason string
+	}{
+		{"named", "", served, agentStatus{id: "agent_a1"}, "agent_a1", 0, ReasonServed, servedText, "", ""},
+		{"defined and synced", "", served, agentStatus{id: "agent_w1", version: 3, defined: true, syncReason: ReasonSynced, syncMessage: syncedText},
+			"agent_w1", 3, ReasonServed, servedText, "True", ReasonSynced},
+		{"defined, an update refused", "", served, agentStatus{id: "agent_w1", version: 3, defined: true, syncReason: ReasonAgentRefused,
+			syncMessage: cannotWriteText}, "agent_w1", 3, ReasonServed, servedText, "False", ReasonAgentRefused},
+		{"defined, not made yet", "", nil, agentStatus{defined: true, syncReason: ReasonWorkspaceError, syncMessage: retryingText},
+			"", 0, ReasonPending, unmadeText, "False", ReasonWorkspaceError},
+		{"defined, made, not yet restored", "", nil, agentStatus{id: "agent_w1", version: 1, defined: true, syncReason: ReasonSynced,
+			syncMessage: syncedText}, "agent_w1", 1, ReasonPending, pendingText, "True", ReasonSynced},
+		{"not accepted", ReasonIDNotAllowed, nil, agentStatus{id: "agent_w1", version: 1, defined: true, syncReason: ReasonSynced},
+			"", 0, ReasonNotAccepted, notAcceptedText, "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := verdict{namespace: "team-a", name: "one", generation: 4, reason: tc.reason, message: "refused"}
+			s := &snapshot{routed: tc.routed, agents: map[string]agentStatus{"team-a/one": tc.agent}, url: func(k string) string { return "u/" + k }}
+			got := desired(v, s, status{}, metav1.NewTime(t0))
+			if got.agentID != tc.wantID || got.agentVersion != tc.wantVersion {
+				t.Fatalf("agent %q version %d, want %q %d", got.agentID, got.agentVersion, tc.wantID, tc.wantVersion)
+			}
+			conds := byType(got.conditions)
+			if r := conds[ConditionReady]; r.Reason != tc.wantReady || r.Message != tc.readyText {
+				t.Fatalf("Ready %s %q, want %s %q", r.Reason, r.Message, tc.wantReady, tc.readyText)
+			}
+			synced, ok := conds[ConditionSynced]
+			if ok != (tc.wantSynced != "") || ok && (string(synced.Status) != tc.wantSynced || synced.Reason != tc.syncedReason ||
+				synced.ObservedGeneration != 4) {
+				t.Fatalf("Synced %+v (present %v), want %q %s", synced, ok, tc.wantSynced, tc.syncedReason)
+			}
+			obj := &unstructured.Unstructured{Object: got.object("team-a", "one").Object}
+			if back := currentStatus(obj); !back.same(got) {
+				t.Fatalf("the status read back %+v differs from the one written %+v", back, got)
+			}
+			for i, change := range []func(*status){
+				func(s *status) { s.agentID = "agent_other" },
+				func(s *status) { s.agentVersion++ },
+				func(s *status) {
+					// Synced added, or its reason changed.
+					s.conditions = append(s.conditions[:2:2], metav1.Condition{Type: ConditionSynced, Reason: "Other", ObservedGeneration: 4})
+				},
+			} {
+				other := got
+				other.conditions = append([]metav1.Condition(nil), got.conditions...)
+				change(&other)
+				if other.same(got) {
+					t.Fatalf("same misses change %d: %+v vs %+v", i, other, got)
+				}
+			}
+		})
+	}
+}

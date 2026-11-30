@@ -14,6 +14,10 @@
 // owner (OwnerOf), which starts clean. A standby only keeps its dispatcher, so that it serves at once if it takes over;
 // a standby forwards every request to the leader meanwhile. Only the leader writes each object's status (status.go).
 //
+// An object may define its agent (spec.agent) rather than name it: the leader then makes the agent in the Managed
+// Agents workspace, keeps it as the object says, serves the object on its ID, and archives it once no object defines it
+// (define.go).
+//
 // Nothing here reads a Secret: a ClaudeManagedAgent holds the digests of its callers' tokens, never a token.
 package agents
 
@@ -77,7 +81,10 @@ type Timings struct {
 	// StatusGap, StatusTick and StatusTimeout are the status writer's (see statusWriter): statusGap, statusTick and
 	// statusTimeout.
 	StatusGap, StatusTick, StatusTimeout time.Duration
-	// Now is the status writer's clock: time.Now.
+	// Resync is how often the leader writes each agent definition again: DefaultResync. SweepGap is the least time
+	// between the two sweeps that must agree before an agent is archived: DefaultSweepGap (define.go).
+	Resync, SweepGap time.Duration
+	// Now is the clock of the status writer and of the agent definitions: time.Now.
 	Now func() time.Time
 }
 
@@ -89,7 +96,8 @@ const DefaultSyncWait = 30 * time.Second
 // built.
 const retryInterval = 10 * time.Second
 
-// Options is what a Manager is made of. Client, Allowlist, Owners, OwnerOf, PublicBase and MaxAgents are required.
+// Options is what a Manager is made of. Client, Allowlist, Owners, OwnerOf, Workspace, PublicBase and MaxAgents are
+// required.
 type Options struct {
 	// Client reads ClaudeManagedAgents and writes their status: the dynamic client of the add-on's ServiceAccount.
 	Client dynamic.Interface
@@ -108,8 +116,17 @@ type Options struct {
 	// OwnerOf is the store owner of an agent, which its endpoint's requests run as. It names the object's uid, so that
 	// an object made again under its name is another owner.
 	OwnerOf func(Agent) string
+	// Workspace is the Managed Agents workspace's agents, which the leader makes, writes and archives for the objects
+	// that define their agent.
+	Workspace Workspace
 	// Refused, if set, is told of each request an agent's endpoint refuses, with the agent's owner.
 	Refused func(owner string, reason auth.Reason)
+	// Wrote, if set, is told of each write to the workspace's agents: op is WriteCreate, WriteUpdate or WriteArchive,
+	// and outcome OutcomeOK, OutcomeRefused (the workspace refused it) or OutcomeError.
+	Wrote func(op, outcome string)
+	// Foreign, if set, is told at each listing of the workspace how many agents carry an owner tag and another
+	// install's: agents another cluster made, or this one's before its CRD was made again.
+	Foreign func(n int)
 	// Log receives what the Manager does. Nil is slog.Default().
 	Log *slog.Logger
 	// Timings are the Manager's waits.
@@ -153,6 +170,11 @@ type Manager struct {
 	lastFP    string
 	lastEpoch uint64
 	retry     bool // something failed that a later pass must try again
+	// install is the CRD's uid, which Start reads before the loop starts: "" when its probe was inconclusive.
+	install string
+	// def is the agent definitions' state from the start of a takeover to the deposition, and nil otherwise
+	// (define.go).
+	def *definer
 }
 
 // entry is an agent of the served set, as the loop keeps it.
@@ -166,8 +188,8 @@ type entry struct {
 // New is a Manager of opts, which does nothing until it is started.
 func New(opts Options) (*Manager, error) {
 	switch {
-	case opts.Client == nil || opts.Allowlist == nil || opts.Owners == nil || opts.OwnerOf == nil:
-		return nil, errors.New("agents: Options.Client, Allowlist, Owners and OwnerOf are required")
+	case opts.Client == nil || opts.Allowlist == nil || opts.Owners == nil || opts.OwnerOf == nil || opts.Workspace == nil:
+		return nil, errors.New("agents: Options.Client, Allowlist, Owners, OwnerOf and Workspace are required")
 	case opts.MaxAgents < 1 || opts.PublicBase == "":
 		return nil, errors.New("agents: Options.MaxAgents and PublicBase are required")
 	}
@@ -177,6 +199,8 @@ func New(opts Options) (*Manager, error) {
 	t := &opts.Timings
 	t.SyncWait = cmpOr(t.SyncWait, DefaultSyncWait)
 	t.Retry = cmpOr(t.Retry, retryInterval)
+	t.Resync = cmpOr(t.Resync, DefaultResync)
+	t.SweepGap = cmpOr(t.SweepGap, DefaultSweepGap)
 	if t.Now == nil {
 		t.Now = time.Now
 	}
@@ -198,12 +222,14 @@ func cmpOr(d, def time.Duration) time.Duration {
 // add-on may not read ClaudeManagedAgents), then starts the informer and the re-read of the allowlist. It does not
 // wait for the informer to sync. On an error nothing runs, but Close must still be called.
 func (m *Manager) Start(ctx context.Context) error {
-	if err := probe(ctx, m.opts.Client); err != nil {
+	install, err := probe(ctx, m.opts.Client)
+	if err != nil {
 		if !errors.Is(err, errProbeInconclusive) {
 			return err
 		}
 		m.log.Warn("the API server did not answer at start; ClaudeManagedAgents are served once it does", "error", err)
 	}
+	m.install = install
 	m.watch = startWatch(m.opts.Client, m.nudge, m.log, m.ctx.Done())
 	// The informer's events of its first listing may reach the loop before it reports the sync, and a pass before the
 	// sync does nothing; so the sync nudges the loop too.
@@ -356,8 +382,8 @@ func (m *Manager) Close() {
 }
 
 // States counts the agents by state, for the agents gauge: served (the single agent, when there is one, and each
-// ClaudeManagedAgent routed), pending (accepted, and not yet routed: the leader has not restored it), and one state
-// for each reason of refusal (invalid_spec, id_not_allowed, agent_limit_reached).
+// ClaudeManagedAgent routed), pending (accepted, and not yet routed: the leader has not restored it, or not yet made
+// the agent it defines), and one state for each reason of refusal (invalid_spec, id_not_allowed, agent_limit_reached).
 func (m *Manager) States() map[string]int {
 	out := map[string]int{StateServed: 0, StatePending: 0, StateInvalidSpec: 0, StateIDNotAllowed: 0, StateAgentLimitReached: 0}
 	if m.opts.Legacy {
@@ -414,7 +440,7 @@ func (m *Manager) loop() {
 		case f := <-m.reqs:
 			f()
 		case <-tick.C:
-			if m.retry {
+			if m.retry || m.definitionsDue() {
 				m.pass(true)
 			}
 		}
@@ -429,8 +455,10 @@ func (m *Manager) loop() {
 // its status is serving, which the runtime sets after Restore returns). From then on the loop acts on the executor
 // with lead, until lead ends or the lead is deposed.
 func (m *Manager) takeOver(lead context.Context, synced bool) error {
+	// The agent definitions are the lead's from its first pass: a defined agent is served on its agent's ID.
+	m.def = newDefiner(lead, m.install)
 	if synced {
-		m.pass(true)
+		m.pass(true) //nolint:contextcheck // the pass's workspace calls run on lead, which m.def holds, as every later pass's do
 	}
 	var agents []Agent
 	for _, key := range slices.Sorted(maps.Keys(m.entries)) {
@@ -447,6 +475,7 @@ func (m *Manager) takeOver(lead context.Context, synced bool) error {
 		err = m.opts.Owners.RestoreAgents(lead, m.opts.Legacy, agents...)
 	}
 	if err != nil {
+		m.def = nil
 		return err
 	}
 	m.lead = lead
@@ -476,8 +505,16 @@ func (m *Manager) pass(force bool) {
 	// A takeover's first pass runs before m.lead is set, so it goes by the conditions the last leader wrote (holding).
 	sel := selectServed(objs, m.opts.Allowlist.Current(), m.opts.Legacy, m.opts.MaxAgents, m.holding(objs, m.leading()))
 	m.lastFP, m.lastEpoch, m.retry = fp, epoch, false
+	defining := m.defining()
+	if defining {
+		m.define(&sel, objs)
+	}
 	m.apply(sel)
 	m.publish(&sel)
+	if defining && m.defining() {
+		m.sweep()
+		m.schedule(sel)
+	}
 }
 
 // holding are the objects of objs that hold a place in the served set, by key and uid. A place is the object's (its
@@ -687,12 +724,24 @@ func (m *Manager) swap(change func(map[string]endpoint)) {
 // url is the agent key's public URL.
 func (m *Manager) url(key string) string { return m.opts.PublicBase + runtime.AgentsPath + key }
 
-// snapshot is what the loop last made: the verdict of each object, and which agents are routed, for the status
-// writer and the gauge. It does not change once published.
+// snapshot is what the loop last made: the verdict of each object, which agents are routed, and, on the leader, the
+// agent each accepted object is served on, for the status writer and the gauge. It does not change once published.
 type snapshot struct {
 	verdicts map[string]verdict
 	routed   map[string]bool
+	agents   map[string]agentStatus // by key, for the accepted objects; nil on a standby
 	url      func(key string) string
+}
+
+// agentStatus is what the status says of the agent an accepted object is served on.
+type agentStatus struct {
+	// id is the agent's ID: the spec's, or the one the leader made for the definition; "" while it has none.
+	id string
+	// version is the defined agent's version, as the last write or listing gave it; 0 for an agent the spec names.
+	version int64
+	// defined is set for an agent the spec defines, which alone has a Synced condition: syncReason and syncMessage.
+	defined                 bool
+	syncReason, syncMessage string
 }
 
 // publish publishes the verdicts of sel, or the last ones when sel is nil, with the routes as they are now, and wakes
@@ -710,11 +759,42 @@ func (m *Manager) publish(sel *selection) {
 			s.routed[key] = true
 		}
 	}
+	if m.def != nil {
+		s.agents = m.agentStatuses(s.verdicts)
+	}
 	m.snap.Store(s)
 	select {
 	case m.statusWake <- struct{}{}:
 	default:
 	}
+}
+
+// agentStatuses are the agents the accepted objects of verdicts are served on, as the leader knows them.
+func (m *Manager) agentStatuses(verdicts map[string]verdict) map[string]agentStatus {
+	out := map[string]agentStatus{}
+	for key, v := range verdicts {
+		if v.reason != "" || v.agent == nil {
+			continue
+		}
+		def := v.agent.Definition
+		if def == nil {
+			out[key] = agentStatus{id: v.agent.AgentID}
+			continue
+		}
+		as := agentStatus{defined: true, syncReason: ReasonPending, syncMessage: syncPendingText}
+		if wa, ok := m.def.index[def.Owner]; ok {
+			as.id, as.version = wa.ID, wa.Version
+		}
+		switch st := m.def.keys[def.Owner]; {
+		case st == nil:
+		case st.reason != "":
+			as.syncReason, as.syncMessage = st.reason, st.message
+		case st.generation == v.generation:
+			as.syncReason, as.syncMessage = ReasonSynced, syncedText
+		}
+		out[key] = as
+	}
+	return out
 }
 
 // digestSet is the set of digests, each sha256: and 64 lower-case hex digits, as Validate has checked.
@@ -732,6 +812,7 @@ func digestSet(digests []string) auth.Digests {
 // anew.
 func (m *Manager) depose() {
 	m.lead = nil
+	m.def = nil
 	clear(m.removed)
 	for _, e := range m.entries {
 		e.owned = false
