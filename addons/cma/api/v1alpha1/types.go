@@ -100,13 +100,14 @@ type ClaudeManagedAgentStatus struct {
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 }
 
-// The CEL rules of an agent definition copy rules of Validate and refuse nothing that Validate accepts. A string that
-// Validate reads as unset counts as unset here too: a missing field, or an empty string where the rule says so. Each
-// rule walks bounded lists only (the tools, their configs and the MCP servers) and none reads system, so the cost an
-// apiserver estimates for them stays small. A tool's type, an MCP server's type, an effort, a speed and a permission
-// policy are written as patterns and not as enums, and a name's least length as a pattern and not as minLength, so that
-// crd_test.go's evaluation of the schema needs no keyword beyond those it applies. (Not in the doc comments below,
-// which kubectl explain prints.)
+// The CEL rules of an agent definition copy rules of Validate and refuse nothing that Validate accepts, with one known
+// exception: an agentId written as "" beside agent is refused, by agentId's pattern and the one-of rule, and Validate,
+// which cannot tell "" from a field left out, accepts it. A string that Validate reads as unset counts as unset here
+// too: a missing field, or an empty string where the rule says so. Each rule walks bounded lists only (the tools, their
+// configs and the MCP servers) and none reads system, so the cost an apiserver estimates for them stays small. A tool's
+// type, an MCP server's type, an effort, a speed and a permission policy are written as patterns and not as enums, and
+// a name's least length as a pattern and not as minLength, so that crd_test.go's evaluation of the schema needs no
+// keyword beyond those it applies. (Not in the doc comments below, which kubectl explain prints.)
 
 // AgentDefinition is a Managed Agents agent as a ClaudeManagedAgent defines it: the Agents API's create request, field
 // for field, with its names in camelCase (mcp_servers is mcpServers, default_config is defaultConfig). The API's other
@@ -117,7 +118,7 @@ type ClaudeManagedAgentStatus struct {
 // +kubebuilder:validation:XValidation:rule="!has(self.mcpServers) || self.mcpServers.all(s, has(self.tools) && self.tools.exists_one(t, t.type == 'mcp_toolset' && has(t.mcpServerName) && t.mcpServerName == s.name))",message="every server of mcpServers must be named by exactly one mcp_toolset tool"
 type AgentDefinition struct {
 	// Name is the agent's name in the workspace: at most 256 characters. Left out, the add-on names the agent
-	// <namespace>/<name> of this resource.
+	// <namespace>/<name> of this resource, cut to 256 characters.
 	// +kubebuilder:validation:MaxLength=256
 	// +optional
 	Name string `json:"name,omitempty"`

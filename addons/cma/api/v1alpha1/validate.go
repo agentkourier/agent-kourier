@@ -26,12 +26,12 @@ import (
 //     domains of a web tool.
 //   - The Agents API's own, as the Managed Agents API reference states them (the SDK states none): maxName 256,
 //     maxDescription 2048 and maxSystem 100000 characters.
-//   - The add-on's, each sized so that one object stays far below what an apiserver stores: maxModelID 128 characters,
-//     as an ID; maxURL 2048 characters; maxMCPToolConfigs 64 for one mcp_toolset (the API's own cap is 256 tools across
-//     every toolset).
+//   - The add-on's, each sized so that one object stays far below what an apiserver stores: MaxModelIDLength, below;
+//     maxURL 2048 characters; maxMCPToolConfigs 64 for one mcp_toolset (the API's own cap is 256 tools across every
+//     toolset).
 //   - Those that the other rules make: maxTools 21, one agent_toolset_20260401 and one mcp_toolset for each of
-//     maxMCPServers servers; maxAgentToolConfigs 8, one for each of agentToolNames, which the schema holds by naming them
-//     and keeping the configs' names unique; maxDomainLength 253, the most a DNS name has.
+//     maxMCPServers servers; maxAgentToolConfigs 8, one for each of agentToolNames, which the schema holds by naming
+//     them and keeping the configs' names unique; maxDomainLength 253, the most a DNS name has.
 const (
 	maxDigests  = 4
 	maxVaultIDs = 16
@@ -39,7 +39,6 @@ const (
 	maxName             = 256
 	maxDescription      = 2048
 	maxSystem           = 100000
-	maxModelID          = 128
 	maxMCPServers       = 20
 	maxMCPServerName    = 255
 	maxURL              = 2048
@@ -80,6 +79,15 @@ const (
 	VaultIDPattern       = `^vlt_[A-Za-z0-9]+$`
 )
 
+// MaxModelIDLength is the most characters of spec.agent.model.id, 128, as an ID: the Anthropic Go SDK states no cap.
+// ModelIDPattern is the literal of modelIDPattern below, the shape of the Agents API's model IDs, such as
+// claude-opus-5-5. Both are exported for the operator's allowlist (package config), which holds the models it lets a
+// namespace use to the same cap and shape, so that it cannot name a model no ClaudeManagedAgent may carry.
+const (
+	MaxModelIDLength = 128
+	ModelIDPattern   = `^[a-z0-9][a-z0-9.-]*$`
+)
+
 // The shapes of the IDs and digests; each literal equals the Pattern marker of its field. The ID prefixes are those of
 // the Managed Agents API, as the Anthropic Go SDK (github.com/anthropics/anthropic-sdk-go/v2 v2.15.0) shows them: its
 // test of session creation names the agent agent_011CZkYpogX7uDKUyvBTophP and the environment
@@ -96,13 +104,12 @@ var (
 
 // The shapes of spec.agent's fields; each literal equals the Pattern marker of its field. Where a field has a few
 // values, the pattern lists them, and one that may be left out also takes the empty string, which reads as left out. A
-// name is one or more characters on one line. A model ID is the shape of the Agents API's model IDs, such as
-// claude-opus-5-5. An MCP server's URL is https:// and then a host, which may carry a port, with no user information,
-// which would be a credential in the resource, and no white space. A domain is a lower-case DNS name, the shape that
-// k8s.io/apimachinery's IsDNS1123Subdomain checks.
+// name is one or more characters on one line. A model ID is ModelIDPattern. An MCP server's URL is https:// and then a
+// host, which may carry a port, with no user information, which would be a credential in the resource, and no white
+// space. A domain is a lower-case DNS name, the shape that k8s.io/apimachinery's IsDNS1123Subdomain checks.
 var (
 	namePattern       = regexp.MustCompile(`^.+$`)
-	modelIDPattern    = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*$`)
+	modelIDPattern    = regexp.MustCompile(ModelIDPattern)
 	effortPattern     = regexp.MustCompile(`^(low|medium|high|xhigh|max)?$`)
 	speedPattern      = regexp.MustCompile(`^(standard|fast)?$`)
 	serverTypePattern = regexp.MustCompile(`^(url)?$`)
@@ -208,7 +215,7 @@ func (p *problems) agent(path string, d *AgentDefinition) {
 	if d.Model == nil {
 		p.add(path+".model", "required")
 	} else {
-		p.text(path+".model.id", d.Model.ID, true, maxModelID, modelIDPattern,
+		p.text(path+".model.id", d.Model.ID, true, MaxModelIDLength, modelIDPattern,
 			"lower-case letters, digits, '.' or '-', starting with a letter or digit")
 		p.text(path+".model.effort", d.Model.Effort, false, 0, effortPattern, "low, medium, high, xhigh or max")
 		p.text(path+".model.speed", d.Model.Speed, false, 0, speedPattern, "standard or fast")

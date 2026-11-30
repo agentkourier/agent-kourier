@@ -17,7 +17,7 @@ func TestLimitsPage(t *testing.T) {
 	limitsdoc.Count(t, "cma.agent-name", maxName)
 	limitsdoc.Count(t, "cma.agent-description", maxDescription)
 	limitsdoc.Count(t, "cma.agent-system", maxSystem)
-	limitsdoc.Count(t, "cma.agent-model-id", maxModelID)
+	limitsdoc.Count(t, "cma.agent-model-id", MaxModelIDLength)
 	limitsdoc.Count(t, "cma.agent-mcp-servers", maxMCPServers)
 	limitsdoc.Count(t, "cma.agent-mcp-server-name", maxMCPServerName)
 	limitsdoc.Count(t, "cma.agent-mcp-server-url", maxURL)

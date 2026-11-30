@@ -266,7 +266,7 @@ func TestSchemaCopiesTheGoRules(t *testing.T) {
 		{"spec.agent.description", "maxLength", root.at(t, "spec.agent.description").num("maxLength"), maxDescription},
 		{"spec.agent.system", "maxLength", root.at(t, "spec.agent.system").num("maxLength"), maxSystem},
 		{"spec.agent.model", "required", fmt.Sprint(root.at(t, "spec.agent.model").strings("required")), "[id]"},
-		{"spec.agent.model.id", "maxLength", root.at(t, "spec.agent.model.id").num("maxLength"), maxModelID},
+		{"spec.agent.model.id", "maxLength", root.at(t, "spec.agent.model.id").num("maxLength"), MaxModelIDLength},
 		{"spec.agent.model.id", "pattern", root.at(t, "spec.agent.model.id").str("pattern"), modelIDPattern.String()},
 		{"spec.agent.model.effort", "pattern", root.at(t, "spec.agent.model.effort").str("pattern"), effortPattern.String()},
 		{"spec.agent.model.speed", "pattern", root.at(t, "spec.agent.model.speed").str("pattern"), speedPattern.String()},
@@ -484,11 +484,11 @@ func (s schema) rules() []celRule {
 // TestSchemaHasOnlyEvaluatedKeywords fails when the schema, from its root and but for the status that the add-on
 // writes, gains a keyword that schemaProblems does not apply, such as a format, or a CEL rule other than those in
 // celRules (a rule on the kind's type lands on the root): the agreement tests below would then skip it in silence.
-// Apply it in schemaProblems, or leave the corpus's run on a real apiserver to hold it, and pin any literal it copies in
-// TestSchemaCopiesTheGoRules. A rule must also be safe to ship: a fixed message (a messageExpression could print a value
-// beyond the object) in ASCII, a fieldPath, if any, to a property of the node it is on, and no transition rule, which an
-// object stored before the rule would fail on every update. gofmt rewrites two apostrophes in a doc comment, where a
-// marker on a type sits, into a typographic quote, and a rule with one does not compile.
+// Apply it in schemaProblems, or leave the corpus's run on a real apiserver to hold it, and pin any literal it copies
+// in TestSchemaCopiesTheGoRules. A rule must also be safe to ship: a fixed message (a messageExpression could print a
+// value beyond the object) in ASCII, a fieldPath, if any, to a property of the node it is on, and no transition rule,
+// which an object stored before the rule would fail on every update. gofmt rewrites two apostrophes in a doc comment,
+// where a marker on a type sits, into a typographic quote, and a rule with one does not compile.
 func TestSchemaHasOnlyEvaluatedKeywords(t *testing.T) {
 	var walk func(path string, s schema)
 	walk = func(path string, s schema) {
@@ -646,8 +646,9 @@ func verdicts(t *testing.T, specSchema schema, a *ClaudeManagedAgent) (schemaRef
 }
 
 // TestSchemaAgreesWithValidate holds the schema to Validate on probes at the edges of each rule, and on the cases of
-// TestValidate but those of the metadata, both ways: the schema must refuse nothing Validate accepts (an apiserver would then refuse an object the
-// add-on serves), and since it copies each rule whole, it must accept nothing Validate refuses.
+// TestValidate but those of the metadata, both ways: the schema must refuse nothing Validate accepts (an apiserver
+// would then refuse an object the add-on serves), and since it copies each rule whole, it must accept nothing Validate
+// refuses.
 func TestSchemaAgreesWithValidate(t *testing.T) {
 	var accepted, refused int
 	probes := agreementProbes()
@@ -760,7 +761,7 @@ func agentProbes() []func(*ClaudeManagedAgent) {
 	for _, id := range every([]string{"a", "Z", "0", ".", "-", "_", " ", "\n"}, 2) {
 		add(func(d *AgentDefinition) { d.Model.ID = id })
 	}
-	for _, n := range []int{maxModelID - 1, maxModelID, maxModelID + 1, 600} {
+	for _, n := range []int{MaxModelIDLength - 1, MaxModelIDLength, MaxModelIDLength + 1, 600} {
 		add(func(d *AgentDefinition) { d.Model.ID = long("a", n) })
 	}
 	for _, effort := range []string{"", "low", "medium", "high", "xhigh", "max", "LOW", "none", " high", "high\n", "highmax"} {

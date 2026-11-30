@@ -141,7 +141,7 @@ func atEveryCap() *AgentDefinition {
 	d := &AgentDefinition{
 		Name:        long(maxName),
 		Description: long(maxDescription),
-		Model:       &AgentModel{ID: "claude-" + strings.Repeat("a", maxModelID-len("claude-")), Effort: "max", Speed: "fast"},
+		Model:       &AgentModel{ID: "claude-" + strings.Repeat("a", MaxModelIDLength-len("claude-")), Effort: "max", Speed: "fast"},
 		System:      long(maxSystem),
 	}
 	d.MCPServers, d.Tools = servers(maxMCPServers)
@@ -244,7 +244,7 @@ var validateCases = []validateCase{
 	}, []string{"spec.agentId"}},
 	{"no model", defined(func(d *AgentDefinition) { d.Model = nil }), []string{"spec.agent.model"}},
 	{"a model with no ID", defined(func(d *AgentDefinition) { d.Model.ID = "" }), []string{"spec.agent.model.id"}},
-	{"a model ID past the cap", defined(func(d *AgentDefinition) { d.Model.ID = strings.Repeat("a", maxModelID+1) }), []string{"spec.agent.model.id"}},
+	{"a model ID past the cap", defined(func(d *AgentDefinition) { d.Model.ID = strings.Repeat("a", MaxModelIDLength+1) }), []string{"spec.agent.model.id"}},
 	{"a model ID in upper case", defined(func(d *AgentDefinition) { d.Model.ID = "Claude-opus-5-5" }), []string{"spec.agent.model.id"}},
 	{"an effort the API has not", defined(func(d *AgentDefinition) { d.Model.Effort = "extreme" }), []string{"spec.agent.model.effort"}},
 	{"a speed the API has not", defined(func(d *AgentDefinition) { d.Model.Speed = "slow" }), []string{"spec.agent.model.speed"}},
@@ -426,13 +426,15 @@ func TestDefaultChangesNothing(t *testing.T) {
 	}
 	// A defined agent's fields left out stay left out: the add-on, not Default, names an agent with no name, and the
 	// API fills the rest.
-	for _, d := range []*AgentDefinition{prReviewer(), {Model: &AgentModel{ID: "claude-opus-5-5"}, MCPServers: []MCPServer{{Name: "s", URL: "https://s"}}}} {
+	sparse := func() *AgentDefinition {
+		return &AgentDefinition{Model: &AgentModel{ID: "claude-opus-5-5"}, MCPServers: []MCPServer{{Name: "s", URL: "https://s"}}}
+	}
+	for _, newDefinition := range []func() *AgentDefinition{prReviewer, sparse} {
 		c := valid()
-		c.Spec.AgentID, c.Spec.Agent = "", d
-		want := *d
+		c.Spec.AgentID, c.Spec.Agent = "", newDefinition()
 		c.Default()
-		if !reflect.DeepEqual(*c.Spec.Agent, want) {
-			t.Errorf("Default changed a defined agent: %+v, want %+v", *c.Spec.Agent, want)
+		if want := newDefinition(); !reflect.DeepEqual(c.Spec.Agent, want) {
+			t.Errorf("Default changed a defined agent: %s, want %s", specText(t, c), specText(t, &ClaudeManagedAgent{Spec: ClaudeManagedAgentSpec{Agent: want}}))
 		}
 	}
 }

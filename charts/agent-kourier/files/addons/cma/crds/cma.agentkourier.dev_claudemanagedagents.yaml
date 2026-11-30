@@ -132,7 +132,7 @@ spec:
                   name:
                     description: |-
                       Name is the agent's name in the workspace: at most 256 characters. Left out, the add-on names the agent
-                      <namespace>/<name> of this resource.
+                      <namespace>/<name> of this resource, cut to 256 characters.
                     maxLength: 256
                     type: string
                   system:
