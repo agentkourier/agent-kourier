@@ -118,13 +118,28 @@ ADAPTER_TOKEN="$(kubectl -n agent-kourier get secret cma-adapter-token -o jsonpa
 go run .
 ```
 
+The `define` scenario runs only when `ONLY` names it, and needs no adapter: it drives the workspace's agents API through
+the add-on's own client (`adapter.SDKAgents`), with a throwaway install tag that no cluster's add-on has. It makes an
+agent, runs a turn of it, checks that a changed update makes a new version and an unchanged one does not, that a session
+keeps its version while a new one gets the new version, and that an update without `model.effort` keeps the effort, then
+archives the agent and checks the workspace refuses its update. It archives what it made even when a check fails. It
+refuses to start, before any call, unless `ANTHROPIC_API_KEY`, `DEFINE_ENVIRONMENT_ID` and `DEFINE_MODEL` are all set,
+and spends model tokens and one sandbox session. Its offline test runs it against `internal/fakecma`.
+
+```sh
+cd addons/cma/livecheck
+ANTHROPIC_API_KEY=... DEFINE_ENVIRONMENT_ID=env_... DEFINE_MODEL=claude-haiku-4-5 ONLY=define go run .
+```
+
 CI runs the same through `make cma-test` (with Postgres), which also runs the tests of the shared kit's packages it
 links (`addons/kit`) under the add-on's module graph, and `make cma-lint`, and `make cma-image` builds the image.
 
 `make e2e-cma`, from the repository root, runs the add-on in a kind cluster of its own against `cmd/fakecma`, a fake
 Managed Agents API, and spends nothing: two teams' `ClaudeManagedAgent`s under an allowlist that names one, each team's
-token refused at the other's path, a `helm upgrade` that allows the second team with no restart of the add-on, a delete,
-and the API types' validation table and corpus sent to the API server, where Go and the CRD's schema must agree. It needs
+token refused at the other's path, a `helm upgrade` that allows the second team with no restart of the add-on, an agent
+defined in its resource (made, tagged, served, its prompt changed to a second version, and, once deleted, archived in the
+fake only after the 60-second sweep gap, so the run takes a minute more), a delete, and the API types' validation table
+and corpus sent to the API server, where Go and the CRD's schema must agree. It needs
 Docker, kind, kubectl, Helm 4 and Go, and leaves the cluster up; `make e2e-cma-down` deletes it. `hack/kind/cma/run.sh`
 lists the steps. CI does not run it.
 
