@@ -509,7 +509,7 @@ func TestAllowlistWatchStops(t *testing.T) {
 func TestAllowlistAgentDefinitions(t *testing.T) {
 	a, err := LoadAllowlist(writeAllowlist(t, `{
 		"team-a": {"environmentIds": ["env_011a"], "agentDefinitions": {
-			"models": ["claude-sonnet-5-5", "claude-haiku-5-5"], "mcpServerHosts": ["mcp.github.example.com"]}},
+			"models": ["claude-sonnet-5-5", "claude-haiku-5-5"], "mcpServerHosts": ["mcp.github.example.com", "kb.example.com"]}},
 		"team-b": {"agentIds": ["agent_011a"], "environmentIds": ["env_011a"]},
 		"team-c": {"agentDefinitions": {"models": ["claude-opus-5-5"]}},
 		"team-d": {"agentDefinitions": {"models": ["claude-opus-5-5"], "mcpServerHosts": []}}
@@ -544,6 +544,10 @@ func TestAllowlistAgentDefinitions(t *testing.T) {
 		{"team-a the host's parent", teamA.AllowsMCPHost("github.example.com"), false},
 		{"team-a the host with a port", teamA.AllowsMCPHost("mcp.github.example.com:443"), false},
 		{"team-a an empty host", teamA.AllowsMCPHost(""), false},
+		{"team-a the host with U+0130 for i", teamA.AllowsMCPHost("mcp.g\u0130thub.example.com"), false},
+		{"team-a the host with U+212A KELVIN SIGN for k", teamA.AllowsMCPHost("\u212Ab.example.com"), false},
+		{"team-a kb.example.com", teamA.AllowsMCPHost("kb.example.com"), true},
+		{"team-a kb.example.com in ASCII capitals", teamA.AllowsMCPHost("KB.EXAMPLE.COM"), true},
 		{"team-a still its environment", teamA.AllowsEnvironment("env_011a"), true},
 		{"team-b may not define", teamB.AllowsDefinition(), false},
 		{"team-b no model", teamB.AllowsModel("claude-sonnet-5-5"), false},

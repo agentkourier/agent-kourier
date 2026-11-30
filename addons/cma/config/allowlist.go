@@ -97,15 +97,14 @@ var (
 // sorted, since its order in the file means nothing.
 type Namespace struct {
 	agents, environments, vaults []string
-	// define is whether the entry has agentDefinitions; models and mcpHosts are its lists, empty without it.
-	define           bool
+	// models and mcpHosts are the lists of the entry's agentDefinitions, both empty without it; with it, models never is.
 	models, mcpHosts []string
 }
 
 // equal reports whether n and o allow the same IDs, and the same definitions.
 func (n Namespace) equal(o Namespace) bool {
 	return slices.Equal(n.agents, o.agents) && slices.Equal(n.environments, o.environments) && slices.Equal(n.vaults, o.vaults) &&
-		n.define == o.define && slices.Equal(n.models, o.models) && slices.Equal(n.mcpHosts, o.mcpHosts)
+		slices.Equal(n.models, o.models) && slices.Equal(n.mcpHosts, o.mcpHosts)
 }
 
 // AllowsAgent reports whether the namespace may name the CMA agent id.
@@ -119,16 +118,27 @@ func (n Namespace) AllowsVault(id string) bool { return slices.Contains(n.vaults
 
 // AllowsDefinition reports whether the namespace may define its agents (the entry has agentDefinitions), with a model
 // that AllowsModel allows and MCP servers whose hosts AllowsMCPHost allows.
-func (n Namespace) AllowsDefinition() bool { return n.define }
+func (n Namespace) AllowsDefinition() bool { return len(n.models) > 0 }
 
 // AllowsModel reports whether an agent the namespace defines may use the model id, exactly as the allowlist names it.
 func (n Namespace) AllowsModel(id string) bool { return slices.Contains(n.models, id) }
 
 // AllowsMCPHost reports whether an agent the namespace defines may name an MCP server at host: a host name, as
-// url.URL.Hostname returns it, with no port. A DNS name has no case, so host is compared in lower case; otherwise the
-// match is exact, and a subdomain of a listed host is not allowed.
+// url.URL.Hostname returns it, with no port. A DNS name's ASCII letters have no case, so host's are compared in lower
+// case; no other character is folded, so that a Unicode look-alike (U+0130 for 'i', U+212A for 'k') never matches.
+// Otherwise the match is exact, and a subdomain of a listed host is not allowed.
 func (n Namespace) AllowsMCPHost(host string) bool {
-	return slices.Contains(n.mcpHosts, strings.ToLower(host))
+	return slices.Contains(n.mcpHosts, asciiLower(host))
+}
+
+// asciiLower is s with 'A' to 'Z' mapped to 'a' to 'z', and every other character, Unicode letters included, kept.
+func asciiLower(s string) string {
+	return strings.Map(func(r rune) rune {
+		if 'A' <= r && r <= 'Z' {
+			return r + ('a' - 'A')
+		}
+		return r
+	}, s)
 }
 
 // Entries is one reading of the allowlist file: the namespaces it names, each with its entry. It does not change; a
@@ -350,7 +360,6 @@ func parseNamespace(i int, raw json.RawMessage) (Namespace, error) {
 		if ns.models, ns.mcpHosts, err = parseDefinitions(raw); err != nil {
 			return Namespace{}, fmt.Errorf("the allowlist's namespace %d: %w", i, err)
 		}
-		ns.define = true
 	}
 	return ns, nil
 }

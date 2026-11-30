@@ -576,9 +576,10 @@ addons:
       #   team-a: {environmentIds: [env_011...], agentDefinitions: {models: [claude-sonnet-5-5], mcpServerHosts: [mcp.example.com]}}
       # models are the model IDs such an agent may run on: required, 1 to 64, each named once, at most 128 characters of lower-case
       # letters, digits, '.' and '-', starting with a letter or digit. mcpServerHosts are the hosts its MCP server URLs may name:
-      # optional, at most 64, each named once, a lower-case DNS name of at most 253 characters, matched exactly (no wildcard, port or
-      # subdomain); with none, it may name no MCP server. A defined agent needs no agentIds; its environmentId and vaultIds are checked
-      # against the entry's lists as any other's. An entry without agentDefinitions may not define agents.
+      # optional, at most 64, each named once, a lower-case DNS name of at most 253 characters, matched exactly, ignoring ASCII letter
+      # case (no wildcard, port or subdomain); with none, it may name no MCP server. A defined agent needs no agentIds; its
+      # environmentId and vaultIds are checked against the entry's lists as any other's. An entry without agentDefinitions may not
+      # define agents.
       # The file is this map as JSON, at most 1 MiB, which no setting changes: past it the add-on does not start, and Kubernetes
       # refuses a ConfigMap whose data passes 1 MiB (a Kubernetes rule, not checked here against Kubernetes). IDs of 30 characters
       # make about 6.2 KiB of JSON for a namespace that names 64 of each kind, so about 160 such namespaces reach 1 MiB. An edit needs
