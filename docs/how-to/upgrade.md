@@ -1829,8 +1829,9 @@ schema are 0.10.1's ([release notes](../release-notes.md#version-0110)).
 
 - **The single agent runs at most 8 turns at once.** If the agent of `addons.cma.agentId` may run more turns than that
   at once, raise the bound before the upgrade: with managed agents off, set `CMA_MAX_RUNNING_TURNS_PER_AGENT` in
-  `addons.cma.extraEnv`, from 1 to 100; with them on, set `addons.cma.managedAgents.maxRunningTurnsPerAgent`. A message
-  past the bound is answered busy, and Agent Kourier sends it again after a backoff.
+  `addons.cma.extraEnv`, from 1 to 100; with them on, set `addons.cma.managedAgents.maxRunningTurnsPerAgent`. A new
+  message past the bound is answered busy, and Agent Kourier sends it again after a backoff; an answer to an approval
+  past it is not sent again: the approval reopens and the person answers again.
 - **Nothing else to do.** With `addons.cma.managedAgents.enabled` off, the default, the add-on keeps serving the single
   agent with its store, its sessions and its threads. The single agent is deprecated: to move it, see
   [Move from the single agent](connect-claude-managed-agents.md#move-from-the-single-agent).
@@ -1839,9 +1840,13 @@ schema are 0.10.1's ([release notes](../release-notes.md#version-0110)).
 ### Roll back from the release that serves many Claude Managed Agents
 
 - **Take `addons.cma.managedAgents` out of the values first.** The values schema of 0.10.1 has no such key under
-  `addons.cma` and refuses it, so `helm upgrade` to 0.10.1 with a values file that holds it fails to render.
+  `addons.cma` and refuses it, so `helm upgrade` to 0.10.1 with a values file that holds it fails to render. With
+  managed agents alone, 0.10.1 has no agent to serve: name the single agent (`addons.cma.agentId` and
+  `environmentId`), or set `addons.cma.enabled: false`.
 - **The `ClaudeManagedAgent` CRD and its resources stay**, since the chart keeps the CRD, but 0.10.1 serves none of them.
   Repoint or delete the AgentBackends and Bindings that name a resource's `status.url`.
 - **Agents the add-on made for resources that define them stay in the workspace**, unarchived: 0.10.1 neither reads
-  nor archives them. Delete the resources and wait for the archive before the rollback, or archive the agents in the
-  Claude console afterwards.
+  nor archives them. Delete the resources and wait for the archive before the rollback: the add-on logs
+  `archived an agent the add-on made that no object defines` for each, and counts it in
+  `agentkourier_cma_agent_writes_total{op="archive",outcome="ok"}` ([Archiving: sweeps](../reference/claude-managed-agents.md#archiving-sweeps)).
+  Or archive the agents in the Claude console afterwards.
