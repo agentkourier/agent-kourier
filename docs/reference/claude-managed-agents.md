@@ -11,8 +11,8 @@ names an agent made in the Claude console, or defines one, which the add-on make
 It is experimental: the single agent was tested against a self-hosted environment with a Haiku agent. On a build before
 the release (22 and 23 November 2026) it was also tested on Postgres with two replicas, where a leader killed during an
 approval left the standby to take over and complete the same task. The `ClaudeManagedAgent` resource is newer than those
-tests, and agents defined in the resource have run only against the repository's fake Managed Agents API. Cloud
-environments are untested.
+tests. On a build before the release (1 December 2026), one defined agent ran against a live self-hosted environment
+with Slack ([Defined agents](#defined-agents)). Cloud environments are untested.
 
 [Connect Claude Managed Agents](../how-to/connect-claude-managed-agents.md) installs it.
 [Add-ons](../explanation/add-ons.md) says what an add-on is.
@@ -294,7 +294,8 @@ could not read it then. Only an agent that carries this install's tag and an own
 install is known nothing is written and nothing archived. The add-on sets 2 of the 16 metadata keys that the
 [API reference](https://platform.claude.com/docs/en/api/beta/agents/create) and the Anthropic Go SDK's documentation allow an agent, and
 leaves the others alone: the [Claude Managed Agents documentation](https://platform.claude.com/docs/en/managed-agents/agent-setup#update-semantics) says the API
-merges metadata key by key. Neither has been tested here.
+merges metadata key by key. In a run against a live workspace the listing had both tags on an agent the add-on made;
+the merge and the limit of 16 keys have not been tested here.
 
 Until the create succeeds the resource is not served: `Ready=False` with the reason `Pending`, `Synced=False`, and its
 path answers 404. Once it succeeds the leader serves the resource on the new agent's ID and writes `status.agentId` and
@@ -307,7 +308,7 @@ path answers 404. Once it succeeds the leader serves the resource on the new age
 - **On a timer.** Every agent is written again every `5m`<!--addon-limit:cma.agent-resync--> after its last write, whether
   or not the resource changed, so an edit made in the Claude console lasts at most that long. The
   [Claude Managed Agents documentation](https://platform.claude.com/docs/en/managed-agents/agent-setup#update-semantics) says an update that changes nothing
-  makes no new version; this has not been tested here.
+  makes no new version, which a run against a live workspace confirmed.
 - **After a failure.** A failed write is tried again after `10s`<!--addon-limit:cma.agent-write-backoff-->, then twice as
   long each time, up to `5m`<!--addon-limit:cma.agent-write-backoff-cap-->. A write the workspace refused is tried again
   the same way. A new generation is written at once, whatever the wait. Each call to the workspace is cut at
@@ -315,8 +316,8 @@ path answers 404. Once it succeeds the leader serves the resource on the new age
 - **A refused update** keeps the resource served on the version its agent has, with `Synced=False`. A refused create
   leaves it not served.
 - **Versions and sessions.** Each session is created with the agent's ID, which gives it the agent's
-  [latest version](https://platform.claude.com/docs/en/managed-agents/sessions#creating-a-session) at that moment; the Anthropic Go
-  SDK's documentation says the session keeps that version. Neither has been tested here. A definition change retires no
+  [latest version](https://platform.claude.com/docs/en/managed-agents/sessions#creating-a-session) at that moment, and the session keeps
+  that version; a run against a live workspace confirmed both. A definition change retires no
   session: a thread with a session goes on with the version it started on, and a new one gets the latest.
 
 ### What a write sets
@@ -333,8 +334,9 @@ field; this has not been tested here.
   multiagent.
 
 `model.effort` is the exception: the [Claude Managed Agents documentation](https://platform.claude.com/docs/en/managed-agents/agent-setup#update-semantics)
-says that an update without it keeps the agent's last effort while `model.id` stays the same, and resets it to the new
-model's default when `model.id` changes; this has not been tested here. Set another level instead of removing it.
+says that an update without it keeps the agent's last effort while `model.id` stays the same, which a run against a
+live workspace confirmed, and resets it to the new model's default when `model.id` changes, which has not been tested
+here. Set another level instead of removing it.
 
 ### Archiving: sweeps
 
@@ -386,8 +388,9 @@ failed, but its session is not interrupted, and the stored contexts of a resourc
 
 - **Archived elsewhere.** When two listings at least `60s`<!--addon-limit:cma.agent-sweep-gap--> apart do not list the
   agent a resource is served on, the leader drops it, logs a WARN, and makes a new agent. The resource is served on the
-  new one, which retires its sessions on the old one. Between the two listings an update of the archived agent may be
-  refused, and `Synced` reads `AgentRefused`.
+  new one, which retires its sessions on the old one. Between the two listings the workspace refuses an update of the
+  archived agent with 400, and `Synced` reads `AgentRefused`. In a run against a live workspace, with no update due in
+  between, the new agent was made about 2 minutes after the archive.
 - **Gone.** An update the workspace answers with 404 drops the agent at once, and the next pass makes a new one, in the
   same way.
 
@@ -841,7 +844,7 @@ attribute `agentkourier.cma.agent` (the `agent` label's value), and each call to
 - **Self-hosted environments only.** Cloud environments are untested.
 - **A defined agent's effort cannot be removed.** Once `model.effort` is set, an update without it keeps it while
   `model.id` stays the same, as the [Claude Managed Agents documentation](https://platform.claude.com/docs/en/managed-agents/agent-setup#update-semantics)
-  says; this has not been tested here.
+  says and a run against a live workspace confirmed.
 - **A console edit of a defined agent lasts until the next write**, at most `5m`<!--addon-limit:cma.agent-resync-->.
 - **A deleted defined agent is archived after two sweeps** at least `60s`<!--addon-limit:cma.agent-sweep-gap--> apart, and
   the archive is final.
