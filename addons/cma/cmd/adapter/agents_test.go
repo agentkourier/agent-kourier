@@ -106,6 +106,9 @@ type statusApply struct {
 	status  map[string]any
 }
 
+// installUID is the uid of the fake cluster's ClaudeManagedAgent CRD: the install's ID.
+const installUID = "uid-crd-of-the-test-cluster"
+
 // fakeCluster is a Kubernetes API server with the ClaudeManagedAgent CRD, as client-go's dynamic fake serves it, that
 // takes a server-side apply of a status as the API server does for the fields the writer owns: it replaces them.
 type fakeCluster struct {
@@ -121,6 +124,7 @@ func newFakeCluster(t *testing.T, objs ...*unstructured.Unstructured) *fakeClust
 	t.Helper()
 	crd := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "apiextensions.k8s.io/v1", "kind": "CustomResourceDefinition"}}
 	crd.SetName(v1alpha1.CRDName)
+	crd.SetUID(installUID)
 	all := []k8sruntime.Object{crd}
 	for _, o := range objs {
 		all = append(all, o)
@@ -328,7 +332,7 @@ func startManaged(t *testing.T, env map[string]string, cluster *fakeCluster, log
 func startManagedWith(t *testing.T, env map[string]string, cluster *fakeCluster, log io.Writer, timings agents.Timings) {
 	t.Helper()
 	getenv := func(k string) string { return env[k] }
-	a := addon(getenv, adapter.API{NewBackend: newBackend, Kubernetes: cluster.kubernetes, Timings: timings})
+	a := addon(getenv, adapter.API{NewBackend: newBackend, Kubernetes: cluster.kubernetes, NewWorkspace: newWorkspace, Timings: timings})
 	cfg, own, err := runtime.Parse(a, getenv)
 	if err != nil {
 		t.Fatal(err)
@@ -797,7 +801,7 @@ func TestAgentsUnreadableAtStartExit(t *testing.T) {
 			env := managedEnv(t, teamsAllowlist)
 			getenv := func(k string) string { return env[k] }
 			var errOut bytes.Buffer
-			code := runtime.Command(addon(getenv, adapter.API{NewBackend: newBackend, Kubernetes: cluster.kubernetes, Timings: testTimings}),
+			code := runtime.Command(addon(getenv, adapter.API{NewBackend: newBackend, Kubernetes: cluster.kubernetes, NewWorkspace: newWorkspace, Timings: testTimings}),
 				nil, io.Discard, &errOut, getenv)
 			if code != runtime.ExitFailure || !strings.Contains(errOut.String(), `"msg":"adapter stopped"`) || !strings.Contains(errOut.String(), tc.want) {
 				t.Fatalf("exit %d, stderr %s; want %d and %q", code, errOut.String(), runtime.ExitFailure, tc.want)
@@ -869,7 +873,7 @@ func TestRestoreTimeoutServesTheSingleAgentAlone(t *testing.T) {
 	getenv := func(k string) string { return env[k] }
 	timings := testTimings
 	timings.SyncWait = 200 * time.Millisecond
-	a := addon(getenv, adapter.API{NewBackend: newBackend, Kubernetes: cluster.kubernetes, Timings: timings})
+	a := addon(getenv, adapter.API{NewBackend: newBackend, Kubernetes: cluster.kubernetes, NewWorkspace: newWorkspace, Timings: timings})
 	cfg, own, err := runtime.Parse(a, getenv)
 	if err != nil {
 		t.Fatal(err)

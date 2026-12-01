@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -23,7 +24,8 @@ const (
 	// ReasonInvalidSpec: the object fails Default and Validate, or does not decode.
 	ReasonInvalidSpec = "InvalidSpec"
 	// ReasonIDNotAllowed: the operator's allowlist does not name the namespace, or does not let it name an ID the spec
-	// names.
+	// names, or, for an agent the spec defines, does not let it define agents, or use the model or an MCP server host
+	// the definition names.
 	ReasonIDNotAllowed = "IDNotAllowed"
 	// ReasonAgentLimitReached: the agents already served, then the oldest, hold every place CMA_MAX_AGENTS gives.
 	ReasonAgentLimitReached = "AgentLimitReached"
@@ -43,8 +45,12 @@ type Agent struct {
 	UID types.UID
 	// Generation is the object's metadata.generation.
 	Generation int64
-	// AgentID and EnvironmentID are the CMA agent each new session runs, and the environment it runs in.
+	// AgentID and EnvironmentID are the CMA agent each new session runs, and the environment it runs in. For an agent
+	// the spec defines, AgentID is the agent the leader made for it (define.go), and empty until there is one.
 	AgentID, EnvironmentID string
+	// Definition is the agent the spec defines (spec.agent), with its name defaulted and its Owner tag set; nil for an
+	// agent the spec names by its ID. It shares nothing with the object it was read from.
+	Definition *Definition
 	// VaultIDs are the vaults each new session is created with, in order.
 	VaultIDs []string
 	// Digests are the caller token digests, sorted.
@@ -150,32 +156,59 @@ func decide(obj *unstructured.Unstructured, allow config.Entries) verdict {
 	slices.Sort(digests)
 	v.agent = &Agent{Namespace: v.namespace, Name: v.name, UID: v.uid, Generation: v.generation, AgentID: cma.Spec.AgentID,
 		EnvironmentID: cma.Spec.EnvironmentID, VaultIDs: slices.Clone(cma.Spec.VaultIDs), Digests: digests}
+	if d := cma.Spec.Agent; d != nil {
+		v.agent.Definition = definitionOf(v.namespace, v.name, v.uid, d)
+	}
 	return v
 }
 
 // notAllowed names each field of a's spec that the allowlist does not let a's namespace name, or says that it does not
-// name the namespace; "" when every ID is allowed. It names fields, never an ID.
+// name the namespace; "" when everything is allowed. An agent the spec names needs its agentId listed; one the spec
+// defines needs the namespace's agentDefinitions, with its model and the host of each MCP server's URL listed there. The
+// environment and the vaults are checked alike. It names fields, never a value.
 func notAllowed(a v1alpha1.ClaudeManagedAgent, allow config.Entries) string {
 	ns, ok := allow.Namespace(a.Namespace)
 	if !ok {
 		return "The operator's allowlist does not name this namespace."
 	}
-	var fields []string
-	if !ns.AllowsAgent(a.Spec.AgentID) {
-		fields = append(fields, "spec.agentId")
+	var clauses, models, hosts, ids []string
+	switch d := a.Spec.Agent; {
+	case d == nil:
+		if !ns.AllowsAgent(a.Spec.AgentID) {
+			ids = append(ids, "spec.agentId")
+		}
+	case !ns.AllowsDefinition():
+		clauses = append(clauses, "define agents (spec.agent)")
+	default:
+		if d.Model == nil || !ns.AllowsModel(d.Model.ID) {
+			models = append(models, "spec.agent.model.id")
+		}
+		for i, srv := range d.MCPServers {
+			if u, err := url.Parse(srv.URL); err != nil || !ns.AllowsMCPHost(u.Hostname()) {
+				hosts = append(hosts, fmt.Sprintf("spec.agent.mcpServers[%d].url", i))
+			}
+		}
 	}
 	if !ns.AllowsEnvironment(a.Spec.EnvironmentID) {
-		fields = append(fields, "spec.environmentId")
+		ids = append(ids, "spec.environmentId")
 	}
 	for i, id := range a.Spec.VaultIDs {
 		if !ns.AllowsVault(id) {
-			fields = append(fields, fmt.Sprintf("spec.vaultIds[%d]", i))
+			ids = append(ids, fmt.Sprintf("spec.vaultIds[%d]", i))
 		}
 	}
-	if len(fields) == 0 {
+	for _, c := range []struct {
+		what   string
+		fields []string
+	}{{"use the model in ", models}, {"use the host of ", hosts}, {"name the ID in ", ids}} {
+		if len(c.fields) > 0 {
+			clauses = append(clauses, c.what+strings.Join(c.fields, ", "))
+		}
+	}
+	if len(clauses) == 0 {
 		return ""
 	}
-	return "The operator's allowlist does not let this namespace name the ID in " + strings.Join(fields, ", ") + "."
+	return "The operator's allowlist does not let this namespace " + strings.Join(clauses, "; ") + "."
 }
 
 // problemText is the text of Validate's error: its problems, each naming a field, one after another.

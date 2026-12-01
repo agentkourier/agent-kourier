@@ -66,7 +66,8 @@ func allowlist(t *testing.T, content string) *config.Allowlist {
 	return a
 }
 
-const teamAAllowlist = `{"team-a": {"agentIds": ["agent_a1", "agent_a2"], "environmentIds": ["env_a"], "vaultIds": ["vlt_a1"]},
+const teamAAllowlist = `{"team-a": {"agentIds": ["agent_a1", "agent_a2"], "environmentIds": ["env_a"], "vaultIds": ["vlt_a1"],
+		"agentDefinitions": {"models": ["claude-opus-5-5"], "mcpServerHosts": ["mcp.example.com"]}},
 	"team-b": {"agentIds": ["agent_b"], "environmentIds": ["env_b"]}}`
 
 // Each object is decided alone: an accepted one is served, and one that does not validate, names an ID the allowlist
@@ -90,6 +91,23 @@ func TestSelectServedDecidesEachObjectAlone(t *testing.T) {
 			ReasonInvalidSpec, "spec.callerTokenDigests: required"},
 		{"a field of the wrong type", object("team-a", "four", t0, map[string]any{"agentId": 7, "environmentId": "env_a",
 			"callerTokenDigests": []any{digestA}}), ReasonInvalidSpec, "a field holds a value of the wrong type"},
+		{"a defined agent", object("team-a", "five", t0, definedSpec(modelOK, "https://"+hostOK+"/mcp", "https://MCP.Example.com:8443")), "", ""},
+		{"a defined agent in a namespace without agentDefinitions", object("team-b", "five", t0, map[string]any{"agent": definedSpec(modelOK)["agent"],
+			"environmentId": "env_b", "callerTokenDigests": []any{digestA}}), ReasonIDNotAllowed,
+			"does not let this namespace define agents (spec.agent)."},
+		{"a defined agent on a model not listed", object("team-a", "five", t0, definedSpec(modelOther)), ReasonIDNotAllowed,
+			"does not let this namespace use the model in spec.agent.model.id."},
+		{"a defined agent on hosts not listed", object("team-a", "five", t0, definedSpec(modelOK, "https://"+hostOK, "https://evil.example.com/mcp",
+			"https://mcp.example.com.evil.example.com")), ReasonIDNotAllowed,
+			"does not let this namespace use the host of spec.agent.mcpServers[1].url, spec.agent.mcpServers[2].url."},
+		{"a defined agent with every refusal", object("team-a", "five", t0, func() map[string]any {
+			s := definedSpec(modelOther, "https://evil.example.com")
+			s["environmentId"] = "env_b"
+			return s
+		}()), ReasonIDNotAllowed,
+			"does not let this namespace use the model in spec.agent.model.id; use the host of spec.agent.mcpServers[0].url; name the ID in spec.environmentId."},
+		{"a defined agent that is not valid", object("team-a", "six", t0, map[string]any{"agent": map[string]any{},
+			"environmentId": "env_a", "callerTokenDigests": []any{digestA}}), ReasonInvalidSpec, "spec.agent.model: required."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			good := object("team-a", "neighbour", t0.Add(time.Hour), spec("agent_a1", "env_a"))
@@ -105,7 +123,7 @@ func TestSelectServedDecidesEachObjectAlone(t *testing.T) {
 			if _, ok := sel.served["team-a/neighbour"]; !ok {
 				t.Fatal("the other agent is not served")
 			}
-			for _, id := range []string{"agent_a1", "agent_a2", "env_a", "env_b", "vlt_a1", "vlt_other"} {
+			for _, id := range []string{"agent_a1", "agent_a2", "env_a", "env_b", "vlt_a1", "vlt_other", modelOther, "evil.example.com"} {
 				if strings.Contains(v.message, id) {
 					t.Fatalf("the message %q shows the ID %s", v.message, id)
 				}

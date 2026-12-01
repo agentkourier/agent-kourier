@@ -12,7 +12,12 @@ It serves two kinds of agent:
   digests of the tokens that may call it. The add-on serves it at `/a2a/agents/<namespace>/<name>` once the operator's
   allowlist lets that namespace use those IDs, and writes the URL to the resource's `status.url`. Each agent has its own
   callers, its own sessions and its own bound on running turns. The add-on watches the resource and writes its status; it
-  has no right to read Secrets through the Kubernetes API.
+  has no right to read Secrets through the Kubernetes API. A resource names an agent made in the Claude console
+  (`agentId`), or defines one (`agent`): the leader then creates the agent in the workspace, tagged with the resource and
+  the UID of the cluster's CRD, writes the definition to it on each change and every 5 minutes, and archives it once two
+  sweeps at least 60 seconds apart find no resource that defines it (`agents/define.go`, over the workspace client in
+  `adapter/agents_sdk.go`). The allowlist's `agentDefinitions` says which namespaces may define agents, with which
+  models and MCP server hosts.
 - **The single agent** (`addons.cma.agentId` and `environmentId`), served at `/a2a` behind the token in
   `addons.cma.auth.tokenSecret`. It is deprecated: it still works, the add-on logs a WARN at start and the chart prints a
   note, and it will be removed no earlier than two minor releases after the release that deprecated it.
@@ -113,13 +118,29 @@ ADAPTER_TOKEN="$(kubectl -n agent-kourier get secret cma-adapter-token -o jsonpa
 go run .
 ```
 
+The `define` scenario runs only when `ONLY` names it, and needs no adapter: it drives the workspace's agents API through
+the add-on's own client (`adapter.SDKAgents`), with a throwaway install tag that no cluster's add-on has. It makes an
+agent, runs a turn of it, checks that a changed update makes a new version and an unchanged one does not, that a session
+keeps its version while a new one gets the new version, and that an update without `model.effort` keeps the effort, then
+archives the agent and checks the workspace refuses its update. It archives what it made even when a check fails. It
+refuses to start, before any call, unless `ANTHROPIC_API_KEY`, `DEFINE_ENVIRONMENT_ID` and `DEFINE_MODEL` are all set,
+and spends model tokens and two sandbox sessions, one of which runs a turn; it archives both. Its offline test runs it
+against `internal/fakecma`.
+
+```sh
+cd addons/cma/livecheck
+ANTHROPIC_API_KEY=... DEFINE_ENVIRONMENT_ID=env_... DEFINE_MODEL=claude-haiku-4-5 ONLY=define go run .
+```
+
 CI runs the same through `make cma-test` (with Postgres), which also runs the tests of the shared kit's packages it
 links (`addons/kit`) under the add-on's module graph, and `make cma-lint`, and `make cma-image` builds the image.
 
 `make e2e-cma`, from the repository root, runs the add-on in a kind cluster of its own against `cmd/fakecma`, a fake
 Managed Agents API, and spends nothing: two teams' `ClaudeManagedAgent`s under an allowlist that names one, each team's
-token refused at the other's path, a `helm upgrade` that allows the second team with no restart of the add-on, a delete,
-and the API types' validation table and corpus sent to the API server, where Go and the CRD's schema must agree. It needs
+token refused at the other's path, a `helm upgrade` that allows the second team with no restart of the add-on, an agent
+defined in its resource (made, tagged, served, its prompt changed to a second version, and, once deleted, archived in the
+fake only after the 60-second sweep gap, so the run takes a minute more), a delete, and the API types' validation table
+and corpus sent to the API server, where Go and the CRD's schema must agree. It needs
 Docker, kind, kubectl, Helm 4 and Go, and leaves the cluster up; `make e2e-cma-down` deletes it. `hack/kind/cma/run.sh`
 lists the steps. CI does not run it.
 

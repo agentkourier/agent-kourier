@@ -55,6 +55,8 @@ var cmaManagedRefusals = func() []refusal {
 	allowlist := func(entry string) []string {
 		return []string{"--set-json", "addons.cma.managedAgents.allowlist=" + entry}
 	}
+	// d is the location of team-a's agentDefinitions.
+	d := p + "/allowlist/team-a/agentDefinitions"
 	// long is an ID of one character more than the 128 a ClaudeManagedAgent's may have.
 	long := func(prefix string) string { return prefix + strings.Repeat("a", 129-len(prefix)) }
 	return []refusal{
@@ -90,6 +92,22 @@ var cmaManagedRefusals = func() []refusal {
 		{"an allowlist agent ID longer than 128", allowlist(`{"team-a":{"agentIds":["` + long("agent_") + `"]}}`), p + "/allowlist/team-a/agentIds/0", managed},
 		{"an allowlist environment ID longer than 128", allowlist(`{"team-a":{"environmentIds":["` + long("env_") + `"]}}`), p + "/allowlist/team-a/environmentIds/0", managed},
 		{"an allowlist vault ID longer than 128", allowlist(`{"team-a":{"vaultIds":["` + long("vlt_") + `"]}}`), p + "/allowlist/team-a/vaultIds/0", managed},
+		// An entry's agentDefinitions, which addons/cma/config's TestChartManagedAgentsLimits holds to the add-on's parser. Each
+		// names the exact location, so that a refusal of agentDefinitions itself does not pass for one of its lists.
+		{"agentDefinitions without models", allowlist(`{"team-a":{"agentDefinitions":{"mcpServerHosts":["mcp.example.com"]}}}`),
+			"at '" + d + "': missing property 'models'", managed},
+		{"agentDefinitions with no model", allowlist(`{"team-a":{"agentDefinitions":{"models":[]}}}`), "at '" + d + "/models': minItems", managed},
+		{"more models than the add-on takes", allowlist(`{"team-a":{"agentDefinitions":{"models":[` + strings.Join(models(65), ",") + `]}}}`),
+			"at '" + d + "/models': maxItems", managed},
+		{"an upper-case model", allowlist(`{"team-a":{"agentDefinitions":{"models":["claude-sonnet-5-5","Claude-haiku-5-5"]}}}`), "at '" + d + "/models/1'", managed},
+		{"an MCP host with a wildcard", allowlist(`{"team-a":{"agentDefinitions":{"models":["m"],"mcpServerHosts":["*.example.com"]}}}`),
+			"at '" + d + "/mcpServerHosts/0'", managed},
+		{"an MCP host with a port", allowlist(`{"team-a":{"agentDefinitions":{"models":["m"],"mcpServerHosts":["a.example.com","mcp.example.com:443"]}}}`),
+			"at '" + d + "/mcpServerHosts/1'", managed},
+		{"an upper-case MCP host", allowlist(`{"team-a":{"agentDefinitions":{"models":["m"],"mcpServerHosts":["MCP.example.com"]}}}`),
+			"at '" + d + "/mcpServerHosts/0'", managed},
+		{"an agentDefinitions key the add-on does not read", allowlist(`{"team-a":{"agentDefinitions":{"models":["m"],"tools":[]}}}`),
+			"at '" + d + "': additional properties 'tools' not allowed", managed},
 		// The two integer settings' bounds, which addons/cma/config's TestChartManagedAgentsLimits holds to the add-on's.
 		{"no agents", []string{"--set", "addons.cma.managedAgents.maxAgents=0"}, p + "/maxAgents", managed},
 		{"more agents than the add-on takes", []string{"--set", "addons.cma.managedAgents.maxAgents=501"}, p + "/maxAgents", managed},
@@ -118,6 +136,39 @@ func TestCMAManagedAgentsAllowlistIDsAtTheCap(t *testing.T) {
 	want := map[string][]string{"agentIds": {id("agent_")}, "environmentIds": {id("env_")}, "vaultIds": {id("vlt_")}}
 	if !reflect.DeepEqual(got["team-a"], want) {
 		t.Errorf("allowlist.json team-a = %v, want the three 128-character IDs", got["team-a"])
+	}
+}
+
+// models is n distinct model IDs, each quoted for JSON.
+func models(n int) []string {
+	out := make([]string, n)
+	for i := range out {
+		out[i] = fmt.Sprintf(`"claude-%d"`, i)
+	}
+	return out
+}
+
+// TestCMAManagedAgentsAllowlistDefinitions renders an entry's agentDefinitions with the 64 models the add-on takes, which
+// cmaManagedRefusals refuses at 65, and MCP hosts, into the allowlist file unchanged.
+func TestCMAManagedAgentsAllowlistDefinitions(t *testing.T) {
+	t.Parallel()
+	helmPath(t)
+	hosts := []string{"mcp.github.example.com", "kb.example.com"}
+	entry := `{"team-a":{"environmentIds":["env_x"],"agentDefinitions":{"models":[` + strings.Join(models(64), ",") +
+		`],"mcpServerHosts":["` + strings.Join(hosts, `","`) + `"]}}}`
+	objs := mustRender(t, "agent-kourier", "agent-kourier", "-f", values("cma-managed"),
+		"--set-json", "addons.cma.managedAgents.allowlist="+entry)
+	var cm corev1.ConfigMap
+	find(t, objs, "ConfigMap", "agent-kourier-cma-allowlist", &cm)
+	var got, want any
+	if err := json.Unmarshal([]byte(cm.Data["allowlist.json"]), &got); err != nil {
+		t.Fatalf("allowlist.json: %v", err)
+	}
+	if err := json.Unmarshal([]byte(entry), &want); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("allowlist.json = %s, want the values' allowlist unchanged: %s", cm.Data["allowlist.json"], entry)
 	}
 }
 

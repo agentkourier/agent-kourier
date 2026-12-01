@@ -45,19 +45,16 @@ const probeTimeout = 10 * time.Second
 
 // probe gets the CRD by name, lists one ClaudeManagedAgent and opens and closes a watch, each within probeTimeout, so
 // that a CRD that is not installed or a right that is missing is an error at start and not an informer that retries
-// for ever. It needs exactly what the chart grants: get on the one CRD, and list and watch on claudemanagedagents. Any
-// other failure, such as an API server that does not answer, is no reason to stop: it is returned wrapped in
-// errProbeInconclusive, and the informer retries.
-func probe(ctx context.Context, client dynamic.Interface) error {
+// for ever. It needs exactly what the chart grants: get on the one CRD, and list and watch on claudemanagedagents. It
+// returns the CRD's uid, the install's ID (define.go). Any other failure, such as an API server that does not answer,
+// is no reason to stop: it is returned wrapped in errProbeInconclusive, with no uid, and the informer retries.
+func probe(ctx context.Context, client dynamic.Interface) (string, error) {
 	call := func(f func(context.Context) error) error {
 		ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 		defer cancel()
 		return f(ctx)
 	}
-	err := call(func(ctx context.Context) error {
-		_, err := client.Resource(crdGVR).Get(ctx, v1alpha1.CRDName, metav1.GetOptions{})
-		return err
-	})
+	uid, err := crdUID(ctx, client)
 	var listed string
 	if err == nil {
 		err = call(func(ctx context.Context) error {
@@ -81,14 +78,25 @@ func probe(ctx context.Context, client dynamic.Interface) error {
 	}
 	switch {
 	case err == nil:
-		return nil
+		return uid, nil
 	case apierrors.IsNotFound(err):
-		return fmt.Errorf("%w: the API server does not serve %s; install the chart's CRD first: %w", ErrCRDsAbsent, v1alpha1.CRDName, err)
+		return "", fmt.Errorf("%w: the API server does not serve %s; install the chart's CRD first: %w", ErrCRDsAbsent, v1alpha1.CRDName, err)
 	case apierrors.IsForbidden(err) || apierrors.IsUnauthorized(err):
-		return fmt.Errorf("%w: the ServiceAccount needs get on the customresourcedefinition %s, and list and watch on %s in every namespace: %w",
+		return "", fmt.Errorf("%w: the ServiceAccount needs get on the customresourcedefinition %s, and list and watch on %s in every namespace: %w",
 			ErrAccessDenied, v1alpha1.CRDName, v1alpha1.Resource, err)
 	}
-	return fmt.Errorf("%w: %w", errProbeInconclusive, err)
+	return "", fmt.Errorf("%w: %w", errProbeInconclusive, err)
+}
+
+// crdUID gets the ClaudeManagedAgent CRD by name, within probeTimeout, and returns its uid.
+func crdUID(ctx context.Context, client dynamic.Interface) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
+	defer cancel()
+	crd, err := client.Resource(crdGVR).Get(ctx, v1alpha1.CRDName, metav1.GetOptions{})
+	if err != nil {
+		return "", err
+	}
+	return string(crd.GetUID()), nil
 }
 
 // errProbeInconclusive wraps a probe failure that says nothing of the CRD or the rights: the add-on starts, and its

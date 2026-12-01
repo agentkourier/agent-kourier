@@ -7,10 +7,21 @@
 // Unset, the checker sends X-User-Id instead, which only an adapter with AUTH_DISABLED=true accepts.
 //
 // The agent behind the adapter must have bash set to always_ask. Each scenario spends model tokens.
+//
+// The define scenario runs only when ONLY names it. It needs no adapter: it drives the workspace's agents API through
+// the add-on's own client (adapter.SDKAgents), as the leader does for a ClaudeManagedAgent that defines its agent, with a
+// throwaway install tag that no cluster's add-on has, so no add-on ever writes or archives the agent it makes:
+//
+//	ANTHROPIC_API_KEY=... DEFINE_ENVIRONMENT_ID=env_... DEFINE_MODEL=claude-haiku-4-5 ONLY=define go run .
+//
+// It refuses to start, before any call, unless all three are set. It makes one agent, runs one turn of it in the
+// environment, makes two sessions, and archives all three, even when a check fails.
 package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -18,7 +29,10 @@ import (
 	"time"
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
+	"github.com/anthropics/anthropic-sdk-go/v2"
 
+	"github.com/agentkourier/agent-kourier/addons/cma/adapter"
+	"github.com/agentkourier/agent-kourier/addons/cma/agents"
 	"github.com/agentkourier/agent-kourier/api/v1alpha1"
 	"github.com/agentkourier/agent-kourier/internal/agent"
 	"github.com/agentkourier/agent-kourier/internal/dialect"
@@ -37,15 +51,18 @@ func main() {
 	for _, s := range []struct {
 		name string
 		run  func(context.Context) error
+		// explicit is set for a scenario that runs only when ONLY names it.
+		explicit bool
 	}{
-		{"text", c.text},
-		{"allowed", c.allowed},
-		{"approve", c.approve},
-		{"continuity", c.continuity},
-		{"deny", c.deny},
-		{"cancel", c.cancel},
+		{"text", c.text, false},
+		{"allowed", c.allowed, false},
+		{"approve", c.approve, false},
+		{"continuity", c.continuity, false},
+		{"deny", c.deny, false},
+		{"cancel", c.cancel, false},
+		{"define", func(ctx context.Context) error { return runDefine(ctx, os.Getenv, nil) }, true},
 	} {
-		if only != "" && !strings.Contains(","+only+",", ","+s.name+",") {
+		if !selected(only, s.name, s.explicit) {
 			continue
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)
@@ -62,6 +79,13 @@ func main() {
 	if failed > 0 {
 		os.Exit(1)
 	}
+}
+
+// selected reports whether the scenario name runs under ONLY, a comma-separated list of names: every scenario but an
+// explicit one when ONLY is empty, and otherwise those it names.
+func selected(only, name string, explicit bool) bool {
+	named := strings.Contains(","+only+",", ","+name+",")
+	return named || (only == "" && !explicit)
 }
 
 type checker struct {
@@ -291,5 +315,262 @@ func (c *checker) cancel(ctx context.Context) error {
 	if task.Status.State != a2a.TaskStateCanceled {
 		return fmt.Errorf("after cancel: state %s", task.Status.State)
 	}
+	return nil
+}
+
+// defineEnv are the variables the define scenario needs, each of which it refuses to start without.
+var defineEnv = []string{"ANTHROPIC_API_KEY", "DEFINE_ENVIRONMENT_ID", "DEFINE_MODEL"}
+
+// definer is the define scenario: the workspace's agents through the add-on's client, and sessions of the agent it makes.
+type definer struct {
+	client      anthropic.Client
+	agents      *adapter.SDKAgents
+	environment string
+	model       string
+	// install is the throwaway kourier_install tag of the agent: no cluster's CRD has it as its UID.
+	install string
+	// sessions are the sessions made, archived at the end.
+	sessions []string
+	// say prints one line of what the scenario found.
+	say func(format string, args ...any)
+}
+
+// runDefine runs the define scenario with the variables getenv reads, refusing to start, before any call, unless every
+// one of defineEnv is set. client is the Anthropic client to use; nil makes one from the environment, which reads
+// ANTHROPIC_API_KEY (and ANTHROPIC_BASE_URL, when set). The key is never printed.
+func runDefine(ctx context.Context, getenv func(string) string, client *anthropic.Client) error {
+	var missing []string
+	for _, name := range defineEnv {
+		if getenv(name) == "" {
+			missing = append(missing, name)
+		}
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("the define scenario needs %s; unset: %s", strings.Join(defineEnv, ", "), strings.Join(missing, ", "))
+	}
+	if client == nil {
+		c := anthropic.NewClient()
+		client = &c
+	}
+	tag := make([]byte, 8)
+	if _, err := rand.Read(tag); err != nil {
+		return fmt.Errorf("make the install tag: %w", err)
+	}
+	d := &definer{client: *client, agents: &adapter.SDKAgents{Client: *client}, environment: getenv("DEFINE_ENVIRONMENT_ID"),
+		model: getenv("DEFINE_MODEL"), install: "livecheck-" + hex.EncodeToString(tag),
+		say: func(format string, args ...any) { fmt.Printf("     "+format+"\n", args...) }}
+	return d.run(ctx)
+}
+
+// run makes an agent tagged with d's install, and checks, in order: the listing shows it with its tags; a turn of a
+// session of it completes, and the session runs its first version; an update that changes the definition makes a new
+// version, and one that changes nothing makes none; the first session keeps its version, and a new one gets the new
+// version; an update without model.effort keeps the effort set before (or the workspace refuses an effort for the
+// model, which is said and not failed); and once archived, the agent is not listed and refuses an update. The agent and
+// the sessions are archived at the end whatever happened.
+func (d *definer) run(ctx context.Context) (err error) {
+	def := agents.Definition{
+		Name:    "Agent Kourier livecheck " + d.install,
+		Model:   agents.Model{ID: d.model},
+		System:  "Reply with exactly the word pong and nothing else. Do not use any tools.",
+		Owner:   "livecheck/define/" + d.install,
+		Install: d.install,
+	}
+	made, err := d.agents.Create(ctx, def)
+	if err != nil {
+		return fmt.Errorf("create the agent: %w", err)
+	}
+	archived := false
+	defer func() {
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+		sessions := &adapter.SDK{Client: d.client}
+		for _, id := range d.sessions {
+			if aerr := sessions.Archive(cleanup, id); aerr != nil {
+				err = errors.Join(err, fmt.Errorf("archive session %s: %w", id, aerr))
+			}
+		}
+		if !archived {
+			if aerr := d.agents.Archive(cleanup, made.ID); aerr != nil {
+				err = errors.Join(err, fmt.Errorf("archive agent %s: %w", made.ID, aerr))
+			}
+		}
+	}()
+	d.say("made agent %s, version %d, install tag %s", made.ID, made.Version, d.install)
+
+	if err := d.listed(ctx, made.ID, def, true); err != nil {
+		return err
+	}
+	first, reply, err := d.turn(ctx, made.ID, "Say pong.")
+	if err != nil {
+		return err
+	}
+	d.say("turn in session %s: %q", first, reply)
+	if err := d.sessionVersion(ctx, first, made.Version, "the first session, before any update"); err != nil {
+		return err
+	}
+
+	def.System = "Reply with exactly the word ping and nothing else. Do not use any tools."
+	changed, err := d.agents.Update(ctx, made.ID, def)
+	switch {
+	case err != nil:
+		return fmt.Errorf("update the system prompt: %w", err)
+	case changed.Version <= made.Version:
+		return fmt.Errorf("an update that changes the system prompt left the version at %d (was %d)", changed.Version, made.Version)
+	}
+	d.say("a changed system prompt made version %d", changed.Version)
+	same, err := d.agents.Update(ctx, made.ID, def)
+	switch {
+	case err != nil:
+		return fmt.Errorf("update with the same definition: %w", err)
+	case same.Version != changed.Version:
+		return fmt.Errorf("an update that changes nothing made version %d (was %d): the add-on's resync would make a version every 5 minutes", same.Version, changed.Version)
+	}
+	d.say("the same definition again kept version %d", same.Version)
+
+	if err := d.sessionVersion(ctx, first, made.Version, "the first session, after the update"); err != nil {
+		return err
+	}
+	second, err := d.session(ctx, made.ID)
+	if err != nil {
+		return err
+	}
+	if err := d.sessionVersion(ctx, second, changed.Version, "a session made after the update"); err != nil {
+		return err
+	}
+	if err := d.effort(ctx, made.ID, def); err != nil {
+		return err
+	}
+
+	if err := d.agents.Archive(ctx, made.ID); err != nil {
+		return fmt.Errorf("archive the agent: %w", err)
+	}
+	archived = true
+	if err := d.listed(ctx, made.ID, def, false); err != nil {
+		return err
+	}
+	_, err = d.agents.Update(ctx, made.ID, def)
+	var wsErr *agents.WorkspaceError
+	switch {
+	case err == nil:
+		return errors.New("the workspace took an update of the archived agent, want a refusal")
+	case !errors.As(err, &wsErr) || !wsErr.Refused:
+		return fmt.Errorf("an update of the archived agent failed otherwise than refused: %w", err)
+	}
+	d.say("archived; the workspace refuses its update (HTTP %d)", wsErr.Status)
+	return nil
+}
+
+// listed checks whether the workspace's listing, which leaves the archived out, has agent id with def's tags.
+func (d *definer) listed(ctx context.Context, id string, def agents.Definition, want bool) error {
+	list, err := d.agents.List(ctx)
+	if err != nil {
+		return fmt.Errorf("list the agents: %w", err)
+	}
+	for _, wa := range list {
+		if wa.ID != id {
+			continue
+		}
+		if !want {
+			return fmt.Errorf("the listing still has the archived agent %s", id)
+		}
+		if wa.Owner != def.Owner || wa.Install != def.Install {
+			return fmt.Errorf("the listing has agent %s with the tags %q and %q, want %q and %q", id, wa.Owner, wa.Install, def.Owner, def.Install)
+		}
+		return nil
+	}
+	if want {
+		return fmt.Errorf("the listing (%d agents) does not have agent %s", len(list), id)
+	}
+	return nil
+}
+
+// session makes a session of agent in d's environment, as the add-on does, and keeps it to archive.
+func (d *definer) session(ctx context.Context, agent string) (string, error) {
+	s := &adapter.SDK{Client: d.client, AgentID: agent, EnvironmentID: d.environment}
+	id, err := s.CreateSession(ctx, "Agent Kourier livecheck "+d.install, map[string]string{"livecheck": d.install})
+	if err != nil {
+		return "", fmt.Errorf("create a session: %w", err)
+	}
+	d.sessions = append(d.sessions, id)
+	return id, nil
+}
+
+// turn runs one turn of a new session of agent: it opens the event stream first, as the add-on does, sends text, and
+// waits for the session to idle with end_turn. It returns the session and the agent's text.
+func (d *definer) turn(ctx context.Context, agent, text string) (string, string, error) {
+	id, err := d.session(ctx, agent)
+	if err != nil {
+		return "", "", err
+	}
+	s := &adapter.SDK{Client: d.client}
+	stream, err := s.Stream(ctx, id)
+	if err != nil {
+		return id, "", fmt.Errorf("open the session's events: %w", err)
+	}
+	defer func() { _ = stream.Close() }()
+	if err := s.Send(ctx, id, adapter.Outbound{Message: &text}); err != nil {
+		return id, "", fmt.Errorf("send the message: %w", err)
+	}
+	var reply strings.Builder
+	for stream.Next() {
+		ev := stream.Current()
+		switch ev.Type {
+		case "agent.message":
+			for _, c := range ev.Content {
+				reply.WriteString(c.Text)
+			}
+		case "session.status_idle":
+			if ev.StopReason == nil || ev.StopReason.Type != "end_turn" {
+				return id, "", fmt.Errorf("the session idled with %+v, want end_turn", ev.StopReason)
+			}
+			if reply.Len() == 0 {
+				return id, "", errors.New("the turn ended with no text")
+			}
+			return id, strings.TrimSpace(reply.String()), nil
+		case "session.status_terminated":
+			return id, "", errors.New("the session terminated")
+		}
+	}
+	return id, "", fmt.Errorf("the event stream ended before the turn did: %w", stream.Err())
+}
+
+// sessionVersion checks that session runs version want of its agent.
+func (d *definer) sessionVersion(ctx context.Context, session string, want int64, what string) error {
+	got, err := d.client.Beta.Sessions.Get(ctx, session, anthropic.BetaSessionGetParams{})
+	if err != nil {
+		return fmt.Errorf("get session %s: %w", session, err)
+	}
+	if got.Agent.Version != want {
+		return fmt.Errorf("%s runs version %d of the agent, want %d", what, got.Agent.Version, want)
+	}
+	d.say("%s runs version %d", what, want)
+	return nil
+}
+
+// effort checks the documented limit that an effort, once set, cannot be cleared: it writes def with effort low, then
+// def without one, and checks the agent still has low. A workspace that refuses low for d's model is said, not failed.
+func (d *definer) effort(ctx context.Context, id string, def agents.Definition) error {
+	low := def
+	low.Model.Effort = "low"
+	if _, err := d.agents.Update(ctx, id, low); err != nil {
+		var wsErr *agents.WorkspaceError
+		if errors.As(err, &wsErr) && wsErr.Refused {
+			d.say("effort not checked: the workspace refused effort low for this model (HTTP %d)", wsErr.Status)
+			return nil
+		}
+		return fmt.Errorf("update with effort low: %w", err)
+	}
+	if _, err := d.agents.Update(ctx, id, def); err != nil {
+		return fmt.Errorf("update without effort: %w", err)
+	}
+	got, err := d.client.Beta.Agents.Get(ctx, id, anthropic.BetaAgentGetParams{})
+	if err != nil {
+		return fmt.Errorf("get the agent: %w", err)
+	}
+	if got.Model.Effort.Type != "low" {
+		return fmt.Errorf("an update without effort left effort %q, want low: the documented limit no longer holds", got.Model.Effort.Type)
+	}
+	d.say("an update without effort kept effort low, as documented")
 	return nil
 }

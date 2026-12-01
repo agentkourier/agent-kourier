@@ -1,0 +1,43 @@
+# a team's PR reviewer: every field of spec.agent, both kinds of tool, a domain list, and a vault for the MCP server
+apiVersion: cma.agentkourier.dev/v1alpha1
+kind: ClaudeManagedAgent
+metadata:
+  name: pr-reviewer
+  namespace: team-a
+spec:
+  agent:
+    name: team-a PR reviewer
+    description: Reviews pull requests for team-a's services.
+    model:
+      id: claude-sonnet-5-5
+      effort: high
+    system: |
+      You review pull requests for team-a. Read the diff, run the tests with bash,
+      and reply with a short verdict and the findings that block a merge.
+    mcpServers:
+      - type: url
+        name: github
+        url: https://mcp.github.example.com/mcp
+    tools:
+      - type: agent_toolset_20260401
+        defaultConfig:
+          permissionPolicy: {type: always_allow}
+        configs:
+          - name: bash
+            permissionPolicy: {type: always_ask}
+          - name: web_search
+            enabled: false
+          - name: web_fetch
+            allowedDomains: [docs.example.com, pkg.go.dev]
+      - type: mcp_toolset
+        mcpServerName: github
+        defaultConfig:
+          permissionPolicy: {type: always_ask}
+        configs:
+          - name: get_pull_request
+            permissionPolicy: {type: always_allow}
+  vaultIds:
+    - vlt_011CZkZDLs7fYzm1hXNPeRjv
+  environmentId: env_011CZkZ9X2dpNyB7HsEFoRfW
+  callerTokenDigests:
+    - sha256:de7b3ff4fe2c0d2f03e9077723f14a24911c1e6a4a849da8c49ac54699ab8d25

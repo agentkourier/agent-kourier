@@ -7,11 +7,11 @@ require (
 	github.com/agentkourier/agent-kourier v0.0.0
 	github.com/agentkourier/agent-kourier/addons/cma v0.0.0
 	github.com/agentkourier/agent-kourier/addons/kit v0.0.0-00010101000000-000000000000
+	github.com/anthropics/anthropic-sdk-go/v2 v2.16.0
 )
 
 require (
 	github.com/a2aproject/a2a-go v0.3.15 // indirect
-	github.com/anthropics/anthropic-sdk-go/v2 v2.15.0 // indirect
 	github.com/bahlo/generic-list-go v0.2.0 // indirect
 	github.com/beorn7/perks v1.0.1 // indirect
 	github.com/buger/jsonparser v1.1.2 // indirect

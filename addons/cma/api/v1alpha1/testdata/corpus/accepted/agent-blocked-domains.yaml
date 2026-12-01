@@ -1,0 +1,25 @@
+# a defined agent whose web_search skips some domains, with every permission policy
+apiVersion: cma.agentkourier.dev/v1alpha1
+kind: ClaudeManagedAgent
+metadata:
+  name: agent-blocked-domains
+  namespace: team-a
+spec:
+  agent:
+    model: {id: claude-haiku-5-5, speed: fast}
+    tools:
+      - type: agent_toolset_20260401
+        defaultConfig:
+          enabled: true
+          permissionPolicy: {type: auto}
+        configs:
+          - name: web_search
+            blockedDomains: [ads.example.com, tracker.example.net]
+          - name: bash
+            permissionPolicy: {type: always_ask}
+          - name: write
+            enabled: false
+            permissionPolicy: {type: always_allow}
+  environmentId: env_011CZkZ9X2dpNyB7HsEFoRfW
+  callerTokenDigests:
+    - sha256:de7b3ff4fe2c0d2f03e9077723f14a24911c1e6a4a849da8c49ac54699ab8d25
