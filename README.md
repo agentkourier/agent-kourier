@@ -167,7 +167,7 @@ A broker can even have no app of its own and serve only the teams'
 The custom resource install of [Install with Helm](docs/how-to/install-with-helm.md#install-on-custom-resources): a
 broker with no Slack app of its own, and a team that brings its own. Recorded on a kind cluster with the
 [echo agent](examples/recipes/echo-agent/agent/README.md) as the team's agent. The wait for the Binding to turn Ready,
-about 15 seconds here, is cut.
+about 25 seconds here, is cut.
 
 - **Chat credentials you choose.** When every Binding names the broker's own
   `ChatConnection`, there is one set of chat credentials (on Slack, one app's tokens; on
