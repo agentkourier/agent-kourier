@@ -4,12 +4,14 @@ What changed in each release, newest first, and what you must do about it. The s
 [Upgrade](how-to/upgrade.md), which has a section for each change that needs one; this page says what changed and points to it.
 
 
-## Claude Managed Agents: one add-on, many agents
+## Version 0.11.0
 
 The experimental Claude Managed Agents add-on serves many agents. A team declares its agent as a `ClaudeManagedAgent` in
 its own namespace, the operator's allowlist says which agent, environment and vault IDs each namespace may name, and the
-add-on serves each accepted one at a path of its own, to the callers whose token digests it lists. The single agent of
-`addons.cma.agentId` is deprecated. Agent Kourier itself, its CRDs and its database schema do not change.
+add-on serves each accepted one at a path of its own, to the callers whose token digests it lists. A resource may also
+define its agent, which the add-on then makes, keeps in sync and archives in the workspace. The single agent of
+`addons.cma.agentId` is deprecated. Agent Kourier itself, its CRDs and its database schema do not change. The AX add-on
+still builds on AX v0.4.0-rc.2.
 
 ### Breaking changes
 
@@ -18,7 +20,8 @@ add-on serves each accepted one at a path of its own, to the callers whose token
   answered busy (`-32004`): Agent Kourier sends a new message again after a backoff, and for an answer to an approval
   reopens the approval so the person answers again. Raise it with `addons.cma.managedAgents.maxRunningTurnsPerAgent`
   when managed agents are on, or with `CMA_MAX_RUNNING_TURNS_PER_AGENT` in `addons.cma.extraEnv` when they are off
-  ([Limits](reference/limits.md#claude-managed-agents-add-on)).
+  ([Limits](reference/limits.md#claude-managed-agents-add-on),
+  [the upgrade](how-to/upgrade.md#upgrade-to-the-release-that-serves-many-claude-managed-agents)).
 - **None other.** With `addons.cma.managedAgents.enabled` off, the chart renders the objects 0.10.1 rendered, apart from
   the version labels, the release's image digests and the words of one comment, and the single agent keeps its store,
   its sessions and its threads.
@@ -109,10 +112,18 @@ add-on serves each accepted one at a path of its own, to the callers whose token
   thread whose AgentBackend moves from `/a2a` to that URL starts a new session, without the old history
   ([Move from the single agent](how-to/connect-claude-managed-agents.md#move-from-the-single-agent)).
 
+### Other changes
+
+- **An independence notice.** The README, the chart's README and the footer of every page of this site say that
+  Agent Kourier is an independent open-source project, not affiliated with, sponsored by or endorsed by the companies
+  whose products it names.
+
 ### Dependencies
 
 - **The Claude Managed Agents add-on** adds `k8s.io/client-go` and `k8s.io/apimachinery` to its module, at the versions
   Agent Kourier's module pins. Agent Kourier's own modules and images do not change for this.
+- **The Claude Managed Agents add-on** moves the Anthropic Go SDK from v2.15.0 to v2.16.0. Agent Kourier's own modules
+  and the base images are 0.10.1's.
 
 ## Version 0.10.1
 

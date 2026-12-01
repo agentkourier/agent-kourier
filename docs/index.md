@@ -50,8 +50,8 @@ thread. Replies and questions come back in the same thread, and the session surv
 </div>
 </div>
 
-!!! note "Status: v0.10.1"
-    The current release is `0.10.1`: install the published chart and image with [Install with Helm](how-to/install-with-helm.md).
+!!! note "Status: v0.11.0"
+    The current release is `0.11.0`: install the published chart and image with [Install with Helm](how-to/install-with-helm.md).
     The `v1alpha1` resource format can change before 1.0. The [release notes](release-notes.md) say what changed in each release.
 
     New in 0.10.1: the experimental Claude Managed Agents add-on no longer fails a turn whose session idles on a sandbox

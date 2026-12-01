@@ -4,7 +4,7 @@ For an operator running the Helm chart: at the end, Agent Kourier runs a newer r
 audit log intact, and you know how to roll back.
 
 Each release publishes a signed multi-arch image and a chart whose default image is that image by digest, as
-[Install with Helm](install-with-helm.md#the-release) describes. The current release is `0.10.1`. To run a build that is not
+[Install with Helm](install-with-helm.md#the-release) describes. The current release is `0.11.0`. To run a build that is not
 released, see [Build from source](install-with-helm.md#build-from-source).
 
 The [release notes](../release-notes.md) say what each release changed and what is breaking. 0.2.0 makes custom resources the chart's default, so a
@@ -1821,3 +1821,27 @@ in the source for its release tag.
 - **An approval prompt that this release posted and 0.6.0 ends** gets 0.6.0's ending, with each tool's arguments in
   full. 0.6.0 reads the stored request and ignores the mark this release adds to it (read in the source of 0.6.0, not
   run).
+
+## Upgrade to the release that serves many Claude Managed Agents
+
+This release changes only the experimental Claude Managed Agents add-on. Agent Kourier itself, its CRDs and its database
+schema are 0.10.1's ([release notes](../release-notes.md#version-0110)).
+
+- **The single agent runs at most 8 turns at once.** If the agent of `addons.cma.agentId` may run more turns than that
+  at once, raise the bound before the upgrade: with managed agents off, set `CMA_MAX_RUNNING_TURNS_PER_AGENT` in
+  `addons.cma.extraEnv`, from 1 to 100; with them on, set `addons.cma.managedAgents.maxRunningTurnsPerAgent`. A message
+  past the bound is answered busy, and Agent Kourier sends it again after a backoff.
+- **Nothing else to do.** With `addons.cma.managedAgents.enabled` off, the default, the add-on keeps serving the single
+  agent with its store, its sessions and its threads. The single agent is deprecated: to move it, see
+  [Move from the single agent](connect-claude-managed-agents.md#move-from-the-single-agent).
+- **To serve many agents**, follow [Connect Claude Managed Agents](connect-claude-managed-agents.md).
+
+### Roll back from the release that serves many Claude Managed Agents
+
+- **Take `addons.cma.managedAgents` out of the values first.** The values schema of 0.10.1 has no such key under
+  `addons.cma` and refuses it, so `helm upgrade` to 0.10.1 with a values file that holds it fails to render.
+- **The `ClaudeManagedAgent` CRD and its resources stay**, since the chart keeps the CRD, but 0.10.1 serves none of them.
+  Repoint or delete the AgentBackends and Bindings that name a resource's `status.url`.
+- **Agents the add-on made for resources that define them stay in the workspace**, unarchived: 0.10.1 neither reads
+  nor archives them. Delete the resources and wait for the archive before the rollback, or archive the agents in the
+  Claude console afterwards.
