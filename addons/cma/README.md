@@ -26,8 +26,8 @@ It is experimental. The single agent was tested against a self-hosted CMA enviro
 cluster) with a Haiku agent, and, on a build before the release (22 and 23 November 2026), on Postgres with two replicas,
 where a leader killed during an approval left the standby to take over and complete the same task. It has not been run
 against a cloud environment. Managed agents are tested here against client-go's fake dynamic client and a fake CMA, and
-the chart's rendering of them against golden files. On a build before the release (1 December 2026), one defined agent
-ran against a live self-hosted environment with a Haiku agent, installed from the published chart on kind, with Slack:
+the chart's rendering of them against golden files. On a build before the release (1 December 2026), one defined Haiku agent
+ran against a live self-hosted environment, installed from the published release candidate's chart on kind, with Slack:
 a turn with a bash approval, an edit to a new version (the thread already open kept the old one, a new thread got the new
 one), the 5-minute write undoing a console edit, a console archive replaced by a new agent about 2 minutes later, and
 the archive about a minute after the resource was deleted. `livecheck` (`ONLY=define`) checks the agents API itself.

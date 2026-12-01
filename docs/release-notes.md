@@ -83,9 +83,11 @@ add-on serves each accepted one at a path of its own, to the callers whose token
 - **What the resource cannot hold.** Skills, multiagent, an execution identity, custom tools, metadata and the model's
   `inferenceGeo`. Every write sends no skills and the default execution identity (the service account), and every
   update sends a null multiagent; the Anthropic Go SDK's documentation says the API then clears them or stores its
-  defaults. An update without `model.effort` keeps the agent's effort while its model stays the same, as the
-  [Claude Managed Agents documentation](https://platform.claude.com/docs/en/managed-agents/agent-setup#update-semantics) says, so a set effort is changed, not removed.
-  Neither has been tested here.
+  defaults. An agent the add-on made, read back from a live workspace, had no skills, a null multiagent and the service
+  account as its execution identity; that an update clears values set in the console has not been tested here. An update without `model.effort`
+  keeps the agent's effort while its model stays the same, as the
+  [Claude Managed Agents documentation](https://platform.claude.com/docs/en/managed-agents/agent-setup#update-semantics) says and a run against a live
+  workspace confirmed, so a set effort is changed, not removed.
 - **MCP servers are reached by Anthropic**, not by the environment's worker, so a server only the cluster can reach is
   not reached ([MCP servers](reference/claude-managed-agents.md#mcp-servers)).
 - **New metrics.** `agentkourier_cma_agent_writes_total{op,outcome}` and `agentkourier_cma_foreign_agents{state}`, and

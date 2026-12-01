@@ -11,8 +11,8 @@ names an agent made in the Claude console, or defines one, which the add-on make
 It is experimental: the single agent was tested against a self-hosted environment with a Haiku agent. On a build before
 the release (22 and 23 November 2026) it was also tested on Postgres with two replicas, where a leader killed during an
 approval left the standby to take over and complete the same task. The `ClaudeManagedAgent` resource is newer than those
-tests, and agents defined in the resource have run only against the repository's fake Managed Agents API. Cloud
-environments are untested.
+tests. On a build before the release (1 December 2026), one defined agent ran against a live self-hosted environment
+with Slack ([Defined agents](#defined-agents)). Cloud environments are untested.
 
 [Connect Claude Managed Agents](../how-to/connect-claude-managed-agents.md) installs it.
 [Add-ons](../explanation/add-ons.md) says what an add-on is.
@@ -294,8 +294,8 @@ could not read it then. Only an agent that carries this install's tag and an own
 install is known nothing is written and nothing archived. The add-on sets 2 of the 16 metadata keys that the
 [API reference](https://platform.claude.com/docs/en/api/beta/agents/create) and the Anthropic Go SDK's documentation allow an agent, and
 leaves the others alone: the [Claude Managed Agents documentation](https://platform.claude.com/docs/en/managed-agents/agent-setup#update-semantics) says the API
-merges metadata key by key. A live workspace lists both tags back on an agent the add-on made; the merge and the
-limit of 16 keys have not been tested here.
+merges metadata key by key. In a run against a live workspace the listing had both tags on an agent the add-on made;
+the merge and the limit of 16 keys have not been tested here.
 
 Until the create succeeds the resource is not served: `Ready=False` with the reason `Pending`, `Synced=False`, and its
 path answers 404. Once it succeeds the leader serves the resource on the new agent's ID and writes `status.agentId` and
