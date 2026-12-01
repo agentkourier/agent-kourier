@@ -10,7 +10,12 @@ site_description: >-
 repo_url: https://github.com/agentkourier/agent-kourier
 repo_name: agentkourier/agent-kourier
 edit_uri: edit/main/docs/
-copyright: Agent Kourier is licensed under the Apache License 2.0.
+# Material puts this in the footer of every page: the license, then the independence notice.
+copyright: >-
+  Agent Kourier is licensed under the Apache License 2.0.<br> Agent Kourier is an independent open-source project, not
+  affiliated with, sponsored by or endorsed by the companies whose products it names, among them Anthropic, Slack
+  (Salesforce), Microsoft, Google, Atlassian and Linear. Claude, Claude Managed Agents, Slack, Microsoft Teams, GitHub,
+  Google AX, Jira, Bitbucket, Linear and the other product names here are their owners' names and marks.
 
 docs_dir: docs
 # The brand kit and the spike notes live in docs/ for the repository, not for the site.
