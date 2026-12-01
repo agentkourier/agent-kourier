@@ -558,8 +558,8 @@ agent's new version, and `Synced` comes back to `True` with the new `observedGen
 
 - **Threads keep their version.** An edit does not end any session. A session created with an agent's ID gets the
   agent's [latest version](https://platform.claude.com/docs/en/managed-agents/sessions#creating-a-session) at that moment, and
-  the Anthropic Go SDK's documentation says it keeps it (not yet tested here): a thread that already has a session goes
-  on with the old prompt and tools, and a new thread gets the new version.
+  keeps it, which a run against a live workspace confirmed: a thread that already has a session goes on with the old
+  prompt and tools, and a new thread gets the new version.
 - **The resource wins.** Each write sends the whole definition: a field you remove is sent null or empty (the
   description, the system prompt, the tools, the MCP servers), and the settings the resource has no field for are sent
   too, on every write: no skills, the default execution identity (the service account), and, on an update, a null
@@ -567,11 +567,13 @@ agent's new version, and `Synced` comes back to `True` with the new `observedGen
   value clears a field, and the Anthropic Go SDK's that the service account is the default identity; this has not been
   tested here.
 - **Effort is the exception.** The [Claude Managed Agents documentation](https://platform.claude.com/docs/en/managed-agents/agent-setup#update-semantics) says
-  that an update without `model.effort` keeps the agent's last effort while `model.id` stays the same, and resets it to
-  the new model's default when `model.id` changes; this has not been tested here. To change it, set another level.
+  that an update without `model.effort` keeps the agent's last effort while `model.id` stays the same, which a run
+  against a live workspace confirmed, and resets it to the new model's default when `model.id` changes, which has not
+  been tested here. To change it, set another level.
 - **An edit made in the Claude console** lasts until the next write: the leader writes every definition again every 5
   minutes, whether or not the resource changed. The [Claude Managed Agents documentation](https://platform.claude.com/docs/en/managed-agents/agent-setup#update-semantics) says
-  that an update that changes nothing makes no new version; this has not been tested here.
+  that an update that changes nothing makes no new version, which a run against a live workspace confirmed: the
+  writes every 5 minutes add no versions.
 - **A refused edit** keeps the agent served on the version it has, with `Synced=False` and the reason `AgentRefused`.
   Fix the resource and apply.
 - **Moving between `agentId` and `agent`**, either way, changes the agent the resource is served on, and so archives its

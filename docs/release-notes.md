@@ -68,8 +68,8 @@ add-on serves each accepted one at a path of its own, to the callers whose token
   with the resource and the install (the UID of the `ClaudeManagedAgent` CRD), serves the resource on it, writes the
   definition again on each change and every 5 minutes, so an edit made in the Claude console lasts at most that long,
   and archives it once two sweeps at least 60 seconds apart find no resource that defines it. An archive
-  [cannot be undone](https://platform.claude.com/docs/en/managed-agents/agent-setup#archive-an-agent). A definition change ends no session: the
-  Anthropic Go SDK's documentation says each keeps the version it was created on, which has not been tested here
+  [cannot be undone](https://platform.claude.com/docs/en/managed-agents/agent-setup#archive-an-agent). A definition change ends no session: each keeps the version it was
+  created on, which a run against a live workspace confirmed
   ([Defined agents](reference/claude-managed-agents.md#defined-agents)).
 - **Status.** `status.agentId` and `status.agentVersion`, and a `Synced` condition for a defined agent, with the reasons
   `Synced`, `Pending`, `AgentRefused` and `WorkspaceError`, whose messages never quote the definition or the workspace's
