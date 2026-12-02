@@ -1,0 +1,13 @@
+name: a failed pipeline
+binding: agent-kourier/ci-failures
+message:
+  bot: B0REPLACEME
+  title: 'Pipeline FAILED - web-build'
+  link: 'https://ci.example.com/pipelines/web-build/runs/1423'
+  fallback: '[FAILED] web-build on main (#1423) | https://ci.example.com/pipelines/web-build/runs/1423'
+  body: 'Stage test failed after 4m12s. 3 tests failed.'
+  footer: 'ci-bot'
+expect:
+  outcome: matched
+  trigger: 0
+  fields: {state: FAILED, pipeline: web-build, key: web-build on main}
