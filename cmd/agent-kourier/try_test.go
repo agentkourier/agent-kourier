@@ -753,3 +753,35 @@ func TestTryNoTurnWinsOverTheAgentCheck(t *testing.T) {
 		t.Errorf("run = %d, stderr %q; want %d", code, stderr.String(), exitNoTurn)
 	}
 }
+
+// When the check cannot read a header Secret of the AgentBackend, the report names that Secret's file, and the token, which was
+// read, as read.
+func TestTryAgentHeaderSecretUnreadable(t *testing.T) {
+	config := t.TempDir()
+	for _, name := range []string{"agentbackend.yaml", "binding.yaml", "chatconnection.yaml"} {
+		data, err := os.ReadFile(filepath.Join(githubConfig, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if name == "agentbackend.yaml" {
+			data = bytes.Replace(data, []byte("  dialect: a2a\n"), []byte("  dialect: a2a\n  headers:\n    - {name: X-Team, valueSecretRef: {name: team-header}}\n"), 1)
+		}
+		if err := os.WriteFile(filepath.Join(config, name), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	secrets := t.TempDir()
+	writeSecret(t, secrets, tokenFile, 0o600, tryToken)
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"try", "--config", config, "--sample", "github/pull_request.opened", "--agent", "--secrets", secrets,
+		"--agent-url", newTryAgent(t, true, tryToken)}, "dev", &stdout, &stderr, env{}.get)
+	want := `agent    CredentialsUnreadable: the Secret "team-header" behind header "X-Team" of the AgentBackend does not exist in namespace acme-webhooks
+         cause: `
+	tail := "\n         token  from <secrets>/" + tokenFile + "\n         looked for <secrets>/acme-webhooks/team-header/token\n"
+	if code != exitAgentBad || !strings.Contains(stdout.String(), want) || !strings.Contains(stdout.String(), tail) || stderr.Len() > 0 {
+		t.Errorf("run = %d, stdout\n%s\nstderr %q; want %d and an agent block with\n%s\n...%s", code, stdout.String(), stderr.String(), exitAgentBad, want, tail)
+	}
+	if strings.Contains(stdout.String(), secrets) || strings.Contains(stdout.String(), "CANARY") {
+		t.Errorf("the output names the secrets directory or a token:\n%s", stdout.String())
+	}
+}

@@ -10,6 +10,8 @@ import (
 	"slices"
 
 	"github.com/agentkourier/agent-kourier/api/v1alpha1"
+	"github.com/agentkourier/agent-kourier/internal/audit"
+	"github.com/agentkourier/agent-kourier/internal/bindingcheck"
 	"github.com/agentkourier/agent-kourier/internal/broker"
 	"github.com/agentkourier/agent-kourier/internal/config"
 	"github.com/agentkourier/agent-kourier/internal/identity"
@@ -83,6 +85,9 @@ func CheckAgent(ctx context.Context, req AgentRequest) (*AgentReport, error) {
 		return nil, fmt.Errorf("check the agent of Binding %s: %w", name, err)
 	}
 	out.Reason, out.Message, out.Cause = string(outcome.Reason), outcome.Message, outcome.Cause
+	if outcome.Reason == bindingcheck.ReasonCredentialsUnreadable {
+		out.UnreadableFile = unreadableFile(ctx, rb, reader)
+	}
 	if card != nil {
 		out.Card = &CardReport{Name: card.Name}
 		if len(card.SupportedInterfaces) > 0 && card.SupportedInterfaces[0] != nil {
@@ -177,6 +182,27 @@ func precheckSecrets(ctx context.Context, rb config.ResolvedBinding, r identity.
 	}
 	return r, inputError(problems)
 }
+
+// unreadableFile is the file, "<namespace>/<name>/<key>", of the Secret the Binding's credentials could not be read from, or nil when
+// what failed is no Secret. It reads the credentials as the check did, through identity.Source, which stops at the first Secret it
+// cannot use (the token, then each header's in order), and takes that Secret from the identity.SecretError it returns.
+func unreadableFile(ctx context.Context, rb config.ResolvedBinding, r identity.SecretReader) *string {
+	src, err := identity.New(rb.Binding, rb.Backend, r, discardAudit{}, identity.Options{})
+	if err != nil {
+		return nil
+	}
+	var se *identity.SecretError
+	if _, err := src.Credentials(ctx); !errors.As(err, &se) {
+		return nil
+	}
+	return new(path.Join(se.Namespace, se.Name, se.Key))
+}
+
+// discardAudit is the identity.Auditor of unreadableFile, which sends nothing and so has nothing to record.
+type discardAudit struct{}
+
+// AgentCall implements identity.Auditor.
+func (discardAudit) AgentCall(context.Context, audit.Actor, audit.Call) error { return nil }
 
 // staticSnapshot is a broker.Snapshots that serves one Snapshot.
 type staticSnapshot struct{ snap *config.Snapshot }

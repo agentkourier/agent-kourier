@@ -187,8 +187,9 @@ func TestCheckAgentFailures(t *testing.T) {
 		t.Parallel()
 		agent := newAgent(t, true, fakeToken)
 		got := check(t, agent.URL, &secrets{})
-		if got.Reason != "CredentialsUnreadable" || got.Message != `the token Secret "github-review-agent-bearer" does not exist in namespace acme-webhooks` {
-			t.Errorf("got %s: %s", got.Reason, got.Message)
+		if got.Reason != "CredentialsUnreadable" || got.Message != `the token Secret "github-review-agent-bearer" does not exist in namespace acme-webhooks` ||
+			got.UnreadableFile == nil || *got.UnreadableFile != githubToken {
+			t.Errorf("got %s: %s, unreadable %v; want the token file %s", got.Reason, got.Message, got.UnreadableFile, githubToken)
 		}
 		if n := agent.requests.Load(); n != 0 {
 			t.Errorf("the agent got %d requests with no token to send", n)
@@ -282,7 +283,7 @@ func TestCheckAgentReadsHeaderSecretsInTheBackendsNamespace(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got.Reason != "OK" || agent.header.Load() != "team-a" {
+			if got.Reason != "OK" || agent.header.Load() != "team-a" || got.UnreadableFile != nil {
 				t.Errorf("CheckAgent = %s: %s; the agent got X-Team %q", got.Reason, got.Message, agent.header.Load())
 			}
 
@@ -296,8 +297,9 @@ func TestCheckAgentReadsHeaderSecretsInTheBackendsNamespace(t *testing.T) {
 			if tc.namespace != "acme-webhooks" {
 				want = "a Secret behind a header of the AgentBackend cannot be read; the operator's log has the cause"
 			}
-			if got.Reason != "CredentialsUnreadable" || got.Message != want {
-				t.Errorf("without the header Secret: %s: %s; want %s", got.Reason, got.Message, want)
+			// try names the file it looked for, in any namespace: the files are the caller's own.
+			if got.Reason != "CredentialsUnreadable" || got.Message != want || got.UnreadableFile == nil || *got.UnreadableFile != file {
+				t.Errorf("without the header Secret: %s: %s, unreadable %v; want %s and %s", got.Reason, got.Message, got.UnreadableFile, want, file)
 			}
 		})
 	}

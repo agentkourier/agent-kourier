@@ -177,6 +177,7 @@
     "urlReplaced": true,
     "backendURL": "http://github-review-agent.github-agent.svc.cluster.local:8080",
     "tokenFile": "acme-webhooks/github-review-agent-bearer/token",
+    "unreadableFile": null,
     "reason": "CredentialsRejected",
     "message": "the backend answered 401",
     "cause": "",

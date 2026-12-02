@@ -385,7 +385,7 @@ func wrapped(w io.Writer, text string) {
 }
 
 // writeAgent writes the agent check: the broker's reason and message, the cause it keeps out of the status, where the token was
-// read, the URL, and that the check is not the broker's own route to the agent.
+// read, where the Secret that could not be read was looked for, the URL, and that the check is not the broker's own route to the agent.
 func writeAgent(w io.Writer, a *tryout.AgentReport) {
 	indented := func(text string) { _, _ = fmt.Fprintln(w, sectionIndent+text) }
 	if a.Reason == string(bindingcheck.ReasonOK) && a.Card != nil {
@@ -399,10 +399,11 @@ func writeAgent(w io.Writer, a *tryout.AgentReport) {
 	switch {
 	case a.TokenFile == nil:
 		indented("token  none: the Binding names no token Secret")
-	case a.Reason == "CredentialsUnreadable":
-		indented("looked for " + secretsShown + "/" + *a.TokenFile)
-	default:
+	case a.UnreadableFile == nil || *a.UnreadableFile != *a.TokenFile: // the check reads the token first
 		indented("token  from " + secretsShown + "/" + *a.TokenFile)
+	}
+	if a.UnreadableFile != nil {
+		indented("looked for " + secretsShown + "/" + *a.UnreadableFile)
 	}
 	if a.URLReplaced {
 		indented("URL replaced by --agent-url (the AgentBackend names " + a.BackendURL + ")")
