@@ -25,6 +25,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -82,6 +83,8 @@ type Set struct {
 // Resolve uses the same prefix for its problems with the objects of the Set Load returns.
 // A missing directory gives an error wrapping fs.ErrNotExist. Each problem with the config wraps ErrInvalid, and so
 // does a missing directory.
+//
+// It decodes as LoadFiles does, reading each file when its turn comes.
 func Load(ctx context.Context, dir string) (*Set, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -91,15 +94,79 @@ func Load(ctx context.Context, dir string) (*Set, error) {
 		}
 		return nil, err
 	}
-	l := &loader{set: &Set{}, seen: map[identity]string{}}
+	var names []string
 	for _, e := range entries {
-		if !isConfigFile(e.Name()) {
+		if isConfigFile(e.Name()) {
+			names = append(names, e.Name())
+		}
+	}
+	return load(ctx, names, func(name string) ([]byte, error) { return readFile(filepath.Join(dir, name)) })
+}
+
+// File is one config file given by its bytes: its name, as Load would find it in a directory, and its content.
+type File struct {
+	Name string
+	Data []byte
+}
+
+// LoadFiles is Load over files given by their bytes, for a caller with no directory to read, such as agent-kourier try. It
+// reads the files whose names Load reads (*.yaml and *.yml, not starting with "."), in the order of their names, and decodes
+// them as Load does, with the same problems in the same order and the same cap on each file, maxFileSize: a larger file is a
+// problem with the config. A name given twice is a problem too. It sets no cap on the number of files or their total size,
+// which are the caller's to bound. It keeps no reference to files.
+func LoadFiles(ctx context.Context, files []File) (*Set, error) {
+	byName := map[string][]byte{}
+	var names, repeated []string
+	for _, f := range files {
+		if !isConfigFile(f.Name) {
 			continue
 		}
+		if _, dup := byName[f.Name]; dup {
+			repeated = append(repeated, f.Name)
+			continue
+		}
+		byName[f.Name] = f.Data
+		names = append(names, f.Name)
+	}
+	slices.Sort(names)
+	set, err := load(ctx, names, func(name string) ([]byte, error) {
+		if data := byName[name]; len(data) <= maxFileSize {
+			return data, nil
+		}
+		return nil, errTooLarge
+	})
+	if len(repeated) == 0 || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return set, err
+	}
+	var errs []error // one list with the load's problems, so that each problem is one error of the join
+	var j interface{ Unwrap() []error }
+	if errors.As(err, &j) {
+		errs = j.Unwrap()
+	} else if err != nil {
+		errs = []error{err}
+	}
+	for _, name := range slices.Compact(slices.Sorted(slices.Values(repeated))) {
+		errs = append(errs, invalid{fmt.Errorf("%s: the name is given more than once", name)})
+	}
+	return nil, errors.Join(errs...)
+}
+
+// errTooLarge is the problem with a file past maxFileSize.
+var errTooLarge = fmt.Errorf("file is larger than %d bytes", maxFileSize)
+
+// load decodes the files names, in order, reading each through read when its turn comes: Load's and LoadFiles' one loop.
+func load(ctx context.Context, names []string, read func(name string) ([]byte, error)) (*Set, error) {
+	l := &loader{set: &Set{}, seen: map[identity]string{}}
+	for _, name := range names {
 		if err := ctx.Err(); err != nil {
 			return nil, fmt.Errorf("load config: %w", err)
 		}
-		l.file(dir, e.Name())
+		data, err := read(name)
+		if err != nil {
+			l.fail(name, err)
+			continue
+		}
+		l.file(name, data)
 	}
 	if len(l.errs) > 0 {
 		return nil, errors.Join(l.errs...)
@@ -141,12 +208,8 @@ func (l *loader) fail(loc string, errs ...error) {
 	}
 }
 
-func (l *loader) file(dir, name string) {
-	data, err := readFile(filepath.Join(dir, name))
-	if err != nil {
-		l.fail(name, err)
-		return
-	}
+// file decodes the documents of the file name, whose content is data.
+func (l *loader) file(name string, data []byte) {
 	r := utilyaml.NewYAMLReader(bufio.NewReader(bytes.NewReader(data)))
 	// The reader drops the separator that ends each document, so each starts one line
 	// after the previous one's last.
@@ -354,7 +417,7 @@ func readFile(path string) ([]byte, error) {
 		return nil, err
 	}
 	if len(data) > maxFileSize {
-		return nil, fmt.Errorf("file is larger than %d bytes", maxFileSize)
+		return nil, errTooLarge
 	}
 	return data, nil
 }
