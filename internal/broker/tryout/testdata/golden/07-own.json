@@ -1,0 +1,37 @@
+{
+  "schema": "try/v1",
+  "binding": "acme-webhooks/github-reviews",
+  "connection": "acme-webhooks/github",
+  "platform": "webhook",
+  "input": {
+    "kind": "webhook",
+    "format": "json",
+    "source": "own.json"
+  },
+  "signatureChecked": false,
+  "problems": [],
+  "message": null,
+  "decode": {
+    "outcome": "self",
+    "reason": "",
+    "channel": "acme/widgets",
+    "bindingChannel": "acme/widgets",
+    "channelMatched": true,
+    "thread": "",
+    "actor": "acme-review-agent",
+    "actorFrom": "/sender/login",
+    "identity": "acme-review-agent",
+    "delivery": "",
+    "deliveryHeader": "X-GitHub-Delivery",
+    "deliveryAbsent": true,
+    "deliveryInvalid": false,
+    "fields": null
+  },
+  "verdict": null,
+  "firstTurn": null,
+  "agent": null,
+  "expect": null,
+  "notes": [
+    "signature not checked: try reads a file, not a signed request"
+  ]
+}

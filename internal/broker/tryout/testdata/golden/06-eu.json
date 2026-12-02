@@ -1,0 +1,49 @@
+{
+  "schema": "try/v1",
+  "binding": "agent-kourier/sre-triage",
+  "connection": "agent-kourier/slack",
+  "platform": "slack",
+  "input": {
+    "kind": "message",
+    "format": "case",
+    "source": "eu.yaml"
+  },
+  "signatureChecked": false,
+  "problems": [],
+  "message": {
+    "sender": "bot B0REPLACEME",
+    "title": "FIRING (1) - KubePersistentVolumeFillingUp",
+    "link": "https://alertmanager.example.com/#/alerts?receiver=slack-critical-eu",
+    "fallback": "[FIRING:1] KubePersistentVolumeFillingUp payments (https-metrics 10.0.3.17:10250 kubelet /metrics data-postgres-0 monitoring/kube-prometheus-stack-prometheus kube-prometheus-stack-kubelet critical) | https://alertmanager.example.com/#/alerts?receiver=slack-critical-eu",
+    "footer": "",
+    "body": "",
+    "text": "",
+    "inThread": false,
+    "permalink": "",
+    "unread": null
+  },
+  "decode": null,
+  "verdict": {
+    "outcome": "unmatched",
+    "triggerCount": 1,
+    "trigger": null,
+    "type": null,
+    "fields": null,
+    "thread": null,
+    "notEvaluated": null,
+    "why": [
+      {
+        "trigger": 0,
+        "step": "match",
+        "detail": "link",
+        "pattern": "receiver=slack-critical$",
+        "value": "https://alertmanager.example.com/#/alerts?receiver=slack-critical-eu",
+        "absentHeader": ""
+      }
+    ]
+  },
+  "firstTurn": null,
+  "agent": null,
+  "expect": null,
+  "notes": []
+}

@@ -1,0 +1,202 @@
+{
+  "schema": "try/v1",
+  "binding": "acme-webhooks/github-reviews",
+  "connection": "acme-webhooks/github",
+  "platform": "webhook",
+  "input": {
+    "kind": "webhook",
+    "format": "json",
+    "source": "github/pull_request.draft"
+  },
+  "signatureChecked": false,
+  "problems": [],
+  "message": null,
+  "decode": {
+    "outcome": "accepted",
+    "reason": "",
+    "channel": "acme/widgets",
+    "bindingChannel": "acme/widgets",
+    "channelMatched": true,
+    "thread": "pr-42",
+    "actor": "octocat",
+    "actorFrom": "/sender/login",
+    "identity": "acme-review-agent",
+    "delivery": "3c0c2a20-0000-4000-8000-000000000043",
+    "deliveryHeader": "X-GitHub-Delivery",
+    "deliveryAbsent": false,
+    "deliveryInvalid": false,
+    "fields": [
+      {
+        "name": "event",
+        "kind": "id",
+        "from": "header:X-GitHub-Event",
+        "value": "pull_request",
+        "invalid": false,
+        "absentHeader": false,
+        "tried": []
+      },
+      {
+        "name": "action",
+        "kind": "id",
+        "from": "/action",
+        "value": "opened",
+        "invalid": false,
+        "absentHeader": false,
+        "tried": []
+      },
+      {
+        "name": "number",
+        "kind": "id",
+        "from": "/pull_request/number",
+        "value": "42",
+        "invalid": false,
+        "absentHeader": false,
+        "tried": []
+      },
+      {
+        "name": "prNumber",
+        "kind": "id",
+        "from": "/pull_request/number",
+        "value": "42",
+        "invalid": false,
+        "absentHeader": false,
+        "tried": []
+      },
+      {
+        "name": "draft",
+        "kind": "id",
+        "from": "/pull_request/draft",
+        "value": "true",
+        "invalid": false,
+        "absentHeader": false,
+        "tried": []
+      },
+      {
+        "name": "repo",
+        "kind": "id",
+        "from": "/repository/full_name",
+        "value": "acme/widgets",
+        "invalid": false,
+        "absentHeader": false,
+        "tried": []
+      },
+      {
+        "name": "headSHA",
+        "kind": "id",
+        "from": "/pull_request/head/sha",
+        "value": "9f1c2ab",
+        "invalid": false,
+        "absentHeader": false,
+        "tried": []
+      },
+      {
+        "name": "baseSHA",
+        "kind": "id",
+        "from": "/pull_request/base/sha",
+        "value": "3e4d5f6",
+        "invalid": false,
+        "absentHeader": false,
+        "tried": []
+      },
+      {
+        "name": "title",
+        "kind": "text",
+        "from": "/pull_request/title",
+        "value": "Retry Slack posts on 429",
+        "invalid": false,
+        "absentHeader": false,
+        "tried": []
+      },
+      {
+        "name": "body",
+        "kind": "text",
+        "from": "/pull_request/body",
+        "value": "Adds backoff.",
+        "invalid": false,
+        "absentHeader": false,
+        "tried": []
+      },
+      {
+        "name": "headRef",
+        "kind": "text",
+        "from": "/pull_request/head/ref",
+        "value": "retry-429",
+        "invalid": false,
+        "absentHeader": false,
+        "tried": []
+      },
+      {
+        "name": "url",
+        "kind": "text",
+        "from": "/pull_request/html_url",
+        "value": "https://github.com/acme/widgets/pull/42",
+        "invalid": false,
+        "absentHeader": false,
+        "tried": []
+      },
+      {
+        "name": "comment",
+        "kind": "text",
+        "from": "",
+        "value": "",
+        "invalid": false,
+        "absentHeader": false,
+        "tried": []
+      }
+    ]
+  },
+  "verdict": {
+    "outcome": "excluded",
+    "triggerCount": 2,
+    "trigger": null,
+    "type": null,
+    "fields": null,
+    "thread": null,
+    "notEvaluated": null,
+    "why": [
+      {
+        "trigger": 0,
+        "step": "exclude",
+        "detail": "draft",
+        "pattern": "^true$",
+        "value": "true",
+        "absentHeader": ""
+      },
+      {
+        "trigger": 1,
+        "step": "match",
+        "detail": "action",
+        "pattern": "^created$",
+        "value": "opened",
+        "absentHeader": ""
+      }
+    ]
+  },
+  "firstTurn": null,
+  "agent": null,
+  "expect": {
+    "want": {
+      "outcome": "excluded",
+      "trigger": null,
+      "fields": {
+        "action": "opened",
+        "baseSHA": "3e4d5f6",
+        "body": "Adds backoff.",
+        "draft": "true",
+        "event": "pull_request",
+        "headRef": "retry-429",
+        "headSHA": "9f1c2ab",
+        "number": "42",
+        "prNumber": "42",
+        "repo": "acme/widgets",
+        "title": "Retry Slack posts on 429",
+        "url": "https://github.com/acme/widgets/pull/42"
+      }
+    },
+    "held": true,
+    "mismatches": []
+  },
+  "notes": [
+    "signature not checked: try reads a file, not a signed request"
+  ]
+}

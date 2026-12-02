@@ -1,0 +1,184 @@
+{
+  "schema": "try/v1",
+  "binding": "acme-webhooks/github-reviews",
+  "connection": "acme-webhooks/github",
+  "platform": "webhook",
+  "input": {
+    "kind": "webhook",
+    "format": "json",
+    "source": "badsha.json"
+  },
+  "signatureChecked": false,
+  "problems": [],
+  "message": null,
+  "decode": {
+    "outcome": "accepted",
+    "reason": "",
+    "channel": "acme/widgets",
+    "bindingChannel": "acme/widgets",
+    "channelMatched": true,
+    "thread": "pr-42",
+    "actor": "octocat",
+    "actorFrom": "/sender/login",
+    "identity": "acme-review-agent",
+    "delivery": "",
+    "deliveryHeader": "X-GitHub-Delivery",
+    "deliveryAbsent": true,
+    "deliveryInvalid": false,
+    "fields": [
+      {
+        "name": "event",
+        "kind": "id",
+        "from": "header:X-GitHub-Event",
+        "value": "pull_request",
+        "invalid": false,
+        "absentHeader": false,
+        "tried": []
+      },
+      {
+        "name": "action",
+        "kind": "id",
+        "from": "/action",
+        "value": "opened",
+        "invalid": false,
+        "absentHeader": false,
+        "tried": []
+      },
+      {
+        "name": "number",
+        "kind": "id",
+        "from": "/pull_request/number",
+        "value": "42",
+        "invalid": false,
+        "absentHeader": false,
+        "tried": []
+      },
+      {
+        "name": "prNumber",
+        "kind": "id",
+        "from": "/pull_request/number",
+        "value": "42",
+        "invalid": false,
+        "absentHeader": false,
+        "tried": []
+      },
+      {
+        "name": "draft",
+        "kind": "id",
+        "from": "/pull_request/draft",
+        "value": "false",
+        "invalid": false,
+        "absentHeader": false,
+        "tried": []
+      },
+      {
+        "name": "repo",
+        "kind": "id",
+        "from": "/repository/full_name",
+        "value": "acme/widgets",
+        "invalid": false,
+        "absentHeader": false,
+        "tried": []
+      },
+      {
+        "name": "headSHA",
+        "kind": "id",
+        "from": "/pull_request/head/sha",
+        "value": "",
+        "invalid": true,
+        "absentHeader": false,
+        "tried": [
+          {
+            "from": "/pull_request/head/sha",
+            "raw": "9f1c 2ab",
+            "problem": "character"
+          }
+        ]
+      },
+      {
+        "name": "baseSHA",
+        "kind": "id",
+        "from": "/pull_request/base/sha",
+        "value": "3e4d5f6",
+        "invalid": false,
+        "absentHeader": false,
+        "tried": []
+      },
+      {
+        "name": "title",
+        "kind": "text",
+        "from": "/pull_request/title",
+        "value": "Retry Slack posts on 429",
+        "invalid": false,
+        "absentHeader": false,
+        "tried": []
+      },
+      {
+        "name": "body",
+        "kind": "text",
+        "from": "/pull_request/body",
+        "value": "Adds backoff.",
+        "invalid": false,
+        "absentHeader": false,
+        "tried": []
+      },
+      {
+        "name": "headRef",
+        "kind": "text",
+        "from": "/pull_request/head/ref",
+        "value": "retry-429",
+        "invalid": false,
+        "absentHeader": false,
+        "tried": []
+      },
+      {
+        "name": "url",
+        "kind": "text",
+        "from": "/pull_request/html_url",
+        "value": "https://github.com/acme/widgets/pull/42",
+        "invalid": false,
+        "absentHeader": false,
+        "tried": []
+      },
+      {
+        "name": "comment",
+        "kind": "text",
+        "from": "",
+        "value": "",
+        "invalid": false,
+        "absentHeader": false,
+        "tried": []
+      }
+    ]
+  },
+  "verdict": {
+    "outcome": "matched",
+    "triggerCount": 2,
+    "trigger": 0,
+    "type": "webhookEvent",
+    "fields": {},
+    "thread": {
+      "by": "connection",
+      "prefix": "pr-",
+      "field": "number",
+      "key": "",
+      "value": "pr-42",
+      "closeWhen": null
+    },
+    "notEvaluated": null,
+    "why": []
+  },
+  "firstTurn": {
+    "text": "",
+    "truncated": false,
+    "refused": {
+      "ref": "Fields.headSHA",
+      "reason": "invalid"
+    }
+  },
+  "agent": null,
+  "expect": null,
+  "notes": [
+    "signature not checked: try reads a file, not a signed request"
+  ]
+}
