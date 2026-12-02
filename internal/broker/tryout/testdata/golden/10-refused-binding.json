@@ -1,0 +1,25 @@
+{
+  "schema": "try/v1",
+  "binding": "acme-webhooks/github-reviews",
+  "connection": "",
+  "platform": "",
+  "input": null,
+  "signatureChecked": false,
+  "problems": [
+    {
+      "part": "binding",
+      "file": "",
+      "document": 0,
+      "path": "spec.chat.triggers[0].match.evnt",
+      "message": "is not a field of the connection on webhook, the platform of ChatConnection acme-webhooks/github: name a field of the connection's spec.webhook.fields (see https://agentkourier.dev/reference/platforms/)",
+      "reason": "UnsupportedOnPlatform"
+    }
+  ],
+  "message": null,
+  "decode": null,
+  "verdict": null,
+  "firstTurn": null,
+  "agent": null,
+  "expect": null,
+  "notes": []
+}

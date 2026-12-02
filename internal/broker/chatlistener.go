@@ -16,16 +16,20 @@ import (
 	"github.com/agentkourier/agent-kourier/internal/chat"
 )
 
+// MaxChatBody caps the body of a request to the chat listener. Slack's event and interaction payloads are a few KiB; past the cap
+// the request is answered 413 and nothing more of it is read. The body is read whole, before the handler is called, because a
+// platform verifies its signature over the raw bytes before it decodes any of them. agent-kourier try holds a body it is given to
+// the same cap, so that it takes no body the listener would refuse.
+const MaxChatBody = 1 << 20
+
 // The chat listener's bounds. It is a port that a chat platform reaches from the internet, so every request is bounded before any
 // work is done for it: its headers, its body, the time to read them, the time its handler has, and the time a kept-alive connection
 // may sit idle. The tightest platform sets the times: Slack waits about 3 s for the answer to an event (upstream, not verified here)
 // and then sends it again, so a request that cannot be read, handled and answered within about 3 s is lost anyway, and holding it
 // longer only holds memory and a connection. A platform with a longer wait (GitHub's is 10 s, upstream) fits inside them.
 const (
-	// chatMaxBody caps the body of a request. Slack's event and interaction payloads are a few KiB; past the cap the request is
-	// answered 413 and nothing more of it is read. The body is read whole, before the handler is called, because a platform verifies
-	// its signature over the raw bytes before it decodes any of them.
-	chatMaxBody = 1 << 20
+	// chatMaxBody caps the body of a request: MaxChatBody, by the name the listener's code reads it.
+	chatMaxBody = MaxChatBody
 	// chatMaxHeaderBytes caps the request line and the headers. net/http adds a little slack of its own and answers 431 past it.
 	chatMaxHeaderBytes = 16 << 10
 	// chatReadHeaderTimeout bounds the reading of the request line and the headers, which come in the first packets: a client slower

@@ -14,11 +14,13 @@ import (
 	"sync"
 	"time"
 
+	"github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/a2aproject/a2a-go/v2/a2aclient/agentcard"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
 	"github.com/agentkourier/agent-kourier/api/v1alpha1"
 	"github.com/agentkourier/agent-kourier/internal/agent"
+	"github.com/agentkourier/agent-kourier/internal/audit"
 	"github.com/agentkourier/agent-kourier/internal/bindingcheck"
 	"github.com/agentkourier/agent-kourier/internal/chat"
 	"github.com/agentkourier/agent-kourier/internal/config"
@@ -98,6 +100,47 @@ func (a agentChecker) CheckAgent(ctx context.Context, binding string) (bindingch
 			Message: fmt.Sprintf("the backend did not answer within %s", a.timeout)}, nil
 	}
 	return bindingcheck.Outcome{}, fmt.Errorf("check the agent of Binding %s: %w", binding, err)
+}
+
+// CheckAgentCard is the BackendReachable check that a running broker makes of the agent of the Binding named "namespace/name", for
+// agent-kourier try, which runs no broker: the same card fetch through the Binding's identity (Bindings.AgentCard), bounded as the
+// Prober bounds it (innerBound of bindingProbeTimeout, 8s), and the same classification (classifyAgent), so that what it says is what
+// the Binding's condition will say. It builds Bindings of its own over snaps and secrets and closes them before it returns: they never
+// leave it, so no agent of theirs is handed out past the fence (leaderHalf.start), and the card fetch sends the agent no message. It
+// writes no audit row and counts no rejected credential. It also returns the card that was fetched when the outcome is OK, and no
+// card otherwise. Its error is the checker's (ctx ended before the backend answered, or a failure the classification cannot place),
+// or NewBindings' for a nil snaps or secrets.
+func CheckAgentCard(ctx context.Context, snaps Snapshots, secrets identity.SecretReader, binding string) (bindingcheck.Outcome, *a2a.AgentCard, error) {
+	b, err := NewBindings(snaps, secrets, discardAudit{}, Options{OnRejected: func(string) {}})
+	if err != nil {
+		return bindingcheck.Outcome{}, nil, fmt.Errorf("check the agent of Binding %s: %w", binding, err)
+	}
+	defer b.Close()
+	probe := &cardProbe{bindings: b}
+	out, err := agentChecker{bindings: probe, timeout: innerBound(bindingProbeTimeout)}.CheckAgent(ctx, binding)
+	if err != nil || out.Reason != bindingcheck.ReasonOK {
+		return out, nil, err
+	}
+	return out, probe.card, nil
+}
+
+// discardAudit is the identity.Auditor of CheckAgentCard, which writes nothing: a card fetch writes no audit row (Bindings.CheckAgent).
+type discardAudit struct{}
+
+// AgentCall implements identity.Auditor.
+func (discardAudit) AgentCall(context.Context, audit.Actor, audit.Call) error { return nil }
+
+// cardProbe is the agentProbe of CheckAgentCard: Bindings.AgentCard, which keeps the card it fetched. It is used once, by one goroutine.
+type cardProbe struct {
+	bindings *Bindings
+	card     *a2a.AgentCard
+}
+
+// CheckAgent implements agentProbe.
+func (c *cardProbe) CheckAgent(ctx context.Context, binding string) error {
+	card, err := c.bindings.AgentCard(ctx, binding)
+	c.card = card
+	return err
 }
 
 // classifyAgent says what the error of a card fetch (agent.Pool.Check) means for BackendReachable. It is False when the answer

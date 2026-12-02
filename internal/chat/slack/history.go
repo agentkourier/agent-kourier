@@ -3,7 +3,9 @@ package slack
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -49,6 +51,92 @@ func (c *Client) History(ctx context.Context, conn, channel string, since time.T
 		out[i] = historyMessage(me, conn, channel, m)
 	}
 	return out, nil
+}
+
+// ErrNotHistoryMessage is wrapped by the error of DecodeHistoryJSON for bytes that are not one message as conversations.history
+// returns it. The error says what was given instead, and what to pass.
+var ErrNotHistoryMessage = errors.New("not a Slack message as conversations.history returns it")
+
+// HistoryResult is what DecodeHistoryJSON made of a message: the message as History would hand it on, and what of the message the
+// conversion does not keep, which a caller that shows the message reports.
+type HistoryResult struct {
+	// Message is the message as History decodes it (historyMessage): Ignored for one the adapter drops, which then holds only where
+	// it was, and never Own.
+	Message chat.HistoryMessage
+	// BotID and SubType are the message's bot_id and subtype, as Slack sent them, whether or not the adapter dropped the message.
+	BotID, SubType string
+	// Edited says the message has been edited. The live adapter drops an edit (a message_changed event), so the text of an edited
+	// message is not what the broker saw.
+	Edited bool
+	// Unread lists the parts of the message that hold content the conversion does not read, as paths of the message object:
+	// "attachments[1]" and each attachment after it, "blocks", and the first attachment's "attachments[0].pretext",
+	// "attachments[0].fields" and "attachments[0].blocks". It is empty, not nil, when there are none.
+	Unread []string
+}
+
+// DecodeHistoryJSON decodes raw, one message object as conversations.history returns it, as History decodes each message it reads
+// (historyMessage), for a message read offline from a file (agent-kourier try): a bot's post from its first attachment, a message the
+// adapter drops as Ignored, and the Refs naming conn and channel. The bot's own identity is unknown offline, so no message is Own: a
+// post of Agent Kourier's would be decoded as any other bot's, and a person's message is decoded as a person's whoever wrote it. It
+// makes no call.
+//
+// Bytes that are not such a message are an error wrapping ErrNotHistoryMessage that says what to pass: bytes that are not one JSON
+// object; a whole API response (it has ok or messages: pass .messages[0]); an Events API envelope (its type is event_callback, or it
+// has event: pass the inner event); an object whose type is not message, or that has no ts.
+func DecodeHistoryJSON(conn, channel string, raw []byte) (HistoryResult, error) {
+	fail := func(format string, args ...any) (HistoryResult, error) {
+		return HistoryResult{}, fmt.Errorf("%w: %s", ErrNotHistoryMessage, fmt.Sprintf(format, args...))
+	}
+	var keys map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &keys); err != nil || keys == nil {
+		return fail("it is not one JSON object; pass one message object, as conversations.history returns it in messages")
+	}
+	var typ string
+	_ = json.Unmarshal(keys["type"], &typ) // a type that is not a string is no message's, which the check below says
+	_, ok := keys["ok"]
+	_, messages := keys["messages"]
+	_, event := keys["event"]
+	switch {
+	case ok || messages:
+		return fail("it is a whole API response; pass one of its messages, .messages[0]")
+	case typ == "event_callback" || event:
+		return fail("it is an Events API envelope; pass the message as conversations.history returns it, not the event")
+	case typ != "message":
+		return fail("its type is %q, not message", typ)
+	}
+	var m slackgo.Message
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return fail("it does not decode as a message: %v", err)
+	}
+	if m.Timestamp == "" {
+		return fail("it has no ts")
+	}
+	return HistoryResult{Message: historyMessage(self{}, conn, channel, m), BotID: m.BotID, SubType: m.SubType, Edited: m.Edited != nil,
+		Unread: unreadOf(m)}, nil
+}
+
+// unreadOf lists the parts of m that hold content the conversion of a message does not read (HistoryResult.Unread).
+func unreadOf(m slackgo.Message) []string {
+	out := []string{}
+	for i := 1; i < len(m.Attachments); i++ {
+		out = append(out, fmt.Sprintf("attachments[%d]", i))
+	}
+	if len(m.Blocks.BlockSet) > 0 {
+		out = append(out, "blocks")
+	}
+	if len(m.Attachments) > 0 {
+		a := m.Attachments[0]
+		if a.Pretext != "" {
+			out = append(out, "attachments[0].pretext")
+		}
+		if len(a.Fields) > 0 {
+			out = append(out, "attachments[0].fields")
+		}
+		if len(a.Blocks.BlockSet) > 0 {
+			out = append(out, "attachments[0].blocks")
+		}
+	}
+	return out
 }
 
 // historyMessage decodes a message of the history as decode does a live event, by making the event it would have

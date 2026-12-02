@@ -213,15 +213,22 @@ func (b *Bindings) Backend(name string) (session.Backend, error) {
 // rejects, probed on a schedule, writes no audit row and does not count as a rejected credential. It is not
 // fenced (fenceAgent): the card fetch changes nothing the agent holds.
 func (b *Bindings) CheckAgent(ctx context.Context, name string) error {
+	_, err := b.AgentCard(ctx, name)
+	return err
+}
+
+// AgentCard is CheckAgent, and also returns the card it fetched (agent.Pool.CheckCard), for agent-kourier try, which shows the
+// card's name. On an error it returns no card, and the error is CheckAgent's.
+func (b *Bindings) AgentCard(ctx context.Context, name string) (*a2a.AgentCard, error) {
 	rb, k, err := b.resolve(name)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	src, err := identity.New(rb.Binding, rb.Backend, b.secrets, b.aud, identity.Options{})
 	if err != nil {
-		return fmt.Errorf("broker: Binding %s: %w", name, err)
+		return nil, fmt.Errorf("broker: Binding %s: %w", name, err)
 	}
-	return k.pool.Check(ctx, src.Target())
+	return k.pool.CheckCard(ctx, src.Target())
 }
 
 // platformReactions is what Bindings knows of the reactions of the platform that runs a connection.

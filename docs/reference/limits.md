@@ -302,6 +302,17 @@ The durations here are the ones people notice. [Stored data](stored-data.md) has
 | An error's text in a log line | `300`<!--limit:logError--> bytes | Cut, and marked. The text that is cut is not logged anywhere. | None |
 | The reason of an unusable pause in the audit log | `120`<!--limit:auditReason--> bytes | Cut. | None |
 
+## Try an input before you go live
+
+`agent-kourier try` runs a sample input against a Binding of your config on your own machine, and holds the input, the config
+and its check of the agent to these bounds.
+
+| Limit | Value | Past it | Setting |
+|---|---|---|---|
+| The input | A body, a webhook event's or a Slack message's, of up to `1 MiB`<!--limit:chatBody-->, the chat listener's own bound. A message case of up to `2 MiB`<!--limit:tryCase-->. At most `64`<!--limit:tryHeaders--> headers, each value of up to `8 KiB`<!--limit:tryHeaderValue-->. | The run is refused, with the bound named, and nothing of the input is decoded. | None |
+| The config | At most `256`<!--limit:tryConfigFiles--> files and `16 MiB`<!--limit:tryConfigBytes--> in all, and each file within the files route's `1 MiB`<!--limit:configFile-->. The broker's own load of its directory has no bound on the number of files or their total. | The run is refused, with the bound named. | None |
+| The check of the agent | `8s`<!--limit:tryAgentCheck-->, the bound of the card fetch that the Binding's `BackendReachable` check makes | The check says `Unreachable`: the backend did not answer in time. | None |
+
 ## What has no limit
 
 The broker does not bound these, and the code confirms it. Where the number can hurt, the row says what to do.
