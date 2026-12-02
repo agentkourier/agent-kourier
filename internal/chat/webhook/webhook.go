@@ -17,6 +17,9 @@
 //  6. the Sink, after the connection's events before it: 200, accepted, once it has taken the event; 503, not_running, withheld,
 //     timeout or cancelled, with a Retry-After, when it did not.
 //
+// DecodeOffline runs steps 2 to 5 alone, on a request read from a file (agent-kourier try), and says what each step found. It never
+// verifies, so the handler never calls it, and a lint rule keeps it out of every package but the one that runs try.
+//
 // Every answer but the 401, the 400 and the 503 is 200: some senders count any other as a failed delivery. A request that cannot be
 // read (400, malformed, unreadable) is refused before step 1. Each answer is counted once on the Config's Recorder, and every
 // outcome and reason it can count exists at zero from when a Run starts; the Recorder is also given each answer's duration, from when

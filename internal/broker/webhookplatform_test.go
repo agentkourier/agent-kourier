@@ -130,7 +130,7 @@ func TestAWebhookCredentialThePlatformRefusesIsAWiringErrorThatNamesTheSecretAnd
 // key an error names; the timestamp's unit, s or ms, as a duration; whenMissing keep; id fields; the thread and the delivery header; and the
 // API's channel shape.
 func TestWebhookConfigMapsTheAPIOntoThePlatform(t *testing.T) {
-	cfg, err := webhookConfig(webhookConn("github", webhookSpec(), fakeWebhookSecret))
+	cfg, err := WebhookConfig(webhookConn("github", webhookSpec(), fakeWebhookSecret))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,14 +150,14 @@ func TestWebhookConfigMapsTheAPIOntoThePlatform(t *testing.T) {
 		DeliveryHeader: "X-GitHub-Delivery",
 	}
 	if !reflect.DeepEqual(cfg, want) {
-		t.Errorf("webhookConfig =\n%+v\nwant\n%+v", cfg, want)
+		t.Errorf("WebhookConfig =\n%+v\nwant\n%+v", cfg, want)
 	}
 
 	spec := webhookSpec()
 	spec.Verify = v1alpha1.WebhookVerify{Scheme: v1alpha1.WebhookToken, Header: "X-Token", Prefix: "Bearer "}
 	spec.Actor = v1alpha1.WebhookActor{None: true}
 	spec.Identity, spec.Thread, spec.Delivery = "", nil, nil
-	cfg, err = webhookConfig(webhookConn("tok", spec, "fake-token-of-thirty-two-bytes-at-least"))
+	cfg, err = WebhookConfig(webhookConn("tok", spec, "fake-token-of-thirty-two-bytes-at-least"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +170,7 @@ func TestWebhookConfigMapsTheAPIOntoThePlatform(t *testing.T) {
 
 	seconds := webhookSpec()
 	seconds.Verify.Timestamp.Unit = v1alpha1.WebhookUnitSeconds
-	if cfg, err := webhookConfig(webhookConn("s", seconds, fakeWebhookSecret)); err != nil || cfg.Verify.Timestamp.Unit != time.Second {
+	if cfg, err := WebhookConfig(webhookConn("s", seconds, fakeWebhookSecret)); err != nil || cfg.Verify.Timestamp.Unit != time.Second {
 		t.Errorf("a timestamp in s maps to %+v, %v; want a unit of a second", cfg.Verify.Timestamp, err)
 	}
 }
