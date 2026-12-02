@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/a2aproject/a2a-go/v2/a2aclient/agentcard"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
@@ -98,6 +99,33 @@ func (a agentChecker) CheckAgent(ctx context.Context, binding string) (bindingch
 			Message: fmt.Sprintf("the backend did not answer within %s", a.timeout)}, nil
 	}
 	return bindingcheck.Outcome{}, fmt.Errorf("check the agent of Binding %s: %w", binding, err)
+}
+
+// CheckAgentCard is the BackendReachable check that a running broker makes of the agent of the Binding named "namespace/name" of b,
+// for agent-kourier try: the same card fetch through the Binding's identity (Bindings.CheckAgent), bounded as the Prober bounds it
+// (innerBound of bindingProbeTimeout, 8s), and the same classification (classifyAgent), so that what it says is what the Binding's
+// condition will say. It also returns the card that was fetched when the outcome is OK, and no card otherwise. Its error is the
+// checker's: ctx ended before the backend answered, or a failure the classification cannot place.
+func CheckAgentCard(ctx context.Context, b *Bindings, binding string) (bindingcheck.Outcome, *a2a.AgentCard, error) {
+	probe := &cardProbe{bindings: b}
+	out, err := agentChecker{bindings: probe, timeout: innerBound(bindingProbeTimeout)}.CheckAgent(ctx, binding)
+	if err != nil || out.Reason != bindingcheck.ReasonOK {
+		return out, nil, err
+	}
+	return out, probe.card, nil
+}
+
+// cardProbe is the agentProbe of CheckAgentCard: Bindings.AgentCard, which keeps the card it fetched. It is used once, by one goroutine.
+type cardProbe struct {
+	bindings *Bindings
+	card     *a2a.AgentCard
+}
+
+// CheckAgent implements agentProbe.
+func (c *cardProbe) CheckAgent(ctx context.Context, binding string) error {
+	card, err := c.bindings.AgentCard(ctx, binding)
+	c.card = card
+	return err
 }
 
 // classifyAgent says what the error of a card fetch (agent.Pool.Check) means for BackendReachable. It is False when the answer

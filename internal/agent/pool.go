@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"sync"
 
+	"github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/a2aproject/a2a-go/v2/a2aclient"
 
 	"github.com/agentkourier/agent-kourier/api/v1alpha1"
@@ -216,22 +217,31 @@ func (p *Pool) conn(ctx context.Context, t Target) (Conn, error) {
 // is in flight, so none outlives it. An error that is not a cancellation keeps its own type, even when Close
 // runs just after it.
 func (p *Pool) Check(ctx context.Context, t Target) error {
+	_, err := p.CheckCard(ctx, t)
+	return err
+}
+
+// CheckCard is Check, and also returns the agent card it fetched, as the client the dialect built holds it: its JSON-RPC
+// interfaces point at the endpoint the dialect connected to, and the others are dropped. The card is the caller's. On an
+// error it returns no card, and the error is Check's.
+func (p *Pool) CheckCard(ctx context.Context, t Target) (*a2a.AgentCard, error) {
 	if !p.beginProbe() {
-		return ErrPoolClosed
+		return nil, ErrPoolClosed
 	}
 	defer p.probes.Done()
 	ctx, release := p.bounded(dialect.WithFreshConnection(ctx))
 	defer release()
 	creds, err := p.credentials(ctx, t)
 	if err != nil {
-		return p.closedOr(err)
+		return nil, p.closedOr(err)
 	}
 	client, err := p.open(ctx, t, creds)
 	if err != nil {
-		return p.closedOr(err)
+		return nil, p.closedOr(err)
 	}
+	card := client.Card()
 	_ = client.Destroy()
-	return nil
+	return card, nil
 }
 
 // beginProbe registers a Check unless the pool is closed. It registers under the lock Close sets closed under, so
