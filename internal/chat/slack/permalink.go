@@ -32,19 +32,28 @@ var (
 	messageTS = regexp.MustCompile(`^[0-9]{1,16}\.[0-9]{1,16}$`)
 )
 
-// Permalink implements chat.Permalinker: "<workspace>/archives/<channel>/p<ts without its dot>", the form Slack's own
-// permalinks of a message have, with "?thread_ts=<thread>&cid=<channel>" for a reply in a thread. It is built from the workspace address the client keeps (WorkspaceURL) and makes no
-// call, so it can be used where a call cannot. It is false before Run has connected and for a Ref whose channel or ts is
-// not the shape Slack's are.
+// Permalink implements chat.Permalinker: PermalinkOf over the workspace address the client keeps (WorkspaceURL). It makes no
+// call, so it can be used where a call cannot. It is false before Run has connected and for a Ref whose channel or ts is not the
+// shape Slack's are.
 func (p *Platform) Permalink(r chat.Ref) (string, bool) {
+	return PermalinkOf(p.c.WorkspaceURL(), r)
+}
+
+// PermalinkOf returns the permalink of the message r in the workspace at base: "<workspace>/archives/<channel>/p<ts without
+// its dot>", the form Slack's own permalinks of a message have, with "?thread_ts=<thread>&cid=<channel>" for a reply in a
+// thread. base is held to what auth.test's answer is held to (workspaceOrigin): an https URL with a host and no credentials,
+// whose path, query and fragment are dropped. It is false when base is not such a URL, and for a Ref whose channel or ts is not
+// the shape Slack's are. It makes no call, so a caller with no client, such as one that works offline, builds the link the
+// broker would.
+func PermalinkOf(base string, r chat.Ref) (string, bool) {
 	if !channelID.MatchString(r.Channel) || !messageTS.MatchString(r.ID) {
 		return "", false
 	}
-	base := p.c.WorkspaceURL()
-	if base == "" {
+	origin := workspaceOrigin(base)
+	if origin == "" {
 		return "", false
 	}
-	link := base + "/archives/" + r.Channel + "/p" + strings.Replace(r.ID, ".", "", 1)
+	link := origin + "/archives/" + r.Channel + "/p" + strings.Replace(r.ID, ".", "", 1)
 	if r.Thread != "" && r.Thread != r.ID && messageTS.MatchString(r.Thread) {
 		link += "?thread_ts=" + r.Thread + "&cid=" + r.Channel
 	}

@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"strconv"
 
-	"github.com/agentkourier/agent-kourier/api/v1alpha1"
 	"github.com/agentkourier/agent-kourier/internal/audit"
 	"github.com/agentkourier/agent-kourier/internal/chat"
 	"github.com/agentkourier/agent-kourier/internal/feedback"
@@ -18,20 +17,6 @@ import (
 	"github.com/agentkourier/agent-kourier/internal/telemetry"
 	"github.com/agentkourier/agent-kourier/internal/trigger"
 )
-
-// botMessageSource and personMessageSource are the sources a trigger start reports: the prompt view's Source and the
-// session's origin source. A start reports the type of the trigger that matched. Feedback attributes an alert by name to
-// botMessage alone, with an alertname.
-const (
-	botMessageSource    = string(v1alpha1.TriggerBotMessage)
-	personMessageSource = store.OriginPersonMessage
-)
-
-// botMentionSource is the source a bot's mention reports. It is no alert, so feedback attributes no alert to it.
-const botMentionSource = store.OriginBotMention
-
-// webhookEventSource is the source a webhookEvent trigger's start reports. It is no alert, so feedback attributes no alert to it.
-const webhookEventSource = store.OriginWebhookEvent
 
 // triggerAuditor is what the starter needs of the audit log: *audit.Writer.
 type triggerAuditor interface {
@@ -156,35 +141,21 @@ func (s *triggerStarter) OnStart(ctx context.Context, m trigger.Match) error {
 	return nil
 }
 
-// firstTurn is the text of the turn a match starts and the origin of the session it may make: for a webhook event RenderWebhook's,
-// over the event, with no subject; for a message Render's, over the message and its link, with the alert's name as the subject.
+// firstTurn is the text of the turn a match starts (trigger.Match.FirstTurn) and the origin of the session it may make: for a webhook
+// event, over the event, with no link and no subject; for a message, over the message and its permalink, with the alert's name as
+// the subject.
 func (s *triggerStarter) firstTurn(ctx context.Context, m trigger.Match) (string, store.Origin, error) {
-	prompt, err := render.NewPrompt("promptTemplate", m.PromptTemplate) // parsed at load too; this is the same parse
-	if err != nil {
-		return "", store.Origin{}, err
+	if m.Webhook {
+		turn, err := m.FirstTurn("")
+		return turn.Text, store.Origin{Source: m.Source()}, err
 	}
 	at := m.Message.At
-	if m.Webhook {
-		text, err := prompt.RenderWebhook(v1alpha1.PromptView{Channel: at.Channel, Source: webhookEventSource}, m.Message.Webhook)
-		return text, store.Origin{Source: webhookEventSource}, err
-	}
-	source := botMessageSource
-	switch {
-	case m.Mention:
-		source = botMentionSource
-	case m.Person:
-		source = personMessageSource
-	}
-	view := v1alpha1.PromptView{
-		Channel: at.Channel, State: m.Fields["state"], Key: m.Fields["key"], Source: source, Fields: m.Fields,
-	}
-	if link, ok := s.permalink(at); ok {
-		view.Link = link
-	} else {
+	link, ok := s.permalink(at)
+	if !ok {
 		s.log.DebugContext(ctx, "chat: the platform made no permalink for an alert; the prompt's link is empty", "channel", at.Channel, "message", at.ID)
 	}
-	text, err := prompt.Render(view, render.MessageOf(m.Message))
-	return text, store.Origin{Source: source, Subject: feedback.AlertName(m.Fields["alertname"])}, err
+	turn, err := m.FirstTurn(link)
+	return turn.Text, store.Origin{Source: m.Source(), Subject: feedback.AlertName(m.Fields["alertname"])}, err
 }
 
 // webhookAttrs are the log attributes of a webhook event's start: identifiers only, the thread the connection derived and the
@@ -245,9 +216,9 @@ func (s *triggerStarter) Limited(ctx context.Context, m trigger.Match, limit sto
 	var ref string
 	switch {
 	case m.Person:
-		ref = personMessageSource
+		ref = trigger.SourcePersonMessage
 	case m.Mention:
-		ref = botMentionSource
+		ref = trigger.SourceBotMention
 	default: // an alert's stopped start is counted, not audited (trigger.IntakeConfig.OnLimited)
 		return nil
 	}
