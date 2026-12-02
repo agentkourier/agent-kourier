@@ -108,7 +108,7 @@ linters:
         text: SetFenceForTest
         linters:
           - forbidigo  # the kit's conformance suites may replace a store's fence
-      - path: (^|/)internal/broker/tryout/
+      - path: ^internal/broker/tryout/[^/]+\.go$
         text: DecodeOffline
         linters:
           - forbidigo  # agent-kourier try decodes a request read from a file, which has no signature to verify

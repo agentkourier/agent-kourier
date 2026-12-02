@@ -302,3 +302,27 @@ func TestDecodeOfflineOfEachShapeOfConnection(t *testing.T) {
 		})
 	}
 }
+
+// A no_channel drop says which it was: no channel pointer resolved (ChannelRaw empty), or one did to a value that is not a channel's
+// shape, which ChannelRaw holds as the body does. An event that has its channel has no ChannelRaw.
+func TestTheChannelOfANoChannelDrop(t *testing.T) {
+	for _, tc := range []struct {
+		name, body, outcome, channel, raw string
+	}{
+		{"no pointer resolves", `{"sender":{"login":"octocat"},"issue":{"number":1}}`, "unmapped", "", ""},
+		{"a value of another shape", `{"repository":{"full_name":"a b"},"sender":{"login":"octocat"},"issue":{"number":1}}`, "unmapped", "", "a b"},
+		{"a value with a colon", `{"repository":{"full_name":"a:b"},"sender":{"login":"octocat"},"issue":{"number":1}}`, "unmapped", "", "a:b"},
+		{"a value the shape takes", `{"repository":{"full_name":"a/b"},"sender":{"login":"octocat"},"issue":{"number":1}}`, "accepted", "a/b", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := decodeOffline(t, config(nil, nil), nil, tc.body)
+			if d.Outcome != tc.outcome || d.Channel != tc.channel || d.ChannelRaw != tc.raw {
+				t.Errorf("ended %s with the channel %q and the raw channel %q; want %s, %q and %q", d.Outcome, d.Channel, d.ChannelRaw,
+					tc.outcome, tc.channel, tc.raw)
+			}
+			if tc.outcome == "unmapped" && d.Reason != "no_channel" {
+				t.Errorf("the reason is %q; want no_channel", d.Reason)
+			}
+		})
+	}
+}

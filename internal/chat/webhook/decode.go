@@ -33,8 +33,10 @@ type Decoded struct {
 	// malformed, unmapped, self or ignored. Reason is that step's reason (schema, depth, duplicate_key, no_channel, no_actor, bad_id,
 	// no_thread), and empty for an outcome that has no other (accepted, self).
 	Outcome, Reason string
-	// Channel is the event's channel, once step 3 found one.
-	Channel string
+	// Channel is the event's channel, once step 3 found one. ChannelRaw is set by a no_channel drop whose channel pointer resolved to a
+	// value that is not a channel's shape: that value, as the body holds it, untrusted and neither cleaned nor cut (as Candidate.Raw).
+	// It is empty when no channel pointer resolves, or the one that does is empty.
+	Channel, ChannelRaw string
 	// Actor is who caused the event, once step 4 read it, and ActorFrom the pointer it came from: the first actor value that resolves,
 	// or on self the one that is the connection's identity. Both are empty when no actor value resolves, and for a connection whose
 	// actor is none.
@@ -116,6 +118,9 @@ func (p *Platform) decodeInto(h http.Header, body []byte, id, delivery string, d
 		channel, ok = firstOf(vals, p.channel)
 	}
 	if !ok || !p.channelShape(channel) {
+		if d != nil && ok {
+			d.ChannelRaw = channel
+		}
 		return chat.Inbound{}, result{outcomeUnmapped, reasonNoChannel}
 	}
 	if d != nil {
@@ -192,48 +197,50 @@ func firstOf(vals map[string]value, ptrs []pointer) (string, bool) {
 // Invalid. An empty value passes idValue and ends the list like any other: the field is Present with an empty Value (a thread's
 // field so is no_thread). It fills src, when it is not nil, with where the value came from and the values it passed over.
 func (f field) resolve(h http.Header, vals map[string]value, src *FieldSource) chat.WebhookField {
-	// A field reads a header or pointers, never both (New), so a value with no pointer is the header's.
-	type resolved struct{ ptr, text string }
-	var candidates []resolved
+	var candidates, ptrs []string // ptrs holds the pointer of each candidate, for src alone
 	if f.header != "" {
-		for _, v := range h.Values(f.header) {
-			candidates = append(candidates, resolved{text: v})
-		}
+		candidates = h.Values(f.header)
 	}
 	for _, ptr := range f.from {
 		if v, ok := vals[ptr.raw]; ok {
-			candidates = append(candidates, resolved{ptr: ptr.raw, text: v.text})
+			candidates = append(candidates, v.text)
+			if src != nil {
+				ptrs = append(ptrs, ptr.raw)
+			}
 		}
-	}
-	from := func(c resolved) string {
-		if c.ptr != "" {
-			return c.ptr
-		}
-		return "header:" + f.header
 	}
 	if src != nil && f.header != "" {
 		src.From = "header:" + f.header
 	}
 	out := chat.WebhookField{Name: f.name, ID: f.id}
-	for _, c := range candidates {
+	for i, v := range candidates {
 		if f.id {
-			if problem := idProblem(c.text); problem != "" {
+			if problem := idProblem(v); problem != "" {
 				out.Invalid = true
 				if src != nil {
-					src.Tried = append(src.Tried, Candidate{From: from(c), Raw: c.text, Problem: problem})
+					src.Tried = append(src.Tried, Candidate{From: f.source(ptrs, i), Raw: v, Problem: problem})
 				}
 				continue
 			}
 		}
 		if src != nil {
-			src.From = from(c)
+			src.From = f.source(ptrs, i)
 		}
-		return chat.WebhookField{Name: f.name, Value: c.text, ID: f.id, Present: true}
+		return chat.WebhookField{Name: f.name, Value: v, ID: f.id, Present: true}
 	}
 	if src != nil && out.Invalid {
 		src.From = src.Tried[0].From
 	}
 	return out
+}
+
+// source names where a field's candidate i came from, as FieldSource.From does: the field's header or, for a field of pointers (it
+// reads a header or pointers, never both: New), ptrs[i].
+func (f field) source(ptrs []string, i int) string {
+	if f.header != "" {
+		return "header:" + f.header
+	}
+	return ptrs[i]
 }
 
 // idValue says whether s passes the id check, the prompt renderer's rule of a key: at most maxIDValue bytes of ASCII letters, digits
