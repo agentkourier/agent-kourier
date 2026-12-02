@@ -207,6 +207,31 @@ curl -s -o /dev/null -w '%{http_code}\n' -X POST -H 'Content-Type: application/j
 the leader yet: its Secret, or the namespace's admission. Anything else is the way to the chat listener
 ([Expose the chat listener](../receive-webhooks.md#expose-the-chat-listener)).
 
+### Try it before you apply
+
+`agent-kourier try` runs the recipe's Binding against its built-in samples on your machine, with nothing applied: it
+posts nothing and calls no agent. From a checkout of the repository:
+
+```sh
+agent-kourier try --config examples/recipes/webhook-bitbucket/kourier/ --sample bitbucket/pullrequest.created
+agent-kourier try --config examples/recipes/webhook-bitbucket/kourier/ --sample bitbucket/pullrequest.draft
+agent-kourier try --config examples/recipes/webhook-bitbucket/kourier/ --sample bitbucket/pullrequest.comment_created
+```
+
+The pull request starts a review by trigger `0`, the draft is excluded, and the comment is taken by trigger `1`.
+Each report shows the decoded fields, the trigger that takes the event or the rule that turns it away, and for a
+match the first turn the agent would get. Its expect line says `as expected`.
+
+The samples carry the recipe's names, so they show what the recipe's triggers do, not your copy's. To try your
+copy, save a delivery's payload from the webhook's **View requests** (step 6, with history on), and pass it with its
+event header:
+
+```sh
+agent-kourier try --config kourier/ --body delivery.json --header 'X-Event-Key: pullrequest:created'
+```
+
+The report and what each line means are in [Try a sample before you go live](../try-a-sample.md).
+
 ## 6. Turn on the webhook
 
 On the repository, open **…**, **Settings**, then, under **Workflow**, **Webhooks**, and choose **Add webhook** (menu path from

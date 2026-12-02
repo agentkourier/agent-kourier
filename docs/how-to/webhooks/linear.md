@@ -186,6 +186,33 @@ kubectl apply -f kourier/
 The connection does not run until its Secret exists, in step 6, and the Binding is not `Ready` until then either: step 6 waits for
 both.
 
+### Try it before you apply
+
+`agent-kourier try` runs the recipe's Binding against its built-in samples on your machine, with nothing applied: it
+posts nothing and calls no agent. From a checkout of the repository:
+
+```sh
+agent-kourier try --config examples/recipes/webhook-linear/kourier/ --sample linear/issue.create
+agent-kourier try --config examples/recipes/webhook-linear/kourier/ --sample linear/issue.update.description
+agent-kourier try --config examples/recipes/webhook-linear/kourier/ --sample linear/issue.update.title
+agent-kourier try --config examples/recipes/webhook-linear/kourier/ --sample linear/comment.create
+```
+
+The new issue is taken by trigger `0`, the description change by trigger `1` and the comment by trigger `2`; the
+title change matches no trigger.
+Each report shows the decoded fields, the trigger that takes the event or the rule that turns it away, and for a
+match the first turn the agent would get. Its expect line says `as expected`.
+
+The samples carry the recipe's names, so they show what the recipe's triggers do, not your copy's. To try your
+copy, write a sample's body to a file, change its team key (`/data/team/key`) to yours, and pass it with `--body`:
+
+```sh
+agent-kourier try --print-sample linear/issue.create > issue.json
+agent-kourier try --config kourier/ --body issue.json
+```
+
+The report and what each line means are in [Try a sample before you go live](../try-a-sample.md).
+
 ## 6. Turn on the webhook
 
 Edit the OAuth application, and turn its webhook on:
