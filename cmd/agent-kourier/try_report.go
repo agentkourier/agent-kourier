@@ -1,0 +1,434 @@
+package main
+
+import (
+	"bufio"
+	"cmp"
+	"encoding/json"
+	"fmt"
+	"io"
+	"maps"
+	"slices"
+	"strings"
+	"text/tabwriter"
+
+	"github.com/agentkourier/agent-kourier/internal/broker/tryout"
+	chatwebhook "github.com/agentkourier/agent-kourier/internal/chat/webhook"
+)
+
+// The layout of try's text report.
+const (
+	// tryValueWidth is the most characters of a value the text shows: a longer one is cut, with an ellipsis. The JSON report and
+	// the first turn have every value whole.
+	tryValueWidth = 80
+	// tryLineWidth is where a line of the expect is wrapped.
+	tryLineWidth = 120
+	// sectionIndent is the indent of what follows a section's word (decode, expect, agent), and labelWidth that of a value after
+	// a label in a section.
+	sectionIndent = "         "
+	labelWidth    = 8
+)
+
+// writeTryJSON writes r as the try/v1 JSON document, with nothing escaped for HTML: the first turn's tags stay as the agent gets them.
+func writeTryJSON(w io.Writer, r any) error {
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	return enc.Encode(r)
+}
+
+// writeTryText writes r for a person: what the input is, what the connection and the triggers make of it, the first turn whole,
+// and the expect and the agent check when there are any. It is a function of r alone. Every value from the input is cleaned of
+// control and format characters and cut to tryValueWidth; the first turn is cleaned and not cut.
+func writeTryText(w io.Writer, r *tryout.Report) error {
+	b := bufio.NewWriter(w)
+	p := func(format string, args ...any) { _, _ = fmt.Fprintf(b, format+"\n", args...) }
+	p("try %s against Binding %s", cleanText(r.Input.Source), r.Binding)
+	connection := fmt.Sprintf("connection %s (%s)", r.Connection, r.Platform)
+	switch r.Input.Format {
+	case tryout.FormatCase:
+		connection += ": the message as the Slack adapter hands it on"
+	case tryout.FormatSlackJSON:
+		connection += ": the message as the Slack adapter reads it (top-level text and the first attachment)"
+	}
+	p("%s", connection)
+	for _, note := range r.Notes {
+		p("%s", note)
+	}
+	p("")
+	if r.Message != nil {
+		writeMessage(b, r.Message)
+	}
+	if r.Decode != nil {
+		writeDecode(b, r.Decode)
+	}
+	if r.Verdict != nil {
+		p("")
+		writeVerdict(b, r)
+	}
+	turn := r.TurnStarts()
+	if turn {
+		p("")
+		writeFirstTurn(b, r.FirstTurn)
+	}
+	p("")
+	switch {
+	case turn:
+	case r.FirstTurn != nil && r.FirstTurn.Refused != nil:
+		p("%s", refusedText(r.FirstTurn.Refused))
+	case r.Agent != nil:
+		p("no turn: the agent would be sent no turn; it is only asked for its card")
+	default:
+		p("no turn: the agent is not called")
+	}
+	if r.Expect != nil {
+		writeExpect(b, r)
+	}
+	if r.Agent != nil {
+		writeAgent(b, r.Agent)
+	} else if turn {
+		p("not sent: add --agent to check the agent")
+	}
+	return b.Flush()
+}
+
+// value is a value of the input as the text shows it: cleaned, cut, and a dash when it is empty.
+func value(s string) string {
+	return orDash(cut(cleanText(s), tryValueWidth))
+}
+
+// quoted is a value of the input in double quotes, cleaned and cut.
+func quoted(s string) string { return `"` + cut(cleanText(s), tryValueWidth) + `"` }
+
+// labelled writes a line of a section: two spaces, the label, and the value after it.
+func labelled(w io.Writer, label, text string) {
+	_, _ = fmt.Fprintf(w, "  %-*s  %s\n", labelWidth, label, text)
+}
+
+// writeMessage writes the message a message input carries, as the Slack adapter hands it on: the fields a botMessage trigger
+// reads that it has.
+func writeMessage(w io.Writer, m *tryout.MessageReport) {
+	_, _ = fmt.Fprintln(w, "message")
+	labelled(w, "sender", value(m.Sender))
+	for _, f := range []struct{ label, value string }{
+		{"title", m.Title}, {"link", m.Link}, {"fallback", m.Fallback}, {"footer", m.Footer}, {"body", m.Body}, {"text", m.Text},
+	} {
+		if f.value != "" {
+			labelled(w, f.label, value(f.value))
+		}
+	}
+	if m.InThread {
+		labelled(w, "thread", "a reply in a thread")
+	}
+	if len(m.Unread) > 0 {
+		labelled(w, "unread", strings.Join(m.Unread, ", ")+": the Slack adapter does not read these, so no trigger sees them")
+	}
+}
+
+// writeDecode writes what the webhook connection made of the input: its outcome, the channel, the thread, the actor, the delivery,
+// and each field, with where it came from.
+func writeDecode(w io.Writer, d *tryout.DecodeReport) {
+	switch d.Outcome {
+	case "accepted":
+		_, _ = fmt.Fprintln(w, "decode   accepted")
+	case "self":
+		_, _ = fmt.Fprintf(w, "decode   self: the actor %s is the connection's identity, so the connection drops the event\n", value(d.Actor))
+	default:
+		_, _ = fmt.Fprintf(w, "decode   %s (%s): the connection drops the event\n", d.Outcome, d.Reason)
+	}
+	switch {
+	case d.Channel == "":
+	case d.ChannelMatched:
+		labelled(w, "channel", value(d.Channel)+"  (the Binding's channel)")
+	default:
+		labelled(w, "channel", fmt.Sprintf("%s  NOT the Binding's channel %s: no trigger of this Binding sees this event", value(d.Channel), d.BindingChannel))
+	}
+	if d.Thread != "" {
+		labelled(w, "thread", value(d.Thread))
+	}
+	switch {
+	case d.Actor == "":
+	case d.Outcome == "self":
+		labelled(w, "actor", fmt.Sprintf("%s  (from %s)", value(d.Actor), d.ActorFrom))
+	default:
+		labelled(w, "actor", value(d.Actor))
+	}
+	if d.Outcome == "accepted" {
+		labelled(w, "delivery", deliveryText(d))
+	}
+	if d.Fields == nil {
+		labelled(w, "fields", "not read: the event was dropped at the "+droppedAt(d)+" step")
+		return
+	}
+	_, _ = fmt.Fprintln(w, "  fields")
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	for _, f := range d.Fields {
+		from := "-"
+		if h, ok := strings.CutPrefix(f.From, "header:"); ok {
+			from = "header " + h
+		} else if f.From != "" {
+			from = f.From
+		}
+		_, _ = fmt.Fprintf(tw, "    %s\t%s\t%s\t%s\n", f.Name, f.Kind, from, fieldValue(f))
+	}
+	_ = tw.Flush()
+}
+
+// deliveryText is the delivery ID, or why there is none.
+func deliveryText(d *tryout.DecodeReport) string {
+	switch {
+	case d.Delivery != "":
+		return value(d.Delivery)
+	case d.DeliveryHeader == "":
+		return "-  (the connection reads no delivery header)"
+	case d.DeliveryInvalid:
+		return "-  (the " + d.DeliveryHeader + " header failed the id check: the broker only logs and traces it)"
+	}
+	return "-  (no " + d.DeliveryHeader + " header: the broker only logs and traces it)"
+}
+
+// droppedAt is the step of the webhook platform that dropped an event before its fields were read.
+func droppedAt(d *tryout.DecodeReport) string {
+	switch {
+	case d.Outcome == "malformed":
+		return "parse"
+	case d.Reason == "no_channel":
+		return "channel"
+	}
+	return "actor"
+}
+
+// fieldValue is a field's value as the text shows it: the value, that its header is absent, or, for an invalid id field, each value
+// that failed the id check and which check it failed.
+func fieldValue(f tryout.FieldReport) string {
+	switch {
+	case f.Invalid:
+		tried := make([]string, len(f.Tried))
+		for i, t := range f.Tried {
+			tried[i] = quoted(t.Raw) + " " + problemWords(t.Problem)
+		}
+		return "invalid: " + strings.Join(tried, "; ")
+	case f.AbsentHeader:
+		return "-   header " + strings.TrimPrefix(f.From, "header:") + " is absent from the input"
+	}
+	return value(f.Value)
+}
+
+// problemWords says what an id value that failed the check is.
+func problemWords(problem string) string {
+	switch problem {
+	case chatwebhook.ProblemTooLong:
+		return "is longer than 128 bytes"
+	case chatwebhook.ProblemCharacter:
+		return "holds a character other than ASCII letters, digits and _.-:/"
+	}
+	return "failed the id check (" + problem + ")"
+}
+
+// writeVerdict writes what the Binding's triggers made of the input: the outcome, and for a match the trigger, what it extracted,
+// the thread and what try cannot evaluate; for no match, where each trigger turned the input away.
+func writeVerdict(w io.Writer, r *tryout.Report) {
+	v := r.Verdict
+	_, _ = fmt.Fprintf(w, "triggers (%d), first match wins\n", v.TriggerCount)
+	names := slices.Sorted(maps.Keys(v.Fields))
+	width := len("outcome")
+	for _, n := range names {
+		width = max(width, len(n))
+	}
+	line := func(label, text string) { _, _ = fmt.Fprintf(w, "  %-*s  %s\n", width, label, text) }
+	if v.Trigger == nil {
+		line("outcome", v.Outcome)
+		for _, m := range v.Why {
+			_, _ = fmt.Fprintf(w, "  trigger %d: %s\n", m.Trigger, missText(m))
+		}
+		return
+	}
+	line("outcome", fmt.Sprintf("%s by trigger %d (%s)", v.Outcome, *v.Trigger, *v.Type))
+	for _, n := range names {
+		line(n, value(v.Fields[n]))
+	}
+	if v.Thread != nil {
+		line("thread", threadText(v.Thread))
+	}
+	if r.Message != nil {
+		link := r.Message.Permalink
+		if link == "" {
+			link = "empty: the workspace URL is unknown offline (--workspace-url sets it)"
+		}
+		_, _ = fmt.Fprintf(w, "  permalink (.Link)  %s\n", link)
+	}
+	if v.NotEvaluated != nil {
+		_, _ = fmt.Fprintf(w, "  not evaluated: %s\n", strings.Join(v.NotEvaluated, ", "))
+	}
+}
+
+// missText says where a trigger turned the input away: the step, the rule's regex and the value it was tested against.
+func missText(m tryout.Miss) string {
+	rule := fmt.Sprintf("%s %s '%s'", m.Step, cleanText(m.Detail), cleanText(m.Pattern))
+	switch {
+	case m.Step == "sender" && m.Detail == "kind":
+		return "sender: a sender of the trigger's ID, of another kind"
+	case m.Step == "sender":
+		return "sender: not the trigger's sender"
+	case m.AbsentHeader != "":
+		return rule + ": header " + m.AbsentHeader + " is absent from the input"
+	case m.Step == "exclude":
+		return rule + " matched " + quoted(m.Value)
+	}
+	return rule + " did not match " + quoted(m.Value)
+}
+
+// threadText is the thread a match's turn would belong to.
+func threadText(t *tryout.ThreadReport) string {
+	switch t.By {
+	case "connection":
+		switch {
+		case t.Field == "":
+			return value(t.Value) + " (the event's own: the connection names no thread)"
+		case t.Prefix == "":
+			return fmt.Sprintf("%s (the connection's thread: field %s)", value(t.Value), t.Field)
+		}
+		return fmt.Sprintf("%s (the connection's thread: prefix %s, field %s)", value(t.Value), t.Prefix, t.Field)
+	case "key":
+		text := "by key: " + value(t.Key)
+		if len(t.CloseWhen) > 0 {
+			var on []string
+			for _, k := range slices.Sorted(maps.Keys(t.CloseWhen)) {
+				on = append(on, k+" "+t.CloseWhen[k])
+			}
+			text += " (closes on " + strings.Join(on, ", ") + ")"
+		}
+		return text
+	}
+	return "by message: " + value(t.Value) + " (the message opens a thread of its own)"
+}
+
+// writeFirstTurn writes the first turn whole, as the agent would get it, each line cleaned of control and format characters.
+func writeFirstTurn(w io.Writer, t *tryout.FirstTurnReport) {
+	cutNote := ""
+	if t.Truncated {
+		cutNote = "; the template's output was cut at 4000 UTF-16 units, as it is live"
+	}
+	_, _ = fmt.Fprintf(w, "first turn (%d bytes%s), as the agent would get it\n", len(t.Text), cutNote)
+	for _, line := range strings.Split(strings.TrimSuffix(t.Text, "\n"), "\n") {
+		if line = cleanText(line); line == "" {
+			_, _ = fmt.Fprintln(w, "  │")
+		} else {
+			_, _ = fmt.Fprintln(w, "  │ "+line)
+		}
+	}
+}
+
+// refusedText says why a match starts no turn: the value the template reads that was refused, or a template that failed.
+func refusedText(f *tryout.Refusal) string {
+	if f.Ref == "template" {
+		return "first turn refused: " + f.Reason + " (template); no turn starts"
+	}
+	what := map[string]string{
+		"invalid": "is invalid", "too_long": "is too long", "characters": "has characters outside the allowed set",
+		"not_link": "is not an http or https URL",
+	}[f.Reason]
+	return fmt.Sprintf("first turn refused: the template reads .%s, which %s; no turn starts", f.Ref, cmp.Or(what, "is refused ("+f.Reason+")"))
+}
+
+// writeExpect writes whether the input got the outcome it was expected to.
+func writeExpect(w io.Writer, r *tryout.Report) {
+	e := r.Expect
+	if !e.Held {
+		wrapped(w, "expect   mismatch: "+cleanText(strings.Join(e.Mismatches, "; ")))
+		return
+	}
+	parts := []string{e.Want.Outcome}
+	if e.Want.Trigger != nil {
+		parts = append(parts, fmt.Sprintf("trigger %d", *e.Want.Trigger))
+	}
+	if len(e.Want.Fields) > 0 {
+		parts = append(parts, "fields "+strings.Join(fieldOrder(r, e.Want.Fields), ", "))
+	}
+	wrapped(w, "expect   as expected ("+strings.Join(parts, ", ")+")")
+}
+
+// fieldOrder is the names of fields in the order of the connection's fields, when the input is a webhook event's, and then sorted.
+func fieldOrder(r *tryout.Report, fields map[string]string) []string {
+	var out []string
+	if r.Decode != nil {
+		for _, f := range r.Decode.Fields {
+			if _, ok := fields[f.Name]; ok {
+				out = append(out, f.Name)
+			}
+		}
+	}
+	for _, n := range slices.Sorted(maps.Keys(fields)) {
+		if !slices.Contains(out, n) {
+			out = append(out, cleanText(n))
+		}
+	}
+	return out
+}
+
+// wrapped writes text, wrapped at spaces to tryLineWidth, each line after the first indented under the section's word.
+func wrapped(w io.Writer, text string) {
+	line := ""
+	for _, word := range strings.Split(text, " ") {
+		if line != "" && len([]rune(line))+1+len([]rune(word)) > tryLineWidth {
+			_, _ = fmt.Fprintln(w, line)
+			line = sectionIndent + word
+			continue
+		}
+		if line == "" {
+			line = word
+		} else {
+			line += " " + word
+		}
+	}
+	_, _ = fmt.Fprintln(w, line)
+}
+
+// writeAgent writes the agent check: the broker's reason and message, the cause it keeps out of the status, where the token was
+// read, the URL, and that the check is not the broker's own route to the agent.
+func writeAgent(w io.Writer, a *tryout.AgentReport) {
+	indented := func(text string) { _, _ = fmt.Fprintln(w, sectionIndent+text) }
+	if a.Reason == "OK" && a.Card != nil {
+		_, _ = fmt.Fprintf(w, "agent    OK: fetched the card of %s at %s with the Binding's credentials\n", value(a.Card.Name), a.Card.URL)
+	} else {
+		_, _ = fmt.Fprintf(w, "agent    %s: %s\n", a.Reason, a.Message)
+	}
+	if a.Cause != "" {
+		indented("cause: " + cleanText(a.Cause))
+	}
+	switch {
+	case a.TokenFile == nil:
+		indented("token  none: the Binding names no token Secret")
+	case a.Reason == "CredentialsUnreadable":
+		indented("looked for " + secretsShown + "/" + *a.TokenFile)
+	default:
+		indented("token  from " + secretsShown + "/" + *a.TokenFile)
+	}
+	if a.URLReplaced {
+		indented("URL replaced by --agent-url (the AgentBackend names " + a.BackendURL + ")")
+	} else {
+		indented("URL    " + a.URL + ", the AgentBackend's")
+	}
+	indented("this checks the agent and the credentials, not the broker's own route to the agent;")
+	indented("after apply, the Binding's BackendReachable condition is that check")
+}
+
+// listSamples writes the built-in samples: a table for a person, or their metadata as a JSON array.
+func listSamples(w io.Writer, asJSON bool) error {
+	all, err := tryout.Samples()
+	if err != nil {
+		return err
+	}
+	if asJSON {
+		return writeTryJSON(w, all)
+	}
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	_, _ = fmt.Fprintln(tw, "NAME\tRECIPE\tKIND\tWHAT IT SHOWS")
+	for _, s := range all {
+		kind := "webhook"
+		if s.Case != nil {
+			kind = "message"
+		}
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", s.Name, s.Recipe, kind, s.Summary)
+	}
+	return tw.Flush()
+}

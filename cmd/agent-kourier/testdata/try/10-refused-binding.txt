@@ -1,0 +1,7 @@
+$ agent-kourier try --config my-bindings --binding acme-webhooks/github-reviews --body pr.json \
+    --header 'X-GitHub-Event: pull_request'
+agent-kourier try: config my-bindings: Binding acme-webhooks/github-reviews: UnsupportedOnPlatform:
+  spec.chat.triggers[0].match.evnt: is not a field of the connection on webhook, the platform of ChatConnection acme-webhooks/github: name a field of the connection's spec.webhook.fields (see https://agentkourier.dev/reference/platforms/)
+the broker refuses this Binding too; fix it and run try again
+$ echo $?
+2

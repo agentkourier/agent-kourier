@@ -1,0 +1,7 @@
+agent    CredentialsUnreadable: the token Secret "github-review-agent-bearer" does not exist in namespace acme-webhooks
+         cause: resolve credentials of binding acme-webhooks/github-reviews: agent: the Binding's token cannot be read: secret not found: no directory <secrets>/acme-webhooks/github-review-agent-bearer/
+         looked for <secrets>/acme-webhooks/github-review-agent-bearer/token          (no token file)
+agent    Unreachable: the backend did not answer in time                                (the agent hangs)
+agent    Unreachable: the request for the agent card failed; the operator's log has the cause
+         cause: dial tcp 127.0.0.1:8080: connect: connection refused                   (no port-forward)
+agent    StreamingUnsupported: the agent card does not advertise streaming             (a non-streaming agent)

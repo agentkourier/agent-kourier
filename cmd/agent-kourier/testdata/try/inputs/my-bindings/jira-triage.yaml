@@ -1,0 +1,40 @@
+# A second Binding, so that the directory holds two: a Jira project's issues, on a connection of their own.
+apiVersion: agentkourier.dev/v1alpha1
+kind: ChatConnection
+metadata: {name: jira, namespace: acme-webhooks}
+spec:
+  platform: webhook
+  credentialsSecretRef: {name: jira-webhook}
+  webhook:
+    identity: "712020:00000000-0000-0000-0000-000000000000"
+    verify: {scheme: hmac-sha256, header: X-Hub-Signature, prefix: "sha256="}
+    channel: {from: [/issue/fields/project/key]}
+    actor: {from: [/comment/author/accountId, /user/accountId]}
+    thread: {field: issue}
+    fields:
+      - {name: event, from: [/webhookEvent], kind: id}
+      - {name: issue, from: [/issue/key], kind: id}
+---
+apiVersion: agentkourier.dev/v1alpha1
+kind: AgentBackend
+metadata: {name: jira-agent, namespace: acme-webhooks}
+spec:
+  dialect: a2a
+  url: http://triage-agent.agents.svc.cluster.local:8080
+---
+apiVersion: agentkourier.dev/v1alpha1
+kind: Binding
+metadata: {name: jira-triage, namespace: acme-webhooks}
+spec:
+  agent: {backendRef: {name: jira-agent}, name: triage-agent, namespace: agents}
+  identity: {userId: agent-kourier-jira}
+  chat:
+    connectionRef: {name: jira}
+    channel: OPS
+    output: none
+    triggers:
+      - type: webhookEvent
+        match: {event: '^jira:issue_created$'}
+        promptTemplate: |
+          Jira issue {{ .Fields.issue }} was created in project {{ .Channel }}. Triage it with your Jira tools.
+        limits: {rateLimit: {maxRuns: 10, per: 1h, maxConcurrent: 1}, maxRunsPerDay: 30}

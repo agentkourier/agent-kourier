@@ -16,8 +16,8 @@ import (
 // (hack/kind/sandbox/sandbox.env.example).
 const botTokenKey = "SLACK_BOT_TOKEN" //nolint:gosec // G101: the name of the variable, not a credential
 
-// maxTokenFile bounds what is read of a token file.
-const maxTokenFile = 64 << 10
+// maxSecretFile bounds what is read of a file that holds a secret: the dry run's token file, and each file under try's --secrets.
+const maxSecretFile = 64 << 10
 
 // botTokenShape is what a bot token looks like, as the sandbox's secrets file checks it.
 var botTokenShape = regexp.MustCompile(`^xoxb-[A-Za-z0-9-]{8,}$`)
@@ -50,39 +50,13 @@ func loadBotToken(file string, getenv func(string) string) (secret.Value, error)
 
 // readTokenFile returns the bot token that the file holds. See loadBotToken.
 func readTokenFile(path string) (string, error) {
-	// A link is refused by name, and then not followed: the open itself refuses one that appears between the two
-	// (O_NOFOLLOW), and what is checked is the open file, so the file that is read is the file that was checked.
-	if fi, err := os.Lstat(path); err != nil {
-		return "", fmt.Errorf("token file: %w", err)
-	} else if fi.Mode()&os.ModeSymlink != 0 {
-		return "", fmt.Errorf("token file %s is a symbolic link; name the file itself", path)
-	} else if !fi.Mode().IsRegular() { // before the open: a FIFO with no writer would block it for ever
-		return "", fmt.Errorf("token file %s is not a regular file", path)
-	}
-	// O_NONBLOCK: a FIFO put in its place after the Lstat must not block the open either; the check of the open file
-	// below then refuses it. It has no effect on reading a regular file.
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0) //nolint:gosec // the operator names the token file
-	if errors.Is(err, syscall.ELOOP) {
-		return "", fmt.Errorf("token file %s is a symbolic link; name the file itself", path)
-	}
-	if err != nil {
-		return "", fmt.Errorf("token file: %w", err)
-	}
-	defer func() { _ = f.Close() }()
-	switch fi, err := f.Stat(); {
+	data, err := readSecretFile(path, "token file "+path)
+	var rule *fileRuleError
+	switch {
+	case errors.As(err, &rule):
+		return "", err
 	case err != nil:
-		return "", fmt.Errorf("token file %s: %w", path, err)
-	case !fi.Mode().IsRegular():
-		return "", fmt.Errorf("token file %s is not a regular file", path)
-	case fi.Mode().Perm()&0o077 != 0:
-		return "", fmt.Errorf("token file %s has mode %04o; it holds a secret, so chmod 600 it", path, fi.Mode().Perm())
-	}
-	data, err := io.ReadAll(io.LimitReader(f, maxTokenFile+1))
-	if err != nil {
-		return "", fmt.Errorf("token file %s: %w", path, err)
-	}
-	if len(data) > maxTokenFile {
-		return "", fmt.Errorf("token file %s is larger than %d bytes", path, maxTokenFile)
+		return "", fmt.Errorf("token file: %w", err)
 	}
 	var bare []string // the lines that are no KEY=VALUE
 	var token string
@@ -108,4 +82,54 @@ func readTokenFile(path string) (string, error) {
 		return bare[0], nil
 	}
 	return "", errors.New("token file " + path + " holds no token: want the token alone, or a " + botTokenKey + "=... line")
+}
+
+// fileRuleError is a file of a secret that readSecretFile refuses for how it is kept: a link, not a regular file, readable by the group
+// or others, or larger than maxSecretFile. Its text names the file as the caller named it, and holds nothing of what it holds.
+type fileRuleError struct{ msg string }
+
+func (e *fileRuleError) Error() string { return e.msg }
+
+// readSecretFile returns what the file at path holds. It is refused, with a *fileRuleError whose text calls the file name, unless it is
+// a regular file, not a link, that the group and others cannot read, of at most maxSecretFile bytes. An error of the file system is
+// returned as the os package gives it.
+func readSecretFile(path, name string) ([]byte, error) {
+	refuse := func(format string, args ...any) ([]byte, error) {
+		return nil, &fileRuleError{name + " " + fmt.Sprintf(format, args...)}
+	}
+	// A link is refused by name, and then not followed: the open itself refuses one that appears between the two
+	// (O_NOFOLLOW), and what is checked is the open file, so the file that is read is the file that was checked.
+	if fi, err := os.Lstat(path); err != nil {
+		return nil, err
+	} else if fi.Mode()&os.ModeSymlink != 0 {
+		return refuse("is a symbolic link; name the file itself")
+	} else if !fi.Mode().IsRegular() { // before the open: a FIFO with no writer would block it for ever
+		return refuse("is not a regular file")
+	}
+	// O_NONBLOCK: a FIFO put in its place after the Lstat must not block the open either; the check of the open file
+	// below then refuses it. It has no effect on reading a regular file.
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0) //nolint:gosec // the operator names the file
+	if errors.Is(err, syscall.ELOOP) {
+		return refuse("is a symbolic link; name the file itself")
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	switch fi, err := f.Stat(); {
+	case err != nil:
+		return nil, err
+	case !fi.Mode().IsRegular():
+		return refuse("is not a regular file")
+	case fi.Mode().Perm()&0o077 != 0:
+		return refuse("has mode %04o; it holds a secret, so chmod 600 it", fi.Mode().Perm())
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxSecretFile+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxSecretFile {
+		return refuse("is larger than %d bytes", maxSecretFile)
+	}
+	return data, nil
 }

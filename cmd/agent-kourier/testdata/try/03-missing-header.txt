@@ -1,0 +1,33 @@
+$ agent-kourier try --config examples/recipes/webhook-github/kourier/ --binding acme-webhooks/github-reviews --body pr.json
+try pr.json against Binding acme-webhooks/github-reviews
+connection acme-webhooks/github (webhook)
+signature not checked: try reads a file, not a signed request
+
+decode   accepted
+  channel   acme/widgets  (the Binding's channel)
+  thread    pr-42
+  actor     octocat
+  delivery  -  (no X-GitHub-Delivery header: the broker only logs and traces it)
+  fields
+    event     id    header X-GitHub-Event   -   header X-GitHub-Event is absent from the input
+    action    id    /action                 opened
+    number    id    /pull_request/number    42
+    prNumber  id    /pull_request/number    42
+    draft     id    /pull_request/draft     false
+    repo      id    /repository/full_name   acme/widgets
+    headSHA   id    /pull_request/head/sha  9f1c2ab
+    baseSHA   id    /pull_request/base/sha  3e4d5f6
+    title     text  /pull_request/title     Retry Slack posts on 429
+    body      text  /pull_request/body      Adds backoff.
+    headRef   text  /pull_request/head/ref  retry-429
+    url       text  /pull_request/html_url  https://github.com/acme/widgets/pull/42
+    comment   text  -                       -
+
+triggers (2), first match wins
+  outcome  unmatched
+  trigger 0: match event '^pull_request$': header X-GitHub-Event is absent from the input
+  trigger 1: match action '^created$' did not match "opened"
+
+no turn: the agent is not called
+$ echo $?
+5

@@ -1,0 +1,37 @@
+$ agent-kourier try --config examples/recipes/webhook-github/kourier/ --sample github/pull_request.opened --agent --agent-url https://agent.staging.example.com
+agent-kourier try: --agent-url https://agent.staging.example.com: it must name a loopback host (127.0.0.1, ::1 or localhost), not agent.staging.example.com
+
+$ agent-kourier try --config examples/recipes/sre-triage/kourier/ --sample alertmanager/firing --workspace-url http://acme.slack.com
+agent-kourier try: --workspace-url http://acme.slack.com: it must be an https URL with a host and no path, query, fragment or credentials
+
+$ agent-kourier try --config examples/recipes/webhook-github/kourier/ --binding acme-webhooks/github-reviews --sample alertmanager/firing
+agent-kourier try: --sample alertmanager/firing: the input is a Slack message, and ChatConnection acme-webhooks/github is platform webhook
+
+$ agent-kourier try --config examples/recipes/webhook-github/kourier/ --binding acme-webhooks/github-reviews
+agent-kourier try: give one input: --input, --body or --sample
+
+$ agent-kourier try --config examples/recipes/webhook-github/kourier/ --binding acme-webhooks/github-reviews --body big.json
+agent-kourier try: --body big.json: the body is larger than 1 MiB, the most a body may be
+
+$ agent-kourier try --config examples/recipes/webhook-github/kourier/ --sample github/pull_request.opened --agent --secrets ~/.config/agent-kourier/secrets
+agent-kourier try: --secrets: secret file <secrets>/acme-webhooks/github-review-agent-bearer/token has mode 0644; it holds a secret, so chmod 600 it
+
+$ agent-kourier try --config my-bindings --body pr.json
+agent-kourier try: --binding: the config holds 2 Bindings; name one: acme-webhooks/github-reviews, acme-webhooks/jira-triage
+
+$ agent-kourier try --config examples/recipes/webhook-github/kourier/ --body pr.json --header 'Authorization: Bearer abc'
+agent-kourier try: --body pr.json: header Authorization: try does not take credential headers (Authorization, Proxy-Authorization, Cookie)
+
+$ agent-kourier try --config examples/recipes/webhook-github/kourier/ --sample github/pull_request.opened --agent
+agent-kourier try: --secrets: the Binding reads Secret acme-webhooks/github-review-agent-bearer, and no secrets were given
+
+$ agent-kourier try --config examples/recipes/webhook-github/kourier/ --binding acme-webhooks/github-reviews --body pr.json --expect matchd:0
+agent-kourier try: --expect matchd:0: the outcome must be one of matched, unmatched, excluded, other_bot, ignored, self, unmapped, malformed, other_channel
+
+$ agent-kourier try --config examples/recipes/webhook-github/kourier/ --binding acme-webhooks/github-reviews --input pr.json
+agent-kourier try: --input pr.json: it is JSON, and --input takes a message case (YAML); give a JSON body with --body, and a webhook's headers with --header
+
+$ agent-kourier try --config examples/recipes/webhook-github/kourier/ --sample github/nope
+agent-kourier try: --sample github/nope: there is no such sample; try --samples lists them
+$ echo $?
+2

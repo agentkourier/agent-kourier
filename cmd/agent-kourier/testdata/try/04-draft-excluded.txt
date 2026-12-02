@@ -1,0 +1,35 @@
+$ agent-kourier try --config examples/recipes/webhook-github/kourier/ --sample github/pull_request.draft
+try github/pull_request.draft against Binding acme-webhooks/github-reviews
+connection acme-webhooks/github (webhook)
+signature not checked: try reads a file, not a signed request
+
+decode   accepted
+  channel   acme/widgets  (the Binding's channel)
+  thread    pr-42
+  actor     octocat
+  delivery  3c0c2a20-0000-4000-8000-000000000043
+  fields
+    event     id    header X-GitHub-Event   pull_request
+    action    id    /action                 opened
+    number    id    /pull_request/number    42
+    prNumber  id    /pull_request/number    42
+    draft     id    /pull_request/draft     true
+    repo      id    /repository/full_name   acme/widgets
+    headSHA   id    /pull_request/head/sha  9f1c2ab
+    baseSHA   id    /pull_request/base/sha  3e4d5f6
+    title     text  /pull_request/title     Retry Slack posts on 429
+    body      text  /pull_request/body      Adds backoff.
+    headRef   text  /pull_request/head/ref  retry-429
+    url       text  /pull_request/html_url  https://github.com/acme/widgets/pull/42
+    comment   text  -                       -
+
+triggers (2), first match wins
+  outcome  excluded
+  trigger 0: exclude draft '^true$' matched "true"
+  trigger 1: match action '^created$' did not match "opened"
+
+no turn: the agent is not called
+expect   as expected (excluded, fields event, action, number, prNumber, draft, repo, headSHA, baseSHA, title, body,
+         headRef, url)
+$ echo $?
+5
