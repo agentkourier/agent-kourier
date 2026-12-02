@@ -159,7 +159,7 @@ func TestLookup(t *testing.T) {
 	if err != nil || s.Name != "github/pull_request.opened" || s.Binding != "acme-webhooks/github-reviews" || s.Expect.Flag() != "matched:0" {
 		t.Errorf("Lookup = %+v, %v", s, err)
 	}
-	if want := []samples.Header{{Name: "X-GitHub-Event", Value: "pull_request"},
+	if want := []samples.Header{{Name: "X-GitHub-Event", Value: "pull_request", Read: true},
 		{Name: "X-GitHub-Delivery", Value: "3c0c2a20-0000-4000-8000-000000000042"}}; !slices.Equal(s.Headers, want) {
 		t.Errorf("headers %v; want %v", s.Headers, want)
 	}

@@ -16,6 +16,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/agentkourier/agent-kourier/internal/bindingcheck"
 	"github.com/agentkourier/agent-kourier/internal/broker/tryout"
 	"github.com/agentkourier/agent-kourier/internal/config"
 	"github.com/agentkourier/agent-kourier/internal/samples"
@@ -58,7 +59,8 @@ Options:
 
 Exit codes: 0 a turn would start, and the agent check, if asked, is OK; 5 no turn would start, or the expect does
 not hold; 6 a turn would start and the agent check is not OK; 2 a wrong command line, config, input or secrets file;
-4 anything else.
+4 anything else. With --json a problem is a JSON report on standard output, except an error in a flag or argument
+before --json, which is text on standard error.
 `
 
 // The exit codes of try that main's do not have: a run that starts no turn, and one whose agent check fails.
@@ -86,7 +88,8 @@ func (h *headerFlags) String() string     { return "" }
 func (h *headerFlags) Set(v string) error { *h = append(*h, v); return nil }
 
 // parseTry reads the command line of `agent-kourier try`. It returns flag.ErrHelp for --help, and otherwise an error that says
-// what is wrong with the flags, with anything shaped like a token taken out of it, as the dry run does.
+// what is wrong with the flags, with anything shaped like a token taken out of it, as the dry run does. On an error, the options
+// hold the flags read before it: o.json says whether --json came first.
 func parseTry(args []string, getenv func(string) string) (tryOptions, error) {
 	var o tryOptions
 	fs := flag.NewFlagSet("agent-kourier try", flag.ContinueOnError)
@@ -128,6 +131,11 @@ func tryCommand(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv
 	if errors.Is(err, flag.ErrHelp) {
 		_, _ = fmt.Fprint(stderr, tryUsage)
 		return exitOK
+	}
+	if err != nil && o.json {
+		f := &tryFailure{}
+		f.add(tryout.PartInput, err.Error())
+		return o.fail(f, stdout, stderr)
 	}
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "agent-kourier try: %v\nrun agent-kourier try --help for the usage\n", err)
@@ -200,7 +208,7 @@ func tryExitCode(r *tryout.Report) int {
 	switch {
 	case !r.TurnStarts() || r.Expect != nil && !r.Expect.Held:
 		return exitNoTurn
-	case r.Agent != nil && r.Agent.Reason != "OK":
+	case r.Agent != nil && r.Agent.Reason != string(bindingcheck.ReasonOK):
 		return exitAgentBad
 	}
 	return exitOK
@@ -419,10 +427,14 @@ func (o tryOptions) engineFail(err error, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintf(stderr, "agent-kourier try: %v\n", err)
 		return exitFailure
 	}
-	f := &tryFailure{binding: ie.Binding, problems: ie.Problems}
+	f := &tryFailure{binding: ie.Binding, problems: slices.Clone(ie.Problems)}
 	refused := false
-	for _, p := range ie.Problems {
-		f.lines = append(f.lines, o.problemText(p, ie.Binding))
+	for i, p := range f.problems {
+		if p.Part == tryout.PartSecrets && o.secrets == "" {
+			// The engine's only Secrets problem when it was given no reader: it says so, and the command names the remedy.
+			f.problems[i].Message += "; give --secrets <dir>"
+		}
+		f.lines = append(f.lines, o.problemText(f.problems[i], ie.Binding))
 		refused = refused || p.Reason != ""
 	}
 	if refused {
@@ -474,10 +486,15 @@ func shownURL(raw string) string {
 	return u.String()
 }
 
-// fail writes f: with --json, a report of its problems on stdout; else its lines on stderr. It returns exitUsage.
+// fail writes f: with --json, a report of its problems on stdout; else its lines on stderr. Either way anything shaped like a token
+// is taken out of each message. It returns exitUsage.
 func (o tryOptions) fail(f *tryFailure, stdout, stderr io.Writer) int {
 	if o.json {
-		if err := writeTryJSON(stdout, tryout.ProblemReport(&tryout.InputError{Binding: f.binding, Problems: f.problems})); err != nil {
+		problems := slices.Clone(f.problems)
+		for i := range problems {
+			problems[i].Message = tokenShape.ReplaceAllString(problems[i].Message, "[redacted]")
+		}
+		if err := writeTryJSON(stdout, tryout.ProblemReport(&tryout.InputError{Binding: f.binding, Problems: problems})); err != nil {
 			_, _ = fmt.Fprintf(stderr, "agent-kourier try: write the report: %v\n", err)
 			return exitFailure
 		}
@@ -520,17 +537,11 @@ func (o tryOptions) printSampleTo(stdout, stderr io.Writer) int {
 }
 
 // runItWith is the command line that runs a webhook sample's body from a file: its Binding, and each of its headers that a field of
-// its connection reads. The delivery header is left out, since the broker only logs and traces it. A sample does not say which
-// headers its connection's fields read, so a header is taken as read when its value is the value of a field the sample's expect
-// names: the fields its connection decodes.
+// its connection reads. Any other header, the delivery header among them, changes nothing try reports, so it is left out.
 func runItWith(s tryout.BuiltinSample) string {
 	parts := []string{"run it with: agent-kourier try --binding", s.Binding, "--body <file>"}
 	for _, h := range s.Headers {
-		read := false
-		for _, v := range s.Expect.Fields {
-			read = read || v == h.Value
-		}
-		if read {
+		if h.Read {
 			parts = append(parts, "--header", shellQuote(h.Name+": "+h.Value))
 		}
 	}

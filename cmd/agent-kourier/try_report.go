@@ -11,6 +11,7 @@ import (
 	"strings"
 	"text/tabwriter"
 
+	"github.com/agentkourier/agent-kourier/internal/bindingcheck"
 	"github.com/agentkourier/agent-kourier/internal/broker/tryout"
 	chatwebhook "github.com/agentkourier/agent-kourier/internal/chat/webhook"
 )
@@ -387,7 +388,7 @@ func wrapped(w io.Writer, text string) {
 // read, the URL, and that the check is not the broker's own route to the agent.
 func writeAgent(w io.Writer, a *tryout.AgentReport) {
 	indented := func(text string) { _, _ = fmt.Fprintln(w, sectionIndent+text) }
-	if a.Reason == "OK" && a.Card != nil {
+	if a.Reason == string(bindingcheck.ReasonOK) && a.Card != nil {
 		_, _ = fmt.Fprintf(w, "agent    OK: fetched the card of %s at %s with the Binding's credentials\n", value(a.Card.Name), a.Card.URL)
 	} else {
 		_, _ = fmt.Fprintf(w, "agent    %s: %s\n", a.Reason, a.Message)

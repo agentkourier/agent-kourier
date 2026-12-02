@@ -118,8 +118,8 @@ type FieldReport struct {
 	Name string `json:"name"`
 	// Kind is "id" or "text".
 	Kind string `json:"kind"`
-	// From is where the value came from: "header:<Name>" for a header field, the pointer that resolved, or for a field none of
-	// whose pointers resolved its first, empty when it has none.
+	// From is where the value came from: "header:<Name>" for a header field; for a field of pointers, the pointer of the value the
+	// field took or, for an Invalid field, the first that resolved; empty when none resolved.
 	From string `json:"from"`
 	// Value is the value, whole: empty when the field is absent or invalid.
 	Value string `json:"value"`

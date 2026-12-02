@@ -23,7 +23,7 @@ $ agent-kourier try --config examples/recipes/webhook-github/kourier/ --body pr.
 agent-kourier try: --body pr.json: header Authorization: try does not take credential headers (Authorization, Proxy-Authorization, Cookie)
 
 $ agent-kourier try --config examples/recipes/webhook-github/kourier/ --sample github/pull_request.opened --agent
-agent-kourier try: --secrets: the Binding reads Secret acme-webhooks/github-review-agent-bearer, and no secrets were given
+agent-kourier try: --secrets: the Binding reads Secret acme-webhooks/github-review-agent-bearer, and no secrets were given; give --secrets <dir>
 
 $ agent-kourier try --config examples/recipes/webhook-github/kourier/ --binding acme-webhooks/github-reviews --body pr.json --expect matchd:0
 agent-kourier try: --expect matchd:0: the outcome must be one of matched, unmatched, excluded, other_bot, ignored, self, unmapped, malformed, other_channel

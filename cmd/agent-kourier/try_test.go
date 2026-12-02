@@ -483,6 +483,9 @@ func TestTryCommandLine(t *testing.T) {
 		{"a token as an argument", []string{"--config", githubConfig, "--token", canaryToken}, "not defined"},
 		{"a token as a stray argument", []string{"--config", githubConfig, canaryToken}, "unexpected argument at position 1"},
 		{"a token as a flag's value", []string{"--config", githubConfig, "--samples=" + canaryToken}, "invalid boolean value"},
+		{"a token as a sample's name", []string{"--config", githubConfig, "--sample", canaryToken}, "--sample [redacted] there is no such sample"},
+		{"a token as a body's name", []string{"--config", githubConfig, "--body", canaryToken}, "--body [redacted] no such file or directory"},
+		{"--json after a flag that is not one", []string{"--config", githubConfig, "--nope", "--json"}, "flag provided but not defined: -nope"},
 		{"a workspace URL with credentials", []string{"--config", sreConfig, "--sample", "alertmanager/firing", "--workspace-url", "https://user:" + tryToken + "@acme.slack.com"}, "--workspace-url https://%5Bredacted%5D@acme.slack.com: it must be an https URL"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -635,5 +638,118 @@ func TestTrySamplesJSON(t *testing.T) {
 	}
 	if len(got) != len(all) || got[0].Name != all[0].Name || got[0].Recipe == "" || got[0].Binding == "" || got[0].Expect.Outcome == "" {
 		t.Errorf("--samples --json = %+v; want the metadata of the %d samples", got, len(all))
+	}
+	if i := slices.IndexFunc(got, func(s tryout.BuiltinSample) bool { return s.Name == "github/pull_request.opened" }); i < 0 ||
+		!strings.Contains(stdout.String(), `"name": "X-GitHub-Event",
+        "value": "pull_request",
+        "read": true`) || got[i].Headers[1].Read {
+		t.Errorf("--samples --json does not mark the headers a connection field reads: %s", stdout.String())
+	}
+}
+
+// With --json given before what is wrong, a wrong command line is a try/v1 report of the problem on stdout, said as the text says it
+// and with a token's shape taken out, and stderr stays empty.
+func TestTryCommandLineJSON(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"a stray argument", []string{"--json", "--config", githubConfig, canaryToken}, "unexpected argument at position 1; the command takes options only"},
+		{"a flag that is not one", []string{"--json", "--nope"}, "flag provided but not defined: -nope"},
+		{"a token as a flag's value", []string{"--json", "--samples=" + canaryToken}, `invalid boolean value "[redacted]" for -samples`},
+		{"a token as a sample's name", []string{"--json", "--config", githubConfig, "--sample", canaryToken}, "--sample [redacted] there is no such sample"},
+		{"a token as a body's name", []string{"--json", "--config", githubConfig, "--body", canaryToken}, "--body [redacted] no such file or directory"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			code := run(append([]string{"try"}, tc.args...), "dev", &stdout, &stderr, env{}.get)
+			var report tryout.Report
+			if err := json.Unmarshal(stdout.Bytes(), &report); err != nil || code != exitUsage || stderr.Len() > 0 {
+				t.Fatalf("run = %d, stdout %q (%v), stderr %q; want %d, a report and no stderr", code, stdout.String(), err, stderr.String(), exitUsage)
+			}
+			if len(report.Problems) != 1 || report.Problems[0].Part != tryout.PartInput || !strings.Contains(report.Problems[0].Message, tc.want) {
+				t.Errorf("problems = %+v; want one input problem that says %q", report.Problems, tc.want)
+			}
+			if strings.Contains(stdout.String(), "CANARY") {
+				t.Errorf("a credential is in the output: %q", stdout.String())
+			}
+		})
+	}
+}
+
+// The run-it-with line of a webhook sample names exactly the headers a field of its connection reads: not the delivery header,
+// and none for a connection whose fields are all JSON Pointers.
+func TestTryRunItWith(t *testing.T) {
+	for name, want := range map[string]string{
+		"github/pull_request.opened":    "--binding acme-webhooks/github-reviews --body <file> --header 'X-GitHub-Event: pull_request'",
+		"bitbucket/pullrequest.created": "--binding acme-webhooks/bitbucket-reviews --body <file> --header 'X-Event-Key: pullrequest:created'",
+		"jira/issue_created":            "--binding acme-webhooks/jira-plans --body <file>",
+		"linear/issue.create":           "--binding acme-webhooks/linear-plans --body <file>",
+		"linear/comment.create":         "--binding acme-webhooks/linear-plans --body <file>",
+	} {
+		s, err := tryout.Sample(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := runItWith(s); got != "run it with: agent-kourier try "+want {
+			t.Errorf("runItWith(%s) = %q; want %q", name, got, want)
+		}
+	}
+}
+
+// A webhook sample marks as read exactly the headers that a field of its recipe's connection reads, so that the run-it-with line
+// of --print-sample gives the connection every header it decodes and no other.
+func TestTrySampleHeadersReadByTheConnection(t *testing.T) {
+	all, err := tryout.Samples()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range all {
+		if s.Platform != "webhook" {
+			continue
+		}
+		t.Run(s.Name, func(t *testing.T) {
+			r := runJSON(t, "try", "--config", "../../examples/recipes/"+s.Recipe+"/kourier", "--sample", s.Name)
+			var decoded, marked []string
+			for _, f := range r.Decode.Fields {
+				if name, ok := strings.CutPrefix(f.From, "header:"); ok {
+					decoded = append(decoded, name)
+				}
+			}
+			for _, h := range s.Headers {
+				if h.Read {
+					marked = append(marked, h.Name)
+				}
+			}
+			slices.Sort(decoded)
+			slices.Sort(marked)
+			if !slices.Equal(decoded, marked) {
+				t.Errorf("the sample marks %v as read; its connection's fields read %v", marked, decoded)
+			}
+		})
+	}
+}
+
+// A run that starts no turn exits 5 though the agent check fails too, and says the agent is only asked for its card.
+func TestTryNoTurnWinsOverTheAgentCheck(t *testing.T) {
+	secrets := t.TempDir()
+	writeSecret(t, secrets, tokenFile, 0o600, tryToken)
+	closed, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	closedURL := "http://" + closed.Addr().String()
+	_ = closed.Close()
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"try", "--config", githubConfig, "--sample", "github/pull_request.draft", "--agent", "--secrets", secrets, "--agent-url", closedURL},
+		"dev", &stdout, &stderr, env{}.get)
+	for _, want := range []string{"\nno turn: the agent would be sent no turn; it is only asked for its card\n", "\nagent    Unreachable: "} {
+		if !strings.Contains(stdout.String(), want) {
+			t.Errorf("stdout %q; want %q in it", stdout.String(), want)
+		}
+	}
+	if code != exitNoTurn || stderr.Len() > 0 {
+		t.Errorf("run = %d, stderr %q; want %d", code, stderr.String(), exitNoTurn)
 	}
 }

@@ -70,6 +70,9 @@ type Sample struct {
 type Header struct {
 	Name  string `json:"name"`
 	Value string `json:"value"`
+	// Read says a field of the recipe's connection reads the header, so that a run of the sample's body needs it. The delivery
+	// header is not read in this sense: the broker only logs and traces it. A header of a run's own input leaves it false.
+	Read bool `json:"read"`
 }
 
 // Builder names the test/fakevendors type whose Delivery().Body a webhook sample's body is, and that type's fields as a
