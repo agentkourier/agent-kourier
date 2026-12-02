@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/agentkourier/agent-kourier/api/v1alpha1"
+	"github.com/agentkourier/agent-kourier/internal/broker/tryout"
 	"github.com/agentkourier/agent-kourier/internal/chat"
 	"github.com/agentkourier/agent-kourier/internal/chat/slack"
 	"github.com/agentkourier/agent-kourier/internal/config"
@@ -220,10 +221,11 @@ func (c triggerCase) mismatch(v trigger.ReplayVerdict) string {
 func TestTriggerEvals(t *testing.T) {
 	tests := []struct {
 		name    string
-		want    []string // substrings of the error; none means the evals must pass
+		samples []tryout.Input // the recipe's samples, which its botMessage trigger needs to pass
+		want    []string       // substrings of the error; none means the evals must pass
 		wantRan bool
 	}{
-		{name: "evals-pass", wantRan: true},
+		{name: "evals-pass", samples: []tryout.Input{firingAlert}, wantRan: true},
 		{name: "evals-wrong-regex", wantRan: true, want: []string{
 			"evals-wrong-regex/evals/triggers.yaml", `case "firing alert" (Binding recipe/alerts)`,
 			"outcome: want matched, got unmatched", "why: trigger 1: match link",
@@ -233,7 +235,7 @@ func TestTriggerEvals(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ran, err := checkRecipe(t.Context(), filepath.Join("testdata", tt.name))
+			ran, err := checkRecipe(t.Context(), filepath.Join("testdata", tt.name), tt.samples, t.Logf)
 			if ran != tt.wantRan {
 				t.Errorf("ran = %v, want %v", ran, tt.wantRan)
 			}

@@ -1,0 +1,22 @@
+apiVersion: agentkourier.dev/v1alpha1
+kind: Binding
+metadata: { name: events, namespace: recipe }
+spec:
+  agent:
+    backendRef: { name: agents }
+    name: helper
+    namespace: recipe
+  identity: { userId: agent-kourier-events }
+  chat:
+    connectionRef: { name: events }
+    channel: acme/widgets
+    output: none
+    triggers:
+      - type: webhookEvent
+        match: { event: '^opened$' }
+        promptTemplate: 'Review {{ .Fields.number }}.'
+        limits: { rateLimit: { maxRuns: 10, per: 1h, maxConcurrent: 1 }, maxRunsPerDay: 30 }
+      - type: webhookEvent
+        match: { event: '^commented$' }
+        promptTemplate: 'Answer the comment on {{ .Fields.number }}.'
+        limits: { rateLimit: { maxRuns: 10, per: 1h, maxConcurrent: 1 }, maxRunsPerDay: 30 }

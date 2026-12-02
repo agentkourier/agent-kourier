@@ -1,0 +1,17 @@
+apiVersion: agentkourier.dev/v1alpha1
+kind: ChatConnection
+metadata: { name: events, namespace: recipe }
+spec:
+  platform: webhook
+  credentialsSecretRef: { name: events-webhook }
+  webhook:
+    identity: kourier-bot
+    verify: { scheme: hmac-sha256, header: X-Signature, prefix: "sha256=" }
+    channel: { from: [/repo] }
+    actor: { from: [/sender] }
+    thread: { field: number }
+    delivery: { header: X-Delivery }
+    fields:
+      - { name: event, header: X-Event, kind: id }
+      - { name: number, from: [/number], kind: id }
+      - { name: title, from: [/title] }
