@@ -71,8 +71,9 @@ The report is in the order the broker works:
   value it refuses names the value and the reason, and no turn starts.
 - **expect**: when the input carries one, or you give `--expect`. `as expected`, or each difference.
 - **agent**: the [agent check](#check-the-agent), with `--agent`. Without it, a report whose input would start a turn
-  ends `not sent: add --agent to check the agent`, and one whose input would not ends
-  `no turn: the agent is not called`.
+  ends `not sent: add --agent to check the agent`. One whose input would not has the line
+  `no turn: the agent is not called` before the expect, or `first turn refused: …; no turn starts` in its place when
+  the template read a value it refuses.
 
 The text cuts each value of the input at 80 characters, and prints the first turn whole.
 [`--json`](#read-it-as-json) has every value whole.
