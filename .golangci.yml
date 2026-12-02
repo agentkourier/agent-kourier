@@ -82,6 +82,8 @@ linters:
       forbid:
         - pattern: ^(\w+\.)?SetFenceForTest$
           msg: "SetFenceForTest replaces a store's fence (on Postgres, the lease's epoch check); only tests and the kit's sqlitetest and storetest call it"
+        - pattern: (^|\.)DecodeOffline$
+          msg: "DecodeOffline decodes a webhook request without verifying its signature; only agent-kourier try (internal/broker/tryout) and tests call it"
     nolintlint:
       require-explanation: true
       require-specific: true
@@ -99,9 +101,17 @@ linters:
       - path: _test\.go
         linters:
           - gosec  # test fixtures use fake credentials and loose file modes
-      - path: _test\.go|(^|/)addons/kit/store/(sqlitetest|storetest)/
+      - path: _test\.go
         linters:
-          - forbidigo  # tests, and the kit's conformance suites, may replace a store's fence
+          - forbidigo  # tests may replace a store's fence, and decode a webhook request offline
+      - path: (^|/)addons/kit/store/(sqlitetest|storetest)/
+        text: SetFenceForTest
+        linters:
+          - forbidigo  # the kit's conformance suites may replace a store's fence
+      - path: (^|/)internal/broker/tryout/
+        text: DecodeOffline
+        linters:
+          - forbidigo  # agent-kourier try decodes a request read from a file, which has no signature to verify
 
 formatters:
   enable:

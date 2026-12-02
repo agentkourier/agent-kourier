@@ -20,7 +20,7 @@ import (
 // mends: no spec.webhook, or a spec or credential the platform refuses. A credential it refuses (empty, a control character such as a
 // trailing newline, a token that is too short) is named by its Secret and key, never by its value.
 func newWebhookPlatform(ctx context.Context, conn Connection, log *slog.Logger, onConnection func(connected bool)) (builtPlatform, error) {
-	cfg, err := webhookConfig(conn)
+	cfg, err := WebhookConfig(conn)
 	if err != nil {
 		return builtPlatform{}, err
 	}
@@ -37,7 +37,7 @@ func newWebhookPlatform(ctx context.Context, conn Connection, log *slog.Logger, 
 // checkWebhookConnection builds the webhook platform of conn and drops it, for Run to refuse at start, on every replica, a connection
 // whose platform the leader could not build: a standby would otherwise start and say Ready, and fail only when it took over.
 func checkWebhookConnection(conn Connection) error {
-	cfg, err := webhookConfig(conn)
+	cfg, err := WebhookConfig(conn)
 	if err != nil {
 		return err
 	}
@@ -47,10 +47,11 @@ func checkWebhookConnection(conn Connection) error {
 	return nil
 }
 
-// webhookConfig maps conn's spec.webhook onto the platform's Config: the API's names onto the platform's, the scheme's key of the
+// WebhookConfig maps conn's spec.webhook onto the platform's Config: the API's names onto the platform's, the scheme's key of the
 // credentials onto the verify secret, with the Secret and key that an error names, and the API's channel shape (ValidWebhookChannel), so
-// that the platform and the Bindings hold one shape. The Recorder, Tracer, OnConnection and Logger are the caller's.
-func webhookConfig(conn Connection) (webhook.Config, error) {
+// that the platform and the Bindings hold one shape. The Recorder, Tracer, OnConnection and Logger are the caller's. It is exported for
+// agent-kourier try, which builds the platform the broker would and decodes a request offline on it.
+func WebhookConfig(conn Connection) (webhook.Config, error) {
 	name := v1alpha1.NamespacedName(conn.Ref.Namespace, conn.Ref.Name)
 	spec := conn.Webhook
 	if spec == nil {
