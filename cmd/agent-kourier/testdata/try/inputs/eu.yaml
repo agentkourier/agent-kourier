@@ -1,0 +1,7 @@
+name: a disk alert from the EU receiver
+binding: agent-kourier/sre-triage
+message:
+  bot: B0REPLACEME
+  title: 'FIRING (1) - KubePersistentVolumeFillingUp'
+  link: 'https://alertmanager.example.com/#/alerts?receiver=slack-critical-eu'
+  fallback: '[FIRING:1] KubePersistentVolumeFillingUp payments (https-metrics 10.0.3.17:10250 kubelet /metrics data-postgres-0 monitoring/kube-prometheus-stack-prometheus kube-prometheus-stack-kubelet critical) | https://alertmanager.example.com/#/alerts?receiver=slack-critical-eu'

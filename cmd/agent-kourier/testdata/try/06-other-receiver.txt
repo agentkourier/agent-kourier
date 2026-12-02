@@ -1,0 +1,17 @@
+$ agent-kourier try --config examples/recipes/sre-triage/kourier/ --input eu.yaml
+try eu.yaml against Binding agent-kourier/sre-triage
+connection agent-kourier/slack (slack): the message as the Slack adapter hands it on
+
+message
+  sender    bot B0REPLACEME
+  title     FIRING (1) - KubePersistentVolumeFillingUp
+  link      https://alertmanager.example.com/#/alerts?receiver=slack-critical-eu
+  fallback  [FIRING:1] KubePersistentVolumeFillingUp payments (https-metrics 10.0.3.17:1025…
+
+triggers (1), first match wins
+  outcome  unmatched
+  trigger 0: match link 'receiver=slack-critical$' did not match "https://alertmanager.example.com/#/alerts?receiver=slack-critical-eu"
+
+no turn: the agent is not called
+$ echo $?
+5

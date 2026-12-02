@@ -4,7 +4,8 @@
 # A message sample is a case, cases/<name>.yaml, which carries its Binding and expect; its entry here has only name,
 # kind, recipe and summary. A webhook sample is the body as the service sends it, cases/<name>.json, and its entry
 # carries the headers the service sends beside it, its Binding and expect, and the test/fakevendors builder whose
-# delivery the body is. `go test ./test/fakevendors -update` rewrites the bodies from the builders.
+# delivery the body is. A header that a field of the recipe's ChatConnection reads is marked read: true; try
+# --print-sample names those in the command that runs the body. `go test ./test/fakevendors -update` rewrites the bodies from the builders.
 #
 # A webhook sample's expect names every field the recipe's ChatConnection decodes from the body, so that a JSON Pointer
 # that stops resolving shows as a mismatch even where no trigger reads the field. A field the body does not have is not
@@ -37,7 +38,7 @@ samples:
     summary: a pull request opened, which starts a review
     binding: acme-webhooks/github-reviews
     headers:
-      - {name: X-GitHub-Event, value: pull_request}
+      - {name: X-GitHub-Event, value: pull_request, read: true}
       - {name: X-GitHub-Delivery, value: 3c0c2a20-0000-4000-8000-000000000042}
     expect:
       outcome: matched
@@ -55,7 +56,7 @@ samples:
     summary: a draft pull request, which the exclude turns away
     binding: acme-webhooks/github-reviews
     headers:
-      - {name: X-GitHub-Event, value: pull_request}
+      - {name: X-GitHub-Event, value: pull_request, read: true}
       - {name: X-GitHub-Delivery, value: 3c0c2a20-0000-4000-8000-000000000043}
     expect:
       outcome: excluded
@@ -72,7 +73,7 @@ samples:
     summary: a comment that mentions the agent, which trigger 1 takes
     binding: acme-webhooks/github-reviews
     headers:
-      - {name: X-GitHub-Event, value: issue_comment}
+      - {name: X-GitHub-Event, value: issue_comment, read: true}
       - {name: X-GitHub-Delivery, value: 3c0c2a20-0000-4000-8000-000000000044}
     expect:
       outcome: matched
@@ -89,7 +90,7 @@ samples:
     summary: a pull request created, which starts a review
     binding: acme-webhooks/bitbucket-reviews
     headers:
-      - {name: X-Event-Key, value: "pullrequest:created"}
+      - {name: X-Event-Key, value: "pullrequest:created", read: true}
       - {name: X-Request-UUID, value: 3c0c2a20-0000-4000-8000-000000000051}
     expect:
       outcome: matched
@@ -105,7 +106,7 @@ samples:
     summary: a draft pull request, which the exclude turns away
     binding: acme-webhooks/bitbucket-reviews
     headers:
-      - {name: X-Event-Key, value: "pullrequest:created"}
+      - {name: X-Event-Key, value: "pullrequest:created", read: true}
       - {name: X-Request-UUID, value: 3c0c2a20-0000-4000-8000-000000000052}
     expect:
       outcome: excluded
@@ -120,7 +121,7 @@ samples:
     summary: a comment that mentions the agent, which trigger 1 takes
     binding: acme-webhooks/bitbucket-reviews
     headers:
-      - {name: X-Event-Key, value: "pullrequest:comment_created"}
+      - {name: X-Event-Key, value: "pullrequest:comment_created", read: true}
       - {name: X-Request-UUID, value: 3c0c2a20-0000-4000-8000-000000000053}
     expect:
       outcome: matched

@@ -1,0 +1,33 @@
+$ agent-kourier try --config examples/recipes/webhook-github/kourier/ --binding acme-webhooks/github-reviews \
+    --body badsha.json --header 'X-GitHub-Event: pull_request'
+try badsha.json against Binding acme-webhooks/github-reviews
+connection acme-webhooks/github (webhook)
+signature not checked: try reads a file, not a signed request
+
+decode   accepted
+  channel   acme/widgets  (the Binding's channel)
+  thread    pr-42
+  actor     octocat
+  delivery  -  (no X-GitHub-Delivery header: the broker only logs and traces it)
+  fields
+    event     id    header X-GitHub-Event   pull_request
+    action    id    /action                 opened
+    number    id    /pull_request/number    42
+    prNumber  id    /pull_request/number    42
+    draft     id    /pull_request/draft     false
+    repo      id    /repository/full_name   acme/widgets
+    headSHA   id    /pull_request/head/sha  invalid: "9f1c 2ab" holds a character other than ASCII letters, digits and _.-:/
+    baseSHA   id    /pull_request/base/sha  3e4d5f6
+    title     text  /pull_request/title     Retry Slack posts on 429
+    body      text  /pull_request/body      Adds backoff.
+    headRef   text  /pull_request/head/ref  retry-429
+    url       text  /pull_request/html_url  https://github.com/acme/widgets/pull/42
+    comment   text  -                       -
+
+triggers (2), first match wins
+  outcome  matched by trigger 0 (webhookEvent)
+  thread   pr-42 (the connection's thread: prefix pr-, field number)
+
+first turn refused: the template reads .Fields.headSHA, which is invalid; no turn starts
+$ echo $?
+5

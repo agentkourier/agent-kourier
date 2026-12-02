@@ -15,7 +15,7 @@ not have them; link them in from the main checkout (`ln -s <main checkout>/tasks
 Directories appear when the work package that owns them lands; do not create empty ones.
 
 ```
-cmd/agent-kourier/      entrypoint: the broker, the dry-run and init subcommands, --version
+cmd/agent-kourier/      entrypoint: the broker, the dry-run, init and try subcommands, --version
 api/v1alpha1/           resource types (Binding, AgentBackend, ChatConnection) and their validation
 internal/config         the config sources' shared core: the file loader, Binding resolution (all or nothing, or one object at a time), reload and its report
 internal/config/crsource   the custom resource source (AGENTKOURIER_CONFIG_SOURCE=crds): informers of the three kinds, the last good generation of each object

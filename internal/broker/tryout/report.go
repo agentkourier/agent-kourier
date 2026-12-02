@@ -118,8 +118,8 @@ type FieldReport struct {
 	Name string `json:"name"`
 	// Kind is "id" or "text".
 	Kind string `json:"kind"`
-	// From is where the value came from: "header:<Name>" for a header field, the pointer that resolved, or for a field none of
-	// whose pointers resolved its first, empty when it has none.
+	// From is where the value came from: "header:<Name>" for a header field; for a field of pointers, the pointer of the value the
+	// field took or, for an Invalid field, the first that resolved; empty when none resolved.
 	From string `json:"from"`
 	// Value is the value, whole: empty when the field is absent or invalid.
 	Value string `json:"value"`
@@ -222,6 +222,10 @@ type AgentReport struct {
 	// TokenFile is where the Binding's token Secret lies under a secrets directory laid out as mounted Secrets,
 	// "<namespace>/<name>/<key>". Null for a Binding with no identity.tokenSecretRef.
 	TokenFile *string `json:"tokenFile"`
+	// UnreadableFile is, on CredentialsUnreadable, the file of the Secret the credentials could not be read from, laid out as
+	// TokenFile is: the token's or an AgentBackend header's. The check reads the token first, so the token was read when this names
+	// another file. Null on any other reason, and when what failed is no Secret.
+	UnreadableFile *string `json:"unreadableFile"`
 	// Reason and Message are the check's, verbatim: what the Binding's BackendReachable condition will say. Cause is the redacted
 	// cause the broker keeps out of the condition, for the log only; empty when there is none.
 	Reason  string `json:"reason"`

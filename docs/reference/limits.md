@@ -312,6 +312,8 @@ and its check of the agent to these bounds.
 | The input | A body, a webhook event's or a Slack message's, of up to `1 MiB`<!--limit:chatBody-->, the chat listener's own bound. A message case of up to `2 MiB`<!--limit:tryCase-->. At most `64`<!--limit:tryHeaders--> headers, each value of up to `8 KiB`<!--limit:tryHeaderValue-->. | The run is refused, with the bound named, and nothing of the input is decoded. | None |
 | The config | At most `256`<!--limit:tryConfigFiles--> files and `16 MiB`<!--limit:tryConfigBytes--> in all, and each file within the files route's `1 MiB`<!--limit:configFile-->. The broker's own load of its directory has no bound on the number of files or their total. | The run is refused, with the bound named. | None |
 | The check of the agent | `8s`<!--limit:tryAgentCheck-->, the bound of the card fetch that the Binding's `BackendReachable` check makes | The check says `Unreachable`: the backend did not answer in time. | None |
+| A file under `--secrets`, which holds one key of a Secret | `64 KiB`<!--limit:trySecretFile-->, the bound of the dry run's `--token-file` too | The run is refused (exit code 2) before the agent is asked anything, and the error names the file under `<secrets>`, never its content. | None |
+| A value in the text report | `80`<!--limit:tryTextValue--> characters | Cut, and an ellipsis put in its place. `--json` reports every value whole, and the text prints the first turn whole. | None |
 
 ## What has no limit
 

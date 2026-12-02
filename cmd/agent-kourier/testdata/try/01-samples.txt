@@ -1,0 +1,25 @@
+$ agent-kourier try --samples
+NAME                                   RECIPE              KIND     WHAT IT SHOWS
+alertmanager/firing                    sre-triage          message  a FIRING alert that trigger 0 takes
+alertmanager/resolved                  sre-triage          message  the RESOLVED post that closes the alert's thread
+alertmanager/watchdog                  sre-triage          message  the Watchdog alert, which the exclude turns away
+ci/pipeline.failed                     custom-bot-trigger  message  a failed pipeline that trigger 0 takes
+ci/retry.scheduled                     custom-bot-trigger  message  a retry notice, which the exclude turns away
+github/pull_request.opened             webhook-github      webhook  a pull request opened, which starts a review
+github/pull_request.draft              webhook-github      webhook  a draft pull request, which the exclude turns away
+github/issue_comment.mention           webhook-github      webhook  a comment that mentions the agent, which trigger 1 takes
+bitbucket/pullrequest.created          webhook-bitbucket   webhook  a pull request created, which starts a review
+bitbucket/pullrequest.draft            webhook-bitbucket   webhook  a draft pull request, which the exclude turns away
+bitbucket/pullrequest.comment_created  webhook-bitbucket   webhook  a comment that mentions the agent, which trigger 1 takes
+jira/issue_created                     webhook-jira        webhook  an issue created, which trigger 0 takes
+jira/issue_updated.summary             webhook-jira        webhook  a summary change, which trigger 1 takes
+jira/issue_updated.other               webhook-jira        webhook  a change to another field, which no trigger takes
+linear/issue.create                    webhook-linear      webhook  an issue created, which trigger 0 takes
+linear/issue.update.description        webhook-linear      webhook  a description change, which trigger 1 takes
+linear/issue.update.title              webhook-linear      webhook  a title change, which no trigger takes
+linear/comment.create                  webhook-linear      webhook  a comment that mentions the agent, which trigger 2 takes
+
+$ agent-kourier try --print-sample github/pull_request.opened > pr.json
+run it with: agent-kourier try --binding acme-webhooks/github-reviews --body <file> --header 'X-GitHub-Event: pull_request'
+
+$ agent-kourier try --print-sample alertmanager/firing > firing.yaml
