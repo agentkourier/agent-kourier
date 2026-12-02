@@ -232,13 +232,14 @@ func TestRunWithSQLiteDoesNotFenceTheAgent(t *testing.T) {
 }
 
 // Nothing builds the Bindings that hand out an agent but leaderHalf.start, which fences them with an election, and nothing
-// reaches the pool's agents but Bindings.Backend, which wraps them (CheckAgent may call the pool's Check, and nothing else of it: that is
+// reaches the pool's agents but Bindings.Backend, which wraps them (AgentCard may call the pool's CheckCard, and nothing else of it: that is
 // a card fetch on a fresh connection, which sends the agent nothing and hands out no agent, so there is nothing to fence): so that no call to the agent that the leader half makes
-// goes round the fence. One scan of the non-test code of internal/ and cmd/, whole files (a package-level func literal is
+// goes round the fence. CheckAgentCard, agent-kourier try's check, builds Bindings too, which it uses for that card fetch alone and
+// closes before it returns, so they hand out no agent. One scan of the non-test code of internal/ and cmd/, whole files (a package-level func literal is
 // scanned too): a call of NewBindings (broker.NewBindings under whatever name the file imports the package by) from anywhere
-// but leaderHalf.start; a call of agent.New or agent.NewPool (under whatever name the file imports the agent package by)
+// but leaderHalf.start and CheckAgentCard; a call of agent.New or agent.NewPool (under whatever name the file imports the agent package by)
 // from anywhere but NewBindings; and, in this package, any use of the pool field (a copy, p := k.pool, is a use too) outside
-// NewBindings, Close and Backend, except the selector k.pool.Check inside CheckAgent. A second builder or a second use of the pool would be an unfenced agent; this fails until
+// NewBindings, Close and Backend, except the selector k.pool.CheckCard inside AgentCard. A second builder or a second use of the pool would be an unfenced agent; this fails until
 // the new one is decided on.
 func TestOnlyTheLeaderHalfBuildsTheBindingsAndOnlyBackendHandsOutTheAgent(t *testing.T) {
 	const (
@@ -277,11 +278,11 @@ func TestOnlyTheLeaderHalfBuildsTheBindingsAndOnlyBackendHandsOutTheAgent(t *tes
 				ast.Inspect(decl, func(n ast.Node) bool {
 					switch n := n.(type) {
 					case *ast.SelectorExpr:
-						if x, ok := n.X.(*ast.SelectorExpr); ok && x.Sel.Name == "pool" && n.Sel.Name == "Check" && where == "internal/broker/bindings.go:CheckAgent" {
+						if x, ok := n.X.(*ast.SelectorExpr); ok && x.Sel.Name == "pool" && n.Sel.Name == "CheckCard" && where == "internal/broker/bindings.go:AgentCard" {
 							return false // the probe: a card fetch that sends the agent nothing and hands none out
 						}
 						if inBroker && n.Sel.Name == "pool" && where != "internal/broker/bindings.go:NewBindings" && where != "internal/broker/bindings.go:Close" && where != "internal/broker/bindings.go:Backend" {
-							t.Errorf("%s: uses a pool; only NewBindings, Close and Bindings.Backend may, and Bindings.CheckAgent only for pool.Check, because Backend wraps the agent in the fence", fset.Position(n.Pos()))
+							t.Errorf("%s: uses a pool; only NewBindings, Close and Bindings.Backend may, and Bindings.AgentCard only for pool.CheckCard, because Backend wraps the agent in the fence", fset.Position(n.Pos()))
 						}
 					case *ast.CallExpr:
 						var name, pkg string
@@ -295,8 +296,8 @@ func TestOnlyTheLeaderHalfBuildsTheBindingsAndOnlyBackendHandsOutTheAgent(t *tes
 							}
 						}
 						switch {
-						case name == "NewBindings" && (pkg == "" && inBroker || pkg != "" && pkg == local[brokerPkg]) && where != "internal/broker/leader.go:start":
-							t.Errorf("%s: calls NewBindings; only leaderHalf.start may, because it passes the fence", fset.Position(n.Pos()))
+						case name == "NewBindings" && (pkg == "" && inBroker || pkg != "" && pkg == local[brokerPkg]) && where != "internal/broker/leader.go:start" && where != "internal/broker/bindingverify.go:CheckAgentCard":
+							t.Errorf("%s: calls NewBindings; only leaderHalf.start may, because it passes the fence, and CheckAgentCard, whose Bindings never leave it", fset.Position(n.Pos()))
 						case (name == "NewPool" || name == "New") && pkg != "" && pkg == local[agentPkg] && where != "internal/broker/bindings.go:NewBindings":
 							t.Errorf("%s: calls %s.%s; only NewBindings may build the agents, because Bindings.Backend wraps them in the fence", fset.Position(n.Pos()), pkg, name)
 						}

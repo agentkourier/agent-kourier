@@ -11,11 +11,11 @@ import (
 	"github.com/agentkourier/agent-kourier/internal/limitsdoc"
 )
 
-// CheckAgentCard is the BackendReachable check of a running broker, the same fetch and the same classification, which also
-// hands back the card it fetched when the check is OK, and no card otherwise.
+// CheckAgentCard is the BackendReachable check of a running broker, the same fetch and the same classification, on Bindings of its
+// own, which also hands back the card it fetched when the check is OK, and no card otherwise.
 func TestCheckAgentCardIsTheProbesCheckWithTheCard(t *testing.T) {
 	f := newFixture(t)
-	out, card, err := CheckAgentCard(t.Context(), f.b, "sre/oncall")
+	out, card, err := CheckAgentCard(t.Context(), f.snaps, f.reader, "sre/oncall")
 	if err != nil || out.Status != bindingcheck.True || out.Reason != bindingcheck.ReasonOK {
 		t.Fatalf("CheckAgentCard = %+v, %v; want True/OK", out, err)
 	}
@@ -28,7 +28,7 @@ func TestCheckAgentCardIsTheProbesCheckWithTheCard(t *testing.T) {
 
 	url, _ := refusingBackend(t, http.StatusUnauthorized)
 	f.snaps.p.Store(snapshot(t, url, v1alpha1.DialectKagentV1, time.Hour))
-	out, card, err = CheckAgentCard(t.Context(), f.b, "sre/oncall")
+	out, card, err = CheckAgentCard(t.Context(), f.snaps, f.reader, "sre/oncall")
 	want, _ := classifyAgent(&dialect.HTTPStatusError{Code: http.StatusUnauthorized})
 	if err != nil || card != nil || out.Reason != bindingcheck.ReasonCredentialsRejected || out.Message != want.Message {
 		t.Errorf("CheckAgentCard on a 401 = %+v, %+v, %v; want %+v and no card", out, card, err, want)
