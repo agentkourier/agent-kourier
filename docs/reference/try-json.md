@@ -59,7 +59,11 @@ The message as the Slack adapter hands it on: the fields a `botMessage` trigger 
 | Field | Meaning |
 |---|---|
 | `sender` | `bot <bot_id>`. Empty for a message the adapter drops. |
-| `title`, `link`, `fallback`, `footer`, `body` | The first attachment's `title`, `title_link`, `fallback`, `footer` and `text`. |
+| `title` | The first attachment's `title`. |
+| `link` | The first attachment's `title_link`. |
+| `fallback` | The first attachment's `fallback`. |
+| `footer` | The first attachment's `footer`. |
+| `body` | The first attachment's `text`. |
 | `text` | The message's own text. |
 | `inThread` | The message is a reply inside a thread. |
 | `permalink` | The message's permalink, what a template reads as `.Link`. Empty without `--workspace-url`, as it is live when the adapter knows no workspace address. |
@@ -96,7 +100,15 @@ Each entry of `fields`:
 | `value` | The value, whole. Empty when the field is absent or `invalid`. |
 | `invalid` | The `id` field had values, and none passed the id check. `tried` lists them. |
 | `absentHeader` | The field reads a header that the input does not have. |
-| `tried` | Each value of an `id` field that failed the id check, in order: `from`, as above; `raw`, the value whole (untrusted text); and `problem`, the check it failed, `too_long` or `character`. |
+| `tried` | Each value of an `id` field that failed the id check, in order (below). |
+
+Each entry of `tried`:
+
+| Field | Meaning |
+|---|---|
+| `from` | Where the value came from, as the field's `from` names it. |
+| `raw` | The value, whole. It is untrusted text. |
+| `problem` | The check it failed: `too_long` or `character`. |
 
 ## `verdict`
 
@@ -116,7 +128,8 @@ Each entry of `fields`:
 | Field | Meaning |
 |---|---|
 | `by` | `connection` for a webhook event (the connection's thread), `key` for a message trigger with `thread.by: key`, and `message` for one without, whose message opens a thread of its own. |
-| `prefix`, `field` | The connection's thread prefix and field, for `connection`. |
+| `prefix` | The connection's thread prefix, for `connection`. |
+| `field` | The connection's thread field, for `connection`. |
 | `key` | The key the trigger extracted, for `key`. |
 | `value` | The thread: the connection's prefix and the field's value (the event's own ID when the connection names no thread), the key, or the message's `ts`. |
 | `closeWhen` | The trigger's `thread.closeWhen`, for `key`; `null` otherwise. |
@@ -138,7 +151,14 @@ Each entry of `why`, the first rule of one trigger that turned the input away:
 |---|---|
 | `text` | The text the agent would get, whole: the template's output, then the untrusted block. Empty when refused. |
 | `truncated` | The template's output was cut at 4000 UTF-16 units, as it is live. |
-| `refused` | Why no turn starts, `null` when one does: `ref`, the value the template reads that was refused, such as `Fields.headSHA`, and `reason`, `invalid`, `too_long`, `characters` or `not_link`; or `ref` `template` and `reason` `render_error` for a template that failed to run. |
+| `refused` | Why no turn starts (below). `null` when one does. |
+
+`refused`:
+
+| Field | Meaning |
+|---|---|
+| `ref` | The value the template reads that was refused, such as `Fields.headSHA`; or `template`, for a template that failed to run. |
+| `reason` | Why: `invalid`, `too_long`, `characters` or `not_link` for a value, and `render_error` for `template`. |
 
 ## `agent`
 
@@ -150,17 +170,33 @@ Each entry of `why`, the first rule of one trigger that turned the input away:
 | `backendURL` | The AgentBackend's URL, as the config names it. |
 | `tokenFile` | Where the Binding's token Secret is read under `--secrets`, `<namespace>/<name>/<key>`. `null` for a Binding with no `identity.tokenSecretRef`. |
 | `unreadableFile` | On `CredentialsUnreadable`, the file of the Secret that could not be read, laid out as `tokenFile`: the token's, or an AgentBackend header's. `null` on any other reason, and when what failed is no Secret. |
-| `reason`, `message` | What the Binding's `BackendReachable` condition will say, word for word: `OK`, or a reason such as `CredentialsRejected`, `CredentialsUnreadable`, `Unreachable` or `StreamingUnsupported` ([Binding status](binding-status.md)). |
+| `reason` | The reason the Binding's `BackendReachable` condition will have: `OK`, or one such as `CredentialsRejected`, `CredentialsUnreadable`, `Unreachable` or `StreamingUnsupported` ([Binding status](binding-status.md)). |
+| `message` | The condition's message, word for word. |
 | `cause` | The cause behind a failure, redacted, which the condition leaves out. Empty when there is none. |
-| `card` | On `OK`, the card's `name`, and the `url` of the agent's endpoint it was fetched under. `null` otherwise. |
+| `card` | The card fetched, on `OK` (below). `null` otherwise. |
+
+`card`:
+
+| Field | Meaning |
+|---|---|
+| `name` | The card's name. |
+| `url` | The agent's endpoint the card was fetched under. |
 
 ## `expect`
 
 | Field | Meaning |
 |---|---|
-| `want` | The expect: `--expect`'s, else the input's own. `outcome`; `trigger`, `null` when it names none; and `fields`, `null` when it names none (`--expect` names none). |
-| `held` | The input got the outcome expected. |
+| `want` | The expect: `--expect`'s, else the input's own (below). |
+| `held` | The input got the outcome expected, and, where the expect names them, the trigger and the fields. |
 | `mismatches` | Each difference, in the words of a recipe's trigger evals, such as `trigger: want 1, got 0`. `[]` when it held. |
+
+`want`:
+
+| Field | Meaning |
+|---|---|
+| `outcome` | The outcome expected. |
+| `trigger` | The trigger expected to match. `null` when the expect names none. |
+| `fields` | The fields expected, by name. `null` when the expect names none, as `--expect` never does. |
 
 ## An example
 
@@ -182,8 +218,47 @@ The GitHub sample's body, run without its event header:
 | `recipe` | The recipe under `examples/recipes` it is for. |
 | `binding` | That recipe's Binding, `namespace/name`. |
 | `summary` | What the sample shows, in one line. |
-| `expect` | What the recipe's Binding makes of it: `outcome`, `trigger` (`null` unless matched) and `fields`. |
-| `case` | A message sample's case file, as `--print-sample` writes it: `name`, `binding`, `message` (`bot`, `user`, `text`, `title`, `link`, `fallback`, `footer`, `body`, `inThread`, each left out when empty) and `expect`. `null` for a webhook sample. |
-| `headers` | A webhook sample's headers, as its service sends them: `name`, `value`, and `read`, `true` for a header that a field of the connection reads, which a run of the body needs. `null` for a message sample. |
+| `expect` | What the recipe's Binding makes of it (below). |
+| `case` | A message sample's case file, as `--print-sample` writes it (below). `null` for a webhook sample. |
+| `headers` | A webhook sample's headers, as its service sends them (below). `null` for a message sample. |
+
+Each `expect`, the sample's and its case's:
+
+| Field | Meaning |
+|---|---|
+| `outcome` | The outcome. |
+| `trigger` | The trigger that matches. `null` when the expect names none. |
+| `fields` | The fields, by name: what a matched message extracts, or what a webhook body decodes. |
+
+`case`, whose keys are left out when empty:
+
+| Field | Meaning |
+|---|---|
+| `name` | What the case is. |
+| `binding` | The Binding, `namespace/name`. |
+| `message` | The message (below). |
+| `expect` | The expect, as above. |
+
+`message`, a bot's message as the Slack adapter hands it on:
+
+| Field | Meaning |
+|---|---|
+| `bot` | The bot ID. |
+| `user` | A person's ID. Never set: `try` refuses a person's message. |
+| `text` | The message's own text. |
+| `title` | The first attachment's `title`. |
+| `link` | The first attachment's `title_link`. |
+| `fallback` | The first attachment's `fallback`. |
+| `footer` | The first attachment's `footer`. |
+| `body` | The first attachment's `text`. |
+| `inThread` | The message is a reply inside a thread. |
+
+Each entry of `headers`:
+
+| Field | Meaning |
+|---|---|
+| `name` | The header's name. |
+| `value` | Its value. |
+| `read` | `true` for a header that a field of the connection reads, which a run of the body needs. |
 
 The list has no body: `--print-sample <name>` writes a webhook sample's body.

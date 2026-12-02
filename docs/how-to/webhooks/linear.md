@@ -188,8 +188,9 @@ both.
 
 ### Try it before you apply
 
-`agent-kourier try` runs the recipe's Binding against its built-in samples on your machine, with nothing applied: it
-posts nothing and calls no agent. From a checkout of the repository:
+`agent-kourier try` runs the recipe's Binding against its built-in samples on your machine, with no cluster: run it
+before the `kubectl apply` above, or after any change to a trigger. It posts nothing and calls no agent. From a
+checkout of the repository:
 
 ```sh
 agent-kourier try --config examples/recipes/webhook-linear/kourier/ --sample linear/issue.create

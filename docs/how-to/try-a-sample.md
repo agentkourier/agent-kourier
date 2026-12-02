@@ -70,22 +70,24 @@ The report is in the order the broker works:
   `untrusted-data` tags. If the template's output is cut at its limit, the report says so. A template that reads a
   value it refuses names the value and the reason, and no turn starts.
 - **expect**: when the input carries one, or you give `--expect`. `as expected`, or each difference.
-- **agent**: `not sent` unless you give `--agent`.
+- **agent**: the [agent check](#check-the-agent), with `--agent`. Without it, a report whose input would start a turn
+  ends `not sent: add --agent to check the agent`, and one whose input would not ends
+  `no turn: the agent is not called`.
 
 The text cuts each value of the input at 80 characters, and prints the first turn whole.
 [`--json`](#read-it-as-json) has every value whole.
 
 ## Try your own delivery
 
-GitHub shows each delivery's headers and payload in the webhook's **Recent Deliveries**, and Bitbucket in
-**View requests** once history is on (from the services' documentation). Jira Cloud keeps no delivery log. Where
-there is none, start from a sample: `--print-sample` writes its body, and you edit the copy.
+GitHub's documentation says it shows each delivery's headers and payload in the webhook's **Recent Deliveries**, and
+Atlassian's documentation says Bitbucket shows them in **View requests** once history is on, and that Jira Cloud shows
+no delivery log. Where there is none, start from a sample: `--print-sample` writes its body, and you edit the copy.
 
 Save the payload to a file and pass it with `--body`. Give each header that a field of the connection reads with
 `--header 'Name: value'`: in the report, a field whose source is `header <Name>`. The delivery header is optional.
 
-A body without its headers is the most common surprise. GitHub names the event only in the `X-GitHub-Event` header,
-not in the body, so the same body without it matches nothing:
+A body without its headers is the most common surprise. GitHub's documentation says it names the event only in the
+`X-GitHub-Event` header, not in the body, so the same body without it matches nothing:
 
 ```text
 --8<-- "03-missing-header.txt"
@@ -106,8 +108,8 @@ exclude, as it should be:
 --8<-- "04-draft-excluded.txt"
 ```
 
-Each miss line names the trigger, the step (`sender`, `match`, `exclude` or `extract`), the field, the rule's regex as
-your Binding writes it, and the value it was tested against. When an input you expect to match comes out `unmatched`
+Each miss line names the trigger and the step (`sender`, `match`, `exclude` or `extract`), and for `match`, `exclude`
+and `extract` the field, the rule's regex as your Binding writes it, and the value it was tested against. When an input you expect to match comes out `unmatched`
 or `excluded`, that line is where to look: change the regex, or the input, and run the same command again until the
 outcome reads right. [Try an Alertmanager post](#try-an-alertmanager-post) walks through one.
 
@@ -139,21 +141,22 @@ adapter's own conversion. That conversion reads the message's top-level `text` a
 else the post holds (the attachments after the first, `blocks`, and the first attachment's `pretext`, `fields` and
 `blocks`) is listed under `unread`, because no trigger sees it.
 
-Fetch a real post from the channel with the bot token. The message's link gives both values: in
-`.../archives/C0123456789/p1700000000000100`, the channel ID is `C0123456789` and the `ts` is `1700000000.000100`.
+Fetch a real post from the channel with the bot token, with `curl` and `jq`. Slack's documentation says a message's
+link holds both values: in `.../archives/C0123456789/p1700000000000100`, the channel ID is `C0123456789` and the `ts`
+is `1700000000.000100`. The header goes to `curl` on its standard input, so the token is on no command line:
 
 ```sh
 TS=1700000000.000100
-curl -fsS -H "Authorization: Bearer $SLACK_BOT_TOKEN" \
+printf 'Authorization: Bearer %s\n' "$SLACK_BOT_TOKEN" | curl -fsS -H @- \
   "https://slack.com/api/conversations.history?channel=C0123456789&oldest=$TS&latest=$TS&inclusive=true&limit=1" \
   | jq -e 'if .ok then (.messages[0] // error("no message with that ts")) else error(.error) end' > firing.json
 ```
 
-The token needs `channels:history` (`groups:history` for a private channel), which
-[Configure Slack](configure-slack.md) gives Agent Kourier's app, and the bot must be a member of the channel.
-`conversations.history` returns top-level messages. A bot's reply inside a thread is never tried against a
-`botMessage` trigger, so there is nothing to try there. `try` refuses a person's message (one with no `bot_id`), a whole API response (pass
-`.messages[0]`) and an Events API envelope. If the post was edited, the report notes that the broker never saw the
+Slack's documentation says the token needs `channels:history` (`groups:history` for a private channel), which
+[Configure Slack](configure-slack.md) gives Agent Kourier's app, that the bot must be a member of the channel, and
+that `conversations.history` returns the channel's top-level messages, not the replies in a thread. A bot's reply
+inside a thread is never tried against a `botMessage` trigger, so there is nothing to try there. `try` refuses a
+person's message (one with no `bot_id`), a whole API response (pass `.messages[0]`) and an Events API envelope. If the post was edited, the report notes that the broker never saw the
 edit: the Slack adapter drops edits.
 
 This is a post of the receiver in [Investigate Alertmanager alerts](investigate-alertmanager-alerts.md), as the API

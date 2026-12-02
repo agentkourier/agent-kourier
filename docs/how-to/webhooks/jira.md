@@ -222,8 +222,9 @@ the leader yet: its Secret, or the namespace's admission. Anything else is the w
 
 ### Try it before you apply
 
-`agent-kourier try` runs the recipe's Binding against its built-in samples on your machine, with nothing applied: it
-posts nothing and calls no agent. From a checkout of the repository:
+`agent-kourier try` runs the recipe's Binding against its built-in samples on your machine, with no cluster: run it
+before the `kubectl apply` above, or after any change to a trigger. It posts nothing and calls no agent. From a
+checkout of the repository:
 
 ```sh
 agent-kourier try --config examples/recipes/webhook-jira/kourier/ --sample jira/issue_created
@@ -236,8 +237,8 @@ trigger.
 Each report shows the decoded fields, the trigger that takes the event or the rule that turns it away, and for a
 match the first turn the agent would get. Its expect line says `as expected`.
 
-The samples carry the recipe's names, so they show what the recipe's triggers do, not your copy's. Jira keeps no
-delivery log, so to try your copy, write a sample's body to a file, change its project key (`/issue/fields/project/key`)
+The samples carry the recipe's names, so they show what the recipe's triggers do, not your copy's. Atlassian's
+documentation says Jira Cloud shows no delivery log, so to try your copy, write a sample's body to a file, change its project key (`/issue/fields/project/key`)
 to yours, and pass it with `--body`:
 
 ```sh

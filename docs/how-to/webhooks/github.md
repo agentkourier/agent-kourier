@@ -299,8 +299,9 @@ yet: its Secret, or the namespace's admission. Anything else is the way to the c
 
 ### Try it before you apply
 
-`agent-kourier try` runs the recipe's Binding against its built-in samples on your machine, with nothing applied: it
-posts nothing and calls no agent. From a checkout of the repository:
+`agent-kourier try` runs the recipe's Binding against its built-in samples on your machine, with no cluster: run it
+before the `kubectl apply` above, or after any change to a trigger. It posts nothing and calls no agent. From a
+checkout of the repository:
 
 ```sh
 agent-kourier try --config examples/recipes/webhook-github/kourier/ --sample github/pull_request.opened
