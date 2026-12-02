@@ -1,0 +1,9 @@
+name: the Watchdog alert
+binding: agent-kourier/sre-triage
+message:
+  bot: B0REPLACEME
+  title: 'FIRING (1) - Watchdog'
+  link: 'https://alertmanager.example.com/#/alerts?receiver=slack-critical'
+  fallback: '[FIRING:1] Watchdog | https://alertmanager.example.com/#/alerts?receiver=slack-critical'
+expect:
+  outcome: excluded
