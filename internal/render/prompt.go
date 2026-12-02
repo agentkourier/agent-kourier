@@ -111,6 +111,13 @@ func NewPrompt(name, text string) (*Prompt, error) {
 // long, and fails here, so the caller treats a render error as it does a refusal and starts no
 // turn.
 func (p *Prompt) Render(view v1alpha1.PromptView, msg TriggerMessage) (string, error) {
+	text, _, err := p.RenderTurn(view, msg)
+	return text, err
+}
+
+// RenderTurn is Render, and also says whether the instruction part was cut at MaxInstructionUnits: the template's output,
+// trimmed, was longer than the cap. A render that fails is not cut.
+func (p *Prompt) RenderTurn(view v1alpha1.PromptView, msg TriggerMessage) (text string, truncated bool, err error) {
 	return p.render(view, false, func() string { return untrustedSection(msg) })
 }
 
@@ -124,6 +131,13 @@ func (p *Prompt) Render(view v1alpha1.PromptView, msg TriggerMessage) (string, e
 // that has a value, id and text, in the connection's order, under its name; a field that does not fit is left out whole, never
 // cut, and a last line names it (untrustedWebhook). No error holds a value of the event.
 func (p *Prompt) RenderWebhook(view v1alpha1.PromptView, ev *chat.WebhookEvent) (string, error) {
+	text, _, err := p.RenderWebhookTurn(view, ev)
+	return text, err
+}
+
+// RenderWebhookTurn is RenderWebhook, and also says whether the instruction part was cut at MaxInstructionUnits, as RenderTurn
+// does.
+func (p *Prompt) RenderWebhookTurn(view v1alpha1.PromptView, ev *chat.WebhookEvent) (text string, truncated bool, err error) {
 	var fields []chat.WebhookField
 	if ev != nil {
 		fields = ev.Fields
@@ -133,31 +147,34 @@ func (p *Prompt) RenderWebhook(view v1alpha1.PromptView, ev *chat.WebhookEvent) 
 		i := slices.IndexFunc(fields, func(f chat.WebhookField) bool { return f.Name == name })
 		switch {
 		case i < 0 || !fields[i].ID:
-			return "", fmt.Errorf("prompt template reads .Fields.%s, which is not an id field of the event", name)
+			return "", false, fmt.Errorf("prompt template reads .Fields.%s, which is not an id field of the event", name)
 		case fields[i].Invalid:
-			return "", &RefusedError{Ref: "Fields." + name, Reason: ReasonInvalid}
+			return "", false, &RefusedError{Ref: "Fields." + name, Reason: ReasonInvalid}
 		}
 		view.Fields[name] = fields[i].Value
 	}
 	return p.render(view, true, func() string { return untrustedWebhook(ev) })
 }
 
-// render is Render and RenderWebhook: the template's output over the checked view, cut, a blank line, and the untrusted section that
-// section writes, once the view has passed. wide holds .Channel and .Fields to the .Key rule.
-func (p *Prompt) render(view v1alpha1.PromptView, wide bool, section func() string) (string, error) {
+// render is RenderTurn and RenderWebhookTurn: the template's output over the checked view, cut, a blank line, and the untrusted
+// section that section writes, once the view has passed, and whether the cut took anything. wide holds .Channel and .Fields to the
+// .Key rule.
+func (p *Prompt) render(view v1alpha1.PromptView, wide bool, section func() string) (text string, truncated bool, err error) {
 	safe, err := p.safeView(view, wide)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	out, err := v1alpha1.ExecutePrompt(p.tmpl, safe)
 	if err != nil {
-		return "", fmt.Errorf("render prompt template: %w", err)
+		return "", false, fmt.Errorf("render prompt template: %w", err)
 	}
-	instruction := chat.Truncate(strings.TrimSpace(out), MaxInstructionUnits)
+	whole := strings.TrimSpace(out)
+	instruction := chat.Truncate(whole, MaxInstructionUnits)
+	truncated = instruction != whole
 	if instruction == "" {
-		return section(), nil
+		return section(), truncated, nil
 	}
-	return instruction + "\n\n" + section(), nil
+	return instruction + "\n\n" + section(), truncated, nil
 }
 
 // safeView checks the values of view that the template reads, and returns a view that holds

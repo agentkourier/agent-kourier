@@ -1,0 +1,251 @@
+# The samples built into agent-kourier try, in the order try --samples lists them. Each is an input for the Binding of
+# one recipe under examples/recipes, and its expect is the verdict that Binding gives it.
+#
+# A message sample is a case, cases/<name>.yaml, which carries its Binding and expect; its entry here has only name,
+# kind, recipe and summary. A webhook sample is the body as the service sends it, cases/<name>.json, and its entry
+# carries the headers the service sends beside it, its Binding and expect, and the test/fakevendors builder whose
+# delivery the body is. `go test ./test/fakevendors -update` rewrites the bodies from the builders.
+#
+# A webhook sample's expect names every field the recipe's ChatConnection decodes from the body, so that a JSON Pointer
+# that stops resolving shows as a mismatch even where no trigger reads the field. A field the body does not have is not
+# named.
+samples:
+  - name: alertmanager/firing
+    kind: message
+    recipe: sre-triage
+    summary: a FIRING alert that trigger 0 takes
+  - name: alertmanager/resolved
+    kind: message
+    recipe: sre-triage
+    summary: the RESOLVED post that closes the alert's thread
+  - name: alertmanager/watchdog
+    kind: message
+    recipe: sre-triage
+    summary: the Watchdog alert, which the exclude turns away
+  - name: ci/pipeline.failed
+    kind: message
+    recipe: custom-bot-trigger
+    summary: a failed pipeline that trigger 0 takes
+  - name: ci/retry.scheduled
+    kind: message
+    recipe: custom-bot-trigger
+    summary: a retry notice, which the exclude turns away
+
+  - name: github/pull_request.opened
+    kind: webhook
+    recipe: webhook-github
+    summary: a pull request opened, which starts a review
+    binding: acme-webhooks/github-reviews
+    headers:
+      - {name: X-GitHub-Event, value: pull_request}
+      - {name: X-GitHub-Delivery, value: 3c0c2a20-0000-4000-8000-000000000042}
+    expect:
+      outcome: matched
+      trigger: 0
+      fields: {event: pull_request, action: opened, number: "42", prNumber: "42", draft: "false", repo: acme/widgets,
+        headSHA: 9f1c2ab, baseSHA: 3e4d5f6, title: Retry Slack posts on 429, body: Adds backoff., headRef: retry-429,
+        url: "https://github.com/acme/widgets/pull/42"}
+    builder:
+      type: GitHubPR
+      args: {Action: opened, Repo: acme/widgets, Number: 42, Title: Retry Slack posts on 429, Body: Adds backoff.,
+        HeadSHA: 9f1c2ab, BaseSHA: 3e4d5f6, HeadRef: retry-429, Sender: octocat}
+  - name: github/pull_request.draft
+    kind: webhook
+    recipe: webhook-github
+    summary: a draft pull request, which the exclude turns away
+    binding: acme-webhooks/github-reviews
+    headers:
+      - {name: X-GitHub-Event, value: pull_request}
+      - {name: X-GitHub-Delivery, value: 3c0c2a20-0000-4000-8000-000000000043}
+    expect:
+      outcome: excluded
+      fields: {event: pull_request, action: opened, number: "42", prNumber: "42", draft: "true", repo: acme/widgets,
+        headSHA: 9f1c2ab, baseSHA: 3e4d5f6, title: Retry Slack posts on 429, body: Adds backoff., headRef: retry-429,
+        url: "https://github.com/acme/widgets/pull/42"}
+    builder:
+      type: GitHubPR
+      args: {Action: opened, Repo: acme/widgets, Number: 42, Title: Retry Slack posts on 429, Body: Adds backoff.,
+        HeadSHA: 9f1c2ab, BaseSHA: 3e4d5f6, HeadRef: retry-429, Sender: octocat, Draft: true}
+  - name: github/issue_comment.mention
+    kind: webhook
+    recipe: webhook-github
+    summary: a comment that mentions the agent, which trigger 1 takes
+    binding: acme-webhooks/github-reviews
+    headers:
+      - {name: X-GitHub-Event, value: issue_comment}
+      - {name: X-GitHub-Delivery, value: 3c0c2a20-0000-4000-8000-000000000044}
+    expect:
+      outcome: matched
+      trigger: 1
+      fields: {event: issue_comment, action: created, number: "42", repo: acme/widgets, title: PR 42,
+        url: "https://github.com/acme/widgets/pull/42", comment: "@acme-review-agent is the retry bounded now?"}
+    builder:
+      type: GitHubComment
+      args: {Repo: acme/widgets, Number: 42, CommentID: 901, Text: "@acme-review-agent is the retry bounded now?", Author: octocat}
+
+  - name: bitbucket/pullrequest.created
+    kind: webhook
+    recipe: webhook-bitbucket
+    summary: a pull request created, which starts a review
+    binding: acme-webhooks/bitbucket-reviews
+    headers:
+      - {name: X-Event-Key, value: "pullrequest:created"}
+      - {name: X-Request-UUID, value: 3c0c2a20-0000-4000-8000-000000000051}
+    expect:
+      outcome: matched
+      trigger: 0
+      fields: {event: "pullrequest:created", pr: "7", draft: "false", commit: 9f1c2ab3d4e5, title: Retry Slack posts on 429,
+        description: See the incident.}
+    builder:
+      type: BitbucketPR
+      args: {Repo: acme/widgets, ID: 7, Title: Retry Slack posts on 429, Commit: 9f1c2ab3d4e5, Actor: "712020:sam"}
+  - name: bitbucket/pullrequest.draft
+    kind: webhook
+    recipe: webhook-bitbucket
+    summary: a draft pull request, which the exclude turns away
+    binding: acme-webhooks/bitbucket-reviews
+    headers:
+      - {name: X-Event-Key, value: "pullrequest:created"}
+      - {name: X-Request-UUID, value: 3c0c2a20-0000-4000-8000-000000000052}
+    expect:
+      outcome: excluded
+      fields: {event: "pullrequest:created", pr: "7", draft: "true", commit: 9f1c2ab3d4e5, title: Retry Slack posts on 429,
+        description: See the incident.}
+    builder:
+      type: BitbucketPR
+      args: {Repo: acme/widgets, ID: 7, Title: Retry Slack posts on 429, Commit: 9f1c2ab3d4e5, Actor: "712020:sam", Draft: true}
+  - name: bitbucket/pullrequest.comment_created
+    kind: webhook
+    recipe: webhook-bitbucket
+    summary: a comment that mentions the agent, which trigger 1 takes
+    binding: acme-webhooks/bitbucket-reviews
+    headers:
+      - {name: X-Event-Key, value: "pullrequest:comment_created"}
+      - {name: X-Request-UUID, value: 3c0c2a20-0000-4000-8000-000000000053}
+    expect:
+      outcome: matched
+      trigger: 1
+      # A comment's delivery carries the pull request without its commit: the field resolves, empty.
+      fields: {event: "pullrequest:comment_created", pr: "7", draft: "false", commit: "", title: PR 7,
+        description: See the incident., comment: "@acme-agent and the backoff?"}
+    builder:
+      type: BitbucketComment
+      args: {Repo: acme/widgets, ID: 7, CommentID: 50, Text: "@acme-agent and the backoff?", Actor: "712020:sam"}
+
+  - name: jira/issue_created
+    kind: webhook
+    recipe: webhook-jira
+    summary: an issue created, which trigger 0 takes
+    binding: acme-webhooks/jira-plans
+    headers:
+      - {name: X-Atlassian-Webhook-Identifier, value: 3c0c2a2000000061}
+    expect:
+      outcome: matched
+      trigger: 0
+      fields: {event: "jira:issue_created", issue: OPS-7, type: Task, summary: Rename codename FALCON to OSPREY,
+        description: 'In the code, the configs and the docs.'}
+    builder:
+      type: JiraIssue
+      args: {Event: "jira:issue_created", Key: OPS-7, Project: OPS, Summary: Rename codename FALCON to OSPREY,
+        Description: 'In the code, the configs and the docs.', Actor: "712020:sam", Timestamp: 1700000000000}
+  - name: jira/issue_updated.summary
+    kind: webhook
+    recipe: webhook-jira
+    summary: a summary change, which trigger 1 takes
+    binding: acme-webhooks/jira-plans
+    headers:
+      - {name: X-Atlassian-Webhook-Identifier, value: 3c0c2a2000000062}
+    expect:
+      outcome: matched
+      trigger: 1
+      fields: {event: "jira:issue_updated", issue: OPS-7, changed: summary, type: Task, summary: Rename codename FALCON to KESTREL,
+        description: 'In the code, the configs and the docs.'}
+    builder:
+      type: JiraIssue
+      args: {Event: "jira:issue_updated", Key: OPS-7, Project: OPS, Summary: Rename codename FALCON to KESTREL,
+        Description: 'In the code, the configs and the docs.', Actor: "712020:sam", Timestamp: 1700000060000,
+        ChangedField: summary, FromSummary: Rename codename FALCON to OSPREY}
+  - name: jira/issue_updated.other
+    kind: webhook
+    recipe: webhook-jira
+    summary: a change to another field, which no trigger takes
+    binding: acme-webhooks/jira-plans
+    headers:
+      - {name: X-Atlassian-Webhook-Identifier, value: 3c0c2a2000000063}
+    expect:
+      outcome: unmatched
+      fields: {event: "jira:issue_updated", issue: OPS-7, changed: status, type: Task, summary: Rename codename FALCON to OSPREY,
+        description: 'In the code, the configs and the docs.'}
+    builder:
+      type: JiraIssue
+      args: {Event: "jira:issue_updated", Key: OPS-7, Project: OPS, Summary: Rename codename FALCON to OSPREY,
+        Description: 'In the code, the configs and the docs.', Actor: "712020:sam", Timestamp: 1700000060000,
+        ChangedField: status}
+
+  - name: linear/issue.create
+    kind: webhook
+    recipe: webhook-linear
+    summary: an issue created, which trigger 0 takes
+    binding: acme-webhooks/linear-plans
+    headers:
+      - {name: Linear-Event, value: Issue}
+      - {name: Linear-Delivery, value: 3c0c2a20-0000-4000-8000-000000000071}
+    expect:
+      outcome: matched
+      trigger: 0
+      fields: {type: Issue, action: create, issue: ENG-7, title: Rename codename FALCON to OSPREY}
+    builder:
+      type: LinearIssue
+      args: {Action: create, IssueID: 00000000-0000-4000-8000-000000000007, Ident: ENG-7, Team: ENG,
+        Title: Rename codename FALCON to OSPREY, Description: Find every place the codename appears., Actor: user-sam,
+        Timestamp: 1700000000000}
+  - name: linear/issue.update.description
+    kind: webhook
+    recipe: webhook-linear
+    summary: a description change, which trigger 1 takes
+    binding: acme-webhooks/linear-plans
+    headers:
+      - {name: Linear-Event, value: Issue}
+      - {name: Linear-Delivery, value: 3c0c2a20-0000-4000-8000-000000000072}
+    expect:
+      outcome: matched
+      trigger: 1
+      fields: {type: Issue, action: update, issue: ENG-7, title: Rename codename FALCON to OSPREY,
+        prevDescription: Find every place the codename appears.}
+    builder:
+      type: LinearIssue
+      args: {Action: update, IssueID: 00000000-0000-4000-8000-000000000007, Ident: ENG-7, Team: ENG,
+        Title: Rename codename FALCON to OSPREY, Description: 'Find every place the codename appears, the docs included.',
+        Actor: user-sam, Timestamp: 1700000060000, FromDescription: Find every place the codename appears.}
+  - name: linear/issue.update.title
+    kind: webhook
+    recipe: webhook-linear
+    summary: a title change, which no trigger takes
+    binding: acme-webhooks/linear-plans
+    headers:
+      - {name: Linear-Event, value: Issue}
+      - {name: Linear-Delivery, value: 3c0c2a20-0000-4000-8000-000000000073}
+    expect:
+      outcome: unmatched
+      fields: {type: Issue, action: update, issue: ENG-7, title: Rename codename FALCON to OSPREY everywhere}
+    builder:
+      type: LinearIssue
+      args: {Action: update, IssueID: 00000000-0000-4000-8000-000000000007, Ident: ENG-7, Team: ENG,
+        Title: Rename codename FALCON to OSPREY everywhere, Description: Find every place the codename appears.,
+        Actor: user-sam, Timestamp: 1700000060000, FromTitle: Rename codename FALCON to OSPREY}
+  - name: linear/comment.create
+    kind: webhook
+    recipe: webhook-linear
+    summary: a comment that mentions the agent, which trigger 2 takes
+    binding: acme-webhooks/linear-plans
+    headers:
+      - {name: Linear-Event, value: Comment}
+      - {name: Linear-Delivery, value: 3c0c2a20-0000-4000-8000-000000000074}
+    expect:
+      outcome: matched
+      trigger: 2
+      fields: {type: Comment, action: create, issue: ENG-7, comment: "@acme-agent which files does the rename touch?"}
+    builder:
+      type: LinearComment
+      args: {CommentID: 00000000-0000-4000-8000-000000000100, IssueID: 00000000-0000-4000-8000-000000000007, Ident: ENG-7,
+        Team: ENG, Text: "@acme-agent which files does the rename touch?", Actor: user-sam, Timestamp: 1700000120000}

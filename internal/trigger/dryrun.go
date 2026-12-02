@@ -8,19 +8,20 @@ import (
 	"github.com/agentkourier/agent-kourier/internal/chat"
 )
 
-// ReplayOutcome is what the intake would make of a message of the history.
+// ReplayOutcome is what the intake would make of a message of the history, or of an event of a webhook connection.
 type ReplayOutcome string
 
-// The outcomes of Replay.Classify.
+// The outcomes of Replay.Classify and Replay.ClassifyEvent.
 const (
-	// ReplayMatched is a bot message that a botMessage trigger took, or a person's message that a personMessage trigger
-	// took: it would be handed on for a turn.
+	// ReplayMatched is a bot message that a botMessage trigger took, a person's message that a personMessage trigger
+	// took, or an event that a webhookEvent trigger took: it would be handed on for a turn.
 	ReplayMatched ReplayOutcome = "matched"
-	// ReplayUnmatched is a message of a bot that a trigger names, or a person's message that the personMessage triggers are
-	// tried against, which no trigger took: a match regex, or an extract, failed. It is counted as
-	// agentkourier_trigger_unmatched_total.
+	// ReplayUnmatched is a message of a bot that a trigger names, a person's message that the personMessage triggers are
+	// tried against, or an event, which no trigger took: a match regex, or an extract, failed, or a webhookEvent trigger
+	// named an Invalid field. It is counted as agentkourier_trigger_unmatched_total.
 	ReplayUnmatched ReplayOutcome = "unmatched"
-	// ReplayExcluded is such a message whose match regexes all matched and whose exclude regex turned it away.
+	// ReplayExcluded is such a message whose match regexes all matched and whose exclude regex turned it away (or, for an
+	// event, named an Invalid field).
 	ReplayExcluded ReplayOutcome = "excluded"
 	// ReplayOtherBot is a message of a bot that no botMessage trigger names: the adapter drops it.
 	ReplayOtherBot ReplayOutcome = "other_bot"
@@ -35,7 +36,7 @@ const (
 	ReplayIgnored ReplayOutcome = "ignored"
 )
 
-// ReplayVerdict is what Replay.Classify makes of one message.
+// ReplayVerdict is what Replay.Classify or Replay.ClassifyEvent makes of one message.
 type ReplayVerdict struct {
 	Outcome ReplayOutcome
 	// Trigger is the index in the Binding's chat.triggers of the trigger that matched. Meaningful only for
@@ -43,24 +44,48 @@ type ReplayVerdict struct {
 	Trigger int
 	// Fields are the values the matching trigger extracted. Set only for ReplayMatched.
 	Fields map[string]string
-	// Why says, for ReplayUnmatched and ReplayExcluded, where each trigger of the message's sender (the botMessage triggers of
-	// its bot, or the personMessage triggers for a person) turned it away, at the first of its regexes that failed (match and
-	// exclude regexes are tried in the order of their field names): "trigger 0: match link; trigger 2: extract key".
+	// Misses says, for ReplayUnmatched and ReplayExcluded, where each trigger of the message's sender (the botMessage triggers
+	// of its bot, the personMessage triggers for a person, or the webhookEvent triggers for an event) turned it away, at the
+	// first of its regexes that failed (match and exclude regexes are tried in the order of their field names), in the order
+	// of the triggers.
+	Misses []ReplayMiss
+	// Why is Misses written out, as the dry run shows it: "trigger 0: match link; trigger 2: extract key".
 	Why string
 }
 
+// ReplayMiss is where one trigger turned a message away.
+type ReplayMiss struct {
+	// Trigger is the trigger's index in the Binding's chat.triggers.
+	Trigger int
+	// Step is the step that failed: "sender", "match", "exclude" or "extract".
+	Step string
+	// Detail is what failed at the step: the field of a match or exclude regex, the entry's name of an extract, and
+	// "kind" for a bot of the trigger's ID and another kind (step sender).
+	Detail string
+}
+
+// whyOf writes misses out as ReplayVerdict.Why.
+func whyOf(misses []ReplayMiss) string {
+	why := make([]string, 0, len(misses))
+	for _, m := range misses {
+		why = append(why, fmt.Sprintf("trigger %d: %s %s", m.Trigger, m.Step, m.Detail))
+	}
+	return strings.Join(why, "; ")
+}
+
 // Replay applies the botMessage and personMessage triggers of one Binding to messages that were posted earlier, as the intake
-// does to live ones, for the dry run (CT-6). It uses the intake's own matcher, and the intake's own test of which person's
-// message the personMessage triggers are tried against, so it cannot disagree with it.
+// does to live ones, for the dry run (CT-6), and its webhookEvent triggers to an event of a webhook connection (ClassifyEvent).
+// It uses the intake's own matcher, and the intake's own test of which person's message the personMessage triggers are tried
+// against, so it cannot disagree with it.
 type Replay struct {
 	triggers []v1alpha1.Trigger
 	table    triggerTable
 }
 
-// NewReplay compiles the botMessage and personMessage triggers of b, which the loader has defaulted and validated, as the
-// intake does. A trigger that does not compile is an error here, where the intake would log it and skip it: a
-// dry run over a trigger that never matches would mislead. The table holds a webhookEvent trigger too, as the intake's does,
-// but the dry run reads Slack's history, and a webhookEvent trigger takes no message of it.
+// NewReplay compiles the botMessage, personMessage and webhookEvent triggers of b, which the loader has defaulted and validated,
+// as the intake does. A trigger that does not compile is an error here, where the intake would log it and skip it: a
+// dry run over a trigger that never matches would mislead. The dry run reads Slack's history, whose messages no webhookEvent
+// trigger takes; ClassifyEvent tries those triggers on an event.
 func NewReplay(b *v1alpha1.Binding) (*Replay, error) {
 	var table triggerTable
 	for i := range b.Spec.Chat.Triggers {
@@ -98,14 +123,34 @@ func (r *Replay) Classify(h chat.HistoryMessage) ReplayVerdict {
 	case !topLevel(m):
 		return ReplayVerdict{Outcome: ReplayIgnored}
 	}
+	return r.classify(m, func(t *messageTrigger) bool {
+		return (m.Bot == nil) == t.person && (m.Bot == nil || t.from.ID == m.Bot.ID)
+	})
+}
+
+// ClassifyEvent says what the intake would make of m, an event of a webhook connection (m.Webhook set) in the channel of the
+// Binding: it is tried against the webhookEvent triggers in order, by the intake's own matcher, and the first match wins. Where
+// none matches, an exclude that turned it away makes it excluded, and anything else unmatched; a trigger that names an Invalid
+// field misses at that field. Whether the event's channel is the Binding's, which the intake asks first, is the caller's to
+// say. A message that is no event reaches no webhookEvent trigger, and is ignored here: Classify is for those.
+func (r *Replay) ClassifyEvent(m chat.Inbound) ReplayVerdict {
+	if m.Webhook == nil {
+		return ReplayVerdict{Outcome: ReplayIgnored}
+	}
+	return r.classify(m, func(t *messageTrigger) bool { return t.webhook })
+}
+
+// classify tries m against the table in order, as the intake does, and on no match lists the miss of each trigger that ofSender
+// says is for m's sender.
+func (r *Replay) classify(m chat.Inbound, ofSender func(*messageTrigger) bool) ReplayVerdict {
 	if t, fields, ok := r.table.match(m); ok {
 		return ReplayVerdict{Outcome: ReplayMatched, Trigger: t.index, Fields: fields}
 	}
 	outcome := ReplayUnmatched
-	var why []string
+	var misses []ReplayMiss
 	for i := range r.table {
 		t := &r.table[i]
-		if (m.Bot == nil) != t.person || (m.Bot != nil && t.from.ID != m.Bot.ID) {
+		if !ofSender(t) {
 			continue
 		}
 		_, missed := t.check(m)
@@ -116,9 +161,9 @@ func (r *Replay) Classify(h chat.HistoryMessage) ReplayVerdict {
 			outcome = ReplayExcluded
 		}
 		step := map[missKind]string{missBot: "sender", missMatch: "match", missExclude: "exclude", missExtract: "extract"}[missed.kind]
-		why = append(why, fmt.Sprintf("trigger %d: %s %s", t.index, step, missed.detail))
+		misses = append(misses, ReplayMiss{Trigger: t.index, Step: step, Detail: missed.detail})
 	}
-	return ReplayVerdict{Outcome: outcome, Why: strings.Join(why, "; ")}
+	return ReplayVerdict{Outcome: outcome, Misses: misses, Why: whyOf(misses)}
 }
 
 // names says whether a trigger of the table names the bot, by ID (D36), as Intake.AcceptsBot does. A bot of the right ID

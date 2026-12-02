@@ -134,6 +134,7 @@ type BitbucketPR struct {
 	Title  string
 	Commit string
 	Actor  string // an account_id
+	Draft  bool
 }
 
 // Delivery is the event's delivery.
@@ -141,7 +142,7 @@ func (p BitbucketPR) Delivery() Delivery {
 	return Delivery{Vendor: Bitbucket, Header: map[string]string{HeaderBitbucketEvent: "pullrequest:created", HeaderBitbucketRequest: newGUID()},
 		Body: marshal(map[string]any{
 			"actor":       map[string]any{"account_id": p.Actor, "display_name": "Sam"},
-			"pullrequest": bitbucketPR(p.Repo, p.ID, p.Title, p.Commit),
+			"pullrequest": bitbucketPR(p.Repo, p.ID, p.Title, p.Commit, p.Draft),
 			"repository":  map[string]any{"full_name": p.Repo},
 		})}
 }
@@ -161,13 +162,13 @@ func (c BitbucketComment) Delivery() Delivery {
 		Body: marshal(map[string]any{
 			"actor":       map[string]any{"account_id": c.Actor},
 			"comment":     map[string]any{"id": c.CommentID, "content": map[string]any{"raw": c.Text}, "user": map[string]any{"account_id": c.Actor}},
-			"pullrequest": bitbucketPR(c.Repo, c.ID, "PR "+strconv.Itoa(c.ID), ""),
+			"pullrequest": bitbucketPR(c.Repo, c.ID, "PR "+strconv.Itoa(c.ID), "", false),
 			"repository":  map[string]any{"full_name": c.Repo},
 		})}
 }
 
-func bitbucketPR(repo string, id int, title, commit string) map[string]any {
-	return map[string]any{"id": id, "title": title, "description": "See the incident.", "draft": false,
+func bitbucketPR(repo string, id int, title, commit string, draft bool) map[string]any {
+	return map[string]any{"id": id, "title": title, "description": "See the incident.", "draft": draft,
 		"links":       map[string]any{"html": map[string]any{"href": "https://bitbucket.org/" + repo + "/pull-requests/" + strconv.Itoa(id)}},
 		"source":      map[string]any{"branch": map[string]any{"name": "retry"}, "commit": map[string]any{"hash": commit}},
 		"destination": map[string]any{"branch": map[string]any{"name": "main"}}}

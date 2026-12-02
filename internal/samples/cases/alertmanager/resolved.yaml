@@ -1,0 +1,11 @@
+name: the alert resolved
+binding: agent-kourier/sre-triage
+message:
+  bot: B0REPLACEME
+  title: 'RESOLVED - KubePodCrashLooping'
+  link: 'https://alertmanager.example.com/#/alerts?receiver=slack-critical'
+  fallback: '[RESOLVED] KubePodCrashLooping shop (checkout-7d9f8b6c5-x2x4k critical) | https://alertmanager.example.com/#/alerts?receiver=slack-critical'
+expect:
+  outcome: matched
+  trigger: 0
+  fields: {state: RESOLVED, alertname: KubePodCrashLooping, key: KubePodCrashLooping shop}
