@@ -1,0 +1,11 @@
+name: a failure with a retry scheduled
+binding: agent-kourier/ci-failures
+message:
+  bot: B0REPLACEME
+  title: 'Pipeline FAILED - web-build'
+  link: 'https://ci.example.com/pipelines/web-build/runs/1427'
+  fallback: '[FAILED] web-build on main (#1427) | https://ci.example.com/pipelines/web-build/runs/1427'
+  body: 'Stage test failed after 4m12s. Retry 1 of 3 scheduled.'
+  footer: 'ci-bot'
+expect:
+  outcome: excluded
