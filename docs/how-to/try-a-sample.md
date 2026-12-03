@@ -57,23 +57,32 @@ The report is in the order the broker works:
   runs. The live test after you apply checks it. A signature header you give is taken and ignored, and the report
   says so.
 - **decode**: the connection's own steps. `accepted`, or the outcome and reason of the step that dropped the event
-  (`malformed`, `unmapped`, `self` or `ignored`), with what was decoded up to that step. `channel` says whether the
+  (`malformed`, `unmapped`, `self` or `ignored`), with what was decoded up to that step, and, for a drop for its
+  channel, its actor or its thread, the JSON Pointers or the field the connection read. `channel` says whether the
   event is in the Binding's channel: an event of another channel reaches none of this Binding's triggers. `delivery`
   is the delivery ID, which the broker only logs and traces, so a body tried without its delivery header runs the same.
 - **fields**: every field of the connection, in its order. For each, its kind (`id` or `text`), where the value came
-  from (a JSON Pointer, or `header <Name>`), and the value. An `id` value that fails the id check shows as `invalid`,
-  with the check it failed.
+  from (a JSON Pointer, or `header <Name>`), and the value. An `id` field none of whose values passes the id check
+  shows as `invalid`, with each value and the check it failed. When a later value passed, the line shows it, with the
+  ones before it as `passed over`.
 - **triggers**: the first match wins. On a match, the trigger's index and type, the values it extracted, and the
-  thread the turn would belong to. On a miss, where each trigger turned the input away: its first rule that failed.
-  `not evaluated` lists what `try` cannot know offline.
+  thread the turn would belong to. On `unmatched` and `excluded`, where each trigger turned the input away: its first
+  rule that failed. The outcome says why when the Binding has no `botMessage` trigger for a message, when the message
+  is a bot's reply in a thread, and when the Slack adapter drops it. `not evaluated` lists what `try` cannot know
+  offline, when a turn would start.
 - **first turn**: the text the agent would get, whole, as the broker renders it. The event's content sits between
-  `untrusted-data` tags. If the template's output is cut at its limit, the report says so. A template that reads a
-  value it refuses names the value and the reason, and no turn starts.
-- **expect**: when the input carries one, or you give `--expect`. `as expected`, or each difference.
+  `untrusted-data` tags. If the template's output is cut at its limit, the report says so. When the template reads a
+  value that is refused, the report names the value and the reason, with the characters it may hold when that is the
+  reason, and no turn starts.
+- **close**: a message whose fields satisfy its trigger's `thread.closeWhen`, such as a resolved alert, is `matched`
+  and starts no turn, so the report has no first turn. A line says which fields closed it, and that the broker closes
+  the key's thread if one is open, which `try` cannot know. `--sample alertmanager/resolved` shows one.
+- **expect**: when the input carries one, or you give `--expect`. `as expected`, or each difference: for a field, the
+  value it should have and the value it has.
 - **agent**: the [agent check](#check-the-agent), with `--agent`. Without it, a report whose input would start a turn
   ends `not sent: add --agent to check the agent`. One whose input would not has the line
-  `no turn: the agent is not called` before the expect, or `first turn refused: …; no turn starts` in its place when
-  the template read a value it refuses.
+  `no turn: the agent is not called` before the expect, and in its place `no turn: the message is a close: …` for a
+  close, or `first turn refused: …; no turn starts` when the template read a value that is refused.
 
 The text cuts each value of the input at 80 characters, and prints the first turn whole.
 [`--json`](#read-it-as-json) has every value whole.
@@ -103,7 +112,7 @@ but does not read it.
 ## Fix a trigger and run it again
 
 An input that a rule turns away says which rule did it. The draft sample is excluded by the trigger's `draft`
-exclude, as it should be:
+exclude, as it should be. The sample's own expect is `excluded` and it holds, so the run exits `0`:
 
 ```text
 --8<-- "04-draft-excluded.txt"
@@ -210,8 +219,19 @@ Only bot messages can be tried. Person messages, mentions and Microsoft Teams me
 ## Check several inputs at once
 
 `--expect <outcome>[:<trigger>]` states what an input should do: `matched`, `matched:0`, `excluded`, and so on. A
-sample carries its own expect, with the fields it decodes, and a case file may carry one; `--expect` replaces it, and
-compares no fields. A difference is reported, and the run exits `5`:
+sample carries its own expect, and a case file may carry one, and either may name the fields too; `--expect`
+replaces it, and compares no fields. Three of the outcomes are for an input that a trigger takes, and each may name the
+trigger's index:
+
+| Expect | Holds when |
+|---|---|
+| `matched` | A turn would start. |
+| `closed` | The message is a close: the fields the trigger extracted satisfy its `thread.closeWhen`. Only a message can be one. |
+| `refused` | The first turn was refused: the template read a value that is refused, or it failed to run. |
+
+The others are the outcome of the report: `unmatched`, `excluded`, `other_bot` or `ignored` of the triggers, `malformed`,
+`unmapped`, `self` or `ignored` of the connection, and `other_channel` for an event of another channel. A difference is
+reported, and the run exits `5`:
 
 ```text
 --8<-- "11-expect-mismatch.txt"
@@ -219,15 +239,15 @@ compares no fields. A difference is reported, and the run exits `5`:
 
 | Exit code | Means |
 |---|---|
-| `0` | A turn would start, the expect, if any, holds, and the agent check, if asked, is `OK`. |
+| `0` | The expect holds or, with none, a turn would start; and the agent check, if asked, is `OK`. |
 | `2` | A wrong command line, config, input or secrets file. Nothing is tried. |
 | `4` | Anything else, such as an error writing the report. |
-| `5` | No turn would start (the connection dropped the event, another channel, no trigger matched, an exclude took it, or the first turn was refused), or the expect does not hold. `5` wins over `6`. |
-| `6` | A turn would start, and the agent check is not `OK`. |
+| `5` | The expect does not hold or, with none, no turn would start: the connection dropped the event, it is of another channel, no trigger matched, an exclude took it, the message is a close, or the first turn was refused. `5` wins over `6`. |
+| `6` | The expect holds or, with none, a turn would start; and the agent check is not `OK`. |
 
-An input that starts no turn exits `5` even when its expect holds, as the draft sample does. To check those by script,
-read `expect.held` from [`--json`](#read-it-as-json). A directory of saved GitHub deliveries that should each start a
-review can be checked in one go:
+So an input that should start no turn is checked by its exit code too: the draft sample exits `0`, and the same body
+with no expect exits `5`. A directory of saved GitHub deliveries that should each start a review can be checked in one
+go, and one of drafts with `--expect excluded` in place of `--expect matched:0`:
 
 ```sh
 for f in deliveries/*.json; do
@@ -276,7 +296,8 @@ go nowhere but this machine or the URL the AgentBackend names.
 ```
 
 A failure prints the reason and message that the Binding's `BackendReachable` condition will show after you apply it,
-and the cause behind it, which the condition leaves out. A failed check exits `6` when a turn would start:
+and the cause behind it, which the condition leaves out. A failed check exits `6` when the expect holds or, with none,
+when a turn would start:
 
 ```text
 --8<-- "13-agent-rejected.txt"
@@ -305,7 +326,8 @@ standard error. Its fields are listed in [The try report](../reference/try-json.
 
 - the signature and its timestamp window;
 - rate limits, the daily cap and session state;
-- a message trigger's cooldown, and whether a thread is open or closed (`closeWhen`);
+- a message trigger's cooldown, and whether the key's thread is open: `try` says that a message is a close
+  (`closeWhen`), and not whether it closes a thread;
 - for a Slack message's JSON, whether it is Agent Kourier's own post;
 - how several events group into one thread over time;
 - the broker's network path to the agent.

@@ -102,7 +102,7 @@ Give exactly one input: `--input`, `--body` or `--sample`. `-` as the file of `-
 | `--body` | | An input as the platform sends it, at most 1 MiB. On a webhook connection, the event's JSON body. On a Slack connection, one message as `conversations.history` returns it, run through the Slack adapter's own conversion. |
 | `--header` | | `Name: value`, a header of a webhook `--body`. Give it again for each header; a repeated name adds a value. At most 64, each value at most 8 KiB. `Authorization`, `Proxy-Authorization` and `Cookie` are refused. The connection's signature header is taken and ignored, and the report says so. |
 | `--sample` | | A built-in sample, run with its own Binding, headers and expect. |
-| `--expect` | the input's own | `<outcome>[:<trigger>]`: `matched`, `unmatched`, `excluded`, `other_bot`, `ignored`, `self`, `unmapped`, `malformed` or `other_channel`, and for `matched` the trigger's index. It replaces the input's own expect, and compares no fields. |
+| `--expect` | the input's own | `<outcome>[:<trigger>]`: `matched` (a turn would start), `closed` (the message is a close), `refused` (the first turn was refused), `unmatched`, `excluded`, `other_bot`, `ignored`, `self`, `unmapped`, `malformed` or `other_channel`, and for `matched`, `closed` and `refused` the trigger's index ([what each compares](try-json.md#expect)). It replaces the input's own expect, and compares no fields. |
 | `--workspace-url` | | The Slack workspace, `https://<name>.slack.com`, from which a message's permalink (`.Link`) is made: an `https` URL with a host and no path, query, fragment or credentials. Without it, `.Link` is empty. |
 | `--json` | `false` | Print one JSON report, schema `try/v1` ([The try report](try-json.md)), instead of text. |
 | `--agent` | `false` | Also fetch the Binding's agent card with the Binding's own credentials, as its `BackendReachable` condition does. It sends the agent no message. |
@@ -113,14 +113,14 @@ Give exactly one input: `--input`, `--body` or `--sample`. `-` as the file of `-
 
 | Exit code | Meaning |
 |---|---|
-| 0 | A turn would start, the expect, if any, holds, and the agent check, if asked, is `OK`. |
+| 0 | The expect (`--expect`, or the input's own) holds or, with none, a turn would start; and the agent check, if asked, is `OK`. Every built-in sample has an expect. |
 | 2 | A wrong command line, config, input or secrets file, or a Binding the broker refuses. Without `--json` the message is on standard error. With `--json` it is a report with `problems` filled on standard output, except an error in a flag given before `--json`, which is text on standard error. |
 | 4 | Anything else, such as an error writing the report. |
-| 5 | No turn would start: the connection dropped the event, it is of another channel, no trigger matched, an exclude took it, or the first turn was refused. Also an expect that does not hold. `5` wins over `6`. |
-| 6 | A turn would start, and the agent check is not `OK`. |
+| 5 | The expect does not hold or, with none, no turn would start: the connection dropped the event, it is of another channel, no trigger matched, an exclude took it, the message is a close, or the first turn was refused. `5` wins over `6`. |
+| 6 | The expect holds or, with none, a turn would start; and the agent check is not `OK`. |
 
 `try` does not check the signature or its timestamp window, rate limits, the daily cap, session state, a message
-trigger's cooldown, whether a thread is open or closed, or how events group into one thread over time.
+trigger's cooldown, whether a key's thread is open, or how events group into one thread over time.
 
 ## `agent-kourier init`
 
