@@ -304,6 +304,10 @@ kubectl -n acme-webhooks wait --for=condition=Ready akbinding/tickets-triage --t
 If it is not, `kubectl -n acme-webhooks get akbinding tickets-triage -o yaml` names the condition and the reason
 ([Binding status](../reference/binding-status.md)).
 
+Before you send a delivery, `agent-kourier try --body` runs a body and its headers through the connection and the
+Binding on your machine, with no signature, and shows the fields, the trigger that takes it or the rule that turns it
+away, and the first turn: [Try a sample before you go live](try-a-sample.md).
+
 ## Test the route
 
 Send the connection a signed delivery by hand, as its service would. Write the body to a file, sign the file's bytes, and send the
@@ -633,6 +637,10 @@ for webhook connections.
 Start from what the service's delivery log shows, or what `curl` printed. The counts are on the leader's `/metrics`
 ([Export metrics and traces](export-telemetry.md)): `agentkourier_chat_listener_requests_total` for what the listener answered, and
 `agentkourier_webhook_requests_total{connection="<namespace>/<name>"}` for what the connection answered.
+
+For a delivery the connection took or dropped with `200`, save its body from the service's log and run it with
+`agent-kourier try --body`, with each header a field of the connection reads: the report names the step that dropped
+it, or each trigger's rule that turned it away ([Try your own delivery](try-a-sample.md#try-your-own-delivery)).
 
 | What you see | Outcome and reason | Why | What to do |
 |---|---|---|---|

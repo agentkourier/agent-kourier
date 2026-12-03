@@ -103,10 +103,11 @@ markdown_extensions:
       anchor_linenums: true
   - pymdownx.inlinehilite
   # Includes files into a page (--8<-- "sre-triage/agent/agent.yaml"), so the page cannot drift from them: a recipe's
-  # files, the Helm examples, the add-ons' shared settings (docs/reference/.addon-settings.md) and the kit's echo.
+  # files, the Helm examples, the add-ons' shared settings (docs/reference/.addon-settings.md), the kit's echo, and the
+  # examples of agent-kourier try, which its tests run (cmd/agent-kourier/testdata/try).
   # Only files under the base_path directories can be included; a missing file fails the build.
   - pymdownx.snippets:
-      base_path: [examples/recipes, examples/helm, docs/reference, addons/kit/kittest/echo]
+      base_path: [examples/recipes, examples/helm, docs/reference, addons/kit/kittest/echo, cmd/agent-kourier/testdata/try]
       restrict_base_path: true
       check_paths: true
   - pymdownx.superfences:
@@ -150,6 +151,7 @@ nav:
       - Investigate Alertmanager alerts: how-to/investigate-alertmanager-alerts.md
       - Start investigations from any bot's messages: how-to/any-bot-trigger.md
       - Tune triggers with a dry run: how-to/tune-triggers.md
+      - Try a sample before you go live: how-to/try-a-sample.md
       - Webhooks:
           - Start agents from webhooks: how-to/receive-webhooks.md
           - GitHub: how-to/webhooks/github.md
@@ -180,6 +182,7 @@ nav:
       - AX add-on: reference/ax.md
       - Helm values: reference/helm-values.md
       - Command line and environment: reference/cli.md
+      - The try report: reference/try-json.md
       - Chat triggers: reference/chat-triggers.md
       - What each platform supports: reference/platforms.md
       - Metrics: reference/metrics.md

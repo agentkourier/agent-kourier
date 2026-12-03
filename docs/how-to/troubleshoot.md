@@ -505,6 +505,16 @@ Agent Kourier never saw the message. Check, in this order:
    can read 8 with no other consumer and replies still arriving, so treat a
    number above 1 as a reason to look and not as proof.
 
+## A webhook delivery or a bot's post starts nothing
+
+The broker took it, and no turn started: a webhook connection answered `200`, or the bot's post raised
+`agentkourier_trigger_unmatched_total`. Run the same input through the Binding on your machine with
+`agent-kourier try`: a webhook delivery's body with `--body`, and with `--header` each header that a field of the
+connection reads (copy both from the service's delivery log); a bot's post as Slack's API returns it, also with
+`--body`. The report names the step that dropped the event, or each trigger's rule that turned the input away, and the
+value it was tested against ([Try a sample before you go live](try-a-sample.md)). Each status and reason a webhook
+connection answers is in [When nothing happens](receive-webhooks.md#when-nothing-happens).
+
 ## Slack cannot verify the request URL
 
 Slack checks an Events request URL by sending a `url_verification` request to it. Agent Kourier answers it with its challenge once the
