@@ -58,7 +58,7 @@ The message as the Slack adapter hands it on: the fields a `botMessage` trigger 
 
 | Field | Meaning |
 |---|---|
-| `sender` | `bot <bot_id>`. Empty for a message the adapter drops. |
+| `sender` | `bot <bot_id>`, whether or not the adapter drops the message. Empty for a dropped message that has no `bot_id`. |
 | `title` | The first attachment's `title`. |
 | `link` | The first attachment's `title_link`. |
 | `fallback` | The first attachment's `fallback`. |
