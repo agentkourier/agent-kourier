@@ -19,6 +19,7 @@ The orchestrator gives you a WP ID and a branch. Read:
 2. The spec sections the WP cites in `spec.md`, and the decision table in section 5.
 3. The diff: `git diff main...<branch>` and `git diff --stat main...<branch>`.
 4. Enough surrounding code to judge whether the change fits it.
+5. `REVIEW.md` on the base: `git show origin/main:REVIEW.md` (the local `main` may lag). Its "What a review looks for", "Always check", "What a review leaves alone" and "Severity" are your rules too. Its sections on the security review's posting and on the review agent are not.
 
 ## What to check
 
@@ -46,10 +47,9 @@ The orchestrator gives you a WP ID and a branch. Read:
 - Run `make lint test` yourself, plus `make e2e-fast` if the WP requires it. Report the result. A failing run is an automatic CHANGES_REQUESTED.
 
 **5. Correctness hazards specific to this system**
-- At-least-once processing: is every side effect idempotent or guarded by the outbox?
+- Everything under "Always check" in REVIEW.md that the change touches. No security review runs on a WP branch, so the untrusted-text item and the security item are yours.
 - Concurrency: shared state guarded, and SQLite writes serialized.
 - Slack's 3-second acknowledgement: no agent call on the request path.
-- Untrusted alert content kept inside the delimited block.
 
 ## Verdict
 
@@ -57,7 +57,7 @@ The orchestrator gives you a WP ID and a branch. Read:
 - **CHANGES_REQUESTED**: at least one `must` finding.
 - **SPLIT**: too large or mixes concerns. Propose the split as two or more WP-sized pieces with their own acceptance criteria.
 
-Every finding has a severity. `must` blocks merge. `should` is a real improvement the implementer may decline with a reason. `nit` is optional. Keep nits to a minimum; do not pad the list.
+Every finding has a severity. `must` blocks merge: it is REVIEW.md's `important`, and breaking an "Always check" item marked important is always a `must`. `should` is a real improvement the implementer may decline with a reason. `nit` is optional. Keep nits to a minimum; do not pad the list.
 
 ## Report format
 

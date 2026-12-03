@@ -26,6 +26,19 @@ GitHub App webhook ──► Agent Kourier (platform: webhook, one session per p
 The sandbox holds no GitHub credential: Anthropic adds the vault's token to the MCP calls. Agent Kourier posts nothing on
 GitHub; the agent posts with its tools, as the GitHub App.
 
+How a review starts, and its limits:
+
+- A pull request opened, reopened or pushed to starts one, of the head commit. Marking a draft ready for review starts
+  nothing: the draft was reviewed when it was opened and on each push since, unless a limit stopped one (below).
+- Findings go inline, on lines of the diff, and a finding on a line outside the diff goes in the review's summary. Past
+  the cap of inline comments, the agent keeps the findings it ranks highest.
+- The agent holds itself to the cap of 2 replies in a thread by counting its own comments there, and its second reply says it
+  is its last. Nothing in GitHub or Agent Kourier enforces the cap.
+- Agent Kourier's Binding caps how many reviews and replies start in a window, how many at once, and how many per day. An
+  event past a cap starts nothing and posts nothing. GitHub still sees `200` and does not send the event again, so the event
+  is lost unless someone redelivers it from the webhook's Recent Deliveries. The values are set in the Binding where Agent
+  Kourier is deployed.
+
 Not in this directory, and deployed where the broker runs (the maintainer's cluster configuration):
 
 - **The CMA add-on, with the vault attached** to the sessions it creates (`addons.cma.vaultIds`). Without it the MCP calls go

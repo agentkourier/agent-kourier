@@ -52,13 +52,19 @@ Never run code from the pull request: no `go build`, `go test`, `make`, scripts 
    what it calls, at the head. Read the tests the change adds or should have added. For documentation changes, open the code
    path each changed sentence describes.
 3. **Find candidates** in the order REVIEW.md gives: correctness, security, tests, the rules in AGENTS.md, documentation.
+   Then go through REVIEW.md's "Always check" for each item the change touches, and drop what its "What a review leaves
+   alone" lists.
    Leave security to the security-review skill: raise no security finding here unless it returns **not run** (step 6).
    Never label a security weakness `pre-existing`: a weakness already on `main` is not reported at all (REVIEW.md, "The
    security review").
 4. **Verify every candidate.** Try to prove it wrong: read the code that would prevent it, check whether a test covers it,
    check whether the behaviour is documented as intended. Keep it only if you can state concrete inputs or state and the
-   wrong outcome they lead to. Label it `important`, `pre-existing` or `nit` as REVIEW.md defines them.
-5. **Rank and cut.** At most 10 inline comments, at most 3 of them nits. Keep the most severe and the most certain.
+   wrong outcome they lead to. Label it `important`, `pre-existing` or `nit` as REVIEW.md defines them; breaking an
+   "Always check" item marked important is never a nit.
+5. **Rank and cut.** At most 10 inline comments, at most 3 of them nits. Keep the most severe and the most certain. Nits
+   come in your first code review of the pull request alone: when `get_reviews` has a submitted review by your login whose
+   body has the line `<!-- agent-kourier-review -->`, drop every nit, from the summary too. A reply of yours in a thread
+   is not a review, even where GitHub lists one for it.
 6. **Hand over to the security-review skill.** Follow it now, before anything is posted. It returns **not run**, **no
    findings** with a line for your summary, or **findings**, which it posts itself after your review is submitted. On
    **not run**, look for security candidates yourself under REVIEW.md's security item, verify them as in step 4, and rank them
