@@ -68,9 +68,16 @@ func TestAReloadDoesNotBreakTheCredentialsOfATurnInFlight(t *testing.T) {
 			t.Fatalf("the reload never published; stale %t", c.Stale())
 		}
 	}
-	// The window is real: the config no longer names the old Secret, so nothing follows it for the config.
-	if _, err := c.Secrets.Keys(t.Context(), "sre", "agent-kourier-sre-alerts-oidc"); !errors.Is(err, k8ssecrets.ErrNotWatched) {
-		t.Fatalf("Keys of the dropped Secret = %v, want ErrNotWatched", err)
+	// The window is real: the config no longer names the old Secret, so nothing follows it for the config. The reloader lets
+	// the Secret go after it has published the snapshot, so that is waited for too. Keys follows nothing itself.
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		_, err := c.Secrets.Keys(t.Context(), "sre", "agent-kourier-sre-alerts-oidc")
+		if errors.Is(err, k8ssecrets.ErrNotWatched) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the dropped Secret was never let go: Keys = %v, want ErrNotWatched", err)
+		}
 	}
 
 	creds, err := src.Credentials(t.Context())
