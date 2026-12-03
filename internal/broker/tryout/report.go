@@ -65,7 +65,8 @@ type InputInfo struct {
 
 // MessageReport is a message as the Slack adapter hands it on: the fields a botMessage trigger reads.
 type MessageReport struct {
-	// Sender is "bot <id>", the message's bot_id: try takes a bot's message alone. Empty for a message the adapter drops.
+	// Sender is "bot <id>", the message's bot_id, whether or not the adapter drops the message. Empty for a dropped message
+	// that has none: try refuses any other message without a bot_id, since it is a person's.
 	Sender string `json:"sender"`
 	// Title, Link, Fallback, Footer and Body are the fields of the bot's first attachment, and Text the message's own text.
 	Title    string `json:"title"`

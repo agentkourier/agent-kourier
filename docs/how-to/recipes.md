@@ -23,6 +23,10 @@ service's signed webhooks. They are experimental, and need Agent Kourier 0.6.0 o
 only, for an A2A agent of yours that acts on the service with its own tools.
 [Start agents from webhooks](receive-webhooks.md) and its page for each service walk through them.
 
+`agent-kourier try --sample` runs a recipe's built-in samples through its Binding on your machine, with no cluster and
+no token: `agent-kourier try --samples` lists them, and [Try a sample before you go live](try-a-sample.md) shows how.
+`go test ./test/recipes` runs every sample against its recipe too.
+
 `examples/recipes/echo-agent` is not one of the nine: it is a plain A2A agent with no model, with Agent Kourier files for
 it, which other guides use to try a connection, and it has no recipe README of its own.
 
@@ -137,7 +141,8 @@ Each case is one message and what the Binding must make of it. The first two are
 
 These cases judge one message at a time. They do not evaluate the thread per alert, the cooldown, the close or the
 limits. Against your own channel, replay its real history through the trigger with a
-[dry run](tune-triggers.md) before you rely on it.
+[dry run](tune-triggers.md) before you rely on it. To try one post, such as a real alert, see
+[Try an Alertmanager post](try-a-sample.md#try-an-alertmanager-post).
 
 The recipe also holds quality scenarios, one for each seeded fault and one for the healthy app, as data for a person
 to read an agent's answer against. Nothing runs them yet, and their shape may change. One of them:
@@ -416,4 +421,5 @@ steps in order: the app package, the Secret `teams`, the chart values with the c
 --8<-- "prompt-agent-teams/evals/triggers.yaml:first-case"
 ```
 
-`agent-kourier dry-run` reads only Slack, so it cannot replay a Teams channel's history.
+`agent-kourier dry-run` reads only Slack, so it cannot replay a Teams channel's history, and `agent-kourier try` takes
+no Teams message.

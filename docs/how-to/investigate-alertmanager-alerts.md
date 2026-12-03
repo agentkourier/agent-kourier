@@ -144,7 +144,9 @@ go run ./cmd/agent-kourier dry-run --config ./my-bindings --binding <namespace>/
   --token-file ~/.config/agent-kourier/slack-bot-token
 ```
 
-Each Alertmanager message should come out `matched`, with its state, alert name and key. Then load the Binding and
+Each Alertmanager message should come out `matched`, with its state, alert name and key. To try one post, with no
+token and down to the first turn the agent would get, see
+[Try an Alertmanager post](try-a-sample.md#try-an-alertmanager-post). Then load the Binding and
 watch the next alert: a thread opens under it and the investigation streams in.
 
 In the pod log, `chat: bot message matched a trigger` and `chat: trigger decided` (with `decision=started`) appear

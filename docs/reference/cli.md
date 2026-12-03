@@ -4,7 +4,7 @@ This page lists the `agent-kourier` binary's environment variables, flags, subco
 `cmd/agent-kourier` reads them.
 
 The broker is configured by environment variables, which the Helm chart sets from its values. It takes one flag,
-`--version`, and two subcommands, `dry-run` and `init`.
+`--version`, and three subcommands, `dry-run`, `try` and `init`.
 
 ## Environment
 
@@ -58,6 +58,9 @@ timings mean for a takeover.
 | 4 | Any other failure, such as the Secret caches not syncing. |
 | 5 | It was the leader and lost the lease, met a stale epoch, or had a chat write or an agent call refused because its lease was past the renew deadline. It ends at once, and Kubernetes restarts it as a standby. |
 
+These are the broker's. `agent-kourier try` gives `5` and `6` meanings of its own: see
+[its exit codes](#agent-kourier-try).
+
 ## `agent-kourier dry-run`
 
 Replays a channel's history through a Binding's chat triggers and prints what each message would become. It only reads
@@ -75,6 +78,49 @@ Slack (`conversations.history`), and posts, starts and writes nothing.
 
 Each line's outcome is one of `matched`, `unmatched`, `excluded`, `other_bot`, `own`, `person` or `ignored`. Reading the
 output is in [Tune triggers with a dry run](../how-to/tune-triggers.md).
+
+## `agent-kourier try`
+
+Runs one input through a Binding of a config on this machine, with the code the broker runs: the connection's decode
+(not its signature check), the chat triggers, and the first turn the agent would get. It reads files only, posts
+nothing, starts no session, and sends no request unless `--agent` is given. How to use it is in
+[Try a sample before you go live](../how-to/try-a-sample.md).
+
+```text
+agent-kourier try --config <dir> [--binding <namespace/name>] <input> [options]
+agent-kourier try --samples [--json]
+agent-kourier try --print-sample <name>
+```
+
+Give exactly one input: `--input`, `--body` or `--sample`. `-` as the file of `--input` or `--body` reads standard input.
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--config` | `$AGENTKOURIER_CONFIG_DIR` | The directory of resource files (`*.yaml` and `*.yml`; a name that starts with a dot is skipped), loaded and resolved as the broker does. At most 256 files and 16 MiB in all. A Binding the broker would refuse is refused, with the broker's reason. |
+| `--binding` | the input's own, else the only one | The Binding, as `namespace/name`. Left out, it is the Binding a case file or a sample names, else the config's only Binding; a config with several is refused, and the error lists them. |
+| `--input` | | A message case file (YAML): one bot's message, and optionally its `binding` and `expect`. At most 2 MiB. Only for a Binding on a Slack connection. |
+| `--body` | | An input as the platform sends it, at most 1 MiB. On a webhook connection, the event's JSON body. On a Slack connection, one message as `conversations.history` returns it, run through the Slack adapter's own conversion. |
+| `--header` | | `Name: value`, a header of a webhook `--body`. Give it again for each header; a repeated name adds a value. At most 64, each value at most 8 KiB. `Authorization`, `Proxy-Authorization` and `Cookie` are refused. The connection's signature header is taken and ignored, and the report says so. |
+| `--sample` | | A built-in sample, run with its own Binding, headers and expect. |
+| `--expect` | the input's own | `<outcome>[:<trigger>]`: `matched`, `unmatched`, `excluded`, `other_bot`, `ignored`, `self`, `unmapped`, `malformed` or `other_channel`, and for `matched` the trigger's index. It replaces the input's own expect, and compares no fields. |
+| `--workspace-url` | | The Slack workspace, `https://<name>.slack.com`, from which a message's permalink (`.Link`) is made: an `https` URL with a host and no path, query, fragment or credentials. Without it, `.Link` is empty. |
+| `--json` | `false` | Print one JSON report, schema `try/v1` ([The try report](try-json.md)), instead of text. |
+| `--agent` | `false` | Also fetch the Binding's agent card with the Binding's own credentials, as its `BackendReachable` condition does. It sends the agent no message. |
+| `--secrets` | | With `--agent`: the directory of the Secrets the Binding reads, as `<dir>/<namespace>/<name>/<key>`. Each file must be a regular file, not a link, of at most 64 KiB, with no permission for the group or others. Required when the Binding reads a Secret. |
+| `--agent-url` | the AgentBackend's | With `--agent`: a URL to fetch the card from instead, such as a `kubectl port-forward`. An `http` or `https` URL whose host is `127.0.0.1`, `::1` or `localhost`, with no credentials, query or fragment. |
+| `--samples` | | List the built-in samples and exit; with `--json`, as a JSON array. It goes with no other flag but `--json`. |
+| `--print-sample` | | Write a built-in sample to standard output and exit: a message sample's case file, or a webhook sample's body, with a `run it with:` line on standard error that gives its Binding and the headers a field of its connection reads. It goes with no other flag. |
+
+| Exit code | Meaning |
+|---|---|
+| 0 | A turn would start, the expect, if any, holds, and the agent check, if asked, is `OK`. |
+| 2 | A wrong command line, config, input or secrets file, or a Binding the broker refuses. Without `--json` the message is on standard error. With `--json` it is a report with `problems` filled on standard output, except an error in a flag given before `--json`, which is text on standard error. |
+| 4 | Anything else, such as an error writing the report. |
+| 5 | No turn would start: the connection dropped the event, it is of another channel, no trigger matched, an exclude took it, or the first turn was refused. Also an expect that does not hold. `5` wins over `6`. |
+| 6 | A turn would start, and the agent check is not `OK`. |
+
+`try` does not check the signature or its timestamp window, rate limits, the daily cap, session state, a message
+trigger's cooldown, whether a thread is open or closed, or how events group into one thread over time.
 
 ## `agent-kourier init`
 

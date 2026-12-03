@@ -6,6 +6,9 @@ history through the triggers and seen what each message would become, before goi
 `agent-kourier dry-run` only reads Slack (`auth.test` and `conversations.history`). It posts nothing, starts no session, writes nothing
 and needs no cluster. It shows nothing of [another bot's mention](any-bot-trigger.md#let-another-agent-start-yours), which arrives as its own event and not in history.
 
+The dry run replays a channel's history. To try one message, or a webhook delivery, with no token and down to the first
+turn the agent would get, see [Try a sample before you go live](try-a-sample.md).
+
 ## Before you start
 
 - Go, at the version in `go.mod`, and a checkout of the repository; or the `agent-kourier` binary.
