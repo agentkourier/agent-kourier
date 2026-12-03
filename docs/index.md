@@ -50,13 +50,16 @@ thread. Replies and questions come back in the same thread, and the session surv
 </div>
 </div>
 
-!!! note "Status: v0.11.0"
-    The current release is `0.11.0`: install the published chart and image with [Install with Helm](how-to/install-with-helm.md).
+!!! note "Status: v0.12.0"
+    The current release is `0.12.0`: install the published chart and image with [Install with Helm](how-to/install-with-helm.md).
     The `v1alpha1` resource format can change before 1.0. The [release notes](release-notes.md) say what changed in each release.
 
-    New in 0.11.0: one experimental Claude Managed Agents add-on serves the agents of many teams, each declared as a
-    `ClaudeManagedAgent` in its team's namespace, and a resource can define its agent, which the add-on then makes and
-    keeps in sync ([release notes](release-notes.md#version-0110)). In 0.10.1 the add-on stopped failing a turn whose
+    New in 0.12.0: `agent-kourier try` runs a Slack bot's message or a webhook delivery through a Binding on your own
+    machine, with the broker's own code, and shows which trigger takes it and the first turn the agent would get
+    ([Try a sample before you go live](how-to/try-a-sample.md)). In 0.11.0 one experimental Claude Managed Agents add-on
+    began serving the agents of many teams, each declared as a `ClaudeManagedAgent` in its team's namespace, and a
+    resource could define its agent, which the add-on then makes and keeps in sync
+    ([release notes](release-notes.md#version-0110)). In 0.10.1 the add-on stopped failing a turn whose
     session idles on a sandbox tool call that has already returned ([release notes](release-notes.md#version-0101)). In 0.10.0 the add-on began
     creating its sessions with the vaults you name, so an MCP server of the agent can get its credential from a vault
     ([release notes](release-notes.md#version-0100)). In 0.9.0 a **Stop** button in the thread cancels the agent's task,
