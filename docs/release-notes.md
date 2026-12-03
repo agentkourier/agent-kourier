@@ -4,6 +4,79 @@ What changed in each release, newest first, and what you must do about it. The s
 [Upgrade](how-to/upgrade.md), which has a section for each change that needs one; this page says what changed and points to it.
 
 
+## Version 0.12.0
+
+`agent-kourier try` runs one sample input through a Binding on your own machine, with the broker's own code, and says
+what the live broker would do with it. The recipes' agent images move to a Wolfi base with OpenSSL 4.0.4, which fixes two
+high-severity OpenSSL vulnerabilities. Agent Kourier's chart values, its CRDs, its metrics and the database schema are
+0.11.0's. The AX add-on still builds on AX v0.4.0-rc.2.
+
+### Breaking changes
+
+- **None.** No value, metric, label or CRD field changes, no migration runs, and no upgrade step is needed.
+
+### Try a sample before you go live
+
+- **What it does.** `agent-kourier try` runs one input through a Binding of a directory of resource files: a Slack bot's
+  message, such as an Alertmanager post, as Slack's `conversations.history` returns it or as a case file of the fields a
+  trigger reads, or a webhook delivery's body with its headers. It runs the connection's own decode, the chat triggers
+  and the prompt template, as the broker does. The report says whether the connection takes the input or the step that
+  drops it, which trigger takes it or the rule that turned each one away and the value it was tested against, the fields
+  and the thread, and the first turn the agent would get, whole. It needs no cluster, no chat platform and no token,
+  posts nothing and starts no session ([Try a sample before you go live](how-to/try-a-sample.md)).
+- **Where it runs.** It is a subcommand of the `agent-kourier` binary, the entrypoint of the release's image, or
+  `go run ./cmd/agent-kourier try` from a checkout. It reads the `.yaml` and `.yml` files of `--config` and resolves
+  them as the broker does: a Binding the broker would refuse is refused, with the broker's reason, and nothing is tried.
+- **Built-in samples.** `--samples` lists them, `--sample <name>` runs one with its recipe's Binding, headers and
+  expect, and `--print-sample` writes one out for you to edit. They are inputs of the shipped recipes, ones a trigger
+  takes and ones a rule turns away: Alertmanager's and a CI bot's posts in Slack, and GitHub, Bitbucket Cloud, Jira Cloud
+  and Linear deliveries ([Recipes](how-to/recipes.md)).
+- **Check several inputs at once.** `--expect <outcome>[:<trigger>]` says what an input should come to, such as
+  `matched:0` or `excluded`. The exit code is `0` when it holds and `5` when it does not. With no expect, it is `0` when
+  a turn would start and `5` when none would. A wrong command line, config, input or secrets file exits `2`, and
+  anything else `4`. A sample carries its own expect, and a case file may carry one
+  ([Check several inputs at once](how-to/try-a-sample.md#check-several-inputs-at-once)).
+- **JSON.** `--json` prints one report, schema `try/v1`, with every value whole. A field may be added to `try/v1`; one
+  renamed or removed would be `try/v2` ([The try report](reference/try-json.md)).
+- **Check the agent, optionally.** `--agent` also fetches the Binding's agent card with the Binding's own credentials,
+  read with `--secrets <dir>` from one regular file per key at `<dir>/<namespace>/<name>/<key>`, which gives the group
+  and others no permission (`chmod 600`): the request the Binding's
+  `BackendReachable` condition makes, with its `8s` bound and its reasons. It sends the agent no message and runs no
+  turn. A check that is not `OK` exits `6` when the expect holds or, with none, when a turn would start. `--agent-url`
+  fetches the card from a port-forward instead, and takes only the hosts `127.0.0.1`, `::1` and `localhost`
+  ([Check the agent](how-to/try-a-sample.md#check-the-agent)).
+- **What it cannot check.** The signature and its timestamp window, rate limits, the daily cap, session state, a
+  message trigger's cooldown, whether a key's thread is open, and the broker's network path to the agent. Only bot
+  messages and webhook deliveries can be tried: person messages, mentions and Microsoft Teams messages cannot.
+- **Its bounds.** A body of up to 1 MiB, the chat listener's own bound, a case file of up to 2 MiB, at most 64 headers
+  of up to 8 KiB each, and a config of at most 256 files and 16 MiB. An input or config past one is refused (exit `2`)
+  ([Limits](reference/limits.md#try-an-input-before-you-go-live)).
+
+### The recipes' agent images: OpenSSL 4.0.4
+
+- **What was wrong.** The prompt agent's and the echo agent's images, `ghcr.io/agentkourier/agent-kourier-prompt-agent`
+  and `ghcr.io/agentkourier/agent-kourier-echo-agent`, were built on a pinned Wolfi base that carries OpenSSL 4.0.3-r8
+  (`openssl-4.0-libcrypto` and `openssl-4.0-libssl`), which Trivy now reports as high for CVE-2026-107494 and
+  CVE-2026-124709. Every release from 0.4.0, the first to publish these images, to 0.11.0 built them on that base.
+- **What changes.** Both images are built on a Wolfi base with OpenSSL 4.0.4-r0, which fixes both. The `prompt-agent`,
+  `echo-agent` and `webhook-github` recipes' manifests name the `v0.12.0` images.
+- **What to do.** An image already published keeps the OpenSSL it was built with. To move a deployed recipe agent off
+  it, set its `image:` to the `v0.12.0` tag, or to that image's digest from the GitHub Release. Agent Kourier's image
+  and the add-ons' images are built on another base, distroless `static-debian12`, which this does not change.
+
+### Other changes
+
+- **The cause of an `InvalidAgentCard` result is logged.** When an agent's backend answers 200 with something that is not
+  an agent card, the leader's `binding verification:` log line now has a `cause`: what the card's reader found wrong,
+  such as an HTML page's first character or a card that names no agent. Text shaped like a token is redacted, and a long
+  cause is cut. The Binding's `BackendReachable` condition and its message do not change
+  ([A Binding is not ready](how-to/troubleshoot.md#a-binding-is-not-ready)).
+
+### Dependencies
+
+- **The recipes' agent images** move their pinned `wolfi-base` to a new digest, above. Agent Kourier's Go modules, the
+  add-ons' modules and the base images of Agent Kourier and the add-ons are 0.11.0's.
+
 ## Version 0.11.0
 
 The experimental Claude Managed Agents add-on serves many agents. A team declares its agent as a `ClaudeManagedAgent` in
