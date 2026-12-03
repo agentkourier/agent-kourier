@@ -35,6 +35,7 @@ import (
 	"github.com/agentkourier/agent-kourier/internal/config"
 	"github.com/agentkourier/agent-kourier/internal/config/k8ssecrets"
 	"github.com/agentkourier/agent-kourier/internal/dialect"
+	"github.com/agentkourier/agent-kourier/internal/dialect/generic"
 	"github.com/agentkourier/agent-kourier/internal/identity"
 	"github.com/agentkourier/agent-kourier/internal/secret"
 	"github.com/agentkourier/agent-kourier/internal/session"
@@ -221,6 +222,47 @@ func TestAgentOutcomeMessagesCarryNothingOfTheErrorText(t *testing.T) {
 		if strings.Contains(out.Message, marker) || strings.Contains(out.Message, "tok-SECRET") {
 			t.Errorf("the message %q holds the error's text", out.Message)
 		}
+	}
+}
+
+// A 200 that is not an agent card keeps its one-sentence Message, which reaches the Binding's status, and has a Cause that says what the
+// card's reader made of it, for the log. The cause holds no body, no value of the card that its reader does not name as the reason, and no
+// host. What the reader names is short and is the card's own: the protocol version no transport speaks, and a security scheme it does not
+// know by its name and keys.
+func TestAnInvalidAgentCardHasACauseAndNoBody(t *testing.T) {
+	const card = `{"name":"CANARY-name","description":"CANARY-description","capabilities":{"streaming":true},` +
+		`"supportedInterfaces":[{"url":"http://canary.example.com/","protocolBinding":"JSONRPC"%s}]%s}`
+	for _, tc := range []struct{ name, body, want string }{
+		{"a sign-in page", "<!DOCTYPE html><html><body>CANARY sign in</body></html>", "invalid character '<' looking for beginning of value"},
+		{"an empty body", "", "unexpected end of JSON input"},
+		{"a gateway's JSON error", `{"error":"CANARY-login"}`, "it names no agent and no endpoint"},
+		{"a value of the wrong type", `{"name":["CANARY"]}`, "cannot unmarshal array into Go struct field AgentCard.name of type string"},
+		{"a card with no protocol version", fmt.Sprintf(card, "", ""), "no compatible transports found: available transports - [JSONRPC_]"},
+		{"a protocol version nothing speaks", fmt.Sprintf(card, `,"protocolVersion":"9.0"`, ""), "available transports - [JSONRPC_9.0]"},
+		{"a security scheme of no known type", fmt.Sprintf(card, `,"protocolVersion":"1.0"`, `,"securitySchemes":{"sso":{"magic":{"token":"CANARY-token"}}}`),
+			"unknown security scheme type for sso: [magic]"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, tc.body) }))
+			t.Cleanup(srv.Close)
+			pool := agent.NewPool(generic.New(0), agent.Config{})
+			t.Cleanup(pool.Close)
+			out, ok := classifyAgent(pool.Check(t.Context(), agent.Target{Binding: "sre/oncall", Agent: v1alpha1.AgentRef{Namespace: "agents", Name: "ask"},
+				Backend:     &v1alpha1.AgentBackend{Spec: v1alpha1.AgentBackendSpec{Dialect: v1alpha1.DialectA2A, URL: srv.URL}},
+				Credentials: func(context.Context) (dialect.Credentials, error) { return dialect.Credentials{UserID: "u"}, nil }}))
+			if !ok || out.Status != bindingcheck.False || out.Reason != bindingcheck.ReasonInvalidAgentCard ||
+				out.Message != "the backend answered 200 with something that is not an agent card" {
+				t.Errorf("classifyAgent = %+v (placed %t); want False/InvalidAgentCard and its one sentence", out, ok)
+			}
+			if !strings.Contains(out.Cause, tc.want) {
+				t.Errorf("cause = %q; want %q in it", out.Cause, tc.want)
+			}
+			for _, no := range []string{"CANARY", "canary", "127.0.0.1", "http"} {
+				if strings.Contains(out.Cause, no) {
+					t.Errorf("the cause %q holds %q", out.Cause, no)
+				}
+			}
+		})
 	}
 }
 
