@@ -158,8 +158,8 @@ func (c *cardProbe) CheckAgent(ctx context.Context, binding string) error {
 // is only slower than the probe's bound reads False too. A card past dialect.MaxCardBytes is InvalidAgentCard, with one sentence that names no
 // host (msgCardTooLarge). A 200 that is not an agent card is InvalidAgentCard too, with one sentence whatever the answer was: its Cause
 // says what the card's reader found wrong (an HTML page's first character, a card that names no agent, a protocol version nothing
-// speaks). Of the answer it holds only what that reader quotes as the reason, redacted and cut (causeText). It reports false for an error it cannot place, which the Prober
-// records as a probe that could not tell.
+// speaks). What that reader quotes of the card is the card's to choose, and the Cause has it redacted and cut (causeText). It reports
+// false for an error it cannot place, which the Prober records as a probe that could not tell.
 func classifyAgent(err error) (bindingcheck.Outcome, bool) {
 	fail := func(r bindingcheck.Reason, msg string) (bindingcheck.Outcome, bool) {
 		return bindingcheck.Outcome{Status: bindingcheck.False, Reason: r, Message: msg}, true

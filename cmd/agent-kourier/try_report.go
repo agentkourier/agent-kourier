@@ -22,9 +22,9 @@ const (
 	// tryValueWidth is the most characters of a value the text shows: a longer one is cut, with an ellipsis. The JSON report and
 	// the first turn have every value whole.
 	tryValueWidth = 80
-	// tryLineWidth is where a line of the expect is wrapped.
+	// tryLineWidth is where the expect, and the line that says a message is a close, are wrapped.
 	tryLineWidth = 120
-	// sectionIndent is the indent of what follows a section's word (decode, expect, agent), and labelWidth that of a value after
+	// sectionIndent is the indent of what follows a section's word (no turn, expect, agent), and labelWidth that of a value after
 	// a label in a section.
 	sectionIndent = "         "
 	labelWidth    = 8
@@ -76,7 +76,7 @@ func writeTryText(w io.Writer, r *tryout.Report) error {
 	switch {
 	case turn:
 	case r.Verdict != nil && r.Verdict.Thread != nil && r.Verdict.Thread.Closes:
-		p("%s", closeText(r.Verdict.Thread))
+		wrapped(b, closeText(r.Verdict.Thread))
 	case r.FirstTurn != nil && r.FirstTurn.Refused != nil:
 		p("%s", refusedText(r.FirstTurn.Refused))
 	case r.Agent != nil:
@@ -406,7 +406,7 @@ func refusedText(f *tryout.Refusal) string {
 func writeExpect(w io.Writer, r *tryout.Report) {
 	e := r.Expect
 	if !e.Held {
-		wrapped(w, "expect   mismatch: "+cleanText(strings.Join(e.Mismatches, "; ")))
+		wrapped(w, "expect   mismatch: "+cleanText(strings.Join(r.Mismatches(quoted), "; ")))
 		return
 	}
 	parts := []string{e.Want.Outcome}

@@ -1,7 +1,10 @@
 package tryout_test
 
 import (
+	"encoding/json"
 	"reflect"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -150,6 +153,41 @@ func TestExpectFieldMismatchesAreByField(t *testing.T) {
 				t.Errorf("held %t, mismatches = %q; want %q", r.Expect.Held, r.Expect.Mismatches, tc.want)
 			}
 		})
+	}
+}
+
+// Mismatches is a function of the report alone, so a report read back from its JSON gives the same, and it writes each value of a field,
+// and nothing else, with the caller's function.
+func TestMismatchesShowTheValuesOfFields(t *testing.T) {
+	want := samples.Expect{Outcome: samples.OutcomeUnmatched, Fields: map[string]string{"event": "pull_request", "action": "opened"}}
+	r, err := tryout.Run(t.Context(), tryout.RunRequest{Config: configFiles(t, githubRecipe), Input: body(t, "badsha.json"), Expect: &want})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var back tryout.Report
+	if err := json.Unmarshal(data, &back); err != nil {
+		t.Fatal(err)
+	}
+	if got := back.Mismatches(strconv.Quote); !slices.Equal(got, r.Expect.Mismatches) {
+		t.Errorf("read back, the mismatches are %q; want %q", got, r.Expect.Mismatches)
+	}
+	got := back.Mismatches(func(v string) string { return "<" + v + ">" })
+	// The event header is absent, the head SHA is invalid and the comment's pointer does not resolve: none of them has a value.
+	if !slices.Contains(got, "field event: want <pull_request>, got none") || !slices.Contains(got, "field repo: want none, got <acme/widgets>") {
+		t.Errorf("mismatches = %q", got)
+	}
+	for _, m := range got {
+		if strings.HasPrefix(m, "field action:") || strings.HasPrefix(m, "field headSHA:") || strings.HasPrefix(m, "field comment:") {
+			t.Errorf("%q is no difference", m)
+		}
+	}
+	r.Expect = nil
+	if got := r.Mismatches(strconv.Quote); got != nil {
+		t.Errorf("with no expect, the mismatches are %q", got)
 	}
 }
 

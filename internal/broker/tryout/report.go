@@ -270,8 +270,8 @@ type ExpectReport struct {
 	Want ExpectWant `json:"want"`
 	// Held says the input came to what was expected; Mismatches says how it did not ("outcome: want matched, got refused",
 	// "trigger: want 1, got 0", and a line for each field that differs, "field state: want "FIRING", got none"), and is empty when it
-	// held. The outcome compared is the verdict's, or the decode's when no trigger saw the input, but for a match that starts no turn:
-	// "closed" for a close and "refused" for a refused first turn.
+	// held (Report.Mismatches). The outcome compared is the verdict's, or the decode's when no trigger saw the input ("other_channel" for an
+	// event of another channel), but for a match that starts no turn: "closed" for a close and "refused" for a refused first turn.
 	Held       bool     `json:"held"`
 	Mismatches []string `json:"mismatches"`
 }

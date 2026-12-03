@@ -160,6 +160,24 @@ func TestTryExpectsAnInputThatATriggerTookAndThatStartsNoTurn(t *testing.T) {
 	}
 }
 
+// The text cuts and cleans each value of a field that differs from the expect, as it does every other value of the input, and the JSON
+// report has it whole.
+func TestTryExpectMismatchValuesAreCut(t *testing.T) {
+	long := strings.Repeat("a", 200)
+	shown := strings.Repeat("a", tryValueWidth-1) + "…"
+	file := tryFile(t, messageCase(t, "alertmanager/firing", "- KubePodCrashLooping'", "- "+long+"'", "outcome: matched", "outcome: refused", "alertname: KubePodCrashLooping,", `alertname: "b\x1b[31m`+strings.Repeat("b", 200)+`",`))
+	got := tryRun(t, "--config", sreConfig, "--input", file)
+	_, after, _ := strings.Cut(got.stdout, "\nexpect ")
+	text := strings.Join(strings.Fields(after), " ")
+	if want := `mismatch: field alertname: want "b [31m` + strings.Repeat("b", tryValueWidth-7) + `…", got "` + shown + `"`; text != want || got.code != exitNoTurn {
+		t.Errorf("exit code %d, expect\n%s\nwant %d,\n%s", got.code, text, exitNoTurn, want)
+	}
+	whole := runJSON(t, "try", "--config", sreConfig, "--input", file).Expect.Mismatches
+	if want := []string{`field alertname: want "b\x1b[31m` + strings.Repeat("b", 200) + `", got "` + long + `"`}; !slices.Equal(whole, want) {
+		t.Errorf("mismatches = %q; want %q", whole, want)
+	}
+}
+
 // The text says why nothing starts, in the words of what stopped it.
 func TestTryTextSaysWhatStoppedTheTurn(t *testing.T) {
 	const firing = "alertmanager/firing"
@@ -183,9 +201,9 @@ func TestTryTextSaysWhatStoppedTheTurn(t *testing.T) {
 		not  string
 	}{
 		{"a close", append(sre, "--sample", "alertmanager/resolved"), []string{"  outcome    matched by trigger 0 (botMessage)\n",
-			"\nno turn: the message is a close: its fields satisfy closeWhen (state RESOLVED), so the broker starts no turn and closes the key's open thread, if there is one (not evaluated)\n"}, "first turn"},
+			"\nno turn: the message is a close: its fields satisfy closeWhen (state RESOLVED), so the broker starts no turn and closes\n         the key's open thread, if there is one (not evaluated)\n"}, "first turn"},
 		{"a close with an empty key", []string{"--config", emptyKey, "--sample", "alertmanager/resolved"}, []string{
-			"\nno turn: the message is a close: its fields satisfy closeWhen (alertname KubePodCrashLooping, state RESOLVED), so the broker starts no turn; its key is empty, so there is no thread to close\n"}, "not sent: "},
+			"\nno turn: the message is a close: its fields satisfy closeWhen (alertname KubePodCrashLooping, state RESOLVED), so the\n         broker starts no turn; its key is empty, so there is no thread to close\n"}, "not sent: "},
 		{"a refused value names its characters", append(sre, "--input", tryFile(t, messageCase(t, firing, "- KubePodCrashLooping'", "- Kube Pod'"))), []string{
 			"\nfirst turn refused: the template reads .Fields.alertname, which holds a character other than ASCII letters, digits and \"_.-:\"; no turn starts\n"}, "allowed set"},
 		{"no channel", append(github, "--body", tryFile(t, edited(t, prBody, `"full_name"`, `"gone"`))), []string{
