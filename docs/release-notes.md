@@ -32,13 +32,15 @@ high-severity OpenSSL vulnerabilities. Agent Kourier's chart values, its CRDs, i
   takes and ones a rule turns away: Alertmanager's and a CI bot's posts in Slack, and GitHub, Bitbucket Cloud, Jira Cloud
   and Linear deliveries ([Recipes](how-to/recipes.md)).
 - **Check several inputs at once.** `--expect <outcome>[:<trigger>]` says what an input should come to, such as
-  `matched:0` or `excluded`. The exit code is `0` when it holds and `5` when it does not; a wrong command line, config or
-  input exits `2`. A sample carries its own expect, and a case file may carry one
+  `matched:0` or `excluded`. The exit code is `0` when it holds and `5` when it does not. With no expect, it is `0` when
+  a turn would start and `5` when none would. A wrong command line, config, input or secrets file exits `2`, and
+  anything else `4`. A sample carries its own expect, and a case file may carry one
   ([Check several inputs at once](how-to/try-a-sample.md#check-several-inputs-at-once)).
 - **JSON.** `--json` prints one report, schema `try/v1`, with every value whole. A field may be added to `try/v1`; one
   renamed or removed would be `try/v2` ([The try report](reference/try-json.md)).
 - **Check the agent, optionally.** `--agent` also fetches the Binding's agent card with the Binding's own credentials,
-  read from a directory laid out as Kubernetes mounts a Secret (`--secrets`): the request the Binding's
+  read with `--secrets <dir>` from one regular file per key at `<dir>/<namespace>/<name>/<key>`, which gives the group
+  and others no permission (`chmod 600`): the request the Binding's
   `BackendReachable` condition makes, with its `8s` bound and its reasons. It sends the agent no message and runs no
   turn. A check that is not `OK` exits `6` when the expect holds or, with none, when a turn would start. `--agent-url`
   fetches the card from a port-forward instead, and takes only the hosts `127.0.0.1`, `::1` and `localhost`
