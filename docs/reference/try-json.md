@@ -26,7 +26,8 @@ flag given before `--json` is text on standard error instead, since `--json` was
 | `message` | object | The message, for a message input ([below](#message)). `null` for a webhook input. |
 | `decode` | object | What the webhook connection made of a webhook input ([below](#decode)). `null` for a message input. |
 | `verdict` | object | What the Binding's triggers made of the input ([below](#verdict)). `null` when no trigger saw it: a webhook event the connection dropped, or one of another channel. |
-| `firstTurn` | object | The first turn, or why there is none ([below](#firstturn)). `null` when no trigger matched, and for a close (`verdict.thread.closes`), whose prompt the broker never renders. |
+| `firstTurn` | object | The first turn, or why there is none ([below](#firstturn)). `null` when no trigger took the input, and for a close (`verdict.thread.closes`), whose prompt the broker never renders. |
+| `outcome` | object | What the input came to: one word, the one an expect is compared with ([below](#outcome)). `null` on a report of problems. |
 | `agent` | object | The agent check ([below](#agent)). `null` without `--agent`. |
 | `expect` | object | The expect, and whether it held ([below](#expect)). `null` when the input carries none and no `--expect` was given. |
 | `notes` | array of strings | Lines that hold for the whole run: that the signature was not checked (a webhook input), that a signature header was given and ignored, that the message was edited. |
@@ -51,6 +52,7 @@ Each entry:
 | `path` | The field the problem is about, as the loader names it, such as `spec.chat.triggers[0].match.evnt`; empty when there is none. |
 | `message` | What is wrong. It never holds a secret. |
 | `reason` | The broker's reason for refusing the Binding, such as `UnsupportedOnPlatform`; empty for any other problem. |
+| `secretFile` | For a problem of `secrets` that is about one Secret, the Secret's file under `--secrets`, `<namespace>/<name>/<key>`; empty for any other problem. |
 
 ## `message`
 
@@ -113,15 +115,17 @@ Each entry of `tried`:
 
 ## `verdict`
 
+What the Binding's triggers made of the input: the trigger that took it, or why none did. What the input came to is the
+report's [`outcome`](#outcome).
+
 | Field | Meaning |
 |---|---|
-| `outcome` | `matched`, `unmatched`, `excluded`, `other_bot` (a bot that no trigger names) or `ignored` (a message the adapter drops, or a bot's reply inside a thread). It is the triggers' verdict alone: a `matched` input may start no turn, for a close (`thread.closes`) or a refused first turn. |
 | `reason` | Why a message is `ignored`: `thread_reply` (a bot's reply inside a thread, on which no `botMessage` trigger is tried) or `dropped` (the Slack adapter drops it before any trigger sees it: a subtype it does not read, or nothing to read). Empty for any other outcome. |
 | `triggerCount` | How many triggers of the input's type the Binding has, tried in order, the first match winning: `botMessage` for a message, `webhookEvent` for an event. `0` for a Binding with no `botMessage` trigger, whose outcome for a bot's message is `other_bot`. |
-| `trigger` | The index in `chat.triggers` of the trigger that matched. `null` unless `matched`. |
-| `type` | That trigger's type. `null` unless `matched`. |
-| `fields` | The values the trigger extracted, by name. `{}` when it extracts none; `null` unless `matched`. |
-| `thread` | The thread the turn would belong to (below). `null` unless `matched`. |
+| `trigger` | The index in `chat.triggers` of the trigger that took the input, whether or not a turn would start. `null` when none did. |
+| `type` | That trigger's type. `null` when no trigger took the input. |
+| `fields` | The values the trigger extracted, by name. `{}` when it extracts none; `null` when no trigger took the input. |
+| `thread` | The thread the turn would belong to (below). `null` when no trigger took the input. |
 | `notEvaluated` | What `try` cannot know offline, when a turn would start: `own post` (for a Slack message's JSON, which may be Agent Kourier's own), `cooldown` (a message trigger with `thread.by`), `rate limits`, `daily cap` and `session state`. `null` when no turn would start. |
 | `why` | For `unmatched` and `excluded`, where each trigger turned the input away, in trigger order (below). `[]` otherwise. |
 
@@ -135,7 +139,7 @@ Each entry of `tried`:
 | `key` | The key the trigger extracted, for `key`. |
 | `value` | The thread: the connection's prefix and the field's value (the event's own ID when the connection names no thread), the key, or the message's `ts`. |
 | `closeWhen` | The trigger's `thread.closeWhen`, for `key`; `null` otherwise, and when it has none. |
-| `closes` | The message is a close: its extracted fields satisfy `closeWhen`. The broker starts no turn for it, whatever the state of the key's thread, and closes that thread if it is open, which `try` cannot know. Always `false` for a webhook event. |
+| `closes` | The message is a close: its extracted fields satisfy `closeWhen`. The broker starts no turn for it, whatever the state of the key's thread. If that thread is open and its turn started, the broker posts "Resolved at `<time>`." in it and closes it; otherwise, and for an empty key, it posts nothing. `try` cannot know which. Always `false` for a webhook event. |
 
 Each entry of `why`, the first rule of one trigger that turned the input away:
 
@@ -163,18 +167,42 @@ Each entry of `why`, the first rule of one trigger that turned the input away:
 | `ref` | The value the template reads that was refused, such as `Fields.headSHA`; or `template`, for a template that failed to run. |
 | `reason` | Why: `invalid`, `too_long`, `characters` or `not_link` for a value, and `render_error` for `template`. |
 
+## `outcome`
+
+| Field | Meaning |
+|---|---|
+| `word` | What the input came to, one of the words below. |
+| `trigger` | The index in `chat.triggers` of the trigger that took the input, for `matched`, `closed` and `refused`. `null` for any other word. |
+
+The words are those of `--expect`:
+
+| Word | The input |
+|---|---|
+| `matched` | A trigger took it, and a turn would start. |
+| `closed` | A trigger took it and it is a close (`verdict.thread.closes`), so no turn starts. Only a message can be one. |
+| `refused` | A trigger took it and its first turn was refused (`firstTurn.refused`), so no turn starts. |
+| `unmatched` | Each trigger that was tried turned it away, and none by its `exclude`. |
+| `excluded` | Each trigger that was tried turned it away, and at least one by its `exclude`. |
+| `other_bot` | A message of a bot that no `botMessage` trigger names. |
+| `ignored` | A message the Slack adapter drops, or a bot's reply inside a thread (`verdict.reason` says which); or a webhook event that the connection drops for its actor (`decode.reason` `no_actor`). |
+| `self` | A webhook event whose actor is the connection's identity, which the connection drops. |
+| `unmapped` | A webhook event that the connection drops for its channel or its thread (`decode.reason`). |
+| `malformed` | A webhook body that the connection cannot read (`decode.reason`). |
+| `other_channel` | A webhook event that the connection takes, in a channel other than the Binding's. |
+
 ## `agent`
 
 | Field | Meaning |
 |---|---|
-| `checked` | Always `true`: the card was asked for. |
+| `checked` | Always `true`: the check ran. |
+| `turnSent` | Always `false`: the check sends the agent no turn and no message. |
 | `url` | The URL the check used: `--agent-url`, or the AgentBackend's. |
 | `urlReplaced` | `--agent-url` replaced the AgentBackend's URL. |
 | `backendURL` | The AgentBackend's URL, as the config names it. |
 | `tokenFile` | Where the Binding's token Secret is read under `--secrets`, `<namespace>/<name>/<key>`. `null` for a Binding with no `identity.tokenSecretRef`. |
 | `unreadableFile` | On `CredentialsUnreadable`, the file of the Secret that could not be read, laid out as `tokenFile`: the token's, or an AgentBackend header's. `null` on any other reason, and when what failed is no Secret. |
 | `reason` | The reason the Binding's `BackendReachable` condition will have: `OK`, or one such as `CredentialsRejected`, `CredentialsUnreadable`, `Unreachable` or `StreamingUnsupported` ([Binding status](binding-status.md)). |
-| `message` | The condition's message, word for word. |
+| `message` | The condition's message, word for word, less the clause "; the operator's log has the cause" that ends some of them: `cause` has it. |
 | `cause` | The cause behind a failure, redacted, which the condition leaves out. Empty when there is none. |
 | `card` | The card fetched, on `OK` (below). `null` otherwise. |
 
@@ -190,12 +218,12 @@ Each entry of `why`, the first rule of one trigger that turned the input away:
 | Field | Meaning |
 |---|---|
 | `want` | The expect: `--expect`'s, else the input's own (below). |
+| `from` | Where the expect came from: `sample` (a built-in sample's), `case` (a case file's) or `flag` (`--expect`'s). |
 | `held` | The input came to the outcome expected, and, where the expect names them, to the trigger and the fields. With an expect, it decides the exit code ([Command line](cli.md#agent-kourier-try)). |
 | `mismatches` | Each difference: the outcome (`outcome: want matched, got refused`), or else the trigger (`trigger: want 1, got 0`) and one line for each field that differs (`field state: want "FIRING", got "RESOLVED"`, with `none` for a field that is not there), in the order of their names. `[]` when it held. |
 
-The outcome compared is `closed` for a close and `refused` for a refused first turn. For any other input it is
-`verdict.outcome` or, when no trigger saw the event, `decode.outcome`, with `other_channel` for an event of another
-channel. So `matched` holds only when a turn would start. The fields compared are those that have a value in
+The outcome and the trigger compared are the report's [`outcome`](#outcome), so `matched` holds only when a turn would
+start. The fields compared are those that have a value in
 `decode.fields` for a webhook event, whatever the outcome, and `verdict.fields` for a message that a trigger took.
 
 `want`:

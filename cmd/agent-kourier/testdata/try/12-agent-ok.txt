@@ -12,6 +12,7 @@ decode   accepted
   actor     octocat
   delivery  -  (no X-GitHub-Delivery header: the broker only logs and traces it)
   fields
+    NAME      KIND  SOURCE                  VALUE
     event     id    header X-GitHub-Event   pull_request
     action    id    /action                 opened
     number    id    /pull_request/number    42
@@ -27,8 +28,8 @@ decode   accepted
     comment   text  -                       -
 
 triggers (2), first match wins
-  outcome  matched by trigger 0 (webhookEvent)
-  thread   pr-42 (the connection's thread: prefix pr-, field number)
+  trigger 0 (webhookEvent) takes it
+  thread  pr-42 (the connection's thread: prefix pr-, field number)
   not evaluated: rate limits, daily cap, session state
 
 first turn (1151 bytes), as the agent would get it
@@ -54,6 +55,8 @@ first turn (1151 bytes), as the agent would get it
   │ <url>https://github.com/acme/widgets/pull/42</url>
   │ </untrusted-data-ef4514b7895e>
 
+outcome  matched by trigger 0
+no turn was sent: --agent checks the agent card only
 agent    OK: fetched the card of github-review-agent at http://127.0.0.1:8080 with the Binding's credentials
          token  from <secrets>/acme-webhooks/github-review-agent-bearer/token
          URL replaced by --agent-url (the AgentBackend names http://github-review-agent.github-agent.svc.cluster.local:8080)

@@ -52,7 +52,8 @@ Options:
   --workspace-url <url> the Slack workspace, https://<name>.slack.com, from which a message's .Link is made
   --json                print one JSON report (schema try/v1) instead of text
   --agent               also fetch the Binding's agent card with the Binding's own credentials
-  --secrets <dir>       with --agent: the Secrets the Binding reads, as <dir>/<namespace>/<name>/<key>, each mode 600
+  --secrets <dir>       with --agent: the Secrets the Binding reads, as <dir>/<namespace>/<name>/<key>, each a file that
+                        gives the group and others no permission (chmod 600)
   --agent-url <url>     with --agent: a loopback URL in place of the AgentBackend's, for kubectl port-forward
 
   --samples             list the built-in samples (as a JSON array with --json)
@@ -440,8 +441,10 @@ func (o tryOptions) engineFail(err error, stdout, stderr io.Writer) int {
 	refused := false
 	for i, p := range f.problems {
 		if p.Part == tryout.PartSecrets && o.secrets == "" {
-			// The engine's only Secrets problem when it was given no reader: it says so, and the command names the remedy.
-			f.problems[i].Message += "; give --secrets <dir>"
+			// The engine's only Secrets problem when it was given no reader: it says so, and the command names the remedy, with the
+			// permissions that readSecretFile takes.
+			f.problems[i].Message += "; give --secrets <dir>, with the value in <dir>/" + p.SecretFile +
+				", a regular file that gives the group and others no permission (chmod 600)"
 		}
 		f.lines = append(f.lines, o.problemText(f.problems[i], ie.Binding))
 		refused = refused || p.Reason != ""
@@ -564,10 +567,11 @@ func (o tryOptions) printSampleTo(stdout, stderr io.Writer) int {
 	})
 }
 
-// runItWith is the command line that runs a webhook sample's body from a file: its Binding, and each of its headers that a field of
-// its connection reads. Any other header, the delivery header among them, changes nothing try reports, so it is left out.
+// runItWith is the command line that runs a webhook sample's body from a file: a placeholder for the config's directory and one for the
+// file, its Binding, and each of its headers that a field of its connection reads. Any other header, the delivery header among them,
+// changes nothing try reports, so it is left out.
 func runItWith(s tryout.BuiltinSample) string {
-	parts := []string{"run it with: agent-kourier try --binding", s.Binding, "--body <file>"}
+	parts := []string{"run it with: agent-kourier try --config <dir> --binding", s.Binding, "--body <file>"}
 	for _, h := range s.Headers {
 		if h.Read {
 			parts = append(parts, "--header", shellQuote(h.Name+": "+h.Value))

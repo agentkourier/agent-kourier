@@ -9,7 +9,7 @@ message
   fallback  [FIRING:1] KubePodCrashLooping shop (checkout-7d9f8b6c5-x2x4k critical) | https…
 
 triggers (1), first match wins
-  outcome    matched by trigger 0 (botMessage)
+  trigger 0 (botMessage) takes it
   alertname  KubePodCrashLooping
   key        KubePodCrashLooping shop
   state      FIRING
@@ -29,6 +29,7 @@ first turn (966 bytes), as the agent would get it
   │ <link>https://alertmanager.example.com/#/alerts?receiver=slack-critical</link>
   │ </untrusted-data-bbf77f859213>
 
+outcome  matched by trigger 0
 not sent: add --agent to check the agent
 $ echo $?
 0

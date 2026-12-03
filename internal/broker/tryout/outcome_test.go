@@ -2,6 +2,7 @@ package tryout_test
 
 import (
 	"encoding/json"
+	"errors"
 	"reflect"
 	"slices"
 	"strconv"
@@ -54,8 +55,11 @@ func TestRunAClose(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r := tryCase(t, tc.files, tc.sample, "name:", "name:", nil)
 			th := r.Verdict.Thread
-			if r.Verdict.Outcome != "matched" || *r.Verdict.Trigger != 0 || th.By != tc.by || th.Key != tc.key || th.Closes != tc.closes {
+			if *r.Verdict.Trigger != 0 || th.By != tc.by || th.Key != tc.key || th.Closes != tc.closes {
 				t.Errorf("verdict %+v, thread %+v; want a match by %s %q, closes %t", r.Verdict, th, tc.by, tc.key, tc.closes)
+			}
+			if word := map[bool]string{true: "closed", false: "matched"}[tc.closes]; r.Outcome.Word != word || *r.Outcome.Trigger != 0 {
+				t.Errorf("outcome = %+v; want %s by trigger 0", r.Outcome, word)
 			}
 			if (r.FirstTurn == nil) != tc.closes || (r.Verdict.NotEvaluated == nil) != tc.closes || r.TurnStarts() == tc.closes {
 				t.Errorf("first turn %+v, not evaluated %q, turn starts %t; closes %t", r.FirstTurn, r.Verdict.NotEvaluated, r.TurnStarts(), tc.closes)
@@ -114,8 +118,11 @@ func TestExpectCoversWhatStoppedTheTurn(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if r.Verdict.Outcome != "matched" {
-				t.Errorf("the verdict's outcome is %s; it stays matched", r.Verdict.Outcome)
+			if r.Verdict.Trigger == nil || *r.Verdict.Trigger != 0 || *r.Outcome.Trigger != 0 {
+				t.Errorf("the verdict's trigger is %v and the outcome's %v; trigger 0 took the input, whatever became of its turn", r.Verdict.Trigger, r.Outcome.Trigger)
+			}
+			if word, _, _ := strings.Cut(tc.expect, ":"); (r.Outcome.Word == word) == strings.HasPrefix(tc.want, "outcome: ") {
+				t.Errorf("the outcome is %s, and the expect %s gives %q: the expect compares another word than the report's", r.Outcome.Word, tc.expect, tc.want)
 			}
 			if got := strings.Join(r.Expect.Mismatches, "; "); got != tc.want || r.Expect.Held != (tc.want == "") {
 				t.Errorf("held %t, mismatches %q; want %q", r.Expect.Held, got, tc.want)
@@ -284,8 +291,87 @@ func TestRunAMessageNoTriggerWasTriedOn(t *testing.T) {
 		{"a match", sre, sample(t, "alertmanager/firing"), "matched", 1, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if v := run(tc.files, tc.input).Verdict; v.Outcome != tc.outcome || v.TriggerCount != tc.count || v.Reason != tc.reason {
-				t.Errorf("outcome %s, %d triggers, reason %q; want %s, %d, %q", v.Outcome, v.TriggerCount, v.Reason, tc.outcome, tc.count, tc.reason)
+			r := run(tc.files, tc.input)
+			if v := r.Verdict; r.Outcome.Word != tc.outcome || v.TriggerCount != tc.count || v.Reason != tc.reason {
+				t.Errorf("outcome %s, %d triggers, reason %q; want %s, %d, %q", r.Outcome.Word, v.TriggerCount, v.Reason, tc.outcome, tc.count, tc.reason)
+			}
+		})
+	}
+}
+
+// The report says where its expect came from: a built-in sample (a message's too, whose case holds it), the case, or the request.
+func TestExpectSaysWhereItCameFrom(t *testing.T) {
+	github, sre := configFiles(t, githubRecipe), configFiles(t, sreRecipe)
+	excluded := samples.Expect{Outcome: samples.OutcomeExcluded}
+	firing := sample(t, "alertmanager/firing")
+	for _, tc := range []struct {
+		name   string
+		config []config.File
+		input  tryout.Input
+		expect *samples.Expect
+		want   string // empty when there is no expect
+	}{
+		{"a webhook sample's", github, sample(t, "github/pull_request.draft"), nil, "sample"},
+		{"a message sample's", sre, firing, nil, "sample"},
+		{"a case's", sre, tryout.Input{Case: firing.Case}, nil, "case"},
+		{"the request's, in place of a sample's", github, sample(t, "github/pull_request.draft"), &excluded, "flag"},
+		{"the request's, in place of a case's", sre, tryout.Input{Case: firing.Case}, &excluded, "flag"},
+		{"the request's, of a body", github, body(t, "pr.json"), &excluded, "flag"},
+		{"none", github, body(t, "pr.json"), nil, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, err := tryout.Run(t.Context(), tryout.RunRequest{Config: tc.config, Input: tc.input, Expect: tc.expect})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.want == "" {
+				if r.Expect != nil {
+					t.Errorf("expect = %+v; want none", r.Expect)
+				}
+				return
+			}
+			if r.Expect == nil || r.Expect.From != tc.want {
+				t.Errorf("expect = %+v; want one from %s", r.Expect, tc.want)
+			}
+		})
+	}
+}
+
+// A config that holds no resource at all is a problem of the config, not of the choice of the Binding, whether or not one is named; one
+// that holds a resource and no Binding is still the Binding's.
+func TestAConfigWithNoResourceIsTheConfigsProblem(t *testing.T) {
+	const noResource = "it holds no resource: only the .yaml and .yml files directly in it are read, not those of its subdirectories"
+	var backend config.File
+	for _, f := range configFiles(t, githubRecipe) {
+		if f.Name == "agentbackend.yaml" {
+			backend = f
+		}
+	}
+	comments := config.File{Name: "notes.yaml", Data: []byte("# nothing yet\n---\n")}
+	const named = "acme-webhooks/github-reviews"
+	for _, tc := range []struct {
+		name    string
+		files   []config.File
+		binding string
+		want    tryout.Problem
+	}{
+		{"no file", nil, named, tryout.Problem{Part: tryout.PartConfig, Message: noResource}},
+		{"no file and no Binding named", nil, "", tryout.Problem{Part: tryout.PartConfig, Message: noResource}},
+		{"a file of comments", []config.File{comments}, named, tryout.Problem{Part: tryout.PartConfig, Message: noResource}},
+		{"a resource and no Binding", []config.File{backend}, named,
+			tryout.Problem{Part: tryout.PartBinding, Message: "Binding " + named + " is not in the config, which holds no Binding"}},
+		{"a resource, no Binding and none named", []config.File{backend}, "",
+			tryout.Problem{Part: tryout.PartBinding, Message: "the config holds no Binding"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := problems(t, tryout.RunRequest{Config: tc.files, Binding: tc.binding, Input: body(t, "pr.json")})
+			if want := []tryout.Problem{tc.want}; !reflect.DeepEqual(got, want) {
+				t.Errorf("Run: problems = %+v; want %+v", got, want)
+			}
+			_, err := tryout.CheckAgent(t.Context(), tryout.AgentRequest{Config: tc.files, Binding: tc.binding})
+			var ie *tryout.InputError
+			if !errors.As(err, &ie) || !reflect.DeepEqual(ie.Problems, []tryout.Problem{tc.want}) {
+				t.Errorf("CheckAgent = %v; want the problem %+v", err, tc.want)
 			}
 		})
 	}

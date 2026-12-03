@@ -148,7 +148,6 @@ $ agent-kourier try --config examples/recipes/webhook-github/kourier/ --binding 
     ]
   },
   "verdict": {
-    "outcome": "unmatched",
     "reason": "",
     "triggerCount": 2,
     "trigger": null,
@@ -176,6 +175,10 @@ $ agent-kourier try --config examples/recipes/webhook-github/kourier/ --binding 
     ]
   },
   "firstTurn": null,
+  "outcome": {
+    "word": "unmatched",
+    "trigger": null
+  },
   "agent": null,
   "expect": null,
   "notes": [

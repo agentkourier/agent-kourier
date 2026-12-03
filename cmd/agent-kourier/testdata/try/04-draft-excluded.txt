@@ -9,6 +9,7 @@ decode   accepted
   actor     octocat
   delivery  3c0c2a20-0000-4000-8000-000000000043
   fields
+    NAME      KIND  SOURCE                  VALUE
     event     id    header X-GitHub-Event   pull_request
     action    id    /action                 opened
     number    id    /pull_request/number    42
@@ -24,12 +25,12 @@ decode   accepted
     comment   text  -                       -
 
 triggers (2), first match wins
-  outcome  excluded
   trigger 0: exclude draft '^true$' matched "true"
   trigger 1: match action '^created$' did not match "opened"
 
 no turn: the agent is not called
-expect   as expected (excluded, fields event, action, number, prNumber, draft, repo, headSHA, baseSHA, title, body,
-         headRef, url)
+outcome  excluded
+expect   from the sample: as expected (excluded, fields event, action, number, prNumber, draft, repo, headSHA, baseSHA,
+         title, body, headRef, url)
 $ echo $?
 0

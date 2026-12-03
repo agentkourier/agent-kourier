@@ -147,7 +147,6 @@
     ]
   },
   "verdict": {
-    "outcome": "matched",
     "reason": "",
     "triggerCount": 2,
     "trigger": 0,
@@ -174,8 +173,13 @@
     "truncated": false,
     "refused": null
   },
+  "outcome": {
+    "word": "matched",
+    "trigger": 0
+  },
   "agent": {
     "checked": true,
+    "turnSent": false,
     "url": "http://127.0.0.1:8080",
     "urlReplaced": true,
     "backendURL": "http://github-review-agent.github-agent.svc.cluster.local:8080",

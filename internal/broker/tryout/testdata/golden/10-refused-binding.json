@@ -12,13 +12,15 @@
       "document": 0,
       "path": "spec.chat.triggers[0].match.evnt",
       "message": "is not a field of the connection on webhook, the platform of ChatConnection acme-webhooks/github: name a field of the connection's spec.webhook.fields (see https://agentkourier.dev/reference/platforms/)",
-      "reason": "UnsupportedOnPlatform"
+      "reason": "UnsupportedOnPlatform",
+      "secretFile": ""
     }
   ],
   "message": null,
   "decode": null,
   "verdict": null,
   "firstTurn": null,
+  "outcome": null,
   "agent": null,
   "expect": null,
   "notes": []

@@ -507,7 +507,7 @@ func TestTryCommandLine(t *testing.T) {
 	stderr.Reset()
 	// --config defaults to the broker's own variable, as the dry run's does.
 	code := run([]string{"try", "--sample", "github/pull_request.opened"}, "dev", &stdout, &stderr, env{"AGENTKOURIER_CONFIG_DIR": githubConfig}.get)
-	if code != exitOK || !strings.Contains(stdout.String(), "outcome  matched by trigger 0") {
+	if code != exitOK || !strings.Contains(stdout.String(), "\noutcome  matched by trigger 0\n") {
 		t.Errorf("run with AGENTKOURIER_CONFIG_DIR = %d, stdout %q, stderr %q; want 0 and a match", code, stdout.String(), stderr.String())
 	}
 }
@@ -545,7 +545,7 @@ func TestTryJSONProblems(t *testing.T) {
 			if fmt.Sprint(report.Problems) != fmt.Sprint(tc.want) || report.Schema != tryout.Schema {
 				t.Errorf("problems = %+v; want %+v", report.Problems, tc.want)
 			}
-			for _, section := range []string{"input", "message", "decode", "verdict", "firstTurn", "agent", "expect"} {
+			for _, section := range []string{"input", "message", "decode", "verdict", "firstTurn", "outcome", "agent", "expect"} {
 				if v, ok := got[section]; !ok || v != nil {
 					t.Errorf("%s = %v; want null", section, v)
 				}
@@ -575,8 +575,8 @@ func TestTryPrintSampleRoundTrips(t *testing.T) {
 			args := []string{"try", "--config", tc.config, "--input", file}
 			if line.Len() > 0 {
 				words := shellWords(t, strings.TrimSpace(strings.TrimPrefix(line.String(), "run it with: ")))
-				args = append([]string{"try", "--config", tc.config}, words[2:]...)
-				args[slices.Index(args, "<file>")] = file
+				args = words[1:]
+				args[slices.Index(args, "<dir>")], args[slices.Index(args, "<file>")] = tc.config, file
 			}
 			want := runJSON(t, "try", "--config", tc.config, "--sample", tc.sample)
 			got := runJSON(t, args...)
@@ -692,7 +692,7 @@ func TestTryRunItWith(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := runItWith(s); got != "run it with: agent-kourier try "+want {
+		if got := runItWith(s); got != "run it with: agent-kourier try --config <dir> "+want {
 			t.Errorf("runItWith(%s) = %q; want %q", name, got, want)
 		}
 	}
@@ -731,7 +731,7 @@ func TestTrySampleHeadersReadByTheConnection(t *testing.T) {
 	}
 }
 
-// A run with no expect that starts no turn exits 5 though the agent check fails too, and says the agent is only asked for its card.
+// A run with no expect that starts no turn exits 5 though the agent check fails too, and says that no turn was sent.
 func TestTryNoTurnWinsOverTheAgentCheck(t *testing.T) {
 	secrets := t.TempDir()
 	writeSecret(t, secrets, tokenFile, 0o600, tryToken)
@@ -744,7 +744,7 @@ func TestTryNoTurnWinsOverTheAgentCheck(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	code := run([]string{"try", "--config", githubConfig, "--body", prBody, "--agent", "--secrets", secrets, "--agent-url", closedURL},
 		"dev", &stdout, &stderr, env{}.get)
-	for _, want := range []string{"\nno turn: the agent would be sent no turn; it is only asked for its card\n", "\nagent    Unreachable: "} {
+	for _, want := range []string{"\nno turn: the input starts none\noutcome  unmatched\nno turn was sent: --agent checks the agent card only\nagent    Unreachable: "} {
 		if !strings.Contains(stdout.String(), want) {
 			t.Errorf("stdout %q; want %q in it", stdout.String(), want)
 		}

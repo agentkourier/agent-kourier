@@ -180,7 +180,7 @@ func TestRunExamples(t *testing.T) {
 
 	t.Run("a pull request opened starts a turn with its tag", func(t *testing.T) {
 		r := run["02-pr-opened"]
-		if r.Verdict.Outcome != "matched" || *r.Verdict.Trigger != 0 || r.Decode.DeliveryAbsent != true || r.Expect != nil {
+		if r.Outcome.Word != "matched" || *r.Verdict.Trigger != 0 || r.Decode.DeliveryAbsent != true || r.Expect != nil {
 			t.Errorf("verdict %+v, decode delivery absent %t, expect %+v", r.Verdict, r.Decode.DeliveryAbsent, r.Expect)
 		}
 		turn := r.FirstTurn.Text
@@ -200,7 +200,7 @@ func TestRunExamples(t *testing.T) {
 			{Trigger: 0, Step: "match", Detail: "event", Pattern: "^pull_request$", Value: "", AbsentHeader: "X-GitHub-Event"},
 			{Trigger: 1, Step: "match", Detail: "action", Pattern: "^created$", Value: "opened"},
 		}
-		if r.Verdict.Outcome != "unmatched" || !reflect.DeepEqual(r.Verdict.Why, want) || r.FirstTurn != nil {
+		if r.Outcome.Word != "unmatched" || !reflect.DeepEqual(r.Verdict.Why, want) || r.FirstTurn != nil {
 			t.Errorf("verdict = %+v, first turn %+v; want unmatched, why %+v", r.Verdict, r.FirstTurn, want)
 		}
 	})
@@ -210,7 +210,7 @@ func TestRunExamples(t *testing.T) {
 			{Trigger: 0, Step: "exclude", Detail: "draft", Pattern: "^true$", Value: "true"},
 			{Trigger: 1, Step: "match", Detail: "action", Pattern: "^created$", Value: "opened"},
 		}
-		if r.Verdict.Outcome != "excluded" || !reflect.DeepEqual(r.Verdict.Why, want) || !r.Expect.Held || r.Decode.Delivery != "3c0c2a20-0000-4000-8000-000000000043" {
+		if r.Outcome.Word != "excluded" || !reflect.DeepEqual(r.Verdict.Why, want) || !r.Expect.Held || r.Decode.Delivery != "3c0c2a20-0000-4000-8000-000000000043" {
 			t.Errorf("verdict = %+v, expect %+v, delivery %q", r.Verdict, r.Expect, r.Decode.Delivery)
 		}
 	})
@@ -234,26 +234,26 @@ func TestRunExamples(t *testing.T) {
 		r := run["06-eu"]
 		want := []tryout.Miss{{Trigger: 0, Step: "match", Detail: "link", Pattern: "receiver=slack-critical$",
 			Value: "https://alertmanager.example.com/#/alerts?receiver=slack-critical-eu"}}
-		if r.Verdict.Outcome != "unmatched" || !reflect.DeepEqual(r.Verdict.Why, want) {
+		if r.Outcome.Word != "unmatched" || !reflect.DeepEqual(r.Verdict.Why, want) {
 			t.Errorf("verdict = %+v; want unmatched, why %+v", r.Verdict, want)
 		}
 	})
 	t.Run("the agent's own event is dropped before the fields are read", func(t *testing.T) {
 		r := run["07-own"]
-		if r.Decode.Outcome != "self" || r.Decode.Actor != "acme-review-agent" || r.Decode.Fields != nil || r.Verdict != nil || r.FirstTurn != nil {
-			t.Errorf("decode = %+v, verdict %+v", r.Decode, r.Verdict)
+		if r.Decode.Outcome != "self" || r.Decode.Actor != "acme-review-agent" || r.Decode.Fields != nil || r.Verdict != nil || r.FirstTurn != nil || r.Outcome.Word != "self" {
+			t.Errorf("decode = %+v, verdict %+v, outcome %+v", r.Decode, r.Verdict, r.Outcome)
 		}
 	})
 	t.Run("an event of another repository reaches no trigger", func(t *testing.T) {
 		r := run["08-other"]
-		if r.Decode.Channel != "acme/other" || r.Decode.ChannelMatched || r.Verdict != nil {
-			t.Errorf("decode = %+v, verdict %+v", r.Decode, r.Verdict)
+		if r.Decode.Channel != "acme/other" || r.Decode.ChannelMatched || r.Verdict != nil || r.Outcome.Word != "other_channel" || r.Outcome.Trigger != nil {
+			t.Errorf("decode = %+v, verdict %+v, outcome %+v", r.Decode, r.Verdict, r.Outcome)
 		}
 	})
 	t.Run("a value the template reads fails the id check, and no turn starts", func(t *testing.T) {
 		r := run["09-badsha"]
-		if r.Verdict.Outcome != "matched" || r.FirstTurn.Refused == nil || r.FirstTurn.Text != "" || r.Verdict.NotEvaluated != nil {
-			t.Errorf("verdict = %+v, first turn %+v", r.Verdict, r.FirstTurn)
+		if r.Outcome.Word != "refused" || *r.Outcome.Trigger != 0 || r.FirstTurn.Refused == nil || r.FirstTurn.Text != "" || r.Verdict.NotEvaluated != nil {
+			t.Errorf("outcome = %+v, verdict %+v, first turn %+v", r.Outcome, r.Verdict, r.FirstTurn)
 		}
 	})
 	t.Run("an expect that does not hold says how, in the evals' words", func(t *testing.T) {
@@ -286,7 +286,7 @@ func TestRunExamples(t *testing.T) {
 		if want := []string{"attachments[1]", "blocks"}; !reflect.DeepEqual(r.Message.Unread, want) {
 			t.Errorf("unread = %q, want %q", r.Message.Unread, want)
 		}
-		if r.Verdict.Outcome != "matched" || *r.FirstTurn != *run["05-firing"].FirstTurn {
+		if r.Outcome.Word != "matched" || *r.FirstTurn != *run["05-firing"].FirstTurn {
 			t.Errorf("verdict %+v, first turn %+v; want the firing alert's", r.Verdict, r.FirstTurn)
 		}
 	})

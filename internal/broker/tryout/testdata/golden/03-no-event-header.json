@@ -147,7 +147,6 @@
     ]
   },
   "verdict": {
-    "outcome": "unmatched",
     "reason": "",
     "triggerCount": 2,
     "trigger": null,
@@ -175,6 +174,10 @@
     ]
   },
   "firstTurn": null,
+  "outcome": {
+    "word": "unmatched",
+    "trigger": null
+  },
   "agent": null,
   "expect": null,
   "notes": [

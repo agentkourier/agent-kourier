@@ -10,5 +10,6 @@ decode   self: the actor acme-review-agent is the connection's identity, so the 
   fields    not read: the event was dropped at the actor step
 
 no turn: the agent is not called
+outcome  self
 $ echo $?
 5

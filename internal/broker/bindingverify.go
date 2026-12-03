@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/url"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -54,12 +55,16 @@ func innerBound(outer time.Duration) time.Duration { return outer * 4 / 5 }
 // the request failed some other way. It names no further class of cause (a name that does not resolve, a refused connection, a
 // certificate that is not trusted), which would let a tenant tell more of which internal hosts answer.
 const (
-	msgCardRequestFailed = "the request for the agent card failed; the operator's log has the cause"
+	msgCardRequestFailed = "the request for the agent card failed" + operatorLogClause
 	msgChatReadFailed    = "the chat platform read failed; the operator's log has the cause"
 	// msgCardTooLarge is what a card past dialect.MaxCardBytes is reported as: the bound is Agent Kourier's, not the backend's, so
 	// it is the one number a status may carry.
-	msgCardTooLarge = "the agent card is larger than 1 MiB, which Agent Kourier does not read; the operator's log has the cause"
+	msgCardTooLarge = "the agent card is larger than 1 MiB, which Agent Kourier does not read" + operatorLogClause
 )
+
+// operatorLogClause ends each message of the agent check that has its cause in the Outcome, for the log, and not in the status: it sends
+// the Binding's owner to that log. CheckAgentCard, whose caller shows the cause itself, leaves it out (withoutOperatorLog).
+const operatorLogClause = "; the operator's log has the cause"
 
 // agentProbe is what the agent checker needs of Bindings: (*Bindings).CheckAgent, a card fetch that sends the agent nothing.
 type agentProbe interface {
@@ -105,11 +110,11 @@ func (a agentChecker) CheckAgent(ctx context.Context, binding string) (bindingch
 // CheckAgentCard is the BackendReachable check that a running broker makes of the agent of the Binding named "namespace/name", for
 // agent-kourier try, which runs no broker: the same card fetch through the Binding's identity (Bindings.AgentCard), bounded as the
 // Prober bounds it (innerBound of bindingProbeTimeout, 8s), and the same classification (classifyAgent), so that what it says is what
-// the Binding's condition will say. It builds Bindings of its own over snaps and secrets and closes them before it returns: they never
-// leave it, so no agent of theirs is handed out past the fence (leaderHalf.start), and the card fetch sends the agent no message. It
-// writes no audit row and counts no rejected credential. It also returns the card that was fetched when the outcome is OK, and no
-// card otherwise. Its error is the checker's (ctx ended before the backend answered, or a failure the classification cannot place),
-// or NewBindings' for a nil snaps or secrets.
+// the Binding's condition will say, less the pointer to the operator's log (withoutOperatorLog): the caller has the Cause. It builds
+// Bindings of its own over snaps and secrets and closes them before it returns: they never leave it, so no agent of theirs is handed
+// out past the fence (leaderHalf.start), and the card fetch sends the agent no message. It writes no audit row and counts no rejected
+// credential. It also returns the card that was fetched when the outcome is OK, and no card otherwise. Its error is the checker's (ctx
+// ended before the backend answered, or a failure the classification cannot place), or NewBindings' for a nil snaps or secrets.
 func CheckAgentCard(ctx context.Context, snaps Snapshots, secrets identity.SecretReader, binding string) (bindingcheck.Outcome, *a2a.AgentCard, error) {
 	b, err := NewBindings(snaps, secrets, discardAudit{}, Options{OnRejected: func(string) {}})
 	if err != nil {
@@ -119,9 +124,16 @@ func CheckAgentCard(ctx context.Context, snaps Snapshots, secrets identity.Secre
 	probe := &cardProbe{bindings: b}
 	out, err := agentChecker{bindings: probe, timeout: innerBound(bindingProbeTimeout)}.CheckAgent(ctx, binding)
 	if err != nil || out.Reason != bindingcheck.ReasonOK {
-		return out, nil, err
+		return withoutOperatorLog(out), nil, err
 	}
 	return out, probe.card, nil
+}
+
+// withoutOperatorLog is out without the clause that sends its reader to the operator's log, for a reader who has no such log and is shown
+// the Cause.
+func withoutOperatorLog(out bindingcheck.Outcome) bindingcheck.Outcome {
+	out.Message = strings.TrimSuffix(out.Message, operatorLogClause)
+	return out
 }
 
 // discardAudit is the identity.Auditor of CheckAgentCard, which writes nothing: a card fetch writes no audit row (Bindings.CheckAgent).
@@ -219,9 +231,9 @@ func credentialsOutcome(err error) bindingcheck.Outcome {
 		}
 		out.Message = credentialsProblem(err, subject, ref.Key, ref.Namespace)
 	case errors.Is(err, agent.ErrHeaderUnreadable):
-		out.Message = "a Secret behind a header of the AgentBackend cannot be read; the operator's log has the cause"
+		out.Message = "a Secret behind a header of the AgentBackend cannot be read" + operatorLogClause
 	default:
-		out.Message = "the Binding's token cannot be read; the operator's log has the cause"
+		out.Message = "the Binding's token cannot be read" + operatorLogClause
 	}
 	out.Cause = causeText(err)
 	return out
@@ -246,7 +258,7 @@ func credentialsProblem(err error, subject, key, namespace string) string {
 	case errors.Is(err, secret.ErrUnsupportedType):
 		return subject + " is not of type Opaque, the only type Agent Kourier reads"
 	}
-	return subject + " cannot be read now; the operator's log has the cause"
+	return subject + " cannot be read now" + operatorLogClause
 }
 
 // classifyStatus is classifyAgent for an HTTP status the card fetch got. A 2xx other than 200 is what the card resolver refuses

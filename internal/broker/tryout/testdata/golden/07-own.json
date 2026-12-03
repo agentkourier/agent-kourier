@@ -30,6 +30,10 @@
   },
   "verdict": null,
   "firstTurn": null,
+  "outcome": {
+    "word": "self",
+    "trigger": null
+  },
   "agent": null,
   "expect": null,
   "notes": [

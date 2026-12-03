@@ -147,7 +147,6 @@
     ]
   },
   "verdict": {
-    "outcome": "excluded",
     "reason": "",
     "triggerCount": 2,
     "trigger": null,
@@ -175,6 +174,10 @@
     ]
   },
   "firstTurn": null,
+  "outcome": {
+    "word": "excluded",
+    "trigger": null
+  },
   "agent": null,
   "expect": {
     "want": {
@@ -195,6 +198,7 @@
         "url": "https://github.com/acme/widgets/pull/42"
       }
     },
+    "from": "sample",
     "held": true,
     "mismatches": []
   },

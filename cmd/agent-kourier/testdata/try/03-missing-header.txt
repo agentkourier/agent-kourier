@@ -9,7 +9,8 @@ decode   accepted
   actor     octocat
   delivery  -  (no X-GitHub-Delivery header: the broker only logs and traces it)
   fields
-    event     id    header X-GitHub-Event   -   header X-GitHub-Event is absent from the input
+    NAME      KIND  SOURCE                  VALUE
+    event     id    header X-GitHub-Event   -   header X-GitHub-Event is absent from the input (add --header 'X-GitHub-Event: <value>' to a --body)
     action    id    /action                 opened
     number    id    /pull_request/number    42
     prNumber  id    /pull_request/number    42
@@ -24,10 +25,10 @@ decode   accepted
     comment   text  -                       -
 
 triggers (2), first match wins
-  outcome  unmatched
-  trigger 0: match event '^pull_request$': header X-GitHub-Event is absent from the input
+  trigger 0: match event '^pull_request$': header X-GitHub-Event is absent from the input (add --header 'X-GitHub-Event: <value>' to a --body)
   trigger 1: match action '^created$' did not match "opened"
 
 no turn: the agent is not called
+outcome  unmatched
 $ echo $?
 5
