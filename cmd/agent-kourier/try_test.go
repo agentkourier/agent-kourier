@@ -486,7 +486,7 @@ func TestTryCommandLine(t *testing.T) {
 		{"a token as a sample's name", []string{"--config", githubConfig, "--sample", canaryToken}, "--sample [redacted] there is no such sample"},
 		{"a token as a body's name", []string{"--config", githubConfig, "--body", canaryToken}, "--body [redacted] no such file or directory"},
 		{"--json after a flag that is not one", []string{"--config", githubConfig, "--nope", "--json"}, "flag provided but not defined: -nope"},
-		{"a workspace URL with credentials", []string{"--config", sreConfig, "--sample", "alertmanager/firing", "--workspace-url", "https://user:" + tryToken + "@acme.slack.com"}, "--workspace-url https://%5Bredacted%5D@acme.slack.com: it must be an https URL"},
+		{"a workspace URL with credentials", []string{"--config", sreConfig, "--sample", "alertmanager/firing", "--workspace-url", "https://user:" + tryToken + "@acme.slack.com"}, "--workspace-url https://[redacted]@acme.slack.com: it must be an https URL"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
@@ -731,7 +731,7 @@ func TestTrySampleHeadersReadByTheConnection(t *testing.T) {
 	}
 }
 
-// A run that starts no turn exits 5 though the agent check fails too, and says the agent is only asked for its card.
+// A run with no expect that starts no turn exits 5 though the agent check fails too, and says the agent is only asked for its card.
 func TestTryNoTurnWinsOverTheAgentCheck(t *testing.T) {
 	secrets := t.TempDir()
 	writeSecret(t, secrets, tokenFile, 0o600, tryToken)
@@ -742,7 +742,7 @@ func TestTryNoTurnWinsOverTheAgentCheck(t *testing.T) {
 	closedURL := "http://" + closed.Addr().String()
 	_ = closed.Close()
 	var stdout, stderr bytes.Buffer
-	code := run([]string{"try", "--config", githubConfig, "--sample", "github/pull_request.draft", "--agent", "--secrets", secrets, "--agent-url", closedURL},
+	code := run([]string{"try", "--config", githubConfig, "--body", prBody, "--agent", "--secrets", secrets, "--agent-url", closedURL},
 		"dev", &stdout, &stderr, env{}.get)
 	for _, want := range []string{"\nno turn: the agent would be sent no turn; it is only asked for its card\n", "\nagent    Unreachable: "} {
 		if !strings.Contains(stdout.String(), want) {

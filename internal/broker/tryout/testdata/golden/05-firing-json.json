@@ -25,6 +25,7 @@
   "decode": null,
   "verdict": {
     "outcome": "matched",
+    "reason": "",
     "triggerCount": 1,
     "trigger": 0,
     "type": "botMessage",
@@ -41,7 +42,8 @@
       "value": "KubePodCrashLooping shop",
       "closeWhen": {
         "state": "RESOLVED"
-      }
+      },
+      "closes": false
     },
     "notEvaluated": [
       "own post",

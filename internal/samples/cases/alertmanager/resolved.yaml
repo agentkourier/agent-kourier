@@ -6,6 +6,6 @@ message:
   link: 'https://alertmanager.example.com/#/alerts?receiver=slack-critical'
   fallback: '[RESOLVED] KubePodCrashLooping shop (checkout-7d9f8b6c5-x2x4k critical) | https://alertmanager.example.com/#/alerts?receiver=slack-critical'
 expect:
-  outcome: matched
+  outcome: closed
   trigger: 0
   fields: {state: RESOLVED, alertname: KubePodCrashLooping, key: KubePodCrashLooping shop}

@@ -28,9 +28,9 @@ const tryUsage = `usage: agent-kourier try --config <dir> [--binding <namespace/
        agent-kourier try --print-sample <name>
 
 Runs one input through a Binding of a config on this machine, with the code the broker runs, and prints what would
-happen: whether the connection takes it, which trigger takes it and why the others do not, the fields and the thread,
-and the exact first turn. It reads files only: it verifies no signature, posts nothing, and sends no request unless
---agent is given.
+happen: whether the connection takes it, which trigger takes it (or, when it is unmatched or excluded, where each turned
+it away), the fields and the thread, and the exact first turn. It reads files only: it verifies no signature, posts
+nothing, and sends no request unless --agent is given.
 
 The input, exactly one of (- as the file reads standard input):
   --input <file>        a message case (YAML): one bot's message, and optionally its binding and expect
@@ -45,8 +45,10 @@ Options:
                         a header of a webhook --body; give it again for each header. Authorization,
                         Proxy-Authorization and Cookie are refused
   --expect <outcome>[:<trigger>]
-                        the outcome the input should get: matched, unmatched, excluded, other_bot, ignored, self,
-                        unmapped, malformed or other_channel, and for matched the trigger's index
+                        the outcome the input should get: matched (a turn would start), closed (a trigger takes the
+                        message and its closeWhen holds), refused (a trigger takes the input and its first turn is
+                        refused), unmatched, excluded, other_bot, ignored, self, unmapped, malformed or
+                        other_channel, and for matched, closed and refused the trigger's index
   --workspace-url <url> the Slack workspace, https://<name>.slack.com, from which a message's .Link is made
   --json                print one JSON report (schema try/v1) instead of text
   --agent               also fetch the Binding's agent card with the Binding's own credentials
@@ -57,13 +59,15 @@ Options:
   --print-sample <name> write a built-in sample to standard output: a message case, or a webhook body, whose
                         run-it-with line goes to standard error
 
-Exit codes: 0 a turn would start, and the agent check, if asked, is OK; 5 no turn would start, or the expect does
-not hold; 6 a turn would start and the agent check is not OK; 2 a wrong command line, config, input or secrets file;
-4 anything else. With --json a problem is a JSON report on standard output, except an error in a flag or argument
-before --json, which is text on standard error.
+Exit codes. With an expect (the input's own or --expect): 0 it held, and the agent check, if asked, is OK; 5 it did
+not hold; 6 it held and the agent check is not OK. Every built-in sample has one. With no expect: 0 a turn would
+start, and the agent check, if asked, is OK; 5 no turn would start; 6 a turn would start and the agent check is not
+OK. Either way: 2 a wrong command line, config, input or secrets file; 4 anything else. With --json a problem is a
+JSON report on standard output, except an error in a flag or argument before --json, which is text on standard error.
 `
 
-// The exit codes of try that main's do not have: a run that starts no turn, and one whose agent check fails.
+// The exit codes of try that main's do not have: a run that did not come to what it should (its expect did not hold or, with no expect,
+// no turn would start), and one whose agent check is not OK.
 const (
 	exitNoTurn   = 5
 	exitAgentBad = 6
@@ -123,9 +127,8 @@ func parseTry(args []string, getenv func(string) string) (tryOptions, error) {
 	return o, nil
 }
 
-// tryCommand is `agent-kourier try`. It returns the exit code: 0 when a turn would start (and the agent check, if asked, is OK),
-// exitNoTurn when none would or the expect does not hold, exitAgentBad when one would and the agent check is not OK, exitUsage for a
-// wrong command line, config, input or secrets file, and exitFailure for anything else.
+// tryCommand is `agent-kourier try`. It returns the exit code: that of the report (tryExitCode), exitUsage for a wrong command line,
+// config, input or secrets file, and exitFailure for anything else.
 func tryCommand(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(string) string) int {
 	o, err := parseTry(args, getenv)
 	if errors.Is(err, flag.ErrHelp) {
@@ -203,10 +206,16 @@ func execTry(ctx context.Context, o tryOptions, stdin io.Reader, stdout, stderr 
 	return tryExitCode(report)
 }
 
-// tryExitCode is the exit code of a report: no turn, or an expect that does not hold, wins over an agent check that is not OK.
+// tryExitCode is the exit code of a report. The expect, when there is one, decides whether the input came to what it should: the run is
+// then a check, and an input that is expected to start no turn passes it. With none, an input that starts no turn exits exitNoTurn. Either
+// wins over an agent check that is not OK, which exits exitAgentBad.
 func tryExitCode(r *tryout.Report) int {
+	ok := r.TurnStarts()
+	if r.Expect != nil {
+		ok = r.Expect.Held
+	}
 	switch {
-	case !r.TurnStarts() || r.Expect != nil && !r.Expect.Held:
+	case !ok:
 		return exitNoTurn
 	case r.Agent != nil && r.Agent.Reason != string(bindingcheck.ReasonOK):
 		return exitAgentBad
@@ -476,14 +485,33 @@ func (o tryOptions) problemText(p tryout.Problem, binding string) string {
 	return where + p.Message
 }
 
-// shownURL is raw as the output may show it: with any credentials in it redacted.
+// shownURL is raw as the output may show it: a URL with its credentials, query and fragment each redacted, as any of them may hold a
+// secret. A value that does not read as a URL with a host is shown only when it has none of the characters those start with.
 func shownURL(raw string) string {
+	const redacted = "[redacted]"
 	u, err := url.Parse(raw)
-	if err != nil || u.User == nil {
+	if err != nil || u.Host == "" {
+		if strings.ContainsAny(raw, "@?#") {
+			return redacted
+		}
 		return raw
 	}
-	u.User = url.User("[redacted]")
-	return u.String()
+	var b strings.Builder
+	if u.Scheme != "" {
+		b.WriteString(u.Scheme + ":")
+	}
+	b.WriteString("//")
+	if u.User != nil {
+		b.WriteString(redacted + "@")
+	}
+	b.WriteString(u.Host + u.EscapedPath())
+	if u.RawQuery != "" {
+		b.WriteString("?" + redacted)
+	}
+	if u.Fragment != "" {
+		b.WriteString("#" + redacted)
+	}
+	return b.String()
 }
 
 // fail writes f: with --json, a report of its problems on stdout; else its lines on stderr. Either way anything shaped like a token

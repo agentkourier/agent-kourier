@@ -17,8 +17,13 @@ type Outcome string
 // The outcomes. own and person, two more of the dry run's, are not among them: no input of try can produce them, since a
 // case holds a bot's message and only the adapter can mark a post as Agent Kourier's own.
 const (
-	// OutcomeMatched is an input a trigger took.
+	// OutcomeMatched is an input a trigger took, whose first turn would start.
 	OutcomeMatched Outcome = "matched"
+	// OutcomeClosed is a message a trigger took whose fields satisfy the trigger's thread.closeWhen: it starts no turn. A
+	// webhookEvent trigger has no thread rules, so no webhook event is one.
+	OutcomeClosed Outcome = "closed"
+	// OutcomeRefused is an input a trigger took whose first turn was refused, so that none starts.
+	OutcomeRefused Outcome = "refused"
 	// OutcomeUnmatched is an input that no trigger took.
 	OutcomeUnmatched Outcome = "unmatched"
 	// OutcomeExcluded is an input whose match regexes all matched and whose exclude regex turned it away.
@@ -40,28 +45,34 @@ const (
 
 // Outcomes returns every outcome an expect may name, in the order the report lists them.
 func Outcomes() []Outcome {
-	return []Outcome{OutcomeMatched, OutcomeUnmatched, OutcomeExcluded, OutcomeOtherBot, OutcomeIgnored,
+	return []Outcome{OutcomeMatched, OutcomeClosed, OutcomeRefused, OutcomeUnmatched, OutcomeExcluded, OutcomeOtherBot, OutcomeIgnored,
 		OutcomeSelf, OutcomeUnmapped, OutcomeMalformed, OutcomeOtherChannel}
 }
 
-// messageOutcomes are the outcomes a bot's message can come to: the trigger verdict's.
+// messageOutcomes are the outcomes a bot's message can come to: the trigger verdict's, and what stops the turn of a match.
 func messageOutcomes() []Outcome {
-	return []Outcome{OutcomeMatched, OutcomeUnmatched, OutcomeExcluded, OutcomeOtherBot, OutcomeIgnored}
+	return []Outcome{OutcomeMatched, OutcomeClosed, OutcomeRefused, OutcomeUnmatched, OutcomeExcluded, OutcomeOtherBot, OutcomeIgnored}
+}
+
+// TriggerTook says whether o is the outcome of an input that a trigger took, so that an expect of it may name the trigger: its turn
+// starts (matched), or it is a close (closed), or its first turn was refused (refused).
+func (o Outcome) TriggerTook() bool {
+	return o == OutcomeMatched || o == OutcomeClosed || o == OutcomeRefused
 }
 
 // Expect is the verdict an input is expected to get. Trigger and Fields are checked only when they are set.
 type Expect struct {
 	Outcome Outcome `json:"outcome" yaml:"outcome"`
-	// Trigger, for a matched input, is the index in the Binding's chat.triggers of the trigger that takes it.
+	// Trigger, for an input a trigger takes (Outcome.TriggerTook), is the trigger's index in the Binding's chat.triggers.
 	Trigger *int `json:"trigger" yaml:"trigger,omitempty"`
-	// Fields are, for a matched message, the values its trigger extracts, and for a webhook event, each field of the
+	// Fields are, for a message a trigger takes, the values its trigger extracts, and for a webhook event, each field of the
 	// connection that resolved, by name, with its value (an absent field is not named). They must equal what the input
 	// gives exactly.
 	Fields map[string]string `json:"fields" yaml:"fields,omitempty"`
 }
 
-// ParseExpect parses the --expect flag's value, "<outcome>[:<trigger>]": an outcome of Outcomes, and for matched an
-// optional trigger index. The error does not repeat s.
+// ParseExpect parses the --expect flag's value, "<outcome>[:<trigger>]": an outcome of Outcomes, and for matched,
+// closed and refused an optional trigger index. The error does not repeat s.
 func ParseExpect(s string) (Expect, error) {
 	word, index, hasIndex := strings.Cut(s, ":")
 	e := Expect{Outcome: Outcome(word)}
@@ -71,8 +82,8 @@ func ParseExpect(s string) (Expect, error) {
 	if !hasIndex {
 		return e, nil
 	}
-	if e.Outcome != OutcomeMatched {
-		return Expect{}, errors.New("a trigger goes only with matched, as in matched:0")
+	if !e.Outcome.TriggerTook() {
+		return Expect{}, errors.New("a trigger goes only with matched, closed or refused, as in matched:0")
 	}
 	n, err := strconv.Atoi(index)
 	if err != nil || n < 0 || strconv.Itoa(n) != index {
@@ -91,10 +102,10 @@ func (e Expect) Flag() string {
 }
 
 // problems lists what is wrong with e, each as "path: message", with the path under expect. A message's expect may name
-// only a message's outcomes, and its fields only when it is matched; a webhook event's may name fields with any outcome,
-// since the connection decodes them before any trigger runs.
+// only a message's outcomes, and its fields only when a trigger takes it; a webhook event's may name any outcome but closed, which
+// is a message's, and fields with any outcome, since the connection decodes them before any trigger runs.
 func (e Expect) problems(message bool) []string {
-	allowed := Outcomes()
+	allowed := slices.DeleteFunc(Outcomes(), func(o Outcome) bool { return o == OutcomeClosed })
 	if message {
 		allowed = messageOutcomes()
 	}
@@ -103,10 +114,10 @@ func (e Expect) problems(message bool) []string {
 		out = append(out, fmt.Sprintf("expect.outcome: %q must be one of %s", e.Outcome, outcomeList(allowed)))
 	}
 	switch {
-	case message && e.Outcome != OutcomeMatched && (e.Trigger != nil || e.Fields != nil):
-		out = append(out, "expect: trigger and fields apply only to a matched message")
-	case e.Outcome != OutcomeMatched && e.Trigger != nil:
-		out = append(out, "expect: a trigger goes only with matched")
+	case message && !e.Outcome.TriggerTook() && (e.Trigger != nil || e.Fields != nil):
+		out = append(out, "expect: trigger and fields apply only to a message a trigger takes (matched, closed or refused)")
+	case !e.Outcome.TriggerTook() && e.Trigger != nil:
+		out = append(out, "expect: a trigger goes only with matched, closed or refused")
 	case e.Trigger != nil && *e.Trigger < 0:
 		out = append(out, fmt.Sprintf("expect.trigger: %d must be 0 or more", *e.Trigger))
 	}

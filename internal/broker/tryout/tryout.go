@@ -59,6 +59,9 @@ type Input struct {
 	// Slack's conversations.history returns it. Headers go with a webhook body alone.
 	Body    []byte
 	Headers []samples.Header
+	// Webhook says the Body is a webhook event's, as a built-in webhook sample's is, so that it is refused on a connection of another
+	// platform. A body of no known kind leaves it false, and is read as the connection's platform reads one.
+	Webhook bool
 	// Binding and Expect are the input's own Binding and expect, for a body that carries none, such as a built-in webhook sample's;
 	// a case carries its own.
 	Binding string
@@ -74,6 +77,8 @@ const (
 // The words of the outcomes the engine adds to the trigger verdict's and the webhook decode's.
 const (
 	outcomeMatched      = string(trigger.ReplayMatched)
+	outcomeClosed       = string(samples.OutcomeClosed)
+	outcomeRefused      = string(samples.OutcomeRefused)
 	outcomeAccepted     = "accepted"
 	outcomeOtherChannel = string(samples.OutcomeOtherChannel)
 )
@@ -134,10 +139,12 @@ func Run(ctx context.Context, req RunRequest) (*Report, error) {
 	switch platform := rb.Connection.Spec.Platform; {
 	case platform == v1alpha1.PlatformWebhook && in.Body != nil:
 		out, err = r.runWebhook(rb, replay, in)
-	case platform == v1alpha1.PlatformSlack && (c != nil || in.Body != nil):
+	case platform == v1alpha1.PlatformSlack && (c != nil || in.Body != nil && !in.Webhook):
 		out, err = r.runMessage(rb, replay, in, c, req.WorkspaceURL)
 	case in.Body == nil:
 		err = &InputError{Problems: []Problem{{Part: PartInput, Message: fmt.Sprintf("the input is a Slack message, and ChatConnection %s is platform %s", r.Connection, platform)}}}
+	case in.Webhook:
+		err = &InputError{Problems: []Problem{{Part: PartInput, Message: fmt.Sprintf("the input is a webhook event, and ChatConnection %s is platform %s", r.Connection, platform)}}}
 	default:
 		err = &InputError{Problems: []Problem{{Part: PartInput, Message: fmt.Sprintf("ChatConnection %s is platform %s; try takes a message on a slack connection and a body on a webhook connection", r.Connection, platform)}}}
 	}
@@ -340,7 +347,9 @@ func (r *Report) runWebhook(rb config.ResolvedBinding, replay *trigger.Replay, i
 	} else {
 		r.Verdict.Thread.Value = d.Inbound.At.ID // each event is a thread of its own
 	}
-	r.firstTurn(m, "", []string{"rate limits", "daily cap", "session state"})
+	if !r.firstTurn(m, "", []string{"rate limits", "daily cap", "session state"}) {
+		got.word = outcomeRefused
+	}
 	return got, nil
 }
 
@@ -354,6 +363,14 @@ func decodeReport(d webhook.Decoded, rb config.ResolvedBinding, spec *v1alpha1.W
 	dec := &DecodeReport{Outcome: d.Outcome, Reason: d.Reason, Channel: d.Channel, BindingChannel: rb.Binding.Spec.Chat.Channel,
 		Thread: d.Inbound.At.Thread, Actor: d.Actor, ActorFrom: d.ActorFrom, Identity: spec.Identity,
 		Delivery: d.Delivery, DeliveryAbsent: d.DeliveryAbsent, DeliveryInvalid: d.DeliveryInvalid}
+	switch d.Reason { // the webhook platform's words, which the reports and its metrics carry
+	case "no_channel":
+		dec.DroppedOn = slices.Clone(spec.Channel.From)
+	case "no_actor":
+		dec.DroppedOn = slices.Clone(spec.Actor.From)
+	case "no_thread", "bad_id":
+		dec.DroppedOn = []string{spec.Thread.Field}
+	}
 	dec.ChannelMatched = d.Channel != "" && d.Channel == dec.BindingChannel
 	if spec.Delivery != nil {
 		dec.DeliveryHeader = spec.Delivery.Header
@@ -446,6 +463,13 @@ func (r *Report) runMessage(rb config.ResolvedBinding, replay *trigger.Replay, i
 	}
 	v := replay.Classify(hm)
 	r.Verdict = r.verdict(rb, v, m, v1alpha1.TriggerBotMessage, nil)
+	switch {
+	case v.Outcome != trigger.ReplayIgnored:
+	case hm.Ignored:
+		r.Verdict.Reason = ReasonDropped
+	default: // the intake ignores no other message of a bot
+		r.Verdict.Reason = ReasonThreadReply
+	}
 	got := outcome{word: string(v.Outcome), trigger: v.Trigger, fields: v.Fields, compare: v.Outcome == trigger.ReplayMatched}
 	if v.Outcome != trigger.ReplayMatched {
 		return got, nil
@@ -457,6 +481,11 @@ func (r *Report) runMessage(rb config.ResolvedBinding, replay *trigger.Replay, i
 	} else {
 		r.Verdict.Thread = &ThreadReport{By: "message", Value: m.At.ID}
 	}
+	if match.Closes() { // the intake's own rule: it starts no turn, and renders none
+		r.Verdict.Thread.Closes = true
+		got.word = outcomeClosed
+		return got, nil
+	}
 	var notEvaluated []string
 	if format == FormatSlackJSON {
 		notEvaluated = append(notEvaluated, "own post")
@@ -464,17 +493,19 @@ func (r *Report) runMessage(rb config.ResolvedBinding, replay *trigger.Replay, i
 	if tr.Thread.By != "" {
 		notEvaluated = append(notEvaluated, "cooldown")
 	}
-	r.firstTurn(match, link, append(notEvaluated, "rate limits", "daily cap", "session state"))
+	if !r.firstTurn(match, link, append(notEvaluated, "rate limits", "daily cap", "session state")) {
+		got.word = outcomeRefused
+	}
 	return got, nil
 }
 
-// verdict is the report of v, the verdict on m, whose triggers of the input's type are those of typ (and personMessage, for a message).
-// fields are a webhook event's decoded fields, which say which a miss read from an absent header.
+// verdict is the report of v, the verdict on m, whose triggers of the input's type are those of typ (no personMessage trigger is tried on
+// a bot's message). fields are a webhook event's decoded fields, which say which a miss read from an absent header.
 func (r *Report) verdict(rb config.ResolvedBinding, v trigger.ReplayVerdict, m chat.Inbound, typ v1alpha1.TriggerType, fields map[string]FieldReport) *VerdictReport {
 	triggers := rb.Binding.Spec.Chat.Triggers
 	out := &VerdictReport{Outcome: string(v.Outcome), Why: make([]Miss, 0, len(v.Misses))}
 	for _, tr := range triggers {
-		if tr.Type == typ || (typ == v1alpha1.TriggerBotMessage && tr.Type == v1alpha1.TriggerPersonMessage) {
+		if tr.Type == typ {
 			out.TriggerCount++
 		}
 	}
@@ -516,8 +547,8 @@ func missOf(tr v1alpha1.Trigger, miss trigger.ReplayMiss, m chat.Inbound, fields
 }
 
 // firstTurn renders the first turn of m as the trigger start does, with link as the permalink, and says what is not evaluated when
-// a turn would start.
-func (r *Report) firstTurn(m trigger.Match, link string, notEvaluated []string) {
+// a turn would start. It returns whether one would: false is a first turn that was refused.
+func (r *Report) firstTurn(m trigger.Match, link string, notEvaluated []string) bool {
 	turn, err := m.FirstTurn(link)
 	if err != nil {
 		refused := &Refusal{Ref: "template", Reason: "render_error"} // as the trigger start logs a template that fails to run
@@ -526,10 +557,11 @@ func (r *Report) firstTurn(m trigger.Match, link string, notEvaluated []string) 
 			refused = &Refusal{Ref: re.Ref, Reason: re.Reason.Code()}
 		}
 		r.FirstTurn = &FirstTurnReport{Refused: refused}
-		return
+		return false
 	}
 	r.FirstTurn = &FirstTurnReport{Text: turn.Text, Truncated: turn.Truncated}
 	r.Verdict.NotEvaluated = notEvaluated
+	return true
 }
 
 // locationRE splits a problem of the loader into its file, its document and the rest: "<file>#<n> <kind> <namespace>/<name>: ...".

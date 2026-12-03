@@ -46,12 +46,14 @@ func TestParseCase(t *testing.T) {
 		{"a bot with nothing to read", "message: {bot: B1, inThread: true}\n", []string{"dropped before any trigger sees it"}},
 		{"a binding without a namespace", strings.Replace(firing, "agent-kourier/sre-triage", "sre-triage", 1), []string{`binding: "sre-triage" must be namespace/name`}},
 		{"a binding with two slashes", strings.Replace(firing, "agent-kourier/sre-triage", "a/b/c", 1), []string{"must be namespace/name"}},
-		{"an unknown outcome", strings.Replace(firing, "outcome: matched", "outcome: mached", 1), []string{`expect.outcome: "mached" must be one of matched, unmatched, excluded, other_bot, ignored`}},
+		{"an unknown outcome", strings.Replace(firing, "outcome: matched", "outcome: mached", 1), []string{`expect.outcome: "mached" must be one of matched, closed, refused, unmatched, excluded, other_bot, ignored`}},
 		{"own is not producible", strings.Replace(firing, "outcome: matched", "outcome: own", 1), []string{`expect.outcome: "own"`}},
 		{"person is not producible", strings.Replace(firing, "outcome: matched", "outcome: person", 1), []string{`expect.outcome: "person"`}},
 		{"a webhook outcome", strings.Replace(firing, "outcome: matched", "outcome: self", 1), []string{`expect.outcome: "self" must be one of`}},
 		{"no outcome", strings.Replace(firing, "outcome: matched", "outcome: ''", 1), []string{`expect.outcome: "" must be one of`}},
-		{"a trigger on an excluded message", strings.Replace(firing, "outcome: matched", "outcome: excluded", 1), []string{"expect: trigger and fields apply only to a matched message"}},
+		{"a trigger on an excluded message", strings.Replace(firing, "outcome: matched", "outcome: excluded", 1), []string{"expect: trigger and fields apply only to a message a trigger takes (matched, closed or refused)"}},
+		{"a close with its trigger and fields", strings.Replace(firing, "outcome: matched", "outcome: closed", 1), nil},
+		{"a refused turn with its trigger and fields", strings.Replace(firing, "outcome: matched", "outcome: refused", 1), nil},
 		{"a negative trigger", strings.Replace(firing, "trigger: 0", "trigger: -1", 1), []string{"expect.trigger: -1 must be 0 or more"}},
 		{"every problem at once", "binding: x\nmessage: {user: U1}\nexpect: {outcome: own}\n", []string{"binding:", "message.user:", "expect.outcome:"}},
 	}
@@ -96,7 +98,10 @@ func TestParseCaseKeepsWhatTheCaseSays(t *testing.T) {
 }
 
 // allWords is the outcome list as the flag's error names it: the report's words, in its order.
-const allWords = "matched, unmatched, excluded, other_bot, ignored, self, unmapped, malformed, other_channel"
+const allWords = "matched, closed, refused, unmatched, excluded, other_bot, ignored, self, unmapped, malformed, other_channel"
+
+// webhookWords is the outcome list as the error of a webhook sample's expect names it: a webhook event is never a close.
+var webhookWords = strings.Replace(allWords, "closed, ", "", 1)
 
 func TestParseExpect(t *testing.T) {
 	ok := []struct {
@@ -107,6 +112,10 @@ func TestParseExpect(t *testing.T) {
 		{"matched", samples.OutcomeMatched, -1},
 		{"matched:0", samples.OutcomeMatched, 0},
 		{"matched:12", samples.OutcomeMatched, 12},
+		{"closed", samples.OutcomeClosed, -1},
+		{"closed:0", samples.OutcomeClosed, 0},
+		{"refused", samples.OutcomeRefused, -1},
+		{"refused:0", samples.OutcomeRefused, 0},
 		{"unmatched", samples.OutcomeUnmatched, -1},
 		{"excluded", samples.OutcomeExcluded, -1},
 		{"other_bot", samples.OutcomeOtherBot, -1},
@@ -144,8 +153,9 @@ func TestParseExpect(t *testing.T) {
 		{"matched:x", "the trigger must be an index of 0 or more"},
 		{"matched:0:1", "the trigger must be an index of 0 or more"},
 		{"matched:99999999999999999999", "the trigger must be an index of 0 or more"},
-		{"excluded:0", "a trigger goes only with matched"},
-		{"self:1", "a trigger goes only with matched"},
+		{"closed:x", "the trigger must be an index of 0 or more"},
+		{"excluded:0", "a trigger goes only with matched, closed or refused"},
+		{"self:1", "a trigger goes only with matched, closed or refused"},
 	}
 	for _, tt := range bad {
 		if _, err := samples.ParseExpect(tt.in); err == nil || !strings.Contains(err.Error(), tt.want) {
@@ -155,7 +165,7 @@ func TestParseExpect(t *testing.T) {
 }
 
 // The outcome words are the report's: the trigger verdict's (less own and person, which no input of try produces), the
-// webhook decode's drops, and other_channel.
+// webhook decode's drops, and other_channel, with closed and refused for a match that starts no turn.
 func TestOutcomesAreTheReportsWords(t *testing.T) {
 	var got []string
 	for _, o := range samples.Outcomes() {

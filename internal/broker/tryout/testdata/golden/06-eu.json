@@ -25,6 +25,7 @@
   "decode": null,
   "verdict": {
     "outcome": "unmatched",
+    "reason": "",
     "triggerCount": 1,
     "trigger": null,
     "type": null,

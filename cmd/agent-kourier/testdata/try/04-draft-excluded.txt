@@ -32,4 +32,4 @@ no turn: the agent is not called
 expect   as expected (excluded, fields event, action, number, prNumber, draft, repo, headSHA, baseSHA, title, body,
          headRef, url)
 $ echo $?
-5
+0
