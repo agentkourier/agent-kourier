@@ -159,7 +159,8 @@ func TestCheckAgentGoldens(t *testing.T) {
 	}
 }
 
-// Each failure of the check is the broker's reason and message, verbatim, and a request that failed carries its cause.
+// Each failure of the check is the broker's reason and message, less the pointer to the operator's log, and a request that failed
+// carries its cause, which is what that log has.
 func TestCheckAgentFailures(t *testing.T) {
 	t.Parallel()
 	files := configFiles(t, githubRecipe)
@@ -213,7 +214,7 @@ func TestCheckAgentFailures(t *testing.T) {
 		addr := l.Addr().String()
 		_ = l.Close()
 		got := check(t, "http://"+addr, good())
-		if got.Reason != "Unreachable" || got.Message != "the request for the agent card failed; the operator's log has the cause" ||
+		if got.Reason != "Unreachable" || got.Message != "the request for the agent card failed" ||
 			!strings.Contains(got.Cause, "dial tcp "+addr+": connect: connection refused") {
 			t.Errorf("got %s: %s (cause %q)", got.Reason, got.Message, got.Cause)
 		}
@@ -295,7 +296,7 @@ func TestCheckAgentReadsHeaderSecretsInTheBackendsNamespace(t *testing.T) {
 			}
 			want := `the Secret "team-header" behind header "X-Team" of the AgentBackend does not exist in namespace acme-webhooks`
 			if tc.namespace != "acme-webhooks" {
-				want = "a Secret behind a header of the AgentBackend cannot be read; the operator's log has the cause"
+				want = "a Secret behind a header of the AgentBackend cannot be read"
 			}
 			// try names the file it looked for, in any namespace: the files are the caller's own.
 			if got.Reason != "CredentialsUnreadable" || got.Message != want || got.UnreadableFile == nil || *got.UnreadableFile != file {
@@ -327,9 +328,9 @@ func TestCheckAgentRefusesARequestItCannotRun(t *testing.T) {
 		{"another scheme", tryout.AgentRequest{Secrets: good, AgentURL: "ftp://localhost"},
 			[]tryout.Problem{{Part: tryout.PartAgentURL, Message: "it must be an http or https URL with a host"}}},
 		{"no secrets for a Binding that reads one", tryout.AgentRequest{AgentURL: agent.URL},
-			[]tryout.Problem{{Part: tryout.PartSecrets, Message: "the Binding reads Secret acme-webhooks/github-review-agent-bearer, and no secrets were given"}}},
+			[]tryout.Problem{{Part: tryout.PartSecrets, Message: "the Binding reads Secret acme-webhooks/github-review-agent-bearer, and no secrets were given", SecretFile: githubToken}}},
 		{"a secret file the reader refuses", tryout.AgentRequest{Secrets: &secrets{refused: map[string]bool{githubToken: true}}, AgentURL: agent.URL},
-			[]tryout.Problem{{Part: tryout.PartSecrets, Message: "secret file <secrets>/acme-webhooks/github-review-agent-bearer/token has mode 0644: " + tryout.ErrSecretFile.Error()}}},
+			[]tryout.Problem{{Part: tryout.PartSecrets, Message: "secret file <secrets>/acme-webhooks/github-review-agent-bearer/token has mode 0644: " + tryout.ErrSecretFile.Error(), SecretFile: githubToken}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tc.req.Config, tc.req.Binding = files, githubBinding
@@ -342,6 +343,27 @@ func TestCheckAgentRefusesARequestItCannotRun(t *testing.T) {
 	}
 	if n := agent.requests.Load(); n != 0 {
 		t.Errorf("the agent got %d requests", n)
+	}
+}
+
+// With no reader, each Secret the Binding's identity reads is a problem of its own with the file it would be read from: the token's, in
+// the Binding's namespace and under the default key, and a header's, in the AgentBackend's and under the key its reference names.
+func TestCheckAgentNamesTheFileOfEachMissingSecret(t *testing.T) {
+	files := edit(t, configFiles(t, githubRecipe), "agentbackend.yaml", "namespace: acme-webhooks}", "namespace: agents}")
+	files = edit(t, files, "agentbackend.yaml", "  dialect: a2a\n",
+		"  dialect: a2a\n  allowedNamespaces: [acme-webhooks]\n  headers:\n    - {name: X-Team, valueSecretRef: {name: team-header, key: value}}\n")
+	files = edit(t, files, "binding.yaml", "backendRef: {name: github-agent}", "backendRef: {name: github-agent, namespace: agents}")
+	_, err := tryout.CheckAgent(t.Context(), tryout.AgentRequest{Config: files, Binding: githubBinding})
+	var ie *tryout.InputError
+	if !errors.As(err, &ie) {
+		t.Fatalf("CheckAgent = %v; want an *InputError", err)
+	}
+	want := []tryout.Problem{
+		{Part: tryout.PartSecrets, Message: "the Binding reads Secret acme-webhooks/github-review-agent-bearer, and no secrets were given", SecretFile: githubToken},
+		{Part: tryout.PartSecrets, Message: "the Binding reads Secret agents/team-header, and no secrets were given", SecretFile: "agents/team-header/value"},
+	}
+	if !reflect.DeepEqual(ie.Problems, want) {
+		t.Errorf("problems = %+v; want %+v", ie.Problems, want)
 	}
 }
 

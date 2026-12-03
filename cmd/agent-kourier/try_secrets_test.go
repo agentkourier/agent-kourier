@@ -39,6 +39,8 @@ func TestSecretsDirReadsMountedSecrets(t *testing.T) {
 	writeSecret(t, dir, "team/bearer/token", 0o600, tryToken)
 	writeSecret(t, dir, "team/open/token", 0o644, tryToken)
 	writeSecret(t, dir, "team/group/token", 0o640, tryToken)
+	writeSecret(t, dir, "team/execute/token", 0o601, tryToken)
+	writeSecret(t, dir, "team/readonly/token", 0o400, tryToken)
 	writeSecret(t, dir, "team/big/token", 0o600, strings.Repeat("x", maxSecretFile+1))
 	writeSecret(t, dir, "team/empty/token", 0o600, "")
 	for _, d := range []string{"team/nokey", "team/link", "team/dir/token"} {
@@ -51,9 +53,11 @@ func TestSecretsDirReadsMountedSecrets(t *testing.T) {
 	}
 	r := secretsDir{dir: dir}
 
-	got, err := r.Value(t.Context(), "team", "bearer", "token")
-	if err != nil || got.Reveal() != tryToken {
-		t.Fatalf("Value = %v, %v; want the file's bytes", got, err)
+	for _, name := range []string{"bearer", "readonly"} { // any mode that gives the group and others nothing
+		got, err := r.Value(t.Context(), "team", name, "token")
+		if err != nil || got.Reveal() != tryToken {
+			t.Fatalf("Value of %s = %v, %v; want the file's bytes", name, got, err)
+		}
 	}
 	for _, tc := range []struct {
 		name, secretName, key string
@@ -62,6 +66,7 @@ func TestSecretsDirReadsMountedSecrets(t *testing.T) {
 	}{
 		{"a file others can read", "open", "token", tryout.ErrSecretFile, "secret file <secrets>/team/open/token has mode 0644; it holds a secret, so chmod 600 it"},
 		{"a file the group can read", "group", "token", tryout.ErrSecretFile, "has mode 0640"},
+		{"a file others can execute", "execute", "token", tryout.ErrSecretFile, "has mode 0601"},
 		{"a link", "link", "token", tryout.ErrSecretFile, "secret file <secrets>/team/link/token is a symbolic link; name the file itself"},
 		{"a directory", "dir", "token", tryout.ErrSecretFile, "secret file <secrets>/team/dir/token is not a regular file"},
 		{"a file past the bound", "big", "token", tryout.ErrSecretFile, "secret file <secrets>/team/big/token is larger than 65536 bytes"},

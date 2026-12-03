@@ -42,11 +42,12 @@ var ErrSecretFile = errors.New("the secret's file breaks the rules a file of a s
 var loopbackHosts = []string{"127.0.0.1", "::1", "localhost"}
 
 // CheckAgent fetches the agent card of the Binding's agent with the Binding's own identity, as the broker's BackendReachable check
-// does (broker.CheckAgentCard): the same request, the same bound and the same reasons and messages. It sends the agent no message and
-// runs no turn. It reads each Secret the identity names before the check, so that a file the reader refuses (ErrSecretFile) is an
-// *InputError and nothing is sent; a Secret that is missing is the check's to report, as CredentialsUnreadable. A request it cannot
-// run (the config, the Binding, an AgentURL that is not a loopback URL, a Secret that is needed with no reader) is an *InputError. Any
-// other error is a cancellation, or a failure the check cannot place. It is safe to call from several goroutines at once.
+// does (broker.CheckAgentCard): the same request, the same bound, the same reasons and, but for a pointer to the operator's log, the same
+// messages. It sends the agent no message and runs no turn. It reads each Secret the identity names before the check, so that a file the
+// reader refuses (ErrSecretFile) is an *InputError and nothing is sent; a Secret that is missing is the check's to report, as
+// CredentialsUnreadable. A request it cannot run (the config, the Binding, an AgentURL that is not a loopback URL, a Secret that is
+// needed with no reader) is an *InputError. Any other error is a cancellation, or a failure the check cannot place. It is safe to call
+// from several goroutines at once.
 func CheckAgent(ctx context.Context, req AgentRequest) (*AgentReport, error) {
 	var problems []Problem
 	if req.AgentURL != "" {
@@ -72,8 +73,7 @@ func CheckAgent(ctx context.Context, req AgentRequest) (*AgentReport, error) {
 	}
 	out := &AgentReport{Checked: true, URL: rb.Backend.Spec.URL, URLReplaced: req.AgentURL != "", BackendURL: backendURL}
 	if ref := rb.Binding.Spec.Identity.TokenSecretRef; ref != nil {
-		file := path.Join(rb.Binding.Namespace, ref.Name, cmp.Or(ref.Key, v1alpha1.DefaultSecretKey))
-		out.TokenFile = &file
+		out.TokenFile = new(secretRef{rb.Binding.Namespace, ref.Name, cmp.Or(ref.Key, v1alpha1.DefaultSecretKey)}.file())
 	}
 	reader, err := precheckSecrets(ctx, rb, req.Secrets)
 	if err != nil {
@@ -140,6 +140,9 @@ func replaceURL(set *config.Set, named, agentURL string) (string, error) {
 // secretRef is one Secret the identity of a Binding reads.
 type secretRef struct{ namespace, name, key string }
 
+// file is where the Secret's key lies under a secrets directory, as AgentReport.TokenFile names it.
+func (s secretRef) file() string { return path.Join(s.namespace, s.name, s.key) }
+
 // secretsOf lists the Secrets the identity of rb reads: its token, in the Binding's namespace, and each header Secret of its
 // AgentBackend, in the backend's.
 func secretsOf(rb config.ResolvedBinding) []secretRef {
@@ -166,7 +169,7 @@ func precheckSecrets(ctx context.Context, rb config.ResolvedBinding, r identity.
 		}
 		problems := make([]Problem, 0, len(refs))
 		for _, s := range refs {
-			problems = append(problems, Problem{Part: PartSecrets, Message: fmt.Sprintf("the Binding reads Secret %s, and no secrets were given", nameOf(s.namespace, s.name))})
+			problems = append(problems, Problem{Part: PartSecrets, Message: fmt.Sprintf("the Binding reads Secret %s, and no secrets were given", nameOf(s.namespace, s.name)), SecretFile: s.file()})
 		}
 		return nil, &InputError{Problems: problems}
 	}
@@ -175,7 +178,7 @@ func precheckSecrets(ctx context.Context, rb config.ResolvedBinding, r identity.
 		_, err := r.Value(ctx, s.namespace, s.name, s.key)
 		switch {
 		case errors.Is(err, ErrSecretFile):
-			problems = append(problems, Problem{Part: PartSecrets, Message: err.Error()})
+			problems = append(problems, Problem{Part: PartSecrets, Message: err.Error(), SecretFile: s.file()})
 		case ctx.Err() != nil:
 			return nil, fmt.Errorf("read the Binding's Secrets: %w", ctx.Err())
 		}
@@ -195,7 +198,7 @@ func unreadableFile(ctx context.Context, rb config.ResolvedBinding, r identity.S
 	if _, err := src.Credentials(ctx); !errors.As(err, &se) {
 		return nil
 	}
-	return new(path.Join(se.Namespace, se.Name, se.Key))
+	return new(secretRef{se.Namespace, se.Name, se.Key}.file())
 }
 
 // discardAudit is the identity.Auditor of unreadableFile, which sends nothing and so has nothing to record.

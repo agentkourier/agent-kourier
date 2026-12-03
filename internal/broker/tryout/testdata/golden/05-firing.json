@@ -24,7 +24,6 @@
   },
   "decode": null,
   "verdict": {
-    "outcome": "matched",
     "reason": "",
     "triggerCount": 1,
     "trigger": 0,
@@ -58,6 +57,10 @@
     "truncated": false,
     "refused": null
   },
+  "outcome": {
+    "word": "matched",
+    "trigger": 0
+  },
   "agent": null,
   "expect": {
     "want": {
@@ -69,6 +72,7 @@
         "state": "FIRING"
       }
     },
+    "from": "sample",
     "held": true,
     "mismatches": []
   },

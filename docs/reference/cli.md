@@ -96,20 +96,20 @@ Give exactly one input: `--input`, `--body` or `--sample`. `-` as the file of `-
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `--config` | `$AGENTKOURIER_CONFIG_DIR` | The directory of resource files (`*.yaml` and `*.yml`; a name that starts with a dot is skipped), loaded and resolved as the broker does. At most 256 files and 16 MiB in all. A Binding the broker would refuse is refused, with the broker's reason. |
+| `--config` | `$AGENTKOURIER_CONFIG_DIR` | The directory of resource files (`*.yaml` and `*.yml`; a name that starts with a dot is skipped, and so is a subdirectory), loaded and resolved as the broker does. At most 256 files and 16 MiB in all. A directory whose files hold no resource is refused. A Binding the broker would refuse is refused, with the broker's reason. |
 | `--binding` | the input's own, else the only one | The Binding, as `namespace/name`. Left out, it is the Binding a case file or a sample names, else the config's only Binding; a config with several is refused, and the error lists them. |
 | `--input` | | A message case file (YAML): one bot's message, and optionally its `binding` and `expect`. At most 2 MiB. Only for a Binding on a Slack connection. |
 | `--body` | | An input as the platform sends it, at most 1 MiB. On a webhook connection, the event's JSON body. On a Slack connection, one message as `conversations.history` returns it, run through the Slack adapter's own conversion. |
 | `--header` | | `Name: value`, a header of a webhook `--body`. Give it again for each header; a repeated name adds a value. At most 64, each value at most 8 KiB. `Authorization`, `Proxy-Authorization` and `Cookie` are refused. The connection's signature header is taken and ignored, and the report says so. |
 | `--sample` | | A built-in sample, run with its own Binding, headers and expect. |
-| `--expect` | the input's own | `<outcome>[:<trigger>]`: `matched` (a turn would start), `closed` (the message is a close), `refused` (the first turn was refused), `unmatched`, `excluded`, `other_bot`, `ignored`, `self`, `unmapped`, `malformed` or `other_channel`, and for `matched`, `closed` and `refused` the trigger's index ([what each compares](try-json.md#expect)). It replaces the input's own expect, and compares no fields. |
+| `--expect` | the input's own | `<outcome>[:<trigger>]`: `matched` (a turn would start), `closed` (the message is a close), `refused` (the first turn was refused), `unmatched`, `excluded`, `other_bot`, `ignored`, `self`, `unmapped`, `malformed` or `other_channel`, and for `matched`, `closed` and `refused` the trigger's index. It is compared with the report's outcome ([what each word means](try-json.md#outcome)). It replaces the input's own expect, and compares no fields. |
 | `--workspace-url` | | The Slack workspace, `https://<name>.slack.com`, from which a message's permalink (`.Link`) is made: an `https` URL with a host and no path, query, fragment or credentials. Without it, `.Link` is empty. |
 | `--json` | `false` | Print one JSON report, schema `try/v1` ([The try report](try-json.md)), instead of text. |
-| `--agent` | `false` | Also fetch the Binding's agent card with the Binding's own credentials, as its `BackendReachable` condition does. It sends the agent no message. |
-| `--secrets` | | With `--agent`: the directory of the Secrets the Binding reads, as `<dir>/<namespace>/<name>/<key>`. Each file must be a regular file, not a link, of at most 64 KiB, with no permission for the group or others. Required when the Binding reads a Secret. |
+| `--agent` | `false` | Also fetch the Binding's agent card with the Binding's own credentials, as its `BackendReachable` condition does. It sends the agent no message and no turn, and the report says so. |
+| `--secrets` | | With `--agent`: the directory of the Secrets the Binding reads, as `<dir>/<namespace>/<name>/<key>`. Each file must be a regular file, not a link, of at most 64 KiB, with no permission for the group or others. Required when the Binding reads a Secret: without it, the error names each file to create. |
 | `--agent-url` | the AgentBackend's | With `--agent`: a URL to fetch the card from instead, such as a `kubectl port-forward`. An `http` or `https` URL whose host is `127.0.0.1`, `::1` or `localhost`, with no credentials, query or fragment. |
 | `--samples` | | List the built-in samples and exit; with `--json`, as a JSON array. It goes with no other flag but `--json`. |
-| `--print-sample` | | Write a built-in sample to standard output and exit: a message sample's case file, or a webhook sample's body, with a `run it with:` line on standard error that gives its Binding and the headers a field of its connection reads. It goes with no other flag. |
+| `--print-sample` | | Write a built-in sample to standard output and exit: a message sample's case file, or a webhook sample's body, with a `run it with:` line on standard error: the command that runs the body, with its Binding and the headers a field of its connection reads, and the placeholders `<dir>` for the config's directory and `<file>` for the body. It goes with no other flag. |
 
 | Exit code | Meaning |
 |---|---|

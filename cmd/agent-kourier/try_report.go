@@ -38,8 +38,8 @@ func writeTryJSON(w io.Writer, r any) error {
 	return enc.Encode(r)
 }
 
-// writeTryText writes r for a person: what the input is, what the connection and the triggers make of it, the first turn whole,
-// and the expect and the agent check when there are any. It is a function of r alone. Every value from the input is cleaned of
+// writeTryText writes r for a person: what the input is, what the connection and the triggers make of it, the first turn whole or why
+// there is none, the outcome, and the expect and the agent check when there are any. It is a function of r alone. Every value from the input is cleaned of
 // control and format characters and cut to tryValueWidth; the first turn is cleaned and not cut.
 func writeTryText(w io.Writer, r *tryout.Report) error {
 	b := bufio.NewWriter(w)
@@ -74,25 +74,35 @@ func writeTryText(w io.Writer, r *tryout.Report) error {
 	}
 	p("")
 	switch {
-	case turn:
+	case turn: // the first turn is above
 	case r.Verdict != nil && r.Verdict.Thread != nil && r.Verdict.Thread.Closes:
 		wrapped(b, closeText(r.Verdict.Thread))
 	case r.FirstTurn != nil && r.FirstTurn.Refused != nil:
 		p("%s", refusedText(r.FirstTurn.Refused))
 	case r.Agent != nil:
-		p("no turn: the agent would be sent no turn; it is only asked for its card")
+		p("no turn: the input starts none")
 	default:
 		p("no turn: the agent is not called")
 	}
+	p("outcome  %s", outcomeText(r.Outcome))
 	if r.Expect != nil {
 		writeExpect(b, r)
 	}
 	if r.Agent != nil {
+		p("no turn was sent: --agent checks the agent card only")
 		writeAgent(b, r.Agent)
 	} else if turn {
 		p("not sent: add --agent to check the agent")
 	}
 	return b.Flush()
+}
+
+// outcomeText is the outcome's word, and the trigger that took the input when one did.
+func outcomeText(o *tryout.OutcomeReport) string {
+	if o.Trigger == nil {
+		return o.Word
+	}
+	return fmt.Sprintf("%s by trigger %d", o.Word, *o.Trigger)
 }
 
 // value is a value of the input as the text shows it: cleaned, cut, and a dash when it is empty.
@@ -165,6 +175,7 @@ func writeDecode(w io.Writer, d *tryout.DecodeReport) {
 	}
 	_, _ = fmt.Fprintln(w, "  fields")
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	_, _ = fmt.Fprintln(tw, "    NAME\tKIND\tSOURCE\tVALUE")
 	for _, f := range d.Fields {
 		from := "-"
 		if h, ok := strings.CutPrefix(f.From, "header:"); ok {
@@ -231,11 +242,17 @@ func fieldValue(f tryout.FieldReport) string {
 	case f.Invalid:
 		return "invalid: " + strings.Join(tried, "; ")
 	case f.AbsentHeader:
-		return "-   header " + strings.TrimPrefix(f.From, "header:") + " is absent from the input"
+		return "-   " + absentHeaderText(strings.TrimPrefix(f.From, "header:"))
 	case len(tried) > 0:
 		return value(f.Value) + "  (passed over " + strings.Join(tried, "; ") + ")"
 	}
 	return value(f.Value)
+}
+
+// absentHeaderText says that the header called name, which a field of the connection reads, is not in the input, and how to give it. The
+// name is the config's, and a header's name may hold a quote.
+func absentHeaderText(name string) string {
+	return "header " + name + " is absent from the input (add --header " + shellQuote(name+": <value>") + " to a --body)"
 }
 
 // The characters besides ASCII letters and digits that a value may hold, as the text names them when one is refused: an id field and
@@ -269,25 +286,28 @@ func problemWords(problem string) string {
 	return "failed the id check (" + problem + ")"
 }
 
-// writeVerdict writes what the Binding's triggers made of the input: the outcome, and for a match the trigger, what it extracted,
-// the thread and what try cannot evaluate; for no match, where each trigger turned the input away.
+// writeVerdict writes what the Binding's triggers made of the input: the trigger that takes it, what it extracted, the thread and what
+// try cannot evaluate; or, when none does, where each trigger turned the input away or why none was tried. What the input came to is the
+// outcome line's to say, since an input that a trigger takes may start no turn.
 func writeVerdict(w io.Writer, r *tryout.Report) {
 	v := r.Verdict
 	_, _ = fmt.Fprintf(w, "triggers (%d), first match wins\n", v.TriggerCount)
-	names := slices.Sorted(maps.Keys(v.Fields))
-	width := len("outcome")
-	for _, n := range names {
-		width = max(width, len(n))
-	}
-	line := func(label, text string) { _, _ = fmt.Fprintf(w, "  %-*s  %s\n", width, label, text) }
 	if v.Trigger == nil {
-		line("outcome", v.Outcome+noTriggerText(v))
+		if why := noTriggerText(r); why != "" {
+			_, _ = fmt.Fprintln(w, "  "+why)
+		}
 		for _, m := range v.Why {
 			_, _ = fmt.Fprintf(w, "  trigger %d: %s\n", m.Trigger, missText(m))
 		}
 		return
 	}
-	line("outcome", fmt.Sprintf("%s by trigger %d (%s)", v.Outcome, *v.Trigger, *v.Type))
+	_, _ = fmt.Fprintf(w, "  trigger %d (%s) takes it\n", *v.Trigger, *v.Type)
+	names := slices.Sorted(maps.Keys(v.Fields))
+	width := len("thread")
+	for _, n := range names {
+		width = max(width, len(n))
+	}
+	line := func(label, text string) { _, _ = fmt.Fprintf(w, "  %-*s  %s\n", width, label, text) }
 	for _, n := range names {
 		line(n, value(v.Fields[n]))
 	}
@@ -306,15 +326,17 @@ func writeVerdict(w io.Writer, r *tryout.Report) {
 	}
 }
 
-// noTriggerText says why no trigger was tried on a message, after the outcome, or "" when one was.
-func noTriggerText(v *tryout.VerdictReport) string {
-	switch {
+// noTriggerText says why no trigger was tried on the input, or "" when one was.
+func noTriggerText(r *tryout.Report) string {
+	switch v := r.Verdict; {
 	case v.Reason == tryout.ReasonThreadReply:
-		return ": a bot's reply in a thread, on which no botMessage trigger is tried"
+		return "a bot's reply in a thread, on which no botMessage trigger is tried"
 	case v.Reason == tryout.ReasonDropped:
-		return ": the Slack adapter drops the message before any trigger sees it (a subtype it does not read, or nothing to read)"
-	case v.TriggerCount == 0 && v.Outcome == string(samples.OutcomeOtherBot):
-		return ": the Binding has no botMessage trigger"
+		return "the Slack adapter drops the message before any trigger sees it (a subtype it does not read, or nothing to read)"
+	case r.Outcome.Word == string(samples.OutcomeOtherBot) && v.TriggerCount == 0:
+		return "the Binding has no botMessage trigger"
+	case r.Outcome.Word == string(samples.OutcomeOtherBot):
+		return "no botMessage trigger names the sender"
 	}
 	return ""
 }
@@ -328,7 +350,7 @@ func missText(m tryout.Miss) string {
 	case m.Step == "sender":
 		return "sender: not the trigger's sender"
 	case m.AbsentHeader != "":
-		return rule + ": header " + m.AbsentHeader + " is absent from the input"
+		return rule + ": " + absentHeaderText(m.AbsentHeader)
 	case m.Step == "exclude":
 		return rule + " matched " + quoted(m.Value)
 	}
@@ -365,13 +387,15 @@ func closeWhenText(t *tryout.ThreadReport) string {
 	return strings.Join(on, ", ")
 }
 
-// closeText says why a close starts no turn, and what the broker does with the thread of its key.
+// closeText says why a close starts no turn, and what the broker does with the thread of its key: one of two things, by the state of that
+// thread, which try cannot know (trigger.DecisionClosed and trigger.DecisionCloseUnknown).
 func closeText(t *tryout.ThreadReport) string {
 	text := "no turn: the message is a close: its fields satisfy closeWhen (" + closeWhenText(t) + "), so the broker starts no turn"
 	if t.Key == "" {
-		return text + "; its key is empty, so there is no thread to close"
+		return text + ". Its key is empty, so there is no thread to close, and the broker posts nothing."
 	}
-	return text + " and closes the key's open thread, if there is one (not evaluated)"
+	return text + ". If the key's thread is open and its turn started, the broker posts \"Resolved at <time>.\" in it and closes it;" +
+		" otherwise it posts nothing. try does not know which."
 }
 
 // writeFirstTurn writes the first turn whole, as the agent would get it, each line cleaned of control and format characters.
@@ -402,11 +426,12 @@ func refusedText(f *tryout.Refusal) string {
 	return fmt.Sprintf("first turn refused: the template reads .%s, which %s; no turn starts", f.Ref, cmp.Or(what, "is refused ("+f.Reason+")"))
 }
 
-// writeExpect writes whether the input got the outcome it was expected to.
+// writeExpect writes where the expect came from, and whether the input got the outcome it was expected to.
 func writeExpect(w io.Writer, r *tryout.Report) {
 	e := r.Expect
+	label := "expect   from " + cmp.Or(map[string]string{tryout.ExpectFromSample: "the sample", tryout.ExpectFromCase: "the case", tryout.ExpectFromFlag: "--expect"}[e.From], e.From) + ": "
 	if !e.Held {
-		wrapped(w, "expect   mismatch: "+cleanText(strings.Join(r.Mismatches(quoted), "; ")))
+		wrapped(w, label+"mismatch: "+cleanText(strings.Join(r.Mismatches(quoted), "; ")))
 		return
 	}
 	parts := []string{e.Want.Outcome}
@@ -416,7 +441,7 @@ func writeExpect(w io.Writer, r *tryout.Report) {
 	if len(e.Want.Fields) > 0 {
 		parts = append(parts, "fields "+strings.Join(fieldOrder(r, e.Want.Fields), ", "))
 	}
-	wrapped(w, "expect   as expected ("+strings.Join(parts, ", ")+")")
+	wrapped(w, label+"as expected ("+strings.Join(parts, ", ")+")")
 }
 
 // fieldOrder is the names of fields in the order of the connection's fields, when the input is a webhook event's, and then sorted.

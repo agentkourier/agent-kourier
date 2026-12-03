@@ -7,47 +7,42 @@ import (
 	"strconv"
 
 	"github.com/agentkourier/agent-kourier/internal/samples"
+	"github.com/agentkourier/agent-kourier/internal/trigger"
 )
 
-// outcome is what an input came to, for the expect: the outcome word, and the trigger and fields the expect compares.
-type outcome struct {
-	// word is the decode's drop or the verdict's outcome; for a match that starts no turn it is closed or refused.
-	word    string
-	trigger *int
-	// fields are what an expect's fields are compared with, nil when they are not compared: the values extracted from a message a trigger
-	// took, or the fields a webhook event's decode resolved, whatever the outcome.
-	fields map[string]string
+// outcome is what the report's input came to, from what the connection, the triggers and the first turn made of it. verdict is the
+// triggers' own outcome, which the report does not hold beside this one; it is empty when no trigger saw the input.
+func (r *Report) outcome(verdict trigger.ReplayOutcome) *OutcomeReport {
+	v := r.Verdict
+	switch {
+	case v == nil && r.Decode.Outcome == outcomeAccepted: // taken by the connection, and of another channel than the Binding's
+		return &OutcomeReport{Word: outcomeOtherChannel}
+	case v == nil:
+		return &OutcomeReport{Word: r.Decode.Outcome}
+	case v.Thread != nil && v.Thread.Closes:
+		return &OutcomeReport{Word: outcomeClosed, Trigger: v.Trigger}
+	case r.FirstTurn != nil && r.FirstTurn.Refused != nil:
+		return &OutcomeReport{Word: outcomeRefused, Trigger: v.Trigger}
+	}
+	return &OutcomeReport{Word: string(verdict), Trigger: v.Trigger}
 }
 
-// outcome is what the report's input came to.
-func (r *Report) outcome() outcome {
-	var out outcome
-	if d := r.Decode; d != nil {
-		if out.word = d.Outcome; d.Outcome == outcomeAccepted {
-			out.word = outcomeOtherChannel // unless a trigger saw the event, below
-		}
-		out.fields = map[string]string{}
-		for _, f := range d.Fields {
+// expectFields are what an expect's fields are compared with, nil when they are not compared: the values extracted from a message a
+// trigger took, or the fields a webhook event's decode resolved, whatever the outcome.
+func (r *Report) expectFields() map[string]string {
+	switch {
+	case r.Decode != nil:
+		fields := map[string]string{}
+		for _, f := range r.Decode.Fields {
 			if f.present() {
-				out.fields[f.Name] = f.Value
+				fields[f.Name] = f.Value
 			}
 		}
+		return fields
+	case r.Verdict != nil:
+		return r.Verdict.Fields // nil when no trigger took the message
 	}
-	v := r.Verdict
-	if v == nil {
-		return out
-	}
-	out.word, out.trigger = v.Outcome, v.Trigger
-	if r.Decode == nil {
-		out.fields = v.Fields // nil unless matched
-	}
-	switch {
-	case v.Thread != nil && v.Thread.Closes:
-		out.word = outcomeClosed
-	case r.FirstTurn != nil && r.FirstTurn.Refused != nil:
-		out.word = outcomeRefused
-	}
-	return out
+	return nil
 }
 
 // present says whether the field has a value: one of its pointers resolved or its header is there, and it is not Invalid.
@@ -60,23 +55,23 @@ func (r *Report) Mismatches(show func(value string) string) []string {
 	if r.Expect == nil {
 		return nil
 	}
-	want, got := r.Expect.Want, r.outcome()
-	if want.Outcome != got.word {
-		return []string{fmt.Sprintf("outcome: want %s, got %s", want.Outcome, got.word)}
+	want, got := r.Expect.Want, r.Outcome
+	if want.Outcome != got.Word {
+		return []string{fmt.Sprintf("outcome: want %s, got %s", want.Outcome, got.Word)}
 	}
 	var out []string
-	if want.Trigger != nil && got.trigger != nil && *want.Trigger != *got.trigger {
-		out = append(out, fmt.Sprintf("trigger: want %d, got %d", *want.Trigger, *got.trigger))
+	if want.Trigger != nil && got.Trigger != nil && *want.Trigger != *got.Trigger {
+		out = append(out, fmt.Sprintf("trigger: want %d, got %d", *want.Trigger, *got.Trigger))
 	}
-	if want.Fields != nil && got.fields != nil {
-		out = append(out, fieldMismatches(want.Fields, got.fields, show)...)
+	if fields := r.expectFields(); want.Fields != nil && fields != nil {
+		out = append(out, fieldMismatches(want.Fields, fields, show)...)
 	}
 	return out
 }
 
-// expect compares the input with want, and sets the report's Expect.
-func (r *Report) expect(want samples.Expect) {
-	r.Expect = &ExpectReport{Want: ExpectWant{Outcome: string(want.Outcome), Trigger: want.Trigger, Fields: want.Fields}}
+// expect compares the input's Outcome with want, which came from where from says, and sets the report's Expect.
+func (r *Report) expect(want samples.Expect, from string) {
+	r.Expect = &ExpectReport{From: from, Want: ExpectWant{Outcome: string(want.Outcome), Trigger: want.Trigger, Fields: want.Fields}}
 	r.Expect.Mismatches = append([]string{}, r.Mismatches(strconv.Quote)...)
 	r.Expect.Held = len(r.Expect.Mismatches) == 0
 }

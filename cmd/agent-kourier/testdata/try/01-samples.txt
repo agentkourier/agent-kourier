@@ -20,6 +20,6 @@ linear/issue.update.title              webhook-linear      webhook  a title chan
 linear/comment.create                  webhook-linear      webhook  a comment that mentions the agent, which trigger 2 takes
 
 $ agent-kourier try --print-sample github/pull_request.opened > pr.json
-run it with: agent-kourier try --binding acme-webhooks/github-reviews --body <file> --header 'X-GitHub-Event: pull_request'
+run it with: agent-kourier try --config <dir> --binding acme-webhooks/github-reviews --body <file> --header 'X-GitHub-Event: pull_request'
 
 $ agent-kourier try --print-sample alertmanager/firing > firing.yaml

@@ -147,7 +147,6 @@
     ]
   },
   "verdict": {
-    "outcome": "matched",
     "reason": "",
     "triggerCount": 2,
     "trigger": 0,
@@ -174,6 +173,10 @@
     "truncated": false,
     "refused": null
   },
+  "outcome": {
+    "word": "matched",
+    "trigger": 0
+  },
   "agent": null,
   "expect": {
     "want": {
@@ -181,6 +184,7 @@
       "trigger": 1,
       "fields": null
     },
+    "from": "flag",
     "held": false,
     "mismatches": [
       "trigger: want 1, got 0"

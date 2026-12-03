@@ -512,7 +512,8 @@ The broker took it, and no turn started: a webhook connection answered `200`, or
 `agent-kourier try`: a webhook delivery's body with `--body`, and with `--header` each header that a field of the
 connection reads (copy both from the service's delivery log); a bot's post as Slack's API returns it, also with
 `--body`. The report names the step that dropped the event, or each trigger's rule that turned the input away, and the
-value it was tested against ([Try a sample before you go live](try-a-sample.md)). Each status and reason a webhook
+value it was tested against. Its `outcome` line says in one word what the input came to, such as `excluded` or
+`unmapped` ([Try a sample before you go live](try-a-sample.md)). Each status and reason a webhook
 connection answers is in [When nothing happens](receive-webhooks.md#when-nothing-happens).
 
 ## Slack cannot verify the request URL

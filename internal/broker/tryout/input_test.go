@@ -142,7 +142,7 @@ func TestRunSlackMessages(t *testing.T) {
 	}
 	t.Run("a subtype the adapter drops", func(t *testing.T) {
 		r := run(t, tryout.RunRequest{Input: tryout.Input{Body: []byte(`{"type":"message","subtype":"channel_join","user":"U1","text":"joined","ts":"1700000000.000200"}`)}})
-		if r.Verdict.Outcome != "ignored" || r.FirstTurn != nil || r.Message.Sender != "" {
+		if r.Outcome.Word != "ignored" || r.FirstTurn != nil || r.Message.Sender != "" {
 			t.Errorf("verdict %+v, message %+v", r.Verdict, r.Message)
 		}
 	})

@@ -148,6 +148,10 @@
   },
   "verdict": null,
   "firstTurn": null,
+  "outcome": {
+    "word": "other_channel",
+    "trigger": null
+  },
   "agent": null,
   "expect": null,
   "notes": [

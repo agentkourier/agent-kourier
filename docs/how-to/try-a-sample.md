@@ -18,8 +18,9 @@ history, `try` takes one input: a Slack bot's message, such as an Alertmanager p
 - The `agent-kourier` binary, or Go at the version in `go.mod` and a checkout of the repository (then run
   `go run ./cmd/agent-kourier try ...`).
 - A directory with the Binding, its ChatConnection and its AgentBackend, as YAML. `try` reads its `.yaml` and `.yml`
-  files (not those whose names start with a dot) and resolves them as the broker does, so a Binding the broker would
-  refuse is refused here too, with the broker's reason. It reads no Secret unless you [check the agent](#check-the-agent).
+  files (not those whose names start with a dot, nor those in a subdirectory) and resolves them as the broker does, so a
+  Binding the broker would refuse is refused here too, with the broker's reason. It reads no Secret unless you
+  [check the agent](#check-the-agent).
 
 The commands below run from the repository root against the shipped [recipes](recipes.md). For your own Binding,
 point `--config` at your directory. Keep the inputs you try out of that directory: the broker and `try` load every
@@ -37,7 +38,8 @@ then write one to a file:
 `--sample <name>` runs a sample as it is, with its recipe's Binding, its headers and its expect. `--print-sample` writes
 it out, so you can edit a copy: a webhook sample's body, with a `run it with:` line on standard error that gives the
 Binding and the headers that a field of the connection reads, which the body cannot carry; or a message sample's
-[case file](#try-a-post-you-do-not-have-yet).
+[case file](#try-a-post-you-do-not-have-yet). In the `run it with:` line, put your config's directory in place of
+`<dir>` and the body's file in place of `<file>`.
 
 ## Read the report
 
@@ -61,28 +63,34 @@ The report is in the order the broker works:
   channel, its actor or its thread, the JSON Pointers or the field the connection read. `channel` says whether the
   event is in the Binding's channel: an event of another channel reaches none of this Binding's triggers. `delivery`
   is the delivery ID, which the broker only logs and traces, so a body tried without its delivery header runs the same.
-- **fields**: every field of the connection, in its order. For each, its kind (`id` or `text`), where the value came
-  from (a JSON Pointer, or `header <Name>`), and the value. An `id` field none of whose values passes the id check
+- **fields**: every field of the connection, in its order. For each, its name, its kind (`id` or `text`), where the
+  value came from (a JSON Pointer, or `header <Name>`), and the value. A field whose header the input does not have
+  says so, and gives the `--header` to add. An `id` field none of whose values passes the id check
   shows as `invalid`, with each value and the check it failed. When a later value passed, the line shows it, with the
   ones before it as `passed over`.
-- **triggers**: the first match wins. On a match, the trigger's index and type, the values it extracted, and the
-  thread the turn would belong to. On `unmatched` and `excluded`, where each trigger turned the input away: its first
-  rule that failed. The outcome says why when the Binding has no `botMessage` trigger for a message, when the message
-  is a bot's reply in a thread, and when the Slack adapter drops it. `not evaluated` lists what `try` cannot know
-  offline, when a turn would start.
+- **triggers**: the first match wins. When a trigger takes the input, its index and type, the values it extracted, and
+  the thread the turn would belong to. When each one turned the input away, the first rule of each that did. When none
+  was tried on a message, why: the Binding has no `botMessage` trigger, none names the sender, the message is a bot's
+  reply in a thread, or the Slack adapter drops it. `not evaluated` lists what `try` cannot know offline, when a turn
+  would start.
 - **first turn**: the text the agent would get, whole, as the broker renders it. The event's content sits between
   `untrusted-data` tags. If the template's output is cut at its limit, the report says so. When the template reads a
   value that is refused, the report names the value and the reason, with the characters it may hold when that is the
   reason, and no turn starts.
-- **close**: a message whose fields satisfy its trigger's `thread.closeWhen`, such as a resolved alert, is `matched`
-  and starts no turn, so the report has no first turn. A line says which fields closed it, and that the broker closes
-  the key's thread if one is open, which `try` cannot know. `--sample alertmanager/resolved` shows one.
-- **expect**: when the input carries one, or you give `--expect`. `as expected`, or each difference: for a field, the
-  value it should have and the value it has.
-- **agent**: the [agent check](#check-the-agent), with `--agent`. Without it, a report whose input would start a turn
-  ends `not sent: add --agent to check the agent`. One whose input would not has the line
-  `no turn: the agent is not called` before the expect, and in its place `no turn: the message is a close: …` for a
-  close, or `first turn refused: …; no turn starts` when the template read a value that is refused.
+- **no turn**: in place of the first turn, why there is none. `first turn refused: …; no turn starts` is a refused
+  value, as above. `no turn: the message is a close: …` is a message whose fields satisfy its trigger's
+  `thread.closeWhen`, such as a resolved alert, and the line names those fields. If the key's thread is open and its
+  turn started, the broker posts "Resolved at `<time>`." in that thread and closes it. Otherwise, and for an empty key,
+  it posts nothing. `try` does not know the state of the thread, so it says both. `--sample alertmanager/resolved` shows
+  a close. For any other input the line is `no turn: the agent is not called`, or with `--agent`
+  `no turn: the input starts none`.
+- **outcome**: what the input came to, in one word, and `by trigger N` when a trigger took it. Every report has this
+  line, and the word is the one that `--expect` takes ([the words](#check-several-inputs-at-once)).
+- **expect**: when the input carries one, or you give `--expect`. It says where the expect came from (`from the sample`,
+  `from the case` or `from --expect`), then `as expected` or each difference: for a field, the value it should have and
+  the value it has.
+- **agent**: the [agent check](#check-the-agent), with `--agent`, after a line that says no turn was sent. Without it, a
+  report whose input would start a turn ends `not sent: add --agent to check the agent`.
 
 The text cuts each value of the input at 80 characters, and prints the first turn whole.
 [`--json`](#read-it-as-json) has every value whole.
@@ -103,8 +111,8 @@ A body without its headers is the most common surprise. GitHub's documentation s
 --8<-- "03-missing-header.txt"
 ```
 
-The report names the missing header on the field and on the miss. Add `--header 'X-GitHub-Event: pull_request'` and
-the turn starts, as in [Read the report](#read-the-report).
+The report names the missing header, and the flag that gives it, on the field and on the miss. Add
+`--header 'X-GitHub-Event: pull_request'` and the turn starts, as in [Read the report](#read-the-report).
 
 `try` refuses the `Authorization`, `Proxy-Authorization` and `Cookie` headers. It takes the connection's signature header
 but does not read it.
@@ -112,7 +120,8 @@ but does not read it.
 ## Fix a trigger and run it again
 
 An input that a rule turns away says which rule did it. The draft sample is excluded by the trigger's `draft`
-exclude, as it should be. The sample's own expect is `excluded` and it holds, so the run exits `0`:
+exclude, as it should be. The sample's own expect is `excluded` and it holds, so the run exits `0`. The same body given
+with `--body` has no expect, so it would exit `5`:
 
 ```text
 --8<-- "04-draft-excluded.txt"
@@ -210,28 +219,28 @@ Now an alert that should start a turn and does not. Your EU team's alerts go to 
 
 The miss line says why: the recipe's link match ends in `$`, so `receiver=slack-critical` does not take
 `receiver=slack-critical-eu`. Change it in the Binding to `'receiver=slack-critical(-eu)?$'` and run the same command:
-the outcome is `matched by trigger 0`, with `alertname KubePersistentVolumeFillingUp` and
-`key KubePersistentVolumeFillingUp payments`. Keep the case, out of the config directory, and run it again after the
-next change.
+the report says `outcome  matched by trigger 0`, with `alertname KubePersistentVolumeFillingUp` and
+`key KubePersistentVolumeFillingUp payments` under the trigger. Keep the case, out of the config directory, and run it
+again after the next change.
 
 Only bot messages can be tried. Person messages, mentions and Microsoft Teams messages cannot.
 
 ## Check several inputs at once
 
-`--expect <outcome>[:<trigger>]` states what an input should do: `matched`, `matched:0`, `excluded`, and so on. A
-sample carries its own expect, and a case file may carry one, and either may name the fields too; `--expect`
-replaces it, and compares no fields. Three of the outcomes are for an input that a trigger takes, and each may name the
-trigger's index:
+`--expect <outcome>[:<trigger>]` states what an input should come to: `matched`, `matched:0`, `excluded`, and so on. It
+is compared with the report's `outcome` line, so you can take the word from there. A sample carries its own expect, and
+a case file may carry one, and either may name the fields too; `--expect` replaces it, and compares no fields. Three of
+the outcomes are for an input that a trigger takes, and each may name the trigger's index:
 
-| Expect | Holds when |
+| Outcome | Means |
 |---|---|
 | `matched` | A turn would start. |
 | `closed` | The message is a close: the fields the trigger extracted satisfy its `thread.closeWhen`. Only a message can be one. |
 | `refused` | The first turn was refused: the template read a value that is refused, or it failed to run. |
 
-The others are the outcome of the report: `unmatched`, `excluded`, `other_bot` or `ignored` of the triggers, `malformed`,
-`unmapped`, `self` or `ignored` of the connection, and `other_channel` for an event of another channel. A difference is
-reported, and the run exits `5`:
+The others are for an input that no trigger takes: `unmatched`, `excluded`, `other_bot` or `ignored` when the triggers
+do not, `malformed`, `unmapped`, `self` or `ignored` when the connection drops the event, and `other_channel` for an
+event of another channel. A difference is reported, and the run exits `5`:
 
 ```text
 --8<-- "11-expect-mismatch.txt"
@@ -262,7 +271,8 @@ A Binding the broker would refuse stops `try` before the input is tried, with th
 --8<-- "10-refused-binding.txt"
 ```
 
-A wrong command line is refused too, with what is wrong, and each of these exits `2`:
+A wrong command line is refused too, with what is wrong, and each of these exits `2`. One of them is a `--config` that
+names a recipe's own directory, whose resources are in its `kourier/` subdirectory:
 
 ```text
 --8<-- "14-usage-errors.txt"
@@ -271,14 +281,16 @@ A wrong command line is refused too, with what is wrong, and each of these exits
 ## Check the agent
 
 `--agent` also fetches the Binding's agent card with the Binding's own credentials: the request the Binding's
-`BackendReachable` condition makes, with the same `8s` bound, the same reasons and the same messages. It sends the
-agent no message and runs no turn, and it runs when no turn would start too.
+`BackendReachable` condition makes, with the same `8s` bound, the same reasons and, but for one clause, the same
+messages. It sends the agent no message and runs no turn, and every report with `--agent` says so
+(`no turn was sent: --agent checks the agent card only`). It runs when no turn would start too.
 
 The Secrets the Binding reads, its token and the AgentBackend's header Secrets, come from `--secrets <dir>`, laid out
 as Kubernetes mounts a Secret: `<dir>/<namespace>/<name>/<key>`. Each file must be a regular file, not a link, of at
 most 64 KiB, with no permission for the group or others (`chmod 600`). A file that breaks a rule is refused (exit
 `2`) before the agent is asked anything. `--agent` without `--secrets`, for a Binding that reads a Secret, is refused
-too, and names the Secret. To copy the recipe's token from the cluster, without printing it:
+too, and names each Secret and the file to create for it. To copy the recipe's token from the cluster, without printing
+it:
 
 ```sh
 dir=~/.config/agent-kourier/secrets/acme-webhooks/github-review-agent-bearer
@@ -296,8 +308,9 @@ go nowhere but this machine or the URL the AgentBackend names.
 ```
 
 A failure prints the reason and message that the Binding's `BackendReachable` condition will show after you apply it,
-and the cause behind it, which the condition leaves out. A failed check exits `6` when the expect holds or, with none,
-when a turn would start:
+and the cause behind it, when there is one, which the condition leaves out. Where the condition's message ends
+"; the operator's log has the cause", the report leaves that clause out, since it prints the cause. A failed check
+exits `6` when the expect holds or, with none, when a turn would start:
 
 ```text
 --8<-- "13-agent-rejected.txt"
@@ -327,7 +340,7 @@ standard error. Its fields are listed in [The try report](../reference/try-json.
 - the signature and its timestamp window;
 - rate limits, the daily cap and session state;
 - a message trigger's cooldown, and whether the key's thread is open: `try` says that a message is a close
-  (`closeWhen`), and not whether it closes a thread;
+  (`closeWhen`), and not whether it closes a thread and posts in it;
 - for a Slack message's JSON, whether it is Agent Kourier's own post;
 - how several events group into one thread over time;
 - the broker's network path to the agent.

@@ -10,6 +10,7 @@ decode   accepted
   actor     octocat
   delivery  -  (no X-GitHub-Delivery header: the broker only logs and traces it)
   fields
+    NAME      KIND  SOURCE                  VALUE
     event     id    header X-GitHub-Event   pull_request
     action    id    /action                 opened
     number    id    /pull_request/number    42
@@ -25,5 +26,6 @@ decode   accepted
     comment   text  -                       -
 
 no turn: the agent is not called
+outcome  other_channel
 $ echo $?
 5

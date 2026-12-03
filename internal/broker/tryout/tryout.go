@@ -62,8 +62,8 @@ type Input struct {
 	// Webhook says the Body is a webhook event's, as a built-in webhook sample's is, so that it is refused on a connection of another
 	// platform. A body of no known kind leaves it false, and is read as the connection's platform reads one.
 	Webhook bool
-	// Binding and Expect are the input's own Binding and expect, for a body that carries none, such as a built-in webhook sample's;
-	// a case carries its own.
+	// Binding and Expect are a built-in sample's Binding and expect, for a body, which carries none. A case's own are used in their
+	// place, and Expect then says only that the case is a sample's (ExpectFromSample).
 	Binding string
 	Expect  *samples.Expect
 }
@@ -115,15 +115,18 @@ func Run(ctx context.Context, req RunRequest) (*Report, error) {
 	if err := inputError(problems); err != nil {
 		return nil, err
 	}
-	named, expect := in.Binding, in.Expect
+	named, expect, from := in.Binding, in.Expect, ExpectFromSample
 	if c != nil {
 		named, expect = c.Binding, c.Expect
+		if in.Expect == nil {
+			from = ExpectFromCase
+		}
 	}
 	if req.Binding != "" {
 		named = req.Binding
 	}
 	if req.Expect != nil {
-		expect = req.Expect
+		expect, from = req.Expect, ExpectFromFlag
 	}
 	rb, _, err := resolveBinding(set, named)
 	if err != nil {
@@ -135,11 +138,12 @@ func Run(ctx context.Context, req RunRequest) (*Report, error) {
 	if err != nil { // the loader compiles every trigger, so a config that loaded never gets here
 		return nil, fmt.Errorf("compile the triggers of Binding %s: %w", r.Binding, err)
 	}
+	var verdict trigger.ReplayOutcome
 	switch platform := rb.Connection.Spec.Platform; {
 	case platform == v1alpha1.PlatformWebhook && in.Body != nil:
-		err = r.runWebhook(rb, replay, in)
+		verdict, err = r.runWebhook(rb, replay, in)
 	case platform == v1alpha1.PlatformSlack && (c != nil || in.Body != nil && !in.Webhook):
-		err = r.runMessage(rb, replay, in, c, req.WorkspaceURL)
+		verdict, err = r.runMessage(rb, replay, in, c, req.WorkspaceURL)
 	case in.Body == nil:
 		err = &InputError{Problems: []Problem{{Part: PartInput, Message: fmt.Sprintf("the input is a Slack message, and ChatConnection %s is platform %s", r.Connection, platform)}}}
 	case in.Webhook:
@@ -150,8 +154,9 @@ func Run(ctx context.Context, req RunRequest) (*Report, error) {
 	if err != nil {
 		return nil, err
 	}
+	r.Outcome = r.outcome(verdict)
 	if expect != nil {
-		r.expect(*expect)
+		r.expect(*expect, from)
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("try: %w", err)
@@ -248,11 +253,15 @@ func loadConfig(ctx context.Context, files []config.File) (*config.Set, []Proble
 }
 
 // resolveBinding picks the Binding named "namespace/name", or the set's only one when named is empty, and resolves the set as the
-// broker does. A Binding that is not there, a choice that cannot be made, and the broker's refusal of the Binding are an InputError.
-// set is the caller's no more.
+// broker does. A config with no resource, a Binding that is not there, a choice that cannot be made, and the broker's refusal of the
+// Binding are an InputError. set is the caller's no more.
 func resolveBinding(set *config.Set, named string) (config.ResolvedBinding, *config.Snapshot, error) {
 	fail := func(format string, args ...any) (config.ResolvedBinding, *config.Snapshot, error) {
 		return config.ResolvedBinding{}, nil, &InputError{Problems: []Problem{{Part: PartBinding, Message: fmt.Sprintf(format, args...)}}}
+	}
+	if len(set.Bindings)+len(set.ChatConnections)+len(set.AgentBackends) == 0 {
+		return config.ResolvedBinding{}, nil, &InputError{Problems: []Problem{{Part: PartConfig,
+			Message: "it holds no resource: only the .yaml and .yml files directly in it are read, not those of its subdirectories"}}}
 	}
 	var names []string
 	for _, b := range set.Bindings {
@@ -294,8 +303,9 @@ func resolveBinding(set *config.Set, named string) (config.ResolvedBinding, *con
 func nameOf(namespace, name string) string { return v1alpha1.NamespacedName(namespace, name) }
 
 // runWebhook decodes the body on the connection's platform, as the handler would after verifying it, and tries the event against
-// the Binding's webhookEvent triggers when the connection takes it in the Binding's channel.
-func (r *Report) runWebhook(rb config.ResolvedBinding, replay *trigger.Replay, in Input) error {
+// the Binding's webhookEvent triggers when the connection takes it in the Binding's channel. It returns the triggers' outcome, empty when
+// none saw the event.
+func (r *Report) runWebhook(rb config.ResolvedBinding, replay *trigger.Replay, in Input) (trigger.ReplayOutcome, error) {
 	r.Input = &InputInfo{Kind: KindWebhook, Format: FormatJSON, Source: in.Source}
 	r.Notes = append(r.Notes, noteSignature)
 	spec := rb.Connection.Spec.Webhook
@@ -314,23 +324,23 @@ func (r *Report) runWebhook(rb config.ResolvedBinding, replay *trigger.Replay, i
 		Webhook:     spec,
 	})
 	if err != nil {
-		return fmt.Errorf("map ChatConnection %s: %w", r.Connection, err)
+		return "", fmt.Errorf("map ChatConnection %s: %w", r.Connection, err)
 	}
 	cfg.Logger = slog.New(slog.DiscardHandler)
 	p, err := webhook.New(cfg)
 	if err != nil { // the loader validated the spec, and the credential is the placeholder
-		return fmt.Errorf("build the platform of ChatConnection %s: %w", r.Connection, err)
+		return "", fmt.Errorf("build the platform of ChatConnection %s: %w", r.Connection, err)
 	}
 	d := p.DecodeOffline(h, in.Body)
 	dec := decodeReport(d, rb, spec)
 	r.Decode = dec
 	if d.Outcome != outcomeAccepted || !dec.ChannelMatched {
-		return nil
+		return "", nil
 	}
 	v := replay.ClassifyEvent(d.Inbound)
 	r.Verdict = r.verdict(rb, v, d.Inbound, v1alpha1.TriggerWebhookEvent, fieldsOf(dec))
 	if v.Outcome != trigger.ReplayMatched {
-		return nil
+		return v.Outcome, nil
 	}
 	tr := rb.Binding.Spec.Chat.Triggers[v.Trigger]
 	m := trigger.Match{Binding: r.Binding, Index: v.Trigger, Fields: v.Fields, Thread: tr.Thread, PromptTemplate: tr.PromptTemplate, Message: d.Inbound, Webhook: true}
@@ -341,7 +351,7 @@ func (r *Report) runWebhook(rb config.ResolvedBinding, replay *trigger.Replay, i
 		r.Verdict.Thread.Value = d.Inbound.At.ID // each event is a thread of its own
 	}
 	r.firstTurn(m, "", []string{"rate limits", "daily cap", "session state"})
-	return nil
+	return v.Outcome, nil
 }
 
 // ignoredNote is the note for the connection's verify header, which the input carries and try does not read.
@@ -395,8 +405,8 @@ func fieldsOf(dec *DecodeReport) map[string]FieldReport {
 }
 
 // runMessage turns the input into the message the Slack adapter would hand on, in the Binding's channel, and tries it against the
-// Binding's message triggers.
-func (r *Report) runMessage(rb config.ResolvedBinding, replay *trigger.Replay, in Input, c *samples.Case, workspace string) error {
+// Binding's message triggers. It returns the triggers' outcome.
+func (r *Report) runMessage(rb config.ResolvedBinding, replay *trigger.Replay, in Input, c *samples.Case, workspace string) (trigger.ReplayOutcome, error) {
 	channel := rb.Binding.Spec.Chat.Channel
 	var hm chat.HistoryMessage
 	var unread []string
@@ -412,19 +422,19 @@ func (r *Report) runMessage(rb config.ResolvedBinding, replay *trigger.Replay, i
 		hm, sender = chat.HistoryMessage{Message: slack.InboundOf(r.Connection, msg)}, "bot "+m.Bot
 	} else {
 		if len(in.Headers) > 0 {
-			return &InputError{Problems: []Problem{{Part: PartInput, Message: "headers go only with a webhook body, and ChatConnection " + r.Connection + " is platform slack"}}}
+			return "", &InputError{Problems: []Problem{{Part: PartInput, Message: "headers go only with a webhook body, and ChatConnection " + r.Connection + " is platform slack"}}}
 		}
 		format = FormatSlackJSON
 		res, err := slack.DecodeHistoryJSON(r.Connection, channel, in.Body)
 		switch {
 		case errors.Is(err, slack.ErrNotHistoryMessage):
-			return &InputError{Problems: []Problem{{Part: PartInput, Message: "the body is " + err.Error()}}}
+			return "", &InputError{Problems: []Problem{{Part: PartInput, Message: "the body is " + err.Error()}}}
 		case err != nil:
-			return fmt.Errorf("decode the Slack message: %w", err)
+			return "", fmt.Errorf("decode the Slack message: %w", err)
 		case res.BotID == "" && !res.Message.Ignored:
 			// Offline the bot's own identity is unknown, so a person's message could not be told from Agent Kourier's own, nor its
 			// mention found: it would not be decoded as the live adapter decodes it.
-			return &InputError{Problems: []Problem{{Part: PartInput, Message: "the message is a person's (it has no bot_id); try takes a bot's message"}}}
+			return "", &InputError{Problems: []Problem{{Part: PartInput, Message: "the message is a person's (it has no bot_id); try takes a bot's message"}}}
 		}
 		hm, unread = res.Message, res.Unread
 		if res.BotID != "" {
@@ -451,7 +461,7 @@ func (r *Report) runMessage(rb config.ResolvedBinding, replay *trigger.Replay, i
 		r.Verdict.Reason = ReasonThreadReply
 	}
 	if v.Outcome != trigger.ReplayMatched {
-		return nil
+		return v.Outcome, nil
 	}
 	tr := rb.Binding.Spec.Chat.Triggers[v.Trigger]
 	match := trigger.Match{Binding: r.Binding, Index: v.Trigger, Fields: v.Fields, Thread: tr.Thread, PromptTemplate: tr.PromptTemplate, Message: m}
@@ -462,7 +472,7 @@ func (r *Report) runMessage(rb config.ResolvedBinding, replay *trigger.Replay, i
 	}
 	if match.Closes() { // the intake's own rule: it starts no turn, and renders none
 		r.Verdict.Thread.Closes = true
-		return nil
+		return v.Outcome, nil
 	}
 	var notEvaluated []string
 	if format == FormatSlackJSON {
@@ -472,14 +482,14 @@ func (r *Report) runMessage(rb config.ResolvedBinding, replay *trigger.Replay, i
 		notEvaluated = append(notEvaluated, "cooldown")
 	}
 	r.firstTurn(match, link, append(notEvaluated, "rate limits", "daily cap", "session state"))
-	return nil
+	return v.Outcome, nil
 }
 
 // verdict is the report of v, the verdict on m, whose triggers of the input's type are those of typ (no personMessage trigger is tried on
 // a bot's message). fields are a webhook event's decoded fields, which say which a miss read from an absent header.
 func (r *Report) verdict(rb config.ResolvedBinding, v trigger.ReplayVerdict, m chat.Inbound, typ v1alpha1.TriggerType, fields map[string]FieldReport) *VerdictReport {
 	triggers := rb.Binding.Spec.Chat.Triggers
-	out := &VerdictReport{Outcome: string(v.Outcome), Why: make([]Miss, 0, len(v.Misses))}
+	out := &VerdictReport{Why: make([]Miss, 0, len(v.Misses))}
 	for _, tr := range triggers {
 		if tr.Type == typ {
 			out.TriggerCount++

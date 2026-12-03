@@ -35,6 +35,8 @@ type Report struct {
 	// FirstTurn is the turn a match starts, or why it does not. Null when nothing matched, and for a close (ThreadReport.Closes), whose
 	// prompt the broker never renders.
 	FirstTurn *FirstTurnReport `json:"firstTurn"`
+	// Outcome is what the input came to, in the word an expect names: the one answer of the run. Null on a report of problems only.
+	Outcome *OutcomeReport `json:"outcome"`
 	// Agent is the agent check (CheckAgent), which Run does not make: null in Run's report, for the caller to fill.
 	Agent *AgentReport `json:"agent"`
 	// Expect compares the input's outcome with the expect it was given. Null when none was.
@@ -147,22 +149,21 @@ type TriedValue struct {
 	Problem string `json:"problem"`
 }
 
-// VerdictReport is what the Binding's triggers made of the input, by the intake's own matcher.
+// VerdictReport is what the Binding's triggers made of the input, by the intake's own matcher: the trigger that took it or, when none
+// did, why. What the input came to is Report.Outcome, since an input that a trigger takes may start no turn (ThreadReport.Closes,
+// FirstTurnReport.Refused).
 type VerdictReport struct {
-	// Outcome is matched, unmatched, excluded, other_bot or ignored. It is the triggers' verdict alone: a match may still start no turn
-	// (ThreadReport.Closes, FirstTurnReport.Refused).
-	Outcome string `json:"outcome"`
 	// Reason says why a message is ignored: ReasonThreadReply or ReasonDropped. Empty for any other outcome.
 	Reason string `json:"reason"`
 	// TriggerCount is how many triggers of the input's type the Binding has (botMessage for a message, webhookEvent for an event):
 	// the ones tried, in order, the first match winning. It is 0 for a Binding that takes no bot's post, whose outcome is other_bot.
 	TriggerCount int `json:"triggerCount"`
-	// Trigger and Type are the index in chat.triggers and the type of the trigger that matched, and Fields the values it extracted.
-	// Null unless matched.
+	// Trigger and Type are the index in chat.triggers and the type of the trigger that took the input, and Fields the values it
+	// extracted. Null when none did.
 	Trigger *int              `json:"trigger"`
 	Type    *string           `json:"type"`
 	Fields  map[string]string `json:"fields"`
-	// Thread is the thread the turn would belong to. Null unless matched.
+	// Thread is the thread the turn would belong to. Null when no trigger took the input.
 	Thread *ThreadReport `json:"thread"`
 	// NotEvaluated lists what try cannot know, when a turn would start: "cooldown" (a message trigger with thread.by), "rate limits",
 	// "daily cap", "session state", and "own post" (a Slack message's JSON, whose sender may be Agent Kourier itself). Null when no
@@ -233,10 +234,22 @@ type Refusal struct {
 	Reason string `json:"reason"`
 }
 
+// OutcomeReport is what an input came to: the one word for it, which an expect is compared with, and the trigger that took the input.
+type OutcomeReport struct {
+	// Word is one of samples.Outcomes: for an input that a trigger took, matched when a turn would start, closed for a close and refused
+	// for a refused first turn; for one that none took, the triggers' verdict; and for one that no trigger saw, the connection's drop, or
+	// other_channel for an event of a channel other than the Binding's.
+	Word string `json:"word"`
+	// Trigger is the index in chat.triggers of the trigger that took the input. Null when none did.
+	Trigger *int `json:"trigger"`
+}
+
 // AgentReport is the agent check: the card fetch the Binding's BackendReachable condition makes, from here.
 type AgentReport struct {
-	// Checked says the card was asked for.
+	// Checked is always true: the check ran.
 	Checked bool `json:"checked"`
+	// TurnSent is always false: the check sends the agent no turn and no message.
+	TurnSent bool `json:"turnSent"`
 	// URL is the backend URL the check used, and BackendURL the AgentBackend's; URLReplaced says AgentRequest.AgentURL replaced it.
 	URL         string `json:"url"`
 	URLReplaced bool   `json:"urlReplaced"`
@@ -248,8 +261,9 @@ type AgentReport struct {
 	// TokenFile is: the token's or an AgentBackend header's. The check reads the token first, so the token was read when this names
 	// another file. Null on any other reason, and when what failed is no Secret.
 	UnreadableFile *string `json:"unreadableFile"`
-	// Reason and Message are the check's, verbatim: what the Binding's BackendReachable condition will say. Cause is the redacted
-	// cause the broker keeps out of the condition, for the log only; empty when there is none.
+	// Reason and Message are the check's: what the Binding's BackendReachable condition will say, word for word but for the pointer to
+	// the operator's log that ends some of its messages, which is left out of Message. Cause is the redacted cause that log has and the
+	// condition does not; empty when there is none.
 	Reason  string `json:"reason"`
 	Message string `json:"message"`
 	Cause   string `json:"cause"`
@@ -266,15 +280,25 @@ type CardReport struct {
 
 // ExpectReport compares the input's outcome with what was expected.
 type ExpectReport struct {
-	// Want is the expect: the request's, else the input's own.
+	// Want is the expect: the request's, else the input's own. From says which: ExpectFromSample, ExpectFromCase or ExpectFromFlag.
 	Want ExpectWant `json:"want"`
+	From string     `json:"from"`
 	// Held says the input came to what was expected; Mismatches says how it did not ("outcome: want matched, got refused",
 	// "trigger: want 1, got 0", and a line for each field that differs, "field state: want "FIRING", got none"), and is empty when it
-	// held (Report.Mismatches). The outcome compared is the verdict's, or the decode's when no trigger saw the input ("other_channel" for an
-	// event of another channel), but for a match that starts no turn: "closed" for a close and "refused" for a refused first turn.
+	// held (Report.Mismatches). What is compared is Report.Outcome, its word and its trigger, and the fields.
 	Held       bool     `json:"held"`
 	Mismatches []string `json:"mismatches"`
 }
+
+// Where an expect came from, ExpectReport.From.
+const (
+	// ExpectFromSample is the expect of a built-in sample (Input.Expect).
+	ExpectFromSample = "sample"
+	// ExpectFromCase is the expect block of a message case.
+	ExpectFromCase = "case"
+	// ExpectFromFlag is RunRequest.Expect: the --expect flag's.
+	ExpectFromFlag = "flag"
+)
 
 // ExpectWant is an expect as the report shows it.
 type ExpectWant struct {
@@ -285,7 +309,7 @@ type ExpectWant struct {
 
 // TurnStarts says whether the input would start a turn: a trigger matched, the message is no close, and its first turn was rendered.
 func (r *Report) TurnStarts() bool {
-	return r.Verdict != nil && r.Verdict.Outcome == outcomeMatched && r.FirstTurn != nil && r.FirstTurn.Refused == nil
+	return r.Outcome != nil && r.Outcome.Word == outcomeMatched
 }
 
 // The parts of a request a Problem can be in.
@@ -318,6 +342,9 @@ type Problem struct {
 	// Reason is the broker's reason for refusing the Binding (config.RejectionReason, "UnsupportedOnPlatform"), for a problem the
 	// resolution found; empty otherwise.
 	Reason string `json:"reason"`
+	// SecretFile is, for a problem of PartSecrets about one Secret, that Secret's file under the secrets directory, laid out as
+	// AgentReport.TokenFile is; empty otherwise.
+	SecretFile string `json:"secretFile"`
 }
 
 // InputError is a request that cannot be run as it is: every problem found with its config, Binding, input or URLs. It is a problem

@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -108,6 +110,13 @@ func TestTryExitCodes(t *testing.T) {
 				if got.code != want || got.stderr != "" {
 					t.Errorf("exit code %d, stderr %q; want %d\n%s", got.code, got.stderr, want, got.stdout)
 				}
+				// Every run with --agent says that no turn was sent, whatever the input and the check come to; one without it does not.
+				if strings.Contains(got.stdout, "\nno turn was sent: --agent checks the agent card only\nagent    ") != (agent != "no agent check") {
+					t.Errorf("the text does not say of the agent check alone that no turn was sent:\n%s", got.stdout)
+				}
+				if a := runJSON(t, append([]string{"try"}, args...)...).Agent; (a != nil) != (agent != "no agent check") || a != nil && a.TurnSent {
+					t.Errorf("agent = %+v; want a check that sent no turn with --agent, and none without", a)
+				}
 				if strings.Contains(got.stdout, "first turn (") != (tc.input == "turn") {
 					t.Errorf("the input is not one that starts %s:\n%s", tc.input, got.stdout)
 				}
@@ -141,22 +150,101 @@ func TestTryExpectsAnInputThatATriggerTookAndThatStartsNoTurn(t *testing.T) {
 		code int
 		want string
 	}{
-		{"a case that expects closed", []string{"--config", sreConfig, "--sample", "alertmanager/resolved"}, exitOK, "\nexpect   as expected (closed, trigger 0, fields alertname, key, state)\n"},
-		{"--expect closed:0", []string{"--config", sreConfig, "--sample", "alertmanager/resolved", "--expect", "closed:0"}, exitOK, "\nexpect   as expected (closed, trigger 0)\n"},
+		{"a sample that expects closed", []string{"--config", sreConfig, "--sample", "alertmanager/resolved"}, exitOK, "\nexpect   from the sample: as expected (closed, trigger 0, fields alertname, key, state)\n"},
+		{"--expect closed:0", []string{"--config", sreConfig, "--sample", "alertmanager/resolved", "--expect", "closed:0"}, exitOK, "\nexpect   from --expect: as expected (closed, trigger 0)\n"},
 		{"--expect matched of a close", []string{"--config", sreConfig, "--sample", "alertmanager/resolved", "--expect", "matched:0"}, exitNoTurn,
-			"\nexpect   mismatch: outcome: want matched, got closed\n"},
-		{"a case that expects refused", []string{"--config", sreConfig, "--input", refused}, exitOK, "\nexpect   as expected (refused, trigger 0, fields alertname, key, state)\n"},
+			"\nexpect   from --expect: mismatch: outcome: want matched, got closed\n"},
+		{"a case that expects refused", []string{"--config", sreConfig, "--input", refused}, exitOK, "\nexpect   from the case: as expected (refused, trigger 0, fields alertname, key, state)\n"},
 		{"a case that expects matched of a refused turn", []string{"--config", sreConfig, "--input", stillMatched}, exitNoTurn,
-			"\nexpect   mismatch: outcome: want matched, got refused\n"},
-		{"--expect refused:0 of an event", append(badSHA, "--expect", "refused:0"), exitOK, "\nexpect   as expected (refused, trigger 0)\n"},
+			"\nexpect   from the case: mismatch: outcome: want matched, got refused\n"},
+		{"--expect refused:0 of an event", append(badSHA, "--expect", "refused:0"), exitOK, "\nexpect   from --expect: as expected (refused, trigger 0)\n"},
 		{"a case with another field", []string{"--config", sreConfig, "--input", tryFile(t, messageCase(t, "alertmanager/firing", "fields: {state: FIRING", "fields: {state: RESOLVED"))},
-			exitNoTurn, "\nexpect   mismatch: field state: want \"RESOLVED\", got \"FIRING\"\n"},
+			exitNoTurn, "\nexpect   from the case: mismatch: field state: want \"RESOLVED\", got \"FIRING\"\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := tryRun(t, tc.args...); got.code != tc.code || !strings.Contains(got.stdout, tc.want) {
 				t.Errorf("exit code %d, stderr %q, stdout\n%s\nwant %d and %q", got.code, got.stderr, got.stdout, tc.code, tc.want)
 			}
 		})
+	}
+}
+
+// Every outcome word is the report's one outcome, in the text and in the JSON, with the trigger that took the input when one did, for a run
+// with no expect; the same word given to --expect holds, and the verdict has no outcome of its own.
+func TestTryEveryOutcome(t *testing.T) {
+	firing := func(pairs ...string) []string {
+		message, _, _ := strings.Cut(messageCase(t, "alertmanager/firing", pairs...), "expect:") // the case with no expect, its last key
+		return []string{"--config", sreConfig, "--input", tryFile(t, message)}
+	}
+	github := func(body string) []string {
+		return []string{"--config", githubConfig, "--body", tryFile(t, body), "--header", "X-GitHub-Event: pull_request"}
+	}
+	pr := func(pairs ...string) []string { return github(edited(t, prBody, pairs...)) }
+	inputs := tryGoldens + "/inputs/"
+	const none = -1
+	covered := map[samples.Outcome]bool{}
+	for _, tc := range []struct {
+		word    samples.Outcome
+		args    []string
+		trigger int
+	}{
+		{samples.OutcomeMatched, pr(), 0},
+		{samples.OutcomeMatched, firing(), 0},
+		{samples.OutcomeClosed, firing("[FIRING:1]", "[RESOLVED]", "FIRING (1)", "RESOLVED"), 0},
+		{samples.OutcomeRefused, github(edited(t, inputs+"badsha.json")), 0},
+		{samples.OutcomeRefused, firing("- KubePodCrashLooping'", "- Kube Pod'"), 0},
+		{samples.OutcomeUnmatched, pr(`"opened"`, `"labeled"`), none},
+		{samples.OutcomeUnmatched, firing("receiver=slack-critical", "receiver=other"), none},
+		{samples.OutcomeExcluded, pr(`"draft":false`, `"draft":true`), none},
+		{samples.OutcomeExcluded, firing("- KubePodCrashLooping'", "- Watchdog'"), none},
+		{samples.OutcomeOtherBot, firing("B0REPLACEME", "B0OTHER"), none},
+		{samples.OutcomeIgnored, firing("message:\n", "message:\n  inThread: true\n"), none},
+		{samples.OutcomeIgnored, pr(`"login"`, `"gone"`), none},
+		{samples.OutcomeSelf, github(edited(t, inputs+"own.json")), none},
+		{samples.OutcomeUnmapped, pr(`"full_name"`, `"gone"`), none},
+		{samples.OutcomeMalformed, github("[]"), none},
+		{samples.OutcomeOtherChannel, github(edited(t, inputs+"other.json")), none},
+	} {
+		covered[tc.word] = true
+		t.Run(string(tc.word)+"/"+tc.args[2], func(t *testing.T) {
+			got := tryRun(t, tc.args...)
+			line, flag, code := "\noutcome  "+string(tc.word), string(tc.word), exitNoTurn
+			if tc.trigger != none {
+				line, flag = fmt.Sprintf("%s by trigger %d", line, tc.trigger), fmt.Sprintf("%s:%d", flag, tc.trigger)
+			}
+			if tc.word == samples.OutcomeMatched {
+				code = exitOK
+			}
+			if got.code != code || strings.Count(got.stdout, "outcome") != 1 || !strings.Contains(got.stdout, line+"\n") {
+				t.Errorf("exit code %d, stderr %q, stdout\n%s\nwant %d and the one line %q", got.code, got.stderr, got.stdout, code, line)
+			}
+			if held := tryRun(t, append(tc.args, "--expect", flag)...); held.code != exitOK || !strings.Contains(held.stdout, line+"\nexpect   from --expect: as expected (") {
+				t.Errorf("--expect %s: exit code %d, stderr %q, stdout\n%s", flag, held.code, held.stderr, held.stdout)
+			}
+			var r struct {
+				Outcome map[string]any
+				Verdict map[string]any
+			}
+			out := tryRun(t, append(tc.args, "--json")...)
+			if err := json.Unmarshal([]byte(out.stdout), &r); err != nil {
+				t.Fatalf("%v: %s%s", err, out.stdout, out.stderr)
+			}
+			want := map[string]any{"word": string(tc.word), "trigger": nil}
+			if tc.trigger != none {
+				want["trigger"] = float64(tc.trigger)
+				if r.Verdict["trigger"] != want["trigger"] {
+					t.Errorf("verdict.trigger = %v; want the outcome's %v", r.Verdict["trigger"], want["trigger"])
+				}
+			}
+			if _, ok := r.Verdict["outcome"]; ok || !reflect.DeepEqual(r.Outcome, want) {
+				t.Errorf("outcome = %v (verdict.outcome is there: %t); want %v alone", r.Outcome, ok, want)
+			}
+		})
+	}
+	for _, o := range samples.Outcomes() {
+		if !covered[o] {
+			t.Errorf("no input comes to %s", o)
+		}
 	}
 }
 
@@ -169,7 +257,7 @@ func TestTryExpectMismatchValuesAreCut(t *testing.T) {
 	got := tryRun(t, "--config", sreConfig, "--input", file)
 	_, after, _ := strings.Cut(got.stdout, "\nexpect ")
 	text := strings.Join(strings.Fields(after), " ")
-	if want := `mismatch: field alertname: want "b [31m` + strings.Repeat("b", tryValueWidth-7) + `…", got "` + shown + `"`; text != want || got.code != exitNoTurn {
+	if want := `from the case: mismatch: field alertname: want "b [31m` + strings.Repeat("b", tryValueWidth-7) + `…", got "` + shown + `"`; text != want || got.code != exitNoTurn {
 		t.Errorf("exit code %d, expect\n%s\nwant %d,\n%s", got.code, text, exitNoTurn, want)
 	}
 	whole := runJSON(t, "try", "--config", sreConfig, "--input", file).Expect.Mismatches
@@ -200,10 +288,13 @@ func TestTryTextSaysWhatStoppedTheTurn(t *testing.T) {
 		want []string
 		not  string
 	}{
-		{"a close", append(sre, "--sample", "alertmanager/resolved"), []string{"  outcome    matched by trigger 0 (botMessage)\n",
-			"\nno turn: the message is a close: its fields satisfy closeWhen (state RESOLVED), so the broker starts no turn and closes\n         the key's open thread, if there is one (not evaluated)\n"}, "first turn"},
+		{"a close", append(sre, "--sample", "alertmanager/resolved"), []string{"\n  trigger 0 (botMessage) takes it\n",
+			"\nno turn: the message is a close: its fields satisfy closeWhen (state RESOLVED), so the broker starts no turn. If the\n" +
+				"         key's thread is open and its turn started, the broker posts \"Resolved at <time>.\" in it and closes it;\n" +
+				"         otherwise it posts nothing. try does not know which.\noutcome  closed by trigger 0\nexpect   "}, "first turn"},
 		{"a close with an empty key", []string{"--config", emptyKey, "--sample", "alertmanager/resolved"}, []string{
-			"\nno turn: the message is a close: its fields satisfy closeWhen (alertname KubePodCrashLooping, state RESOLVED), so the\n         broker starts no turn; its key is empty, so there is no thread to close\n"}, "not sent: "},
+			"\nno turn: the message is a close: its fields satisfy closeWhen (alertname KubePodCrashLooping, state RESOLVED), so the\n" +
+				"         broker starts no turn. Its key is empty, so there is no thread to close, and the broker posts nothing.\n"}, "not sent: "},
 		{"a refused value names its characters", append(sre, "--input", tryFile(t, messageCase(t, firing, "- KubePodCrashLooping'", "- Kube Pod'"))), []string{
 			"\nfirst turn refused: the template reads .Fields.alertname, which holds a character other than ASCII letters, digits and \"_.-:\"; no turn starts\n"}, "allowed set"},
 		{"no channel", append(github, "--body", tryFile(t, edited(t, prBody, `"full_name"`, `"gone"`))), []string{
@@ -218,13 +309,17 @@ func TestTryTextSaysWhatStoppedTheTurn(t *testing.T) {
 		{"a value a later one replaced", append(github, "--body", tryFile(t, edited(t, prBody, `"number":42,"pull_request"`, `"issue":{"number":43},"pull_request"`, `"number":42`, `"number":"4 2"`))), []string{
 			`  number    id    /issue/number           43  (passed over /pull_request/number: "4 2" holds a character other than ASCII letters, digits and _.-:/)`}, ""},
 		{"no bot trigger", []string{"--config", promptConfig, "--input", chatCase}, []string{
-			"\ntriggers (0), first match wins\n  outcome  other_bot: the Binding has no botMessage trigger\n"}, ""},
+			"\ntriggers (0), first match wins\n  the Binding has no botMessage trigger\n"}, ""},
 		{"a bot no trigger names", append(sre, "--input", tryFile(t, messageCase(t, firing, "B0REPLACEME", "B0OTHER"))), []string{
-			"  outcome  other_bot\n"}, "no botMessage trigger"},
+			"\ntriggers (1), first match wins\n  no botMessage trigger names the sender\n"}, "the Binding has no"},
 		{"a reply in a thread", append(sre, "--input", tryFile(t, messageCase(t, firing, "message:\n", "message:\n  inThread: true\n"))), []string{
-			"  outcome  ignored: a bot's reply in a thread, on which no botMessage trigger is tried\n"}, ""},
+			"\n  a bot's reply in a thread, on which no botMessage trigger is tried\n"}, ""},
 		{"a message the adapter drops", append(sre, "--body", tryFile(t, `{"type":"message","subtype":"channel_join","user":"U1","text":"joined","ts":"1700000000.000200"}`)), []string{
-			"  outcome  ignored: the Slack adapter drops the message before any trigger sees it (a subtype it does not read, or nothing to read)\n"}, ""},
+			"\n  the Slack adapter drops the message before any trigger sees it (a subtype it does not read, or nothing to read)\n"}, ""},
+		{"a header's field names the flag that gives it", []string{"--config", githubConfig, "--body", prBody}, []string{
+			"\n    NAME      KIND  SOURCE                  VALUE\n" +
+				"    event     id    header X-GitHub-Event   -   header X-GitHub-Event is absent from the input (add --header 'X-GitHub-Event: <value>' to a --body)\n",
+			"\n  trigger 0: match event '^pull_request$': header X-GitHub-Event is absent from the input (add --header 'X-GitHub-Event: <value>' to a --body)\n"}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := tryRun(t, tc.args...)
@@ -237,6 +332,31 @@ func TestTryTextSaysWhatStoppedTheTurn(t *testing.T) {
 				t.Errorf("stdout\n%s\nwant no %q in it", got.stdout, tc.not)
 			}
 		})
+	}
+}
+
+// A missing --secrets names the file of each Secret to create, from the identity's own references, and the permissions it must have: the
+// file made as it says is the one that the check reads.
+func TestTryMissingSecretsNamesTheFileToCreate(t *testing.T) {
+	args := []string{"--config", githubConfig, "--sample", "github/pull_request.opened", "--agent", "--agent-url", newTryAgent(t, true, tryToken)}
+	got := tryRun(t, args...)
+	want := "agent-kourier try: --secrets: the Binding reads Secret acme-webhooks/github-review-agent-bearer, and no secrets were given; " +
+		"give --secrets <dir>, with the value in <dir>/" + tokenFile + ", a regular file that gives the group and others no permission (chmod 600)\n"
+	if got.code != exitUsage || got.stderr != want {
+		t.Errorf("exit code %d, stderr %q; want %d, %q", got.code, got.stderr, exitUsage, want)
+	}
+	report := tryRun(t, append(args, "--json")...)
+	var r tryout.Report
+	if err := json.Unmarshal([]byte(report.stdout), &r); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Problems) != 1 || r.Problems[0].SecretFile != tokenFile {
+		t.Errorf("problems = %+v; want one that names the file %s", r.Problems, tokenFile)
+	}
+	secrets := t.TempDir()
+	writeSecret(t, secrets, r.Problems[0].SecretFile, 0o600, tryToken)
+	if got := tryRun(t, append(args, "--secrets", secrets)...); got.code != exitOK || !strings.Contains(got.stdout, "\nagent    OK: ") {
+		t.Errorf("with the file: exit code %d\n%s%s", got.code, got.stdout, got.stderr)
 	}
 }
 
@@ -276,9 +396,9 @@ func TestTryHelp(t *testing.T) {
 		"excluded":  {[]string{"--config", githubConfig, "--sample", "github/pull_request.draft"}, true},
 		"other_bot": {[]string{"--config", sreConfig, "--input", tryFile(t, messageCase(t, "alertmanager/firing", "B0REPLACEME", "B0OTHER"))}, false},
 	} {
-		v := runJSON(t, append([]string{"try"}, tc.args...)...).Verdict
-		if v.Outcome != name || (len(v.Why) > 0) != tc.why || tc.why && len(v.Why) != v.TriggerCount {
-			t.Errorf("%s: why = %+v of %d triggers; --help says each trigger is there when the input is unmatched or excluded", v.Outcome, v.Why, v.TriggerCount)
+		r := runJSON(t, append([]string{"try"}, tc.args...)...)
+		if v := r.Verdict; r.Outcome.Word != name || (len(v.Why) > 0) != tc.why || tc.why && len(v.Why) != v.TriggerCount {
+			t.Errorf("%s: why = %+v of %d triggers; --help says each trigger is there when the input is unmatched or excluded", r.Outcome.Word, v.Why, v.TriggerCount)
 		}
 	}
 }
