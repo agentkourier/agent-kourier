@@ -27,8 +27,9 @@ high-severity OpenSSL vulnerabilities. Agent Kourier's chart values, its CRDs, i
 - **Where it runs.** It is a subcommand of the `agent-kourier` binary, the entrypoint of the release's image, or
   `go run ./cmd/agent-kourier try` from a checkout. It reads the `.yaml` and `.yml` files of `--config` and resolves
   them as the broker does: a Binding the broker would refuse is refused, with the broker's reason, and nothing is tried.
-- **Built-in samples.** `--samples` lists them, `--sample <name>` runs one with its recipe's Binding, headers and
-  expect, and `--print-sample` writes one out for you to edit. They are inputs of the shipped recipes, ones a trigger
+- **Built-in samples.** `--samples` lists them, `--sample <name>` runs one against `--config` with its
+  recipe's Binding name, headers and expect, and `--print-sample <name>`, which takes no other option, writes one out
+  for you to edit. They are inputs of the shipped recipes, ones a trigger
   takes and ones a rule turns away: Alertmanager's and a CI bot's posts in Slack, and GitHub, Bitbucket Cloud, Jira Cloud
   and Linear deliveries ([Recipes](how-to/recipes.md)).
 - **Check several inputs at once.** `--expect <outcome>[:<trigger>]` says what an input should come to, such as
@@ -48,8 +49,8 @@ high-severity OpenSSL vulnerabilities. Agent Kourier's chart values, its CRDs, i
 - **What it cannot check.** The signature and its timestamp window, rate limits, the daily cap, session state, a
   message trigger's cooldown, whether a key's thread is open, and the broker's network path to the agent. Only bot
   messages and webhook deliveries can be tried: person messages, mentions and Microsoft Teams messages cannot.
-- **Its bounds.** A body of up to 1 MiB, the chat listener's own bound, a case file of up to 2 MiB, at most 64 headers
-  of up to 8 KiB each, and a config of at most 256 files and 16 MiB. An input or config past one is refused (exit `2`)
+- **Its bounds.** A body of up to 1 MiB, the chat listener's own bound, a case file of up to 2 MiB, at most 64 headers,
+  each value up to 8 KiB, and a config of at most 256 files and 16 MiB. An input or config past one is refused (exit `2`)
   ([Limits](reference/limits.md#try-an-input-before-you-go-live)).
 
 ### The recipes' agent images: OpenSSL 4.0.4
