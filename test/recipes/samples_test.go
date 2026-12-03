@@ -41,8 +41,9 @@ func samplesByRecipe(all []tryout.BuiltinSample, recipes []string) (map[string][
 // agent-kourier try, over the files of the recipe's kourier/ directory. It reports each sample whose expect does not hold,
 // naming the sample and how it differs, and each the engine refuses. It also reports each botMessage and webhookEvent
 // trigger of a Binding of set, the recipe's loaded kourier/ directory, that no sample expects to match (matched:<index>):
-// the coverage is per trigger. A Binding whose ChatConnection is on a platform try takes no input for (teams) is exempt,
-// and logf says so. ran says a sample was tried. set is only read.
+// the coverage is per trigger, and a sample that expects closed or refused shows no turn of its trigger, so it covers none.
+// A Binding whose ChatConnection is on a platform try takes no input for (teams) is exempt, and logf says so. ran says a
+// sample was tried. set is only read.
 func checkSamples(ctx context.Context, dir string, set *config.Set, inputs []tryout.Input, logf func(format string, args ...any)) (ran bool, err error) {
 	type triggerOf struct {
 		binding string
@@ -98,8 +99,8 @@ func checkSamples(ctx context.Context, dir string, set *config.Set, inputs []try
 	return len(inputs) > 0, errors.Join(errs...)
 }
 
-// mismatchOf says how the run of r differs from its expect, in the words of the trigger evals: the expect's mismatches, then
-// where each trigger turned the input away, if it was turned away.
+// mismatchOf says how the run of r differs from its expect: the expect's mismatches, then where each trigger turned the input
+// away, if it was turned away.
 func mismatchOf(r *tryout.Report) string {
 	diffs := slices.Clone(r.Expect.Mismatches)
 	if r.Verdict != nil && len(r.Verdict.Why) > 0 {
@@ -171,6 +172,20 @@ expect:
   fields: {state: FIRING, alertname: KubePodCrashLooping, key: KubePodCrashLooping shop}
 `)}
 
+// resolvedAlert is firingAlert's alert resolved: trigger 1 takes it and closes on it, so no turn starts.
+var resolvedAlert = tryout.Input{Source: "fixture/resolved", Case: []byte(`
+binding: recipe/alerts
+message:
+  bot: B0REPLACEME
+  title: 'RESOLVED - KubePodCrashLooping'
+  link: 'https://alertmanager.example.com/#/alerts?receiver=slack-critical'
+  fallback: '[RESOLVED] KubePodCrashLooping shop (checkout-7d9f8b6c5-x2x4k critical) | https://alertmanager.example.com/#/alerts?receiver=slack-critical'
+expect:
+  outcome: closed
+  trigger: 1
+  fields: {state: RESOLVED, alertname: KubePodCrashLooping, key: KubePodCrashLooping shop}
+`)}
+
 // TestCheckSamples runs the sample check on fixtures: recipes whose samples pass and cover every trigger, a recipe with a
 // trigger no sample covers, and samples whose expect does not hold, each reported with the sample and how it differs.
 func TestCheckSamples(t *testing.T) {
@@ -186,6 +201,12 @@ func TestCheckSamples(t *testing.T) {
 	}{
 		{name: "every trigger covered", fixture: "webhook-no-sample", samples: []tryout.Input{opened, commented}, wantRan: true},
 		{name: "a message case covers its trigger", fixture: "evals-pass", samples: []tryout.Input{firingAlert}, wantRan: true},
+		{name: "a close beside its fire", fixture: "evals-pass", samples: []tryout.Input{firingAlert, resolvedAlert}, wantRan: true},
+		{
+			name: "a close holds and covers no trigger", fixture: "evals-pass", samples: []tryout.Input{resolvedAlert}, wantRan: true,
+			want:    []string{"evals-pass: Binding recipe/alerts: trigger 1 (botMessage) has no sample that expects matched:1"},
+			wantNot: []string{"fixture/resolved"},
+		},
 		{
 			name: "one trigger not covered", fixture: "webhook-no-sample", samples: []tryout.Input{opened}, wantRan: true,
 			want:    []string{"webhook-no-sample: Binding recipe/events: trigger 1 (webhookEvent) has no sample that expects matched:1"},
@@ -209,7 +230,7 @@ func TestCheckSamples(t *testing.T) {
 			},
 			want: []string{
 				"sample-mismatch: sample fixture/wip (Binding recipe/events): outcome: want matched, got excluded; why: trigger 0: exclude title",
-				"sample-mismatch: sample fixture/fields (Binding recipe/events): fields: want map[event:opened number:8 title:Retry posts], got map[event:opened number:7 title:Retry posts]",
+				"sample-mismatch: sample fixture/fields (Binding recipe/events): field number: want \"8\", got \"7\"",
 				"sample-mismatch: sample fixture/trigger (Binding recipe/events): trigger: want 1, got 0",
 			},
 			wantNot: []string{"fixture/opened", "has no sample"},

@@ -15,6 +15,7 @@ $ agent-kourier try --config examples/recipes/webhook-github/kourier/ --binding 
   "decode": {
     "outcome": "accepted",
     "reason": "",
+    "droppedOn": null,
     "channel": "acme/widgets",
     "bindingChannel": "acme/widgets",
     "channelMatched": true,
@@ -148,6 +149,7 @@ $ agent-kourier try --config examples/recipes/webhook-github/kourier/ --binding 
   },
   "verdict": {
     "outcome": "unmatched",
+    "reason": "",
     "triggerCount": 2,
     "trigger": null,
     "type": null,

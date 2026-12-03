@@ -32,7 +32,8 @@ type Report struct {
 	// Verdict is what the Binding's triggers made of the input. Null when no trigger saw it: a webhook event the connection dropped,
 	// or one of a channel other than the Binding's.
 	Verdict *VerdictReport `json:"verdict"`
-	// FirstTurn is the turn a match starts, or why it does not. Null when nothing matched.
+	// FirstTurn is the turn a match starts, or why it does not. Null when nothing matched, and for a close (ThreadReport.Closes), whose
+	// prompt the broker never renders.
 	FirstTurn *FirstTurnReport `json:"firstTurn"`
 	// Agent is the agent check (CheckAgent), which Run does not make: null in Run's report, for the caller to fill.
 	Agent *AgentReport `json:"agent"`
@@ -92,6 +93,10 @@ type DecodeReport struct {
 	// step's reason (schema, depth, duplicate_key, no_channel, no_actor, bad_id, no_thread); empty for accepted and self.
 	Outcome string `json:"outcome"`
 	Reason  string `json:"reason"`
+	// DroppedOn is what the step that dropped the event read, as the connection's spec names it: the JSON Pointers of channel.from
+	// (no_channel) or actor.from (no_actor), in order, or the name of the thread's field (no_thread, bad_id). Null for any other
+	// outcome and reason.
+	DroppedOn []string `json:"droppedOn"`
 	// Channel is the event's channel, once the connection found one, and BindingChannel the Binding's chat.channel. ChannelMatched
 	// says they are the same, so that the Binding's triggers see the event.
 	Channel        string `json:"channel"`
@@ -128,7 +133,8 @@ type FieldReport struct {
 	Invalid bool `json:"invalid"`
 	// AbsentHeader says the field reads a header that the input does not have.
 	AbsentHeader bool `json:"absentHeader"`
-	// Tried lists, in order, each value of an id field that failed the id check.
+	// Tried lists, in order, each value of an id field that failed the id check and was passed over, for the value after them or, when
+	// Invalid, for none.
 	Tried []TriedValue `json:"tried"`
 }
 
@@ -143,10 +149,13 @@ type TriedValue struct {
 
 // VerdictReport is what the Binding's triggers made of the input, by the intake's own matcher.
 type VerdictReport struct {
-	// Outcome is matched, unmatched, excluded, other_bot, ignored or person.
+	// Outcome is matched, unmatched, excluded, other_bot or ignored. It is the triggers' verdict alone: a match may still start no turn
+	// (ThreadReport.Closes, FirstTurnReport.Refused).
 	Outcome string `json:"outcome"`
+	// Reason says why a message is ignored: ReasonThreadReply or ReasonDropped. Empty for any other outcome.
+	Reason string `json:"reason"`
 	// TriggerCount is how many triggers of the input's type the Binding has (botMessage for a message, webhookEvent for an event):
-	// the ones tried, in order, the first match winning.
+	// the ones tried, in order, the first match winning. It is 0 for a Binding that takes no bot's post, whose outcome is other_bot.
 	TriggerCount int `json:"triggerCount"`
 	// Trigger and Type are the index in chat.triggers and the type of the trigger that matched, and Fields the values it extracted.
 	// Null unless matched.
@@ -163,6 +172,15 @@ type VerdictReport struct {
 	Why []Miss `json:"why"`
 }
 
+// The reasons of an ignored message, VerdictReport.Reason.
+const (
+	// ReasonThreadReply is a bot's reply inside a thread, on which no botMessage trigger is tried.
+	ReasonThreadReply = "thread_reply"
+	// ReasonDropped is a message the Slack adapter drops before any trigger sees it: one of a subtype it does not read, or with nothing
+	// to read in it.
+	ReasonDropped = "dropped"
+)
+
 // ThreadReport is the thread a match's turn would belong to.
 type ThreadReport struct {
 	// By is "connection" for a webhook event (the connection's thread), "key" for a message trigger with thread.by key, and
@@ -178,6 +196,9 @@ type ThreadReport struct {
 	Value string `json:"value"`
 	// CloseWhen is the trigger's thread.closeWhen, for By key; null otherwise.
 	CloseWhen map[string]string `json:"closeWhen"`
+	// Closes says the message's fields satisfy CloseWhen: the broker starts no turn for it, whatever the state of the key's thread, and
+	// closes that thread if it is open, which try cannot know.
+	Closes bool `json:"closes"`
 }
 
 // Miss is where one trigger turned the input away.
@@ -247,8 +268,10 @@ type CardReport struct {
 type ExpectReport struct {
 	// Want is the expect: the request's, else the input's own.
 	Want ExpectWant `json:"want"`
-	// Held says the outcome is the one expected; Mismatches says how it is not, in the words of a recipe's trigger evals
-	// ("trigger: want 1, got 0"), and is empty when it held.
+	// Held says the input came to what was expected; Mismatches says how it did not ("outcome: want matched, got refused",
+	// "trigger: want 1, got 0", and a line for each field that differs, "field state: want "FIRING", got none"), and is empty when it
+	// held (Report.Mismatches). The outcome compared is the verdict's, or the decode's when no trigger saw the input ("other_channel" for an
+	// event of another channel), but for a match that starts no turn: "closed" for a close and "refused" for a refused first turn.
 	Held       bool     `json:"held"`
 	Mismatches []string `json:"mismatches"`
 }
@@ -260,7 +283,7 @@ type ExpectWant struct {
 	Fields  map[string]string `json:"fields"`
 }
 
-// TurnStarts says whether the input would start a turn: a trigger matched and its first turn was rendered.
+// TurnStarts says whether the input would start a turn: a trigger matched, the message is no close, and its first turn was rendered.
 func (r *Report) TurnStarts() bool {
 	return r.Verdict != nil && r.Verdict.Outcome == outcomeMatched && r.FirstTurn != nil && r.FirstTurn.Refused == nil
 }

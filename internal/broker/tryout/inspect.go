@@ -107,7 +107,7 @@ func (s BuiltinSample) Input() Input {
 	if s.Case != nil {
 		in.Case = slices.Clone(s.data)
 	} else {
-		in.Body, in.Headers = slices.Clone(s.data), slices.Clone(s.Headers)
+		in.Body, in.Headers, in.Webhook = slices.Clone(s.data), slices.Clone(s.Headers), true
 	}
 	return in
 }

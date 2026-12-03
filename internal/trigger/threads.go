@@ -122,7 +122,7 @@ type decided struct {
 // write, since it runs on the platform's acknowledgement path.
 func (in *Intake) decide(ctx context.Context, m Match) (decided, error) {
 	key := m.Fields[threadKeyField]
-	closing := closes(m.Thread.CloseWhen, m.Fields)
+	closing := m.Closes()
 	if m.Thread.By != v1alpha1.ThreadByKey || key == "" {
 		return in.unthreaded(ctx, m, closing)
 	}
@@ -330,6 +330,10 @@ func (in *Intake) note(ctx context.Context, m Match, thread string, kind session
 	}
 	return nil
 }
+
+// Closes says whether m is a close: its fields satisfy its trigger's closeWhen. A close starts no turn, whatever the state of its key's
+// thread and whether or not it has a key: the Intake closes the key's open thread (DecisionClosed) or ignores it (DecisionCloseUnknown).
+func (m Match) Closes() bool { return closes(m.Thread.CloseWhen, m.Fields) }
 
 // closes says whether fields satisfy a closeWhen rule: it has an entry, and every entry equals. A rule with no
 // entries closes nothing.

@@ -14,6 +14,7 @@
   "decode": {
     "outcome": "self",
     "reason": "",
+    "droppedOn": null,
     "channel": "acme/widgets",
     "bindingChannel": "acme/widgets",
     "channelMatched": true,

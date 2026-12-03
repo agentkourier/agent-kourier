@@ -704,7 +704,7 @@ kubectl -n agent-kourier logs <leader pod> | grep 'binding verification:'
 
 Port-forward to the leader's pod first, as in [Check the leader](high-availability.md#4-check-the-leader). A standby exports none of these series, and its log has none of these lines.
 
-A line has `binding`, `condition`, `status`, `reason` and `detail`, and `cause` when a request or read failed. It is written when the result changes, not at each probe. If it has left the log, a restart of the leader logs each result that is not true again.
+A line has `binding`, `condition`, `status`, `reason` and `detail`, and `cause` when a request or read failed, or when the answer was not an agent card. It is written when the result changes, not at each probe. If it has left the log, a restart of the leader logs each result that is not true again.
 
 If you own a Binding and cannot read the broker's log, ask whoever runs Agent Kourier to read the `cause` of the line for your Binding. The Binding's status says only that the request for the card or the read of the channel failed, and that "the operator's log has the cause".
 
@@ -725,7 +725,7 @@ One failed probe holds the Binding at 0 until the next pass, up to about 5.5 min
 | `BackendError` | false | The backend answered 5xx, or a 2xx other than 200. | Check the logs of the agent and the front door. |
 | `UnexpectedStatus` | false | The backend answered a 3xx, often a redirect to a login page, or a 4xx no other reason names. Agent Kourier follows no redirects. | See [`HTTP 307 Temporary Redirect`](#http-307-temporary-redirect), and check that the `url` reaches the agent and not a login page. |
 | `UnexpectedStatus` | unknown | The backend answered 408, 425 or 429, which says nothing about the agent. | Wait for the next pass. |
-| `InvalidAgentCard` | false | The backend answered 200 with something that is not an agent card, such as a login page. | Check the AgentBackend's `url`. |
+| `InvalidAgentCard` | false | The backend answered 200 with something that is not an agent card, such as a login page. | Check the AgentBackend's `url`. The log line's `cause` has what was wrong with the card. It can quote short parts of the card: text shaped like a token is redacted, other text is not, and a long cause is cut. |
 | `StreamingUnsupported` | false | The agent's card does not advertise streaming, which Agent Kourier requires. | Turn on streaming in the agent. |
 | `UnsupportedExtension` | false | The agent's card requires an extension Agent Kourier does not speak. | Make the extension optional in the agent. |
 | `NoJSONRPCInterface` | false | The agent's card lists no JSON-RPC interface. | See [`agent card lists no JSON-RPC interface`](#agent-card-lists-no-json-rpc-interface). |

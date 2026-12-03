@@ -14,6 +14,7 @@ import (
 	"github.com/agentkourier/agent-kourier/internal/bindingcheck"
 	"github.com/agentkourier/agent-kourier/internal/broker/tryout"
 	chatwebhook "github.com/agentkourier/agent-kourier/internal/chat/webhook"
+	"github.com/agentkourier/agent-kourier/internal/samples"
 )
 
 // The layout of try's text report.
@@ -21,9 +22,9 @@ const (
 	// tryValueWidth is the most characters of a value the text shows: a longer one is cut, with an ellipsis. The JSON report and
 	// the first turn have every value whole.
 	tryValueWidth = 80
-	// tryLineWidth is where a line of the expect is wrapped.
+	// tryLineWidth is where the expect, and the line that says a message is a close, are wrapped.
 	tryLineWidth = 120
-	// sectionIndent is the indent of what follows a section's word (decode, expect, agent), and labelWidth that of a value after
+	// sectionIndent is the indent of what follows a section's word (no turn, expect, agent), and labelWidth that of a value after
 	// a label in a section.
 	sectionIndent = "         "
 	labelWidth    = 8
@@ -74,6 +75,8 @@ func writeTryText(w io.Writer, r *tryout.Report) error {
 	p("")
 	switch {
 	case turn:
+	case r.Verdict != nil && r.Verdict.Thread != nil && r.Verdict.Thread.Closes:
+		wrapped(b, closeText(r.Verdict.Thread))
 	case r.FirstTurn != nil && r.FirstTurn.Refused != nil:
 		p("%s", refusedText(r.FirstTurn.Refused))
 	case r.Agent != nil:
@@ -134,7 +137,7 @@ func writeDecode(w io.Writer, d *tryout.DecodeReport) {
 	case "self":
 		_, _ = fmt.Fprintf(w, "decode   self: the actor %s is the connection's identity, so the connection drops the event\n", value(d.Actor))
 	default:
-		_, _ = fmt.Fprintf(w, "decode   %s (%s): the connection drops the event\n", d.Outcome, d.Reason)
+		_, _ = fmt.Fprintf(w, "decode   %s (%s): the connection drops the event%s\n", d.Outcome, d.Reason, droppedOnText(d))
 	}
 	switch {
 	case d.Channel == "":
@@ -187,6 +190,22 @@ func deliveryText(d *tryout.DecodeReport) string {
 	return "-  (no " + d.DeliveryHeader + " header: the broker only logs and traces it)"
 }
 
+// droppedOnText says what the step that dropped an event read, or "" for a step that reads no one value (the parse).
+func droppedOnText(d *tryout.DecodeReport) string {
+	on := strings.Join(d.DroppedOn, ", ")
+	switch {
+	case on == "":
+		return ""
+	case d.Reason == "no_channel":
+		return "; it reads the channel from " + on
+	case d.Reason == "no_actor":
+		return "; it reads the actor from " + on
+	case d.Reason == "bad_id":
+		return "; it reads the thread from the field " + on + ", whose value must pass the id check and hold no colon"
+	}
+	return "; it reads the thread from the field " + on
+}
+
 // droppedAt is the step of the webhook platform that dropped an event before its fields were read.
 func droppedAt(d *tryout.DecodeReport) string {
 	switch {
@@ -198,20 +217,45 @@ func droppedAt(d *tryout.DecodeReport) string {
 	return "actor"
 }
 
-// fieldValue is a field's value as the text shows it: the value, that its header is absent, or, for an invalid id field, each value
-// that failed the id check and which check it failed.
+// fieldValue is a field's value as the text shows it: the value, that its header is absent, or that the id field is invalid. Each value
+// that failed the id check is there, with the check it failed, and where it came from when a later one took its place.
 func fieldValue(f tryout.FieldReport) string {
+	tried := make([]string, len(f.Tried))
+	for i, t := range f.Tried {
+		tried[i] = quoted(t.Raw) + " " + problemWords(t.Problem)
+		if !f.Invalid {
+			tried[i] = t.From + ": " + tried[i]
+		}
+	}
 	switch {
 	case f.Invalid:
-		tried := make([]string, len(f.Tried))
-		for i, t := range f.Tried {
-			tried[i] = quoted(t.Raw) + " " + problemWords(t.Problem)
-		}
 		return "invalid: " + strings.Join(tried, "; ")
 	case f.AbsentHeader:
 		return "-   header " + strings.TrimPrefix(f.From, "header:") + " is absent from the input"
+	case len(tried) > 0:
+		return value(f.Value) + "  (passed over " + strings.Join(tried, "; ") + ")"
 	}
 	return value(f.Value)
+}
+
+// The characters besides ASCII letters and digits that a value may hold, as the text names them when one is refused: an id field and
+// .Key; .State, .Channel and a .Fields value of a message; and .Link. They are the renderer's rules and the id check of the webhook
+// platform, which a test holds them to.
+const (
+	idExtra   = "_.-:/"
+	nameExtra = "_.-:"
+	linkExtra = "-._~:/?#=&"
+)
+
+// refusedCharacters is the characters besides ASCII letters and digits that the value ref of a template may hold.
+func refusedCharacters(ref string) string {
+	switch ref {
+	case "Key":
+		return idExtra
+	case "Link":
+		return linkExtra
+	}
+	return nameExtra
 }
 
 // problemWords says what an id value that failed the check is.
@@ -220,7 +264,7 @@ func problemWords(problem string) string {
 	case chatwebhook.ProblemTooLong:
 		return "is longer than 128 bytes"
 	case chatwebhook.ProblemCharacter:
-		return "holds a character other than ASCII letters, digits and _.-:/"
+		return "holds a character other than ASCII letters, digits and " + idExtra
 	}
 	return "failed the id check (" + problem + ")"
 }
@@ -237,7 +281,7 @@ func writeVerdict(w io.Writer, r *tryout.Report) {
 	}
 	line := func(label, text string) { _, _ = fmt.Fprintf(w, "  %-*s  %s\n", width, label, text) }
 	if v.Trigger == nil {
-		line("outcome", v.Outcome)
+		line("outcome", v.Outcome+noTriggerText(v))
 		for _, m := range v.Why {
 			_, _ = fmt.Fprintf(w, "  trigger %d: %s\n", m.Trigger, missText(m))
 		}
@@ -260,6 +304,19 @@ func writeVerdict(w io.Writer, r *tryout.Report) {
 	if v.NotEvaluated != nil {
 		_, _ = fmt.Fprintf(w, "  not evaluated: %s\n", strings.Join(v.NotEvaluated, ", "))
 	}
+}
+
+// noTriggerText says why no trigger was tried on a message, after the outcome, or "" when one was.
+func noTriggerText(v *tryout.VerdictReport) string {
+	switch {
+	case v.Reason == tryout.ReasonThreadReply:
+		return ": a bot's reply in a thread, on which no botMessage trigger is tried"
+	case v.Reason == tryout.ReasonDropped:
+		return ": the Slack adapter drops the message before any trigger sees it (a subtype it does not read, or nothing to read)"
+	case v.TriggerCount == 0 && v.Outcome == string(samples.OutcomeOtherBot):
+		return ": the Binding has no botMessage trigger"
+	}
+	return ""
 }
 
 // missText says where a trigger turned the input away: the step, the rule's regex and the value it was tested against.
@@ -292,15 +349,29 @@ func threadText(t *tryout.ThreadReport) string {
 	case "key":
 		text := "by key: " + value(t.Key)
 		if len(t.CloseWhen) > 0 {
-			var on []string
-			for _, k := range slices.Sorted(maps.Keys(t.CloseWhen)) {
-				on = append(on, k+" "+t.CloseWhen[k])
-			}
-			text += " (closes on " + strings.Join(on, ", ") + ")"
+			text += " (closes on " + closeWhenText(t) + ")"
 		}
 		return text
 	}
 	return "by message: " + value(t.Value) + " (the message opens a thread of its own)"
+}
+
+// closeWhenText is the fields and values of a thread's closeWhen, in the order of the fields' names.
+func closeWhenText(t *tryout.ThreadReport) string {
+	var on []string
+	for _, k := range slices.Sorted(maps.Keys(t.CloseWhen)) {
+		on = append(on, k+" "+t.CloseWhen[k])
+	}
+	return strings.Join(on, ", ")
+}
+
+// closeText says why a close starts no turn, and what the broker does with the thread of its key.
+func closeText(t *tryout.ThreadReport) string {
+	text := "no turn: the message is a close: its fields satisfy closeWhen (" + closeWhenText(t) + "), so the broker starts no turn"
+	if t.Key == "" {
+		return text + "; its key is empty, so there is no thread to close"
+	}
+	return text + " and closes the key's open thread, if there is one (not evaluated)"
 }
 
 // writeFirstTurn writes the first turn whole, as the agent would get it, each line cleaned of control and format characters.
@@ -325,8 +396,8 @@ func refusedText(f *tryout.Refusal) string {
 		return "first turn refused: " + f.Reason + " (template); no turn starts"
 	}
 	what := map[string]string{
-		"invalid": "is invalid", "too_long": "is too long", "characters": "has characters outside the allowed set",
-		"not_link": "is not an http or https URL",
+		"invalid": "is invalid", "too_long": "is too long", "not_link": "is not an http or https URL",
+		"characters": `holds a character other than ASCII letters, digits and "` + refusedCharacters(f.Ref) + `"`,
 	}[f.Reason]
 	return fmt.Sprintf("first turn refused: the template reads .%s, which %s; no turn starts", f.Ref, cmp.Or(what, "is refused ("+f.Reason+")"))
 }
@@ -335,7 +406,7 @@ func refusedText(f *tryout.Refusal) string {
 func writeExpect(w io.Writer, r *tryout.Report) {
 	e := r.Expect
 	if !e.Held {
-		wrapped(w, "expect   mismatch: "+cleanText(strings.Join(e.Mismatches, "; ")))
+		wrapped(w, "expect   mismatch: "+cleanText(strings.Join(r.Mismatches(quoted), "; ")))
 		return
 	}
 	parts := []string{e.Want.Outcome}

@@ -66,7 +66,7 @@ func TestAllIsTheListedSet(t *testing.T) {
 }
 
 // Every sample names its Binding and carries an expect, and that expect names the fields: for a webhook event, those the
-// connection decodes; for a matched message, those its trigger extracts.
+// connection decodes; for a message a trigger takes, those it extracts.
 func TestEverySampleHasItsBindingAndExpect(t *testing.T) {
 	for _, s := range all(t) {
 		if ns, name, ok := strings.Cut(s.Binding, "/"); !ok || ns == "" || name == "" {
@@ -75,12 +75,12 @@ func TestEverySampleHasItsBindingAndExpect(t *testing.T) {
 		if s.Expect.Outcome == "" {
 			t.Errorf("%s: no expect", s.Name)
 		}
-		named := s.Kind == samples.KindWebhook || s.Expect.Outcome == samples.OutcomeMatched
+		named := s.Kind == samples.KindWebhook || s.Expect.Outcome.TriggerTook()
 		if named && len(s.Expect.Fields) == 0 {
 			t.Errorf("%s: the expect names no fields", s.Name)
 		}
-		if s.Expect.Outcome == samples.OutcomeMatched && s.Expect.Trigger == nil {
-			t.Errorf("%s: a matched expect names no trigger", s.Name)
+		if s.Expect.Outcome.TriggerTook() && s.Expect.Trigger == nil {
+			t.Errorf("%s: the expect of an input a trigger takes names no trigger", s.Name)
 		}
 	}
 }
@@ -308,7 +308,8 @@ func TestLoadRefusesABrokenSet(t *testing.T) {
 		{"a bad header name", strings.Replace(index, "X-Event", "X Event", 1), msgCase, `{}`, `samples[1]: headers[0]: "X Event" is not a header name`},
 		{"a header value with a newline", strings.Replace(index, "value: opened", `value: "a\nb"`, 1), msgCase, `{}`, "samples[1]: headers[0]: the value of X-Event holds a control character"},
 		{"a webhook entry with no expect", strings.Replace(index, "    expect: {outcome: excluded, fields: {a: \"1\"}}\n", "", 1), msgCase, `{}`, "samples[1]: expect: is required"},
-		{"a webhook expect with an unknown outcome", strings.Replace(index, "outcome: excluded", "outcome: own", 1), msgCase, `{}`, `samples[1]: expect.outcome: "own" must be one of ` + allWords},
+		{"a webhook expect with an unknown outcome", strings.Replace(index, "outcome: excluded", "outcome: own", 1), msgCase, `{}`, `samples[1]: expect.outcome: "own" must be one of ` + webhookWords},
+		{"a webhook expect of a close, which is a message's", strings.Replace(index, "outcome: excluded", "outcome: closed", 1), msgCase, `{}`, `samples[1]: expect.outcome: "closed" must be one of ` + webhookWords},
 		{"a webhook trigger on an excluded event", strings.Replace(index, "outcome: excluded", "outcome: excluded, trigger: 0", 1), msgCase, `{}`, "samples[1]: expect: a trigger goes only with matched"},
 		{"a webhook entry with no builder", strings.Replace(index, "    builder: {type: T, args: {A: 1}}\n", "", 1), msgCase, `{}`, "samples[1]: builder: a type and its args are required"},
 		{"a builder with no args", strings.Replace(index, "builder: {type: T, args: {A: 1}}", "builder: {type: T}", 1), msgCase, `{}`, "samples[1]: builder: a type and its args are required"},

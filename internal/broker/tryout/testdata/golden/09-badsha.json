@@ -14,6 +14,7 @@
   "decode": {
     "outcome": "accepted",
     "reason": "",
+    "droppedOn": null,
     "channel": "acme/widgets",
     "bindingChannel": "acme/widgets",
     "channelMatched": true,
@@ -153,6 +154,7 @@
   },
   "verdict": {
     "outcome": "matched",
+    "reason": "",
     "triggerCount": 2,
     "trigger": 0,
     "type": "webhookEvent",
@@ -163,7 +165,8 @@
       "field": "number",
       "key": "",
       "value": "pr-42",
-      "closeWhen": null
+      "closeWhen": null,
+      "closes": false
     },
     "notEvaluated": null,
     "why": []

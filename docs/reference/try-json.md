@@ -1,7 +1,7 @@
 # The try report
 
 `agent-kourier try --json` prints one JSON object, schema `try/v1`. The text report is written from the same object, so
-everything the text shows is here, with every value whole where the text cuts it at 80 characters. How to run `try` is
+every value the text shows is here, whole where the text cuts it at 80 characters. How to run `try` is
 in [Try a sample before you go live](../how-to/try-a-sample.md), and its flags and exit codes are in
 [Command line and environment](cli.md#agent-kourier-try).
 
@@ -26,7 +26,7 @@ flag given before `--json` is text on standard error instead, since `--json` was
 | `message` | object | The message, for a message input ([below](#message)). `null` for a webhook input. |
 | `decode` | object | What the webhook connection made of a webhook input ([below](#decode)). `null` for a message input. |
 | `verdict` | object | What the Binding's triggers made of the input ([below](#verdict)). `null` when no trigger saw it: a webhook event the connection dropped, or one of another channel. |
-| `firstTurn` | object | The first turn, or why there is none ([below](#firstturn)). `null` when no trigger matched. |
+| `firstTurn` | object | The first turn, or why there is none ([below](#firstturn)). `null` when no trigger matched, and for a close (`verdict.thread.closes`), whose prompt the broker never renders. |
 | `agent` | object | The agent check ([below](#agent)). `null` without `--agent`. |
 | `expect` | object | The expect, and whether it held ([below](#expect)). `null` when the input carries none and no `--expect` was given. |
 | `notes` | array of strings | Lines that hold for the whole run: that the signature was not checked (a webhook input), that a signature header was given and ignored, that the message was edited. |
@@ -77,6 +77,7 @@ What the webhook connection made of the body and its headers: its steps after th
 |---|---|
 | `outcome` | `accepted`, or the step that dropped the event: `malformed`, `unmapped`, `self` or `ignored`. |
 | `reason` | The drop's reason: `schema`, `depth`, `duplicate_key`, `no_channel`, `no_actor`, `bad_id` or `no_thread`. Empty for `accepted` and `self`. |
+| `droppedOn` | What the step that dropped the event reads, as the connection names it: the JSON Pointers of `channel.from` (`no_channel`) or `actor.from` (`no_actor`), in order, or the name of the thread's field (`no_thread` and `bad_id`). `null` for any other reason, and when the event was not dropped. |
 | `channel` | The event's channel, once the connection found one. |
 | `bindingChannel` | The Binding's `chat.channel`. |
 | `channelMatched` | `channel` is `bindingChannel`, so the Binding's triggers see the event. |
@@ -100,7 +101,7 @@ Each entry of `fields`:
 | `value` | The value, whole. Empty when the field is absent or `invalid`. |
 | `invalid` | The `id` field had values, and none passed the id check. `tried` lists them. |
 | `absentHeader` | The field reads a header that the input does not have. |
-| `tried` | Each value of an `id` field that failed the id check, in order (below). |
+| `tried` | Each value of an `id` field that failed the id check, in order, and was passed over for `value` or, when `invalid`, for none (below). `[]` when there is none. |
 
 Each entry of `tried`:
 
@@ -114,8 +115,9 @@ Each entry of `tried`:
 
 | Field | Meaning |
 |---|---|
-| `outcome` | `matched`, `unmatched`, `excluded`, `other_bot` (a bot that no trigger names) or `ignored` (a message the adapter drops, or a bot's reply inside a thread). |
-| `triggerCount` | How many triggers of the input's type the Binding has, tried in order, the first match winning: `botMessage` and `personMessage` for a message, `webhookEvent` for an event. |
+| `outcome` | `matched`, `unmatched`, `excluded`, `other_bot` (a bot that no trigger names) or `ignored` (a message the adapter drops, or a bot's reply inside a thread). It is the triggers' verdict alone: a `matched` input may start no turn, for a close (`thread.closes`) or a refused first turn. |
+| `reason` | Why a message is `ignored`: `thread_reply` (a bot's reply inside a thread, on which no `botMessage` trigger is tried) or `dropped` (the Slack adapter drops it before any trigger sees it: a subtype it does not read, or nothing to read). Empty for any other outcome. |
+| `triggerCount` | How many triggers of the input's type the Binding has, tried in order, the first match winning: `botMessage` for a message, `webhookEvent` for an event. `0` for a Binding with no `botMessage` trigger, whose outcome for a bot's message is `other_bot`. |
 | `trigger` | The index in `chat.triggers` of the trigger that matched. `null` unless `matched`. |
 | `type` | That trigger's type. `null` unless `matched`. |
 | `fields` | The values the trigger extracted, by name. `{}` when it extracts none; `null` unless `matched`. |
@@ -132,7 +134,8 @@ Each entry of `tried`:
 | `field` | The connection's thread field, for `connection`. |
 | `key` | The key the trigger extracted, for `key`. |
 | `value` | The thread: the connection's prefix and the field's value (the event's own ID when the connection names no thread), the key, or the message's `ts`. |
-| `closeWhen` | The trigger's `thread.closeWhen`, for `key`; `null` otherwise. |
+| `closeWhen` | The trigger's `thread.closeWhen`, for `key`; `null` otherwise, and when it has none. |
+| `closes` | The message is a close: its extracted fields satisfy `closeWhen`. The broker starts no turn for it, whatever the state of the key's thread, and closes that thread if it is open, which `try` cannot know. Always `false` for a webhook event. |
 
 Each entry of `why`, the first rule of one trigger that turned the input away:
 
@@ -187,15 +190,20 @@ Each entry of `why`, the first rule of one trigger that turned the input away:
 | Field | Meaning |
 |---|---|
 | `want` | The expect: `--expect`'s, else the input's own (below). |
-| `held` | The input got the outcome expected, and, where the expect names them, the trigger and the fields. |
-| `mismatches` | Each difference, in the words of a recipe's trigger evals, such as `trigger: want 1, got 0`. `[]` when it held. |
+| `held` | The input came to the outcome expected, and, where the expect names them, to the trigger and the fields. With an expect, it decides the exit code ([Command line](cli.md#agent-kourier-try)). |
+| `mismatches` | Each difference: the outcome (`outcome: want matched, got refused`), or else the trigger (`trigger: want 1, got 0`) and one line for each field that differs (`field state: want "FIRING", got "RESOLVED"`, with `none` for a field that is not there), in the order of their names. `[]` when it held. |
+
+The outcome compared is `closed` for a close and `refused` for a refused first turn. For any other input it is
+`verdict.outcome` or, when no trigger saw the event, `decode.outcome`, with `other_channel` for an event of another
+channel. So `matched` holds only when a turn would start. The fields compared are those that have a value in
+`decode.fields` for a webhook event, whatever the outcome, and `verdict.fields` for a message that a trigger took.
 
 `want`:
 
 | Field | Meaning |
 |---|---|
 | `outcome` | The outcome expected. |
-| `trigger` | The trigger expected to match. `null` when the expect names none. |
+| `trigger` | The trigger expected to take the input, for `matched`, `closed` and `refused`. `null` when the expect names none. |
 | `fields` | The fields expected, by name. `null` when the expect names none, as `--expect` never does. |
 
 ## An example
@@ -227,8 +235,8 @@ Each `expect`, the sample's and its case's:
 | Field | Meaning |
 |---|---|
 | `outcome` | The outcome. |
-| `trigger` | The trigger that matches. `null` when the expect names none. |
-| `fields` | The fields, by name: what a matched message extracts, or what a webhook body decodes. |
+| `trigger` | The trigger that takes it. `null` when the expect names none. |
+| `fields` | The fields, by name: what the trigger extracts from a message, or what a webhook body decodes. |
 
 `case`, whose keys are left out when empty:
 
