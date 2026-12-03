@@ -57,7 +57,7 @@ The orchestrator gives you a WP ID and a branch. Read:
 - **CHANGES_REQUESTED**: at least one `must` finding.
 - **SPLIT**: too large or mixes concerns. Propose the split as two or more WP-sized pieces with their own acceptance criteria.
 
-Every finding has a severity. `must` blocks merge: it is REVIEW.md's `important`, and what that file lists as always important is always a `must`. `should` is a real improvement the implementer may decline with a reason. `nit` is optional. Keep nits to a minimum; do not pad the list.
+Every finding has a severity. `must` blocks merge: it is REVIEW.md's `important`, and breaking an "Always check" item marked important is always a `must`. `should` is a real improvement the implementer may decline with a reason. `nit` is optional. Keep nits to a minimum; do not pad the list.
 
 ## Report format
 

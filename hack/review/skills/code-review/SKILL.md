@@ -59,8 +59,8 @@ Never run code from the pull request: no `go build`, `go test`, `make`, scripts 
    security review").
 4. **Verify every candidate.** Try to prove it wrong: read the code that would prevent it, check whether a test covers it,
    check whether the behaviour is documented as intended. Keep it only if you can state concrete inputs or state and the
-   wrong outcome they lead to. Label it `important`, `pre-existing` or `nit` as REVIEW.md defines them; what it lists as
-   always important is never a nit.
+   wrong outcome they lead to. Label it `important`, `pre-existing` or `nit` as REVIEW.md defines them; breaking an
+   "Always check" item marked important is never a nit.
 5. **Rank and cut.** At most 10 inline comments, at most 3 of them nits. Keep the most severe and the most certain. Nits
    come in your first code review of the pull request alone: when `get_reviews` has a submitted review by your login whose
    body has the line `<!-- agent-kourier-review -->`, drop every nit, from the summary too. A reply of yours in a thread

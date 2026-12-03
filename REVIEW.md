@@ -15,49 +15,44 @@ The rules for the code itself (Go conventions, the Slack import boundary, docume
 2. **Security.** A token or Secret value that reaches a log, an error, an event or a commit; a webhook or caller check that
    can be skipped; input with no bound; a new permission, RBAC rule or network path wider than the change needs. When the
    [security review](#the-security-review) runs, it covers this item instead.
-3. **Tests.** Changed behaviour with no test that would fail without the change; a test that cannot fail; a test that
-   depends on timing or on the order of a map.
+3. **Tests.** Changed behaviour with no test that would fail without the change; a test that cannot fail, or that depends on
+   the order of a map or on timing: a sleep or a fixed delay in place of a wait for the condition.
 4. **The repository's rules** in [AGENTS.md](AGENTS.md): no new module dependency the change does not need, no global
    mutable state, no `panic` outside `main` and test helpers, doc comments on exported identifiers, only the Slack adapter,
    the broker and `cmd` importing Slack.
-5. **Documentation.** A statement of behaviour that the code does not do, checked against the code path, not against another
-   page; a near synonym that changes the meaning ("refuses" where the code denies); a limit, cap or timeout the change adds
-   or moves without its value, what happens past it, and whether a setting changes it.
+5. **Documentation.** A near synonym that changes the meaning ("refuses" where the code denies); a limit, cap or timeout the
+   change adds or moves without its value, what happens past it, and whether a setting changes it. "Public text" below has
+   the rest.
 
 ## Always check
 
-What a general review misses here. A change that touches one of these is checked against it, on every push. Every item but
-the untrusted-text one is the code review's, even where the [security review](#the-security-review) runs.
+Checked on every push, for each item the change touches. Breaking an item marked **(important)** is always important.
 
-- **Durable work.** A message to a channel or thread goes through `internal/outbox`. Edits and streamed messages are exempt as
-  [spec.md](spec.md) 8.6 says, and an ephemeral message to one person is sent directly. Events arrive at least once, so every
-  side effect is safe to repeat. A shutdown, a crash or a takeover drops no turn, and posts nothing twice outside the stream
-  window that 8.6 accepts.
-- **One leader.** A write to the Postgres store is fenced by the leader's epoch (SQLite has one replica and ignores epochs),
-  and with leader election every write to a chat platform goes through the fence of `internal/broker/fence.go`. A new path
-  that writes around either is a finding.
-- **Both stores, both routes.** A store change lands in `internal/store/sqlite` and `internal/store/postgres`, with a
-  migration in each where the schema changes, and a case in the shared `internal/store/storetest`. A config change works on
-  the file route and the custom-resource route, whose shared suite is `internal/config/sourcetest`; the file route accepts a
-  config whole or not at all, the custom-resource route one object at a time.
-- **An older release still runs.** A broker that finds a newer schema warns and goes on (`store.WarnIfSchemaNewer`), so a
-  rollback runs old code on the migrated database. A migration it cannot run on needs its rollback steps in
-  [the upgrade guide](docs/how-to/upgrade.md), and so does a field or value it refuses.
-- **Installed configs keep working.** Renaming or removing a `v1alpha1` field, changing what it means, or changing a default
-  that the API server stores is breaking. Widening an enum, loosening validation or adding an optional field is not. The same
-  holds for chart values and environment variables.
-- **Untrusted text stays data.** The message or webhook that starts a trigger's turn, and thread messages carried as context,
-  reach the agent in a block marked as untrusted data. A trigger's template reads only values that were checked first, and a
-  `webhookEvent` trigger's reads `id` fields alone. What an agent writes cannot notify anyone the Binding does not declare in
-  `chat.mentions`. Where the security review runs, it reports this.
-- **Every Go module.** There are six: the root, `addons/kit`, `addons/cma`, `addons/cma/livecheck`, `addons/ax` and
-  `examples/recipes/docs-agent/agent`. `addons/cma` and `addons/ax` build against the kit, and `livecheck` against the root,
-  the kit and the CMA add-on, through `replace`. A dependency bump or a change to shared code still compiles in each module
-  that uses it, and is tidy there.
-- **Tests that can fail.** A fix has a test that fails without it. A test waits for a condition; a sleep or a fixed delay in
-  place of that wait is a finding.
-- **Evidence.** A public page's claim about behaviour is backed by the code, a test or a named probe that checks that very
-  thing: a script that prints a result without checking it confirms nothing.
+- **Durable work (important).** A message to a channel or thread goes through `internal/outbox`, except edits and streamed
+  messages as [spec.md](spec.md) 8.6 says, and an ephemeral message to one person. Every side effect is safe to repeat. A
+  shutdown, a crash or a takeover drops no turn, and posts nothing twice outside the stream window that 8.6 accepts.
+- **One leader (important).** A write to the Postgres store is fenced by the leader's epoch, and with leader election every
+  write to a chat platform goes through the fence of `internal/broker/fence.go`.
+- **Rollback (important).** An older release runs on the migrated database (it warns about a newer schema and goes on) and
+  takes the stored configs and objects, or [the upgrade guide](docs/how-to/upgrade.md) has the rollback steps.
+- **Installed configs (important).** Renaming or removing a `v1alpha1` field, chart value or environment variable, changing
+  what it means, or changing a default that the API server stores needs an issue that agreed to it and an upgrade note.
+  Widening an enum, loosening validation or adding an optional field does not.
+- **Public text (important).** A page under `docs/`, the README, a `values.yaml` comment, a CRD field's description and a
+  metric's help say what the code does, checked against the code path and not another page. A field, limit or metric they
+  promise is read, enforced or recorded in this change, not in a later one. Internal code that waits for a follow-up the
+  description names is not a finding.
+- **Evidence (important).** A public page's claim about behaviour is backed by the code, a test or a named probe that checks
+  that very thing. A script that prints a result without checking it confirms nothing.
+- **Both stores, both routes.** A store change lands in SQLite and Postgres, migrations included, with a case in
+  `internal/store/storetest`. A config change works on the file route and the custom-resource route
+  (`internal/config/sourcetest`): the first accepts a config whole or not at all, the second one object at a time.
+- **Untrusted text.** The message or webhook that starts a trigger's turn, and thread messages carried as context, reach the
+  agent in a block marked as untrusted data. A trigger's template reads only checked values, and a `webhookEvent` trigger's
+  only `id` fields. An agent's text notifies nobody the Binding does not declare in `chat.mentions`. Where the security
+  review runs, it reports this item.
+- **Every Go module.** The root, `addons/kit`, `addons/cma`, `addons/cma/livecheck`, `addons/ax` and
+  `examples/recipes/docs-agent/agent` each still compile and are tidy after a dependency bump or a change to code they share.
 
 ## What a review leaves alone
 
@@ -65,16 +60,13 @@ the untrusted-text one is the code review's, even where the [security review](#t
 - Style preferences with no concrete cost.
 - Code outside the diff, unless the change makes it worse (then it is a pre-existing finding).
 - A finding someone already answered: a resolved thread is not raised again on the same lines.
-- **Generated files**, whose source is reviewed instead: the CRDs under `charts/agent-kourier/files/crds` and
-  `charts/agent-kourier/files/addons/cma/crds`, `api/v1alpha1/crd_schema_hashes.go`, and `agentbackend.md`, `binding.md`,
-  `chatconnection.md` and `helm-values.md` in `docs/reference/`. A description that is wrong there is raised on the API type
-  or on `values.yaml`.
-- **The lines of a `go.sum`.** That each module was updated is still checked (above).
-- **Brand and film assets**: `docs/brand/**` and `docs/assets/{brand,clip,film}/**`.
-- **The history in [spec.md](spec.md)**: superseded decisions, the dated notes of earlier changes, and Appendix B. A current
-  decision that the change contradicts is a finding.
+- Generated files: the CRDs under `charts/agent-kourier/files`, `api/v1alpha1/crd_schema_hashes.go`, and `agentbackend.md`,
+  `binding.md`, `chatconnection.md` and `helm-values.md` in `docs/reference/`. Wrong text there is raised on its source, the
+  API type or `values.yaml`.
+- The lines of a `go.sum`; brand and film assets (`docs/brand/**`, `docs/assets/{brand,clip,film}/**`).
+- The history in [spec.md](spec.md): superseded decisions, the dated notes of earlier changes, and Appendix B.
 
-These hold for the code review. The security review reads its own surface, below, whatever this list says.
+The security review reads its own surface, below, whatever this list says.
 
 ## Severity
 
@@ -86,21 +78,8 @@ Every finding is labelled with one of:
 | **pre-existing** | A real bug that the change touches but did not introduce. Fix it here or open an issue. Never a security weakness: those are not reported in public (below). |
 | **nit** | Minor. Take it or leave it. |
 
-**Always important**, never a nit:
-
-- **It blocks a rollback**: an older release cannot run on the migrated database, or refuses a stored config or object, and the
-  upgrade guide has no step for it.
-- **It breaks an installed config**: a breaking change to a field, a chart value or an environment variable, with no issue that
-  agreed to it or no upgrade note.
-- **It loses or repeats work**: a dropped turn, a post outside the outbox, a side effect that is not safe to repeat, a write by a
-  deposed leader.
-- **A public text says what the code does not do**: a page under `docs/`, the README, a `values.yaml` comment, a CRD field's
-  description, a metric's help. That includes a field, limit or metric that it promises and nothing reads, enforces or records
-  yet, even when a later pull request will. Internal code that waits for a follow-up the description names is not a finding.
-- **A public page claims a result that nothing backs** (Evidence, above).
-
-**At most a nit**: style and naming, a code comment that misleads nobody into a wrong change, wording that is clumsy but true,
-and an unsupported claim in a pull request's description, unless a page or a decision rests on it.
+At most a nit: style and naming, a code comment that misleads nobody into a wrong change, wording that is clumsy but true, and
+an unsupported claim in a pull request's description, unless a page or a decision rests on it.
 
 ## How a finding is written
 
