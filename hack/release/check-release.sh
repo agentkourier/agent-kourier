@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
-# Refuse to rebuild a tag that already has a GitHub Release.
+# Refuse to rebuild a tag that already has a published GitHub Release.
 #
 #   check-release.sh REPOSITORY TAG
 #
-# A missing release (the Releases API's 404) is the only allowed result. A published or draft release,
-# an API/authentication error, malformed JSON or a mismatched tag fails closed. GH may be set to a fake
+# A missing release (the Releases API's 404) is the only allowed result. A published release, an
+# API/authentication error, malformed JSON or a mismatched tag fails closed. GH may be set to a fake
 # command by the script tests.
+#
+# It does not catch a draft release. GitHub's "get a release by tag name" endpoint returns only published
+# releases, so a draft for the tag is a 404 here, and only a caller with push access sees drafts in the
+# release list; the release gate's token has contents: read, so it cannot list them either.
 set -euo pipefail
 
 GH=${GH:-gh}
@@ -43,11 +47,6 @@ if [ "${status}" -eq 0 ]; then
   tag_name=$(jq -er '.tag_name // empty' "${response}") || die "GitHub returned an invalid release response"
   [ "${tag_name}" = "${TAG}" ] ||
     die "GitHub returned release tag '${tag_name}' while looking for '${TAG}'"
-  draft=$(jq -er 'if (.draft // false) then "true" else "false" end' "${response}") ||
-    die "GitHub returned an invalid release response"
-  if [ "${draft}" = true ]; then
-    die "release ${TAG} already exists as a draft; refusing to rebuild the tag"
-  fi
   die "release ${TAG} already exists; refusing to rebuild the published tag"
 fi
 
