@@ -170,10 +170,6 @@ echo "== a published GitHub Release blocks rebuilding the tag"
 run_release_case release-published 1 release-published
 contains "release-published: refuses a published release" "already exists; refusing to rebuild the published tag" "${TMP}/release-published.out"
 
-echo "== a draft GitHub Release also blocks rebuilding the tag"
-run_release_case release-draft 1 release-draft
-contains "release-draft: refuses a draft conflict" "already exists as a draft" "${TMP}/release-draft.out"
-
 echo "== an authorization error fails closed"
 run_release_case release-auth-error 1 release-auth-error
 contains "release-auth-error: reports an indeterminate release state" "could not determine whether release" "${TMP}/release-auth-error.out"

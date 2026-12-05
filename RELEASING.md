@@ -143,7 +143,9 @@ tags their images with the same `vX.Y.Z`. The AX add-on image also contains the 
    two lines helm prints naming the pulled chart and its digest. Say so in the clip's pull request.
 
 If a first release attempt fails before its GitHub Release is created, rerun that tag after fixing the failure.
-Once a published or draft GitHub Release exists for the tag, the read-only gate refuses to rebuild it.
+Once a published GitHub Release exists for the tag, the read-only gate refuses to rebuild it. A draft Release does
+not stop it: GitHub's release-by-tag lookup returns only published releases, and only a token with push access lists
+drafts, which the gate's read-only token does not have.
 
 The documentation site publishes every final tag of a listed release line, whether or not that tag has a GitHub
 Release. A docs deploy from `main` while a failed attempt waits for its rerun publishes that tag's docs early. A final
@@ -169,7 +171,8 @@ line's newest and perhaps as latest.
   and `hack/docs/versions.yaml` lists `X.Y` (`hack/release/check-version.sh`), so no release goes out before the pull
   request that points the docs at it, or without a place on the documentation site.
 - Checks the Releases API before granting the build job access to the registry. A 404 means this is the first
-  release attempt; a published or draft Release, an authorization failure or any other API error stops the workflow.
+  release attempt; a published Release, an authorization failure or any other API error stops the workflow. The lookup
+  by tag never returns a draft, so a draft Release reads as a 404.
 - Refuses a tag that is not on `main`.
 - Builds each platform with the Dockerfile, which cross-compiles Go on the runner (no emulation) and sets
   `main.version` from the tag. Then builds each platform of each agent image from its own Dockerfile, which runs `apk`
