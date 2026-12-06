@@ -137,8 +137,8 @@ whole life, at list price whatever discount the workspace has. The add-on turns 
 - If the API refuses the new budget (it answers `400`), the add-on does not read the reason from the error; it reads
   the session again. A session that no longer has a budget, because it was removed since the first read, runs the turn
   with no spend ceiling, as described below.
-  Otherwise the add-on tries once more, because the consumed cost the API reported may have been behind: the larger of
-  the budget and the consumed cost that second read reports, plus `maxListCost`. A second refusal fails the turn, and so
+  Otherwise the add-on tries once more, from what that second read reports: the larger of the budget and the consumed
+  cost, plus `maxListCost`. A second refusal fails the turn, and so
   does a read or a write of the budget that fails. Each of these fails it before its message is sent to the session,
   with a fixed text that says which step failed.
 - A session that reaches its budget stops with `budget_reached`. The task fails with "The agent stopped:

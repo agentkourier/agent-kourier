@@ -2446,7 +2446,8 @@ timer per turn in the add-on. On 2026-12-06 the owner chose how a session withou
 logged and counted) and that a removed limit removes the budget. The same day a live run saw CMA refuse a budget
 added after a removal with a 400 whose body gave the reason only in the prose of its message, with none of the reason
 codes the SDK documents; so on any refusal the add-on reads the session again, and tells a removed budget (the turn runs uncapped)
-from a consumed cost that was behind (one more try) by what that read reports. Alternatives considered:
+from a consumed cost that was behind (one more try) by what that read reports. The same run saw CMA take a budget set
+at the consumed cost, which the SDK documents as refused; the add-on relies on neither answer. Alternatives considered:
 
 | Alternative | Why not |
 |---|---|

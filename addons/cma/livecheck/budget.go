@@ -17,7 +17,7 @@ import (
 // spec.turnLimits.maxListCost of 1 would.
 const perTurn = 100
 
-// reachTurns bounds the short turns the scenario runs in a session whose budget is a cent, waiting for budget_reached.
+// reachTurns bounds the longer turns the scenario runs in a session whose budget is a cent, waiting for budget_reached.
 const reachTurns = 10
 
 // spendTurns bounds the longer turns the scenario runs in its first session to bring the list cost it reports to a
@@ -48,13 +48,14 @@ func runBudget(ctx context.Context, getenv func(string) string, client *anthropi
 //     not: the add-on then raises from the budget);
 //   - while that cost is under a cent, up to spendTurns longer turns bring it to one; a raise to the larger of the
 //     budget and the cost, plus a turn's limit, is taken and reported;
-//   - a budget at the consumed cost is refused with a 400 and leaves the budget as it was (said and left out when the
-//     cost stayed under a cent). The add-on does not depend on this refusal, only on the budget staying as it was when
-//     there is one: a budget taken, or another failure, is said, the checks after it run, and it fails the scenario at
-//     the end;
+//   - a budget at the consumed cost is said, taken or refused (left out when the cost stayed under a cent). The SDK
+//     documents a refusal (budget_not_raised), but a live run (2026-12-06) saw the API take it, and the add-on depends
+//     on neither: only on a refused budget staying as it was, which a refusal here checks. An answer that is neither
+//     taken nor a 400 is said, the checks after it run, and it fails the scenario at the end;
 //   - a removal is taken, and the session then reports no budget; a budget after it is refused with a 400 and the
 //     session still reports none; so is a budget on a session made without one;
-//   - a session whose budget is a cent, never raised, stops with budget_reached within reachTurns short turns.
+//   - a session whose budget is a cent, never raised, stops with budget_reached within reachTurns longer turns (a live
+//     run saw ten one-word turns spend under a cent in all, so short turns never reach it).
 //
 // Each refusal is said with its status, error type, message and request ID, so that a run records what the API
 // answers. The agent and the sessions are archived at the end whatever happened.
@@ -130,8 +131,8 @@ func (d *definer) budget(ctx context.Context) (err error) {
 				return err
 			}
 		case err == nil:
-			d.say("%s is taken, not refused; the checks after it go on", what)
-			soft = fmt.Errorf("%s, want a refusal: %w", what, taken(err))
+			// The SDK documents budget_not_raised here, but the API has been seen to take it; the add-on needs neither.
+			d.say("%s is taken, not refused (the SDK documents a refusal); the add-on depends on neither", what)
 		default:
 			d.say("%s is not refused with a 400: %v; the checks after it go on", what, err)
 			soft = fmt.Errorf("%s, want a refusal: %w", what, err)
@@ -164,10 +165,11 @@ func (d *definer) budget(ctx context.Context) (err error) {
 		return err
 	}
 	// The API stops a session's new model requests once its consumed cost reaches the budget, not the one in flight, so
-	// a turn that a single request completes may end with end_turn past the budget. Short turns, each one request, go
+	// a turn that a single request completes may end with end_turn past the budget. Longer turns, each one request, go
 	// on until one is stopped: that one shows the API refused a model request at the budget and said budget_reached.
+	// One-word turns are too cheap: ten of them spent under a cent in all in a live run.
 	for n := 1; n <= reachTurns; n++ {
-		stop, _, err := d.turnIn(ctx, tiny, "Reply with exactly the word pong.")
+		stop, _, err := d.turnIn(ctx, tiny, spendPrompt)
 		switch {
 		case err != nil:
 			return err

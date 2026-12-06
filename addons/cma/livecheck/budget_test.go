@@ -163,11 +163,33 @@ func TestBudgetPassesAgainstTheFake(t *testing.T) {
 	}
 }
 
+// A budget at the consumed cost that the API takes, as a live run saw it do though the SDK documents a refusal, is said
+// and does not fail the scenario: the add-on does not depend on that refusal. The checks after it run.
+func TestBudgetPassesWhenTheAPITakesABudgetAtTheConsumedCost(t *testing.T) {
+	w, client := newWorkspace(t)
+	w.fake.SetScript(newSpender(w.fake, true, 0).script)
+	w.takeLowBudget = true
+	lines, err := runBudgetSaying(t, client)
+	if err != nil {
+		t.Fatalf("budget: %v\n%s", err, strings.Join(lines, "\n"))
+	}
+	for _, want := range []string{
+		"at the consumed cost (3 cents) is taken, not refused",
+		"a removal is taken",
+		"a budget after a removal is refused",
+		"a budget on a session made without one is refused",
+		"stops with budget_reached",
+	} {
+		if !said(lines, want) {
+			t.Errorf("the scenario did not say %q:\n%s", want, strings.Join(lines, "\n"))
+		}
+	}
+}
+
 // The scenario fails, and still archives what it made, when the workspace breaks what the add-on relies on: a session
 // that does not report the budget it was made with, a budget added to a session whose budget was removed, a refusal
-// that is not a 400, or a turn that runs past a budget of a cent. A budget taken at the consumed cost, which the add-on
-// does not depend on, fails the scenario too, but only at the end: the checks after it still run and say what they
-// found.
+// that is not a 400, or a turn that runs past a budget of a cent. An answer at the consumed cost that is neither taken
+// nor a 400 fails the scenario too, but only at the end: the checks after it still run and say what they found.
 func TestBudgetFailsWhenTheWorkspaceBreaksTheDocs(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -176,14 +198,6 @@ func TestBudgetFailsWhenTheWorkspaceBreaksTheDocs(t *testing.T) {
 		said  []string // lines the scenario still says
 	}{
 		{"the budget is not kept", func(w *workspace) { w.dropBudget = true }, "reports no budget", nil},
-		{"a budget at the consumed cost is taken", func(w *workspace) { w.takeLowBudget = true },
-			"at the consumed cost (3 cents), want a refusal: the API took it", []string{
-				"at the consumed cost (3 cents) is taken, not refused",
-				"a removal is taken",
-				"a budget after a removal is refused",
-				"a budget on a session made without one is refused",
-				"stops with budget_reached",
-			}},
 		{"a budget is added after a removal", func(w *workspace) { w.takeLostBudget = true }, "after a removal, want a refusal: the API took it", nil},
 		{"a refusal is not a 400", func(w *workspace) { w.refuseAs = http.StatusUnprocessableEntity }, "after a removal, want a refusal", []string{
 			"at the consumed cost (3 cents) is not refused with a 400",
