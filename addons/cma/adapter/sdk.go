@@ -4,9 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"strconv"
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
+	"github.com/anthropics/anthropic-sdk-go/v2/packages/param"
 	"github.com/anthropics/anthropic-sdk-go/v2/packages/ssestream"
 )
 
@@ -26,18 +29,118 @@ type SDK struct {
 var _ Backend = (*SDK)(nil)
 
 // CreateSession implements Creator.
-func (s *SDK) CreateSession(ctx context.Context, title string, metadata map[string]string) (string, error) {
-	session, err := s.Client.Beta.Sessions.New(ctx, anthropic.BetaSessionNewParams{
+func (s *SDK) CreateSession(ctx context.Context, title string, metadata map[string]string, budget *int64) (string, error) {
+	params := anthropic.BetaSessionNewParams{
 		Agent:         anthropic.BetaSessionNewParamsAgentUnion{OfString: anthropic.String(s.AgentID)},
 		EnvironmentID: s.EnvironmentID,
 		Title:         anthropic.String(title),
 		Metadata:      metadata,
 		VaultIDs:      s.VaultIDs,
-	})
+	}
+	if budget != nil {
+		params.Budget = budgetParam(*budget)
+	}
+	session, err := s.Client.Beta.Sessions.New(ctx, params)
 	if err != nil {
 		return "", err
 	}
 	return session.ID, nil
+}
+
+// budgetParam is a budget of cents US cents. The API takes the amount as a string of minor units, so that no float
+// ever rounds it.
+func budgetParam(cents int64) anthropic.BetaManagedAgentsBudgetLimitParam {
+	return anthropic.BetaManagedAgentsBudgetLimitParam{MaxListCost: anthropic.BetaMonetaryAmountParam{
+		Amount: strconv.FormatInt(cents, 10), Currency: anthropic.BetaCurrencyUSD}}
+}
+
+// Spend implements Sessions.
+func (s *SDK) Spend(ctx context.Context, sessionID string) (Spend, error) {
+	session, err := s.Client.Beta.Sessions.Get(ctx, sessionID, anthropic.BetaSessionGetParams{})
+	if err != nil {
+		return Spend{}, err
+	}
+	var out Spend
+	if session.JSON.Budget.Valid() {
+		c, err := amountCents(session.Budget.MaxListCost)
+		if err != nil {
+			return Spend{}, fmt.Errorf("the session's budget: %w", err)
+		}
+		out.Ceiling = &c
+	}
+	if session.Usage.JSON.ListCost.Valid() {
+		c, err := amountCents(session.Usage.ListCost)
+		if err != nil {
+			return Spend{}, fmt.Errorf("the session's list cost: %w", err)
+		}
+		out.Consumed = &c
+	}
+	return out, nil
+}
+
+// amountCents reads an amount the API reports, in US cents: it must be in USD, and a whole number of them.
+func amountCents(a anthropic.BetaMonetaryAmount) (int64, error) {
+	if a.Currency != anthropic.BetaCurrencyUSD {
+		return 0, errors.New("an amount in a currency other than USD")
+	}
+	c, err := strconv.ParseInt(a.Amount, 10, 64)
+	if err != nil || c < 0 {
+		return 0, errors.New("an amount that is not a whole number of cents")
+	}
+	return c, nil
+}
+
+// SetBudget implements Sessions. A refusal for budget_not_raised or budget_create_only wraps ErrBudgetNotRaised or
+// ErrBudgetCreateOnly, beside the API's error.
+func (s *SDK) SetBudget(ctx context.Context, sessionID string, budget *int64) error {
+	params := anthropic.BetaSessionUpdateParams{Budget: param.NullStruct[anthropic.BetaManagedAgentsBudgetLimitParam]()}
+	if budget != nil {
+		params.Budget = budgetParam(*budget)
+	}
+	_, err := s.Client.Beta.Sessions.Update(ctx, sessionID, params)
+	return budgetRefusal(err)
+}
+
+// budgetRefusal wraps err in ErrBudgetNotRaised or ErrBudgetCreateOnly when the API's error body names that reason.
+// The SDK (v2.16.0) documents the reasons but not where its error body puts them, so any string of the body that is
+// exactly the reason counts: the error's code (error.details.error_code, as the SDK reads other codes) or another
+// field. A message that only mentions it does not.
+func budgetRefusal(err error) error {
+	var apiErr *anthropic.Error
+	if !errors.As(err, &apiErr) {
+		return err
+	}
+	var body any
+	if json.Unmarshal([]byte(apiErr.RawJSON()), &body) != nil {
+		return err
+	}
+	for _, r := range []error{ErrBudgetNotRaised, ErrBudgetCreateOnly} {
+		if names(body, r.Error()) {
+			return fmt.Errorf("%w: %w", r, err)
+		}
+	}
+	return err
+}
+
+// names reports whether v, a decoded JSON value, holds the string s, at any depth.
+func names(v any, s string) bool {
+	switch v := v.(type) {
+	case string:
+		return v == s
+	case []any:
+		for _, e := range v {
+			if names(e, s) {
+				return true
+			}
+		}
+	case map[string]any:
+		for _, e := range v {
+			if names(e, s) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // AllSessions implements Sessions. It pages through every unarchived session of the workspace, of any agent, and keeps

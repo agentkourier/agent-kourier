@@ -317,6 +317,34 @@ spec:
                 maxLength: 128
                 pattern: ^env_[A-Za-z0-9]+$
                 type: string
+              turnLimits:
+                description: TurnLimits bound each turn of the agent's sessions, in
+                  spend and in time. Left out, a turn has neither bound.
+                properties:
+                  maxListCost:
+                    description: |-
+                      MaxListCost is the most one turn may spend, in US dollars at list price, as a decimal string with at most two
+                      decimal places: 0.01 to 1000. Each new session is created with a Managed Agents budget of that amount, and before
+                      each later turn the add-on sets the session's budget to what it has spent so far plus that amount. At the
+                      ceiling the session makes no more model requests, and the turn fails.
+                    maxLength: 7
+                    pattern: ^(0|[1-9][0-9]{0,3})(\.[0-9]{1,2})?$
+                    type: string
+                    x-kubernetes-validations:
+                    - message: must be between 0.01 and 1000
+                      rule: double(self) >= 0.01 && double(self) <= 1000.0
+                  timeout:
+                    description: |-
+                      Timeout is how long one turn may run, as a duration such as 60m: 1m to 24h. Past it the add-on interrupts the
+                      session and fails the turn with the code timeout. The session stays, and its next turn starts as usual.
+                    maxLength: 64
+                    pattern: ^([-+]?0|[-+]?([0-9]*\.?[0-9]*(ns|us|µs|μs|ms|s|m|h))+)$
+                    type: string
+                    x-kubernetes-validations:
+                    - message: must be between 1m and 24h
+                      rule: duration(self) >= duration('1m') && duration(self) <=
+                        duration('24h')
+                type: object
               vaultIds:
                 description: |-
                   VaultIDs are the vaults that each new session is created with, in order: each vlt_ and then letters and digits,

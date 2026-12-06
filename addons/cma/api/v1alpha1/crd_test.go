@@ -9,11 +9,14 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/yaml"
 )
 
@@ -303,6 +306,17 @@ func TestSchemaCopiesTheGoRules(t *testing.T) {
 		{"spec.agent.tools[].configs[].name", "maxLength", root.at(t, "spec.agent.tools[].configs[].name").num("maxLength"), maxToolName},
 		{"spec.agent.tools[].configs[].name", "pattern", root.at(t, "spec.agent.tools[].configs[].name").str("pattern"), namePattern.String()},
 		{"spec.agent.tools[].configs[].permissionPolicy.type", "pattern", root.at(t, "spec.agent.tools[].configs[].permissionPolicy.type").str("pattern"), policyPattern.String()},
+
+		{"spec.turnLimits", "required", fmt.Sprint(root.at(t, "spec.turnLimits").strings("required")), "[]"},
+		{"spec.turnLimits.maxListCost", "maxLength", root.at(t, "spec.turnLimits.maxListCost").num("maxLength"), maxListCostLength},
+		{"spec.turnLimits.maxListCost", "pattern", root.at(t, "spec.turnLimits.maxListCost").str("pattern"), listCostPattern.String()},
+		{"spec.turnLimits.maxListCost", "x-kubernetes-validations", fmt.Sprint(root.at(t, "spec.turnLimits.maxListCost").rules()), fmt.Sprint([]celRule{
+			{Rule: ruleListCost, Message: "must be between 0.01 and 1000"}})},
+		{"spec.turnLimits.timeout", "type", root.at(t, "spec.turnLimits.timeout").str("type"), "string"},
+		{"spec.turnLimits.timeout", "maxLength", root.at(t, "spec.turnLimits.timeout").num("maxLength"), maxDurationLength},
+		{"spec.turnLimits.timeout", "pattern", root.at(t, "spec.turnLimits.timeout").str("pattern"), durationPattern.String()},
+		{"spec.turnLimits.timeout", "x-kubernetes-validations", fmt.Sprint(root.at(t, "spec.turnLimits.timeout").rules()), fmt.Sprint([]celRule{
+			{Rule: ruleTimeout, Message: "must be between 1m and 24h"}})},
 		{"status.agentId", "type", root.at(t, "status.agentId").str("type"), "string"},
 		{"status.agentVersion", "type", root.at(t, "status.agentVersion").str("type"), "integer"},
 		{"status.conditions", "maxItems", root.at(t, "status.conditions").num("maxItems"), 16},
@@ -359,6 +373,31 @@ var (
 	ruleWebDomains     = "!has(self.configs) || self.configs.all(c, !(has(c.allowedDomains) || has(c.blockedDomains)) || (self.type == '" + AgentToolsetType + "' && c.name in " + celList(webToolNames) + "))"
 	ruleOneDomainList  = "!has(self.allowedDomains) || !has(self.blockedDomains)"
 )
+
+// The CEL rules of spec.turnLimits, by their text. Each bound is the Go constant Validate reads, written as CEL writes it:
+// the list cost in dollars, the timeout as a duration of whole minutes or hours.
+var (
+	ruleListCost = fmt.Sprintf("double(self) >= %s && double(self) <= %s", dollars(minListCostCents), dollars(maxListCostCents))
+	ruleTimeout  = fmt.Sprintf("duration(self) >= duration('%s') && duration(self) <= duration('%s')", celDuration(minTurnTimeout), celDuration(maxTurnTimeout))
+)
+
+// dollars is cents as a CEL double literal of dollars: 1 is 0.01 and 100000 is 1000.0.
+func dollars(cents int64) string {
+	s := strconv.FormatFloat(float64(cents)/100, 'f', -1, 64)
+	if !strings.Contains(s, ".") {
+		s += ".0"
+	}
+	return s
+}
+
+// celDuration is d, a whole number of minutes, as a duration literal of one unit: hours when it is whole hours (24h),
+// else minutes (1m).
+func celDuration(d time.Duration) string {
+	if d%time.Hour == 0 {
+		return strconv.FormatInt(int64(d/time.Hour), 10) + "h"
+	}
+	return strconv.FormatInt(int64(d/time.Minute), 10) + "m"
+}
 
 // celList is l as a CEL list literal of strings.
 func celList(l []string) string {
@@ -420,6 +459,18 @@ var celRules = map[string]func(v any) bool{
 		})
 	},
 	ruleOneDomainList: func(v any) bool { c := object(v); return !has(c, "allowedDomains") || !has(c, "blockedDomains") },
+	// CEL's double() of a string fails on one that is not a number, and so does the rule.
+	ruleListCost: func(v any) bool {
+		s, _ := v.(string)
+		f, err := strconv.ParseFloat(s, 64)
+		return err == nil && f >= float64(minListCostCents)/100 && f <= float64(maxListCostCents)/100
+	},
+	// CEL's duration() reads Go's duration syntax, and fails, as the rule does, on a string it cannot read.
+	ruleTimeout: func(v any) bool {
+		s, _ := v.(string)
+		d, err := time.ParseDuration(s)
+		return err == nil && d >= minTurnTimeout && d <= maxTurnTimeout
+	},
 }
 
 // object is v as a JSON object; nil when it is not one.
@@ -725,7 +776,31 @@ func agreementProbes() []func(*ClaudeManagedAgent) {
 			func(a *ClaudeManagedAgent) { a.Spec.VaultIDs = append(vaults(n), "vlt_0") })
 	}
 	probes = append(probes, func(a *ClaudeManagedAgent) { a.Spec.VaultIDs = []string{} })
+	probes = append(probes, turnLimitProbes()...)
 	return append(probes, agentProbes()...)
+}
+
+// turnLimitProbes are changes to valid() at the edges of each rule of spec.turnLimits.
+func turnLimitProbes() []func(*ClaudeManagedAgent) {
+	probes := []func(*ClaudeManagedAgent){
+		func(a *ClaudeManagedAgent) { a.Spec.TurnLimits = nil },
+		func(a *ClaudeManagedAgent) { a.Spec.TurnLimits = &TurnLimits{} },
+	}
+	for _, cost := range []string{
+		"", "0", "0.0", "0.00", "0.001", "0.01", "0.1", "0.10", "0.5", "1", "1.", ".5", "01", "20", "20.5", "20.50", "20.505",
+		"999.99", "1000", "1000.0", "1000.00", "1000.01", "1001", "9999.99", "10000", "-1", "+1", "1e2", "1,5", " 1", "1 ",
+		"1\n", "١", "NaN", "Inf",
+	} {
+		probes = append(probes, func(a *ClaudeManagedAgent) { a.Spec.TurnLimits.MaxListCost = cost })
+	}
+	for _, d := range []time.Duration{
+		0, -time.Minute, time.Second, 59 * time.Second, time.Minute - 1, time.Minute, time.Minute + 1, 90 * time.Second,
+		60 * time.Minute, 24*time.Hour - 1, 24 * time.Hour, 24*time.Hour + 1, 25 * time.Hour,
+	} {
+		probes = append(probes, func(a *ClaudeManagedAgent) { a.Spec.TurnLimits.Timeout = &metav1.Duration{Duration: d} })
+	}
+	probes = append(probes, func(a *ClaudeManagedAgent) { a.Spec.TurnLimits.Timeout = nil })
+	return probes
 }
 
 // agentProbes are changes to valid() at the edges of each rule of spec.agent: each one defines prReviewer() in place of

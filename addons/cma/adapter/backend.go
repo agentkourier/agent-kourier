@@ -6,14 +6,17 @@ package adapter
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 )
 
 // Creator creates the sessions of one agent: its agent, in its environment, with its vaults. SDK implements it; tests
 // use a fake.
 type Creator interface {
-	// CreateSession starts a session of the agent in its environment and returns its ID.
-	CreateSession(ctx context.Context, title string, metadata map[string]string) (string, error)
+	// CreateSession starts a session of the agent in its environment and returns its ID. A budget creates it with that
+	// spend ceiling, in US cents of list cost; nil creates it with none. The API takes a budget only at create: a
+	// session created with none never gets one.
+	CreateSession(ctx context.Context, title string, metadata map[string]string, budget *int64) (string, error)
 }
 
 // Sessions is the part of the Managed Agents API that acts on the workspace's sessions, whichever agent created them:
@@ -31,7 +34,31 @@ type Sessions interface {
 	AllSessions(ctx context.Context) ([]SessionInfo, error)
 	// Archive makes the session read-only and releases its sandbox. It cannot be undone.
 	Archive(ctx context.Context, sessionID string) error
+	// Spend reads the session's budget and the list cost it has consumed.
+	Spend(ctx context.Context, sessionID string) (Spend, error)
+	// SetBudget sets the session's spend ceiling to budget, in US cents of list cost, or removes it when budget is nil.
+	// The API refuses a ceiling at or below what the session has consumed (ErrBudgetNotRaised), and one for a session
+	// created without a budget, or whose budget was removed (ErrBudgetCreateOnly).
+	SetBudget(ctx context.Context, sessionID string, budget *int64) error
 }
+
+// Spend is a session's spend as the API reports it, in US cents of list cost.
+type Spend struct {
+	// Ceiling is the session's budget, the most it may spend in all; nil when it has none.
+	Ceiling *int64
+	// Consumed is the list cost the session has consumed across its turns; nil until the API tracks it.
+	Consumed *int64
+}
+
+// The API's refusals of a budget update, as SetBudget reports them: its reasons budget_not_raised and
+// budget_create_only.
+var (
+	// ErrBudgetNotRaised is a ceiling at or below what the session has consumed.
+	ErrBudgetNotRaised = errors.New("budget_not_raised")
+	// ErrBudgetCreateOnly is a ceiling for a session that has no budget: one created without one, or whose budget was
+	// removed.
+	ErrBudgetCreateOnly = errors.New("budget_create_only")
+)
 
 // Backend is a Creator and the workspace's Sessions in one, as SDK is: the legacy agent's, which NewBackend builds.
 type Backend interface {
@@ -124,6 +151,7 @@ const (
 	evStatusTerminated  = "session.status_terminated"
 	stopEndTurn         = "end_turn"
 	stopRequiresAction  = "requires_action"
+	stopBudgetReached   = "budget_reached"
 	permissionAsk       = "ask"
 	permissionDeny      = "deny"
 	maxToolResultLength = 4000

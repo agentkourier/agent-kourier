@@ -297,11 +297,12 @@ func TestFailures(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		last Event
+		code any // the status metadata's code, nil for none
 	}{
-		{"retries exhausted", idle("retries_exhausted")},
-		{"budget reached", idle("budget_reached")},
-		{"terminated", Event{Type: evStatusTerminated}},
-		{"custom tool", idle(stopRequiresAction, "sevt_custom")},
+		{"retries exhausted", idle("retries_exhausted"), nil},
+		{"budget reached", idle("budget_reached"), "budget"},
+		{"terminated", Event{Type: evStatusTerminated}, nil},
+		{"custom tool", idle(stopRequiresAction, "sevt_custom"), nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fake := newFake(script(say("partial"), tc.last))
@@ -311,6 +312,9 @@ func TestFailures(t *testing.T) {
 			}
 			if task.Status.Message == nil {
 				t.Fatal("failed task says nothing")
+			}
+			if code := task.Status.Message.Metadata["code"]; code != tc.code {
+				t.Errorf("status metadata code = %v, want %v", code, tc.code)
 			}
 		})
 	}

@@ -4,6 +4,7 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -116,6 +117,56 @@ func TestAVaultChangeCreatesTheNextSessionOnTheNewVaults(t *testing.T) {
 	if s, _ := cma.Session(first.ID); s.Archived {
 		t.Fatal("a vault change archived the session the agent had")
 	}
+}
+
+// A change of an agent's turn limits applies from its next turn, and keeps the sessions it has: a new context's session
+// is created with the new spend limit as its budget, and a session the agent had has its budget raised, before its next
+// turn, to the list cost it has consumed plus the new limit.
+func TestATurnLimitsChangeAppliesFromTheNextTurn(t *testing.T) {
+	cma := newCMA(t)
+	obj := cmaObject("team-a", "one", t0, "agent_a1", "env_a", tokenA)
+	obj.Object["spec"].(map[string]any)["turnLimits"] = map[string]any{"maxListCost": "5", "timeout": "10m"}
+	cluster := newFakeCluster(t, obj)
+	m := runManaged(t, managedEnv(t, vaultsAllowlist), cma, cluster)
+	cluster.waitCondition(t, "team-a", "one", agents.ConditionReady, "True", agents.ReasonServed)
+	c := m.client(t, "team-a/one", tokenA)
+	if got := wait(t, send(c, "c1", "first")); got.state != a2a.TaskStateCompleted {
+		t.Fatalf("first turn = %+v", got)
+	}
+	first := sessionOf(t, cma, "agent_a1")
+	if first.Budget == nil || *first.Budget != 500 {
+		t.Fatalf("the first session's budget = %s, want 500 cents", budgetOf(first))
+	}
+	cma.SetListCost(first.ID, 120)
+
+	cluster.edit(t, "team-a", "one", func(spec map[string]any) { spec["turnLimits"] = map[string]any{"maxListCost": "7.50"} })
+	cluster.waitGeneration(t, "team-a", "one", 2)
+	if got := wait(t, send(c, "c2", "second")); got.state != a2a.TaskStateCompleted {
+		t.Fatalf("second turn = %+v", got)
+	}
+	for _, s := range cma.Sessions() {
+		if s.Metadata["a2a_context_id"] == "c2" && (s.Budget == nil || *s.Budget != 750) {
+			t.Fatalf("the new context's session has the budget %s, want 750 cents", budgetOf(s))
+		}
+	}
+	if got := wait(t, send(c, "c1", "again")); got.state != a2a.TaskStateCompleted {
+		t.Fatalf("c1's turn = %+v", got)
+	}
+	s, _ := cma.Session(first.ID)
+	switch {
+	case s.Archived:
+		t.Fatal("a turn limits change archived the session the agent had")
+	case s.Budget == nil || *s.Budget != 870:
+		t.Fatalf("the first session's budget = %s, want 870 cents: 120 consumed plus the new limit", budgetOf(s))
+	}
+}
+
+// budgetOf prints the budget of s, in US cents.
+func budgetOf(s fakecma.Session) string {
+	if s.Budget == nil {
+		return "none"
+	}
+	return strconv.FormatInt(*s.Budget, 10)
 }
 
 // A change of an agent's agentId, to another the allowlist allows, retires its sessions: the next turn of a context

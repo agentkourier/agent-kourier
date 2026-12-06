@@ -1,12 +1,15 @@
 // Package fakecma is a Managed Agents API in memory, over HTTP, for tests: the calls the adapter makes through the
 // Anthropic Go SDK (adapter.SDK) to create a session, open its event stream, send it events, list the workspace's
-// sessions and archive one; and those it makes to define agents (adapter.SDKAgents): create, get, list, update and
+// sessions, read a session and update its budget, and archive one; and those it makes to define agents (adapter.SDKAgents): create, get, list, update and
 // archive an agent (agents.go). A test points the SDK at it with ANTHROPIC_BASE_URL (or option.WithBaseURL); a later
 // binary may wrap it for a kind cluster.
 //
 // It holds sessions and agents and nothing else: no environments or vaults, whose IDs it records as a session names
 // them and never checks. A session may name an agent the fake does not hold, but not one it holds archived. An event
-// stream delivers only the events published after it opened, as the real one does. What runs a session is a Script,
+// stream delivers only the events published after it opened, as the real one does. A session's budget is kept as the
+// API documents it: set at create, raised above the consumed list cost (which a test sets with SetListCost), or
+// removed, never added afterwards; the fake stops no session for reaching it, which a Script does with
+// Idle("budget_reached"). What runs a session is a Script,
 // which answers each event the client sends with the events the session then publishes. It checks no API key and logs
 // nothing.
 package fakecma
@@ -14,6 +17,7 @@ package fakecma
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -55,6 +59,10 @@ type Session struct {
 	UpdatedAt     time.Time
 	// Archived is set once the session is archived: it is listed no more, and takes no event.
 	Archived bool
+	// Budget is the session's spend ceiling in US cents, nil for none.
+	Budget *int64
+	// ListCost is the list cost the session has consumed, in US cents, nil while the API reports none.
+	ListCost *int64
 }
 
 // clone is a copy of s that shares nothing with it.
@@ -65,7 +73,18 @@ func (s Session) clone() Session {
 		m[k] = v
 	}
 	s.Metadata = m
+	s.Budget = cloneCents(s.Budget)
+	s.ListCost = cloneCents(s.ListCost)
 	return s
+}
+
+// cloneCents is a copy of c.
+func cloneCents(c *int64) *int64 {
+	if c == nil {
+		return nil
+	}
+	v := *c
+	return &v
 }
 
 // Event is a session event the fake publishes, in the API's JSON. ID is set on publish when it is empty.
@@ -313,6 +332,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			s.stream(w, r, id)
 		case action == "" && r.Method == http.MethodGet:
 			s.get(w, id)
+		case action == "" && r.Method == http.MethodPost:
+			s.update(w, r, id)
 		default:
 			apiError(w, http.StatusNotFound, "not_found_error", "no such path")
 		}
@@ -328,6 +349,7 @@ type createBody struct {
 	Title         string            `json:"title"`
 	Metadata      map[string]string `json:"metadata"`
 	VaultIDs      []string          `json:"vault_ids"`
+	Budget        *wireBudget       `json:"budget"`
 }
 
 func (s *Server) create(w http.ResponseWriter, r *http.Request) {
@@ -347,8 +369,18 @@ func (s *Server) create(w http.ResponseWriter, r *http.Request) {
 		apiError(w, http.StatusBadRequest, "invalid_request_error", "the agent is archived")
 		return
 	}
+	var budget *int64
+	if body.Budget != nil {
+		c, err := body.Budget.cents()
+		if err != nil {
+			s.mu.Unlock()
+			apiError(w, http.StatusBadRequest, "invalid_request_error", err.Error())
+			return
+		}
+		budget = &c
+	}
 	id := s.add(Session{AgentID: agent, EnvironmentID: body.EnvironmentID, Title: body.Title, Metadata: body.Metadata,
-		VaultIDs: body.VaultIDs})
+		VaultIDs: body.VaultIDs, Budget: budget})
 	out := wire(*s.sessions[id])
 	s.mu.Unlock()
 	writeJSON(w, out)
@@ -382,6 +414,62 @@ func (s *Server) get(w http.ResponseWriter, id string) {
 		return
 	}
 	writeJSON(w, out)
+}
+
+// update answers a session update. The fake reads its budget alone: an object replaces the budget of a session
+// created with one if it is above the consumed list cost, null removes it, and a body without it changes nothing. A
+// refusal names its reason (budget_not_raised or budget_create_only) in error.details.error_code.
+func (s *Server) update(w http.ResponseWriter, r *http.Request, id string) {
+	var body map[string]json.RawMessage
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		apiError(w, http.StatusBadRequest, "invalid_request_error", "the body is not a session update")
+		return
+	}
+	raw, set := body["budget"]
+	var budget *wireBudget
+	if set {
+		if err := json.Unmarshal(raw, &budget); err != nil {
+			apiError(w, http.StatusBadRequest, "invalid_request_error", "the budget is not a budget")
+			return
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	session, ok := s.sessions[id]
+	switch {
+	case !ok:
+		apiError(w, http.StatusNotFound, "not_found_error", "session not found")
+		return
+	case !set:
+	case budget == nil:
+		session.Budget = nil // and, with none, the session never takes one again
+	default:
+		c, err := budget.cents()
+		if err != nil {
+			apiError(w, http.StatusBadRequest, "invalid_request_error", err.Error())
+			return
+		}
+		if session.Budget == nil {
+			refuse(w, "budget_create_only", "a budget cannot be added to a session created without one")
+			return
+		}
+		if session.ListCost != nil && c <= *session.ListCost {
+			refuse(w, "budget_not_raised", "the budget must be above the session's consumed list cost")
+			return
+		}
+		session.Budget = &c
+	}
+	session.UpdatedAt = time.Now()
+	writeJSON(w, wire(*session))
+}
+
+// SetListCost makes c US cents the list cost session id has consumed, as the API reports it from then on.
+func (s *Server) SetListCost(id string, c int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if session, ok := s.sessions[id]; ok {
+		session.ListCost = &c
+	}
 }
 
 // list answers a page of the sessions, newest first unless order=asc, archived ones only with include_archived=true,
@@ -621,6 +709,45 @@ type wireSession struct {
 	CreatedAt     time.Time         `json:"created_at"`
 	UpdatedAt     time.Time         `json:"updated_at"`
 	ArchivedAt    *time.Time        `json:"archived_at"`
+	Budget        *wireBudget       `json:"budget"`
+	Usage         wireUsage         `json:"usage"`
+}
+
+// wireBudget is a session's budget in the API's JSON.
+type wireBudget struct {
+	Type        string     `json:"type"`
+	MaxListCost wireAmount `json:"max_list_cost"`
+}
+
+// cents reads b, which must be a limit in a whole number of US cents above zero.
+func (b *wireBudget) cents() (int64, error) {
+	if b.Type != "limit" || b.MaxListCost.Currency != "USD" {
+		return 0, errors.New("the budget is not a limit in USD")
+	}
+	c, err := strconv.ParseInt(b.MaxListCost.Amount, 10, 64)
+	if err != nil || c < 1 || strconv.FormatInt(c, 10) != b.MaxListCost.Amount {
+		return 0, errors.New("the budget's amount is not a whole number of cents above zero")
+	}
+	return c, nil
+}
+
+// wireAmount is an amount of money in the API's JSON: minor units, as a string.
+type wireAmount struct {
+	Amount   string `json:"amount"`
+	Currency string `json:"currency"`
+}
+
+// wireUsage is the part of a session's usage the fake reports.
+type wireUsage struct {
+	ListCost *wireAmount `json:"list_cost"`
+}
+
+// amount is c US cents in the API's JSON, nil for nil.
+func amount(c *int64) *wireAmount {
+	if c == nil {
+		return nil
+	}
+	return &wireAmount{Amount: strconv.FormatInt(*c, 10), Currency: "USD"}
 }
 
 type wireAgent struct {
@@ -642,6 +769,10 @@ func wire(s Session) wireSession {
 		at := s.UpdatedAt
 		out.ArchivedAt = &at
 	}
+	if s.Budget != nil {
+		out.Budget = &wireBudget{Type: "limit", MaxListCost: *amount(s.Budget)}
+	}
+	out.Usage.ListCost = amount(s.ListCost)
 	return out
 }
 
@@ -655,4 +786,12 @@ func apiError(w http.ResponseWriter, status int, kind, message string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(map[string]any{"type": "error", "error": map[string]string{"type": kind, "message": message}})
+}
+
+// refuse answers 400 with an invalid_request_error whose details name reason.
+func refuse(w http.ResponseWriter, reason, message string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusBadRequest)
+	_ = json.NewEncoder(w).Encode(map[string]any{"type": "error", "error": map[string]any{"type": "invalid_request_error",
+		"message": message, "details": map[string]string{"error_code": reason}}})
 }

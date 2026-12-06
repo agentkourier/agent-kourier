@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -28,15 +29,19 @@ var defineVars = map[string]string{"ANTHROPIC_API_KEY": fakeAPIKey, "DEFINE_ENVI
 // version of their agent they run, so the workspace records the agent's version when it creates a session, and adds it
 // to the session's answer, as the API pins it. With moving set it adds the agent's current version instead, as a
 // workspace that moved sessions to a new version would; with bumping set, every update of an agent first edits it, as
-// a workspace that made a version for an update that changes nothing would look to the scenario.
+// a workspace that made a version for an update that changes nothing would look to the scenario. With dropBudget set
+// it creates every session without a budget, and with takeEveryBudget it takes a budget on a session that has none,
+// as workspaces that broke the documented budget would.
 type workspace struct {
 	fake *fakecma.Server
 
-	mu       sync.Mutex
-	pinned   map[string]int64 // by session ID
-	moving   bool
-	bumping  bool
-	requests int
+	mu              sync.Mutex
+	pinned          map[string]int64 // by session ID
+	moving          bool
+	bumping         bool
+	dropBudget      bool
+	takeEveryBudget bool
+	requests        int
 }
 
 func (w *workspace) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
@@ -47,6 +52,12 @@ func (w *workspace) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	agentRest, isAgent := strings.CutPrefix(r.URL.Path, "/v1/agents/")
 	switch {
 	case isSession && rest == "" && r.Method == http.MethodPost:
+		w.mu.Lock()
+		drop := w.dropBudget
+		w.mu.Unlock()
+		if drop {
+			withoutBudget(r)
+		}
 		rec := w.forward(r)
 		var s struct {
 			ID    string `json:"id"`
@@ -83,6 +94,17 @@ func (w *workspace) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		out, _ := json.Marshal(body)
 		rec.Body = bytes.NewBuffer(out)
 		reply(rw, rec)
+	case isSession && budgetUpdate(r, rest):
+		rec := w.forward(r)
+		w.mu.Lock()
+		take := w.takeEveryBudget
+		w.mu.Unlock()
+		if take && rec.Code == http.StatusBadRequest && strings.Contains(rec.Body.String(), "budget_create_only") {
+			rw.Header().Set("Content-Type", "application/json")
+			_, _ = rw.Write([]byte("{}"))
+			return
+		}
+		reply(rw, rec)
 	case isAgent && !strings.Contains(agentRest, "/") && r.Method == http.MethodPost:
 		w.mu.Lock()
 		bumping := w.bumping
@@ -94,6 +116,18 @@ func (w *workspace) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	default:
 		w.fake.ServeHTTP(rw, r)
 	}
+}
+
+// withoutBudget removes the budget from r, a session create.
+func withoutBudget(r *http.Request) {
+	var body map[string]json.RawMessage
+	if json.NewDecoder(r.Body).Decode(&body) != nil {
+		return
+	}
+	delete(body, "budget")
+	out, _ := json.Marshal(body)
+	r.Body = io.NopCloser(bytes.NewReader(out))
+	r.ContentLength = int64(len(out))
 }
 
 // forward is the fake's answer to r, recorded. Not for a stream, which must reach the client as it comes.

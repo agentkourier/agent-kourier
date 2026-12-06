@@ -17,6 +17,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 
+	"github.com/agentkourier/agent-kourier/addons/cma/agents"
 	"github.com/agentkourier/agent-kourier/addons/cma/store"
 	"github.com/agentkourier/agent-kourier/addons/kit/auth"
 	"github.com/agentkourier/agent-kourier/addons/kit/runtime"
@@ -107,13 +108,18 @@ type Executor struct {
 	owners sync.Mutex
 }
 
-// Agent is an owner's CMA agent: the agent and environment its sessions run, and what creates them.
+// Agent is an owner's CMA agent: the agent and environment its sessions run, what creates them, and the limits of each
+// of their turns.
 type Agent struct {
 	// AgentID and EnvironmentID name the agent and the environment. A restore keeps an owner's sessions only when they
 	// run these: a session the owner has on another agent or environment is archived as superseded.
 	AgentID, EnvironmentID string
 	// Creator creates the owner's sessions, with its vaults.
 	Creator Creator
+	// Limits bound each turn of the owner's sessions: a turn reads them as it starts. A spend limit creates each new
+	// session with a budget of that amount, and sets an existing one's to what it has consumed plus that amount before
+	// each later turn; a time limit interrupts a turn that runs longer. The legacy agent has none.
+	Limits agents.TurnLimits
 }
 
 // agentEntry is a served owner. A removed owner has none: a request of it that is already past the routing finds no
@@ -134,12 +140,24 @@ type contextSession struct {
 	id         string
 	lastActive time.Time // when a turn of it last started or ended, as TouchSession stored it
 	turns      int       // turns running now; a session with one is never archived
+	// budget is what the executor knows of the session's budget: unknown for a session it did not create, until a turn
+	// reads it.
+	budget budgetState
 	// removed and retired are set when the owner was removed, or its agent or environment changed, while a turn ran in
 	// the session, or while CMA created it. Such a session is out of the map, so that no other turn joins it, even one
 	// of the owner served again: the turns that hold it archive it when the last of them ends, and the context's next
 	// turn starts a new one.
 	removed, retired bool
 }
+
+// budgetState is what the executor knows of a session's budget.
+type budgetState int
+
+const (
+	budgetUnknown budgetState = iota // a session restored, or found in the store
+	budgetNone                       // created without a budget, or its budget removed: it never takes one again
+	budgetSet                        // created with a budget, or read with one
+)
 
 // runningTurn is a turn running here.
 type runningTurn struct {
@@ -157,14 +175,19 @@ type runningTurn struct {
 	// letGo is set when the turn's session is let go of (an owner call, or a retirement during its creation): Cleanup
 	// forgets the task if the turn paused it. Guarded by the executor's mu.
 	letGo bool
+	// limits are the owner's turn limits as acquire found them, and fresh is set when acquire created the turn's
+	// session, with the budget the limits give. Written by acquire, under the executor's mu, before the turn reads them.
+	limits agents.TurnLimits
+	fresh  bool
 }
 
 func (r *runningTurn) stop() { r.abortOnce.Do(func() { close(r.abort) }) }
 
-// hold records the session the turn was counted on. The caller holds the executor's mu; a nil turn holds none.
-func (r *runningTurn) hold(cs *contextSession) {
+// hold records the session the turn was counted on, the owner's limits it runs under, and whether the session is new.
+// The caller holds the executor's mu; a nil turn holds none.
+func (r *runningTurn) hold(cs *contextSession, limits agents.TurnLimits, fresh bool) {
 	if r != nil {
-		r.session = cs
+		r.session, r.limits, r.fresh = cs, limits, fresh
 	}
 }
 
@@ -332,6 +355,19 @@ func (e *Executor) Execute(ctx context.Context, ec *a2asrv.ExecutorContext) iter
 		}
 		defer e.release(ctx, key, cs)
 		session := cs.id
+		if !turn.fresh {
+			if text, err := e.budgetTurn(ctx, owner, cs, turn.limits.MaxListCostCents); err != nil {
+				e.logger().Warn("apply the agent's spend limit to a turn; the turn fails", "agent", agentLabel(owner),
+					"session", session, "task", ec.TaskID, "error", err)
+				// A new task exists only once submitted: its first event must be the task.
+				if ec.StoredTask == nil && !yield(a2a.NewSubmittedTask(ec, ec.Message), nil) {
+					return
+				}
+				yield(a2a.NewStatusUpdateEvent(ec, a2a.TaskStateFailed,
+					a2a.NewMessageForTask(a2a.MessageRoleAgent, ec, a2a.NewTextPart(text))), nil)
+				return
+			}
+		}
 		// Open the stream before sending: it delivers only what happens after it opens.
 		stream, err := e.Sessions.Stream(ctx, session)
 		if err != nil {
@@ -352,7 +388,7 @@ func (e *Executor) Execute(ctx context.Context, ec *a2asrv.ExecutorContext) iter
 			return
 		}
 		t := &turnState{ec: ec, session: session, names: known, asks: map[string]Event{}, running: map[string]bool{},
-			sandbox: map[string]bool{}, canceled: &turn.canceled, abort: turn.abort,
+			sandbox: map[string]bool{}, canceled: &turn.canceled, abort: turn.abort, limit: turn.limits.Timeout,
 			log: e.logger().With("session", session, "task", ec.TaskID)}
 		for _, o := range out {
 			if c := o.Confirmation; c != nil && c.Allow {
@@ -362,6 +398,98 @@ func (e *Executor) Execute(ctx context.Context, ec *a2asrv.ExecutorContext) iter
 		}
 		e.follow(ctx, stream, t, yield)
 	}
+}
+
+// The status messages of a turn that fails because its owner's spend limit cannot be applied to its session. Each is
+// fixed, and names nothing the caller sent.
+const (
+	spendUnreadText   = "The adapter could not read the session's spend, so it did not start the turn."
+	budgetUnsetText   = "The adapter could not set the session's budget for this turn, so it did not start the turn."
+	budgetRefusedText = "Claude Managed Agents refused to raise the session's budget for this turn (budget_not_raised), so the adapter did not start the turn."
+)
+
+// budgetTurn readies the budget of cs, a session of owner that the turn about to start did not create, for perTurn, the
+// owner's spend limit in US cents (0 for none):
+//
+//   - With a limit, it sets the session's budget to the list cost the session has consumed plus perTurn, so that each
+//     turn may spend perTurn, whatever the turns before it spent; while the API does not report the consumed cost, to
+//     the session's budget plus perTurn. If the API refuses that as budget_not_raised (the consumed cost it reported
+//     was behind), it tries once more, with the larger of the budget and the consumed cost, plus perTurn.
+//   - A session with no budget (one created before the limit was set, or whose budget was removed) cannot take one: its
+//     turn runs with no spend ceiling, logged at WARN and counted (Metrics.UncappedTurn).
+//   - Without a limit, it removes the budget of a session that has one, so that the session's spend is not capped by a
+//     limit the agent no longer has. A failure of that is logged, and the turn runs on the budget the session has.
+//
+// It returns an error, and the fixed text to fail the turn with, only for a limit it could not apply.
+func (e *Executor) budgetTurn(ctx context.Context, owner string, cs *contextSession, perTurn int64) (string, error) {
+	e.mu.Lock()
+	known := cs.budget
+	e.mu.Unlock()
+	if perTurn == 0 && known == budgetNone {
+		return "", nil
+	}
+	log := e.logger().With("agent", agentLabel(owner), "session", cs.id)
+	spend, err := e.Sessions.Spend(ctx, cs.id)
+	switch {
+	case err != nil && perTurn == 0:
+		log.Warn("read the spend of a session to remove its budget; the turn runs on the budget it has", "error", err)
+		return "", nil
+	case err != nil:
+		return spendUnreadText, fmt.Errorf("read the session's spend: %w", err)
+	case spend.Ceiling == nil:
+		e.knowBudget(cs, budgetNone)
+		if perTurn > 0 {
+			e.uncapped(log, owner)
+		}
+		return "", nil
+	case perTurn == 0:
+		if err := e.Sessions.SetBudget(ctx, cs.id, nil); err != nil {
+			e.knowBudget(cs, budgetSet)
+			log.Warn("remove the budget of a session whose agent has no spend limit; the turn runs on the budget it has", "error", err)
+			return "", nil
+		}
+		e.knowBudget(cs, budgetNone)
+		log.Info("removed the budget of a session whose agent has no spend limit")
+		return "", nil
+	}
+	e.knowBudget(cs, budgetSet)
+	base := *spend.Ceiling
+	if spend.Consumed != nil {
+		base = *spend.Consumed
+	}
+	ceiling := base + perTurn
+	if ceiling == *spend.Ceiling {
+		return "", nil
+	}
+	err = e.Sessions.SetBudget(ctx, cs.id, &ceiling)
+	if retry := max(*spend.Ceiling, base) + perTurn; errors.Is(err, ErrBudgetNotRaised) && retry != ceiling {
+		err = e.Sessions.SetBudget(ctx, cs.id, &retry)
+	}
+	switch {
+	case errors.Is(err, ErrBudgetCreateOnly):
+		// The budget was removed since the read, elsewhere: the session never takes one again.
+		e.knowBudget(cs, budgetNone)
+		e.uncapped(log, owner)
+		return "", nil
+	case errors.Is(err, ErrBudgetNotRaised):
+		return budgetRefusedText, fmt.Errorf("set the session's budget: %w", err)
+	case err != nil:
+		return budgetUnsetText, fmt.Errorf("set the session's budget: %w", err)
+	}
+	return "", nil
+}
+
+// knowBudget records what the executor has learned of cs's budget.
+func (e *Executor) knowBudget(cs *contextSession, state budgetState) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	cs.budget = state
+}
+
+// uncapped logs and counts a turn of owner that runs with no spend ceiling although its agent has a spend limit.
+func (e *Executor) uncapped(log *slog.Logger, owner string) {
+	log.Warn("the session has no budget, so this turn runs with no spend ceiling: Claude Managed Agents takes a budget only when a session is created")
+	e.Metrics.UncappedTurn(owner)
 }
 
 // startTurn registers the turn of ec, an execution of owner, which Cancel can mark canceled and RemoveOwner abort, and
@@ -550,7 +678,7 @@ func (e *Executor) acquire(ctx context.Context, turn *runningTurn, owner, contex
 		}
 		if cs, ok := e.sessions[key]; ok {
 			cs.turns++
-			turn.hold(cs)
+			turn.hold(cs, entry.agent.Limits, false)
 			cs.lastActive = e.clock()
 			at := cs.lastActive
 			e.mu.Unlock()
@@ -575,27 +703,33 @@ func (e *Executor) acquire(ctx context.Context, turn *runningTurn, owner, contex
 			e.creating = map[sessionKey]chan struct{}{}
 		}
 		e.creating[key] = done
-		creator, generation := entry.agent.Creator, entry.generation
+		agent, generation := entry.agent, entry.generation
 		e.mu.Unlock()
-		return e.create(ctx, turn, key, entry, creator, generation, done)
+		return e.create(ctx, turn, key, entry, agent, generation, done)
 	}
 }
 
-// create makes the owner's context's session with creator, stores it, and puts it in the map with one turn counted.
+// create makes the owner's context's session with agent's creator, with the budget of agent's spend limit, stores it, and
+// puts it in the map with one turn counted.
 // done, the context's entry in e.creating, is closed once the map has the session or the creation has failed. A session
 // whose owner was removed while CMA created it (and perhaps served again since) is archived and forgotten instead, and
 // the turn gets ErrAgentNotServed; one whose owner was retired meanwhile is marked retired and kept out of the map, for
 // its turn's end to archive.
-func (e *Executor) create(ctx context.Context, turn *runningTurn, key sessionKey, entry *agentEntry, creator Creator, generation int, done chan struct{}) (*contextSession, error) {
+func (e *Executor) create(ctx context.Context, turn *runningTurn, key sessionKey, entry *agentEntry, agent Agent, generation int, done chan struct{}) (*contextSession, error) {
 	defer close(done)
-	id, err := creator.CreateSession(ctx, "A2A context "+key.contextID, e.sessionMetadata(key))
+	var budget *int64
+	state := budgetNone
+	if c := agent.Limits.MaxListCostCents; c > 0 {
+		budget, state = &c, budgetSet
+	}
+	id, err := agent.Creator.CreateSession(ctx, "A2A context "+key.contextID, e.sessionMetadata(key), budget)
 	if err != nil {
 		e.mu.Lock()
 		delete(e.creating, key)
 		e.mu.Unlock()
 		return nil, err
 	}
-	cs := &contextSession{id: id, lastActive: e.clock(), turns: 1}
+	cs := &contextSession{id: id, lastActive: e.clock(), turns: 1, budget: state}
 	// Stored before the map has it, so that no other turn of the context can run before the store knows its session.
 	if err := e.Store.PutSession(ctx, store.Session{Owner: key.owner, ContextID: key.contextID, SessionID: id, LastActive: cs.lastActive}); err != nil {
 		e.logger().Warn("store a new session", "agent", agentLabel(key.owner), "context", key.contextID, "session", id, "error", err)
@@ -604,7 +738,7 @@ func (e *Executor) create(ctx context.Context, turn *runningTurn, key sessionKey
 	delete(e.creating, key)
 	removed := e.agents[key.owner] != entry
 	if !removed {
-		turn.hold(cs)
+		turn.hold(cs, agent.Limits, true)
 		cs.retired = entry.generation != generation
 		if cs.retired {
 			if turn != nil {
@@ -802,6 +936,9 @@ type turnState struct {
 	canceled *atomic.Bool
 	// abort is closed when the owner is removed; nil never is.
 	abort <-chan struct{}
+	// limit is the owner's time limit of a turn: past it, the adapter interrupts the session and fails the turn. Zero
+	// is none.
+	limit time.Duration
 	log   *slog.Logger
 }
 
@@ -832,6 +969,13 @@ func (e *Executor) follow(ctx context.Context, stream EventStream, t *turnState,
 		defer stallTimer.Stop()
 		stall = stallTimer.C
 	}
+	// deadline fires t.limit after the turn started following its session; no event resets it.
+	var deadline <-chan time.Time
+	if t.limit > 0 {
+		limit := time.NewTimer(t.limit)
+		defer limit.Stop()
+		deadline = limit.C
+	}
 	for {
 		select {
 		case <-ctx.Done():
@@ -847,6 +991,15 @@ func (e *Executor) follow(ctx context.Context, stream EventStream, t *turnState,
 			if !yield(a2a.NewStatusUpdateEvent(t.ec, a2a.TaskStateWorking, nil), nil) {
 				return
 			}
+		case <-deadline:
+			t.log.Warn("the turn ran past its time limit; interrupting the session", "limit", t.limit)
+			if err := e.Sessions.Send(context.WithoutCancel(ctx), t.session, Outbound{Interrupt: true}); err != nil {
+				t.log.Warn("interrupt a session past its turn's time limit", "error", err)
+			}
+			failed := t.status(a2a.TaskStateFailed, fmt.Sprintf("The agent ran past its turn limit of %s, so the adapter interrupted it.", t.limit))
+			failed.Status.Message.Metadata = map[string]any{"code": "timeout"}
+			yield(failed, nil)
+			return
 		case <-stall:
 			if len(t.running) == 0 && !t.resuming {
 				stallTimer.Reset(e.ToolResultTimeout)
@@ -973,7 +1126,12 @@ func (t *turnState) translate(ev Event) ([]a2a.Event, bool) {
 			}
 			return []a2a.Event{pause}, true
 		default:
-			return []a2a.Event{t.status(a2a.TaskStateFailed, "The agent stopped: "+ev.StopReason.Type+".")}, true
+			failed := t.status(a2a.TaskStateFailed, "The agent stopped: "+ev.StopReason.Type+".")
+			if ev.StopReason.Type == stopBudgetReached {
+				// The session reached its budget: the turn's spend limit. The code names it for the metrics.
+				failed.Status.Message.Metadata = map[string]any{"code": "budget"}
+			}
+			return []a2a.Event{failed}, true
 		}
 	}
 	return nil, false

@@ -46,8 +46,8 @@ import (
 // Owners is what the leader serves agents through: the add-on's executor, whose owner calls each take its own lock, so
 // that no two overlap. The Manager makes them from its one goroutine, and only once it leads.
 type Owners interface {
-	// Serve serves agent: a new one from now on, or the sessions a served one creates from now on, on its vaults. It
-	// changes nothing in the store.
+	// Serve serves agent: a new one from now on, or a served one's sessions created from now on, on its vaults, and
+	// its turns started from now on, under its turn limits. It changes nothing in the store.
 	Serve(agent Agent)
 	// Restore reconciles every agent served with the sessions in CMA, and lets go of the stored contexts of every
 	// agent that is not, at a takeover once the informer has synced.
@@ -685,7 +685,8 @@ func (m *Manager) add(a Agent) *entry {
 }
 
 // update applies to e, on the leader, what changed in a, the same object's newer spec, beside its digests (apply):
-// its vaults (the creator of its new sessions) or its agent or environment (a retirement).
+// its vaults (the creator of its new sessions) or its turn limits, which its turns read as each starts, or its agent or
+// environment (a retirement). A turn already running keeps the limits it started with.
 func (m *Manager) update(e *entry, a Agent) {
 	if e.owned && m.leading() {
 		switch {
@@ -693,7 +694,7 @@ func (m *Manager) update(e *entry, a Agent) {
 			if err := m.opts.Owners.Retire(m.lead, a); err != nil {
 				m.log.Warn("retire an agent's sessions", "agent", a.Key(), "error", err)
 			}
-		case !slices.Equal(a.VaultIDs, e.agent.VaultIDs):
+		case !slices.Equal(a.VaultIDs, e.agent.VaultIDs) || a.Limits != e.agent.Limits:
 			m.opts.Owners.Serve(a)
 		}
 	}

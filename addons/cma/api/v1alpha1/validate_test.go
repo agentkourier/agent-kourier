@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -28,6 +29,7 @@ func valid() *ClaudeManagedAgent {
 			EnvironmentID:      "env_011CZkZ9X2dpNyB7HsEFoRfW",
 			VaultIDs:           []string{"vlt_011CZkZDLs7fYzm1hXNPeRjv"},
 			CallerTokenDigests: []string{digestA},
+			TurnLimits:         &TurnLimits{MaxListCost: "20", Timeout: &metav1.Duration{Duration: time.Hour}},
 		},
 	}
 }
@@ -230,6 +232,27 @@ var validateCases = []validateCase{
 	{"a token where its digest goes", func(a *ClaudeManagedAgent) { a.Spec.CallerTokenDigests = []string{"test-token-team-a"} }, []string{"spec.callerTokenDigests[0]"}},
 	{"a repeated digest", func(a *ClaudeManagedAgent) { a.Spec.CallerTokenDigests = []string{digestA, digestB, digestA} }, []string{"spec.callerTokenDigests[2]"}},
 
+	{"no turn limits", func(a *ClaudeManagedAgent) { a.Spec.TurnLimits = nil }, nil},
+	{"empty turn limits", func(a *ClaudeManagedAgent) { a.Spec.TurnLimits = &TurnLimits{} }, nil},
+	{"turn limits at their lower bounds", func(a *ClaudeManagedAgent) {
+		a.Spec.TurnLimits = &TurnLimits{MaxListCost: "0.01", Timeout: &metav1.Duration{Duration: minTurnTimeout}}
+	}, nil},
+	{"turn limits at their upper bounds", func(a *ClaudeManagedAgent) {
+		a.Spec.TurnLimits = &TurnLimits{MaxListCost: "1000.00", Timeout: &metav1.Duration{Duration: maxTurnTimeout}}
+	}, nil},
+	{"a list cost of nothing", func(a *ClaudeManagedAgent) { a.Spec.TurnLimits.MaxListCost = "0" }, []string{"spec.turnLimits.maxListCost"}},
+	{"a list cost past the cap", func(a *ClaudeManagedAgent) { a.Spec.TurnLimits.MaxListCost = "1000.01" }, []string{"spec.turnLimits.maxListCost"}},
+	{"a list cost with three decimals", func(a *ClaudeManagedAgent) { a.Spec.TurnLimits.MaxListCost = "0.015" }, []string{"spec.turnLimits.maxListCost"}},
+	{"a list cost that is not a number", func(a *ClaudeManagedAgent) { a.Spec.TurnLimits.MaxListCost = "twenty" }, []string{"spec.turnLimits.maxListCost"}},
+	{"a list cost with a leading zero", func(a *ClaudeManagedAgent) { a.Spec.TurnLimits.MaxListCost = "020" }, []string{"spec.turnLimits.maxListCost"}},
+	{"a list cost with no whole part", func(a *ClaudeManagedAgent) { a.Spec.TurnLimits.MaxListCost = ".5" }, []string{"spec.turnLimits.maxListCost"}},
+	{"a timeout under a minute", func(a *ClaudeManagedAgent) {
+		a.Spec.TurnLimits.Timeout = &metav1.Duration{Duration: 30 * time.Second}
+	}, []string{"spec.turnLimits.timeout"}},
+	{"a timeout past a day", func(a *ClaudeManagedAgent) {
+		a.Spec.TurnLimits.Timeout = &metav1.Duration{Duration: 25 * time.Hour}
+	}, []string{"spec.turnLimits.timeout"}},
+
 	{"a defined agent", defined(func(*AgentDefinition) {}), nil},
 	{"Anthropic's example agent", defined(func(d *AgentDefinition) { *d = *codingAssistant() }), nil},
 	{"a defined agent with only a model", defined(func(d *AgentDefinition) { *d = AgentDefinition{Model: &AgentModel{ID: "claude-opus-5-5"}} }), nil},
@@ -384,6 +407,7 @@ func TestValidateNeverQuotesAValue(t *testing.T) {
 		EnvironmentID:      "env-" + marker,
 		VaultIDs:           []string{"vlt-" + marker, "vlt-" + marker},
 		CallerTokenDigests: []string{"test-token-" + marker, "test-token-" + marker},
+		TurnLimits:         &TurnLimits{MaxListCost: marker, Timeout: &metav1.Duration{Duration: 7777 * time.Hour}},
 	}
 	a.Spec.Agent = &AgentDefinition{
 		Name:  strings.Repeat(marker, maxName),
@@ -417,7 +441,7 @@ func TestDefaultChangesNothing(t *testing.T) {
 	a, b := valid(), valid()
 	b.Spec.VaultIDs, b.Spec.CallerTokenDigests = nil, nil
 	a.Default()
-	if fmt.Sprint(a) != fmt.Sprint(valid()) {
+	if !reflect.DeepEqual(a, valid()) {
 		t.Errorf("Default changed a full agent: %+v", a)
 	}
 	b.Default()
@@ -436,5 +460,38 @@ func TestDefaultChangesNothing(t *testing.T) {
 		if want := newDefinition(); !reflect.DeepEqual(c.Spec.Agent, want) {
 			t.Errorf("Default changed a defined agent: %s, want %s", specText(t, c), specText(t, &ClaudeManagedAgent{Spec: ClaudeManagedAgentSpec{Agent: want}}))
 		}
+	}
+}
+
+// A list cost reads as an exact number of cents, with no float on the way: one decimal is tens of cents.
+func TestMaxListCostCents(t *testing.T) {
+	for _, tc := range []struct {
+		cost  string
+		cents int64
+		ok    bool
+	}{
+		{"20", 2000, true},
+		{"0.5", 50, true},
+		{"0.05", 5, true},
+		{"0.01", 1, true},
+		{"19.99", 1999, true},
+		{"1000.00", 100000, true},
+		{"9999.99", 999999, true},
+		{"0", 0, true},
+		{"", 0, false},
+		{"0.015", 0, false},
+		{"1e3", 0, false},
+		{"-1", 0, false},
+	} {
+		cents, ok := (&TurnLimits{MaxListCost: tc.cost}).MaxListCostCents()
+		if cents != tc.cents || ok != tc.ok {
+			t.Errorf("MaxListCostCents(%q) = %d, %v; want %d, %v", tc.cost, cents, ok, tc.cents, tc.ok)
+		}
+	}
+	if cents, ok := (*TurnLimits)(nil).MaxListCostCents(); cents != 0 || ok {
+		t.Errorf("no turn limits read as %d cents, %v", cents, ok)
+	}
+	if d := (*TurnLimits)(nil).TimeoutDuration(); d != 0 {
+		t.Errorf("no turn limits read as a timeout of %s", d)
 	}
 }

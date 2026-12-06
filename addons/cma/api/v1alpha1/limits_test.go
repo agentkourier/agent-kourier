@@ -27,4 +27,9 @@ func TestLimitsPage(t *testing.T) {
 	limitsdoc.Count(t, "cma.agent-tool-name", maxToolName)
 	limitsdoc.Count(t, "cma.agent-domains", maxDomains)
 	limitsdoc.Count(t, "cma.agent-domain-length", maxDomainLength)
+
+	limitsdoc.Text(t, "cma.turn-list-cost-min", dollars(minListCostCents))
+	limitsdoc.Count(t, "cma.turn-list-cost-max", maxListCostCents/100)
+	limitsdoc.Duration(t, "cma.turn-timeout-min", minTurnTimeout)
+	limitsdoc.Duration(t, "cma.turn-timeout-max", maxTurnTimeout)
 }

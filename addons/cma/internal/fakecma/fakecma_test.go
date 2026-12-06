@@ -2,6 +2,7 @@ package fakecma_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http/httptest"
 	"slices"
@@ -32,7 +33,7 @@ func TestCreateListArchive(t *testing.T) {
 	fake := fakecma.New()
 	sdk := serve(t, fake)
 	ctx := t.Context()
-	id, err := sdk.CreateSession(ctx, "a title", map[string]string{"a2a_context_id": "c1", "a2a_owner": "claudemanagedagent:team-a/one"})
+	id, err := sdk.CreateSession(ctx, "a title", map[string]string{"a2a_context_id": "c1", "a2a_owner": "claudemanagedagent:team-a/one"}, nil)
 	if err != nil {
 		t.Fatalf("CreateSession: %v", err)
 	}
@@ -87,7 +88,7 @@ func TestStreamAndSend(t *testing.T) {
 	fake := fakecma.New()
 	sdk := serve(t, fake)
 	ctx := t.Context()
-	id, err := sdk.CreateSession(ctx, "t", map[string]string{"a2a_context_id": "c1"})
+	id, err := sdk.CreateSession(ctx, "t", map[string]string{"a2a_context_id": "c1"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +140,7 @@ func TestScriptAndArchiveEndTheStream(t *testing.T) {
 	})
 	sdk := serve(t, fake)
 	ctx := t.Context()
-	id, err := sdk.CreateSession(ctx, "t", map[string]string{"a2a_context_id": "c1"})
+	id, err := sdk.CreateSession(ctx, "t", map[string]string{"a2a_context_id": "c1"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,5 +171,76 @@ func TestScriptAndArchiveEndTheStream(t *testing.T) {
 	}
 	if err := sdk.Send(ctx, id, adapter.UserMessage("again")); err == nil {
 		t.Fatal("a send to an archived session was taken")
+	}
+}
+
+// cents is a pointer to c US cents.
+func cents(c int64) *int64 { return &c }
+
+// centsText prints c, a pointer to cents.
+func centsText(c *int64) string {
+	if c == nil {
+		return "none"
+	}
+	return fmt.Sprint(*c)
+}
+
+// A session created with a budget keeps it, reports it with the list cost a test sets, and takes a raise and a
+// removal through the SDK as the API does: a budget at or below the consumed cost is refused as budget_not_raised, and
+// a budget on a session that has none, never given or removed, as budget_create_only. A session created without one
+// reports neither.
+func TestBudget(t *testing.T) {
+	fake := fakecma.New()
+	sdk := serve(t, fake)
+	ctx := t.Context()
+	id, err := sdk.CreateSession(ctx, "t", nil, cents(2000))
+	if err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+	if got, _ := fake.Session(id); got.Budget == nil || *got.Budget != 2000 {
+		t.Fatalf("the fake keeps the budget %s, want 2000", centsText(got.Budget))
+	}
+	spend := func(wantCeiling, wantConsumed *int64) {
+		t.Helper()
+		got, err := sdk.Spend(ctx, id)
+		if err != nil {
+			t.Fatalf("Spend: %v", err)
+		}
+		if centsText(got.Ceiling) != centsText(wantCeiling) || centsText(got.Consumed) != centsText(wantConsumed) {
+			t.Fatalf("spend = %s of %s, want %s of %s", centsText(got.Consumed), centsText(got.Ceiling),
+				centsText(wantConsumed), centsText(wantCeiling))
+		}
+	}
+	spend(cents(2000), nil)
+	fake.SetListCost(id, 1500)
+	spend(cents(2000), cents(1500))
+
+	if err := sdk.SetBudget(ctx, id, cents(1500)); !errors.Is(err, adapter.ErrBudgetNotRaised) {
+		t.Fatalf("a budget at the consumed cost: %v, want budget_not_raised", err)
+	}
+	if err := sdk.SetBudget(ctx, id, cents(3500)); err != nil {
+		t.Fatalf("a raise: %v", err)
+	}
+	spend(cents(3500), cents(1500))
+	if err := sdk.SetBudget(ctx, id, nil); err != nil {
+		t.Fatalf("a removal: %v", err)
+	}
+	spend(nil, cents(1500))
+	if err := sdk.SetBudget(ctx, id, cents(5000)); !errors.Is(err, adapter.ErrBudgetCreateOnly) {
+		t.Fatalf("a budget after a removal: %v, want budget_create_only", err)
+	}
+
+	bare, err := sdk.CreateSession(ctx, "t", nil, nil)
+	if err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+	if got, err := sdk.Spend(ctx, bare); err != nil || got.Ceiling != nil || got.Consumed != nil {
+		t.Fatalf("a session without a budget: %s of %s, %v; want neither", centsText(got.Consumed), centsText(got.Ceiling), err)
+	}
+	if err := sdk.SetBudget(ctx, bare, cents(100)); !errors.Is(err, adapter.ErrBudgetCreateOnly) {
+		t.Fatalf("a budget on a session created without one: %v, want budget_create_only", err)
+	}
+	if err := sdk.SetBudget(ctx, "sesn_missing", cents(100)); err == nil || errors.Is(err, adapter.ErrBudgetCreateOnly) {
+		t.Fatalf("a budget on a session the fake does not hold: %v, want a plain error", err)
 	}
 }

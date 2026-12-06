@@ -35,7 +35,7 @@ type scripted struct {
 	n       int
 }
 
-func (s *scripted) CreateSession(context.Context, string, map[string]string) (string, error) {
+func (s *scripted) CreateSession(context.Context, string, map[string]string, *int64) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.n++
@@ -44,6 +44,11 @@ func (s *scripted) CreateSession(context.Context, string, map[string]string) (st
 
 func (s *scripted) AllSessions(context.Context) ([]adapter.SessionInfo, error) { return nil, nil }
 func (s *scripted) Archive(context.Context, string) error                      { return nil }
+
+// Spend and SetBudget are a session with no budget, which the adapter's agent here, which has no turn limits, never
+// asks to change.
+func (s *scripted) Spend(context.Context, string) (adapter.Spend, error) { return adapter.Spend{}, nil }
+func (s *scripted) SetBudget(context.Context, string, *int64) error      { return nil }
 
 func (s *scripted) Stream(ctx context.Context, id string) (adapter.EventStream, error) {
 	s.mu.Lock()

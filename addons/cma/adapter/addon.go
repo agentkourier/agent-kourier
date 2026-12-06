@@ -176,10 +176,10 @@ var _ agents.Owners = managedOwners{}
 // owner is a's owner: its namespace, name and uid.
 func owner(a agents.Agent) string { return ManagedOwner(a.Namespace, a.Name, string(a.UID)) }
 
-// agent is a's agent, on a creator of its sessions.
+// agent is a's agent, on a creator of its sessions, with its turn limits.
 func (o managedOwners) agent(a agents.Agent) Agent {
 	return Agent{AgentID: a.AgentID, EnvironmentID: a.EnvironmentID,
-		Creator: Observe(o.api.NewBackend(a.AgentID, a.EnvironmentID, a.VaultIDs), o.tel)}
+		Creator: Observe(o.api.NewBackend(a.AgentID, a.EnvironmentID, a.VaultIDs), o.tel), Limits: a.Limits}
 }
 
 func (o managedOwners) Serve(a agents.Agent) { o.exec.ServeOwner(owner(a), o.agent(a)) }

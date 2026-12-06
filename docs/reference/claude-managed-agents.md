@@ -109,6 +109,63 @@ tool, so neither is timed.
 The add-on also sends a `working` update after each `60s`<!--addon-limit:cma.keepalive--> without a session event, so
 that Agent Kourier, which cuts a stream silent for 5 minutes, keeps a slow turn's stream open.
 
+## Turn limits
+
+A `ClaudeManagedAgent`'s `spec.turnLimits` bounds each turn of its sessions: what the turn may spend, and how long it
+may run. Either may be set alone. The single agent has no turn limits.
+
+```yaml
+spec:
+  turnLimits:
+    maxListCost: "20" # US dollars of list cost each turn may spend
+    timeout: 1h # how long each turn may run
+```
+
+A turn reads the limits as it starts, so a change reaches each context's next turn, and a turn already running keeps
+the limits it started with ([Changes while it is served](#changes-while-it-is-served)).
+
+### Spend
+
+Claude Managed Agents caps a session's spend with a budget: a ceiling on the list cost the session accrues over its
+whole life, at list price whatever discount the workspace has. The add-on turns `maxListCost` into a limit on each turn:
+
+- A session the add-on creates for the agent is created with `maxListCost` as its budget.
+- Before each later turn of a session, the answer to a paused approval included, the add-on reads the session
+  (`get_session`) and sets its budget (`update_session`) to the list cost the session has consumed plus `maxListCost`.
+  Each turn may so spend `maxListCost`, whatever the turns before it spent. While the API reports no consumed cost, the
+  add-on adds `maxListCost` to the budget instead. A budget already at that value is left as it is.
+- If the API refuses the new budget as `budget_not_raised`, which it does for a budget at or below the consumed cost,
+  the add-on tries once more from the larger of the budget and the consumed cost it read. A second refusal fails the
+  turn. A read or a write of the budget that fails also fails the turn. Each of these fails it before its message is
+  sent to the session, with a fixed text that says which step failed.
+- A session that reaches its budget stops with `budget_reached`. The task fails with "The agent stopped:
+  budget_reached." and the status metadata `code: budget`, and the thread shows Agent Kourier's failure notice, which
+  names no cause. The session is kept: the context's next turn raises the budget again.
+
+The API takes a budget only when it creates a session. A session created without one cannot be given one, and a budget
+removed from a session cannot be set again. A session created before the agent had `maxListCost` therefore runs each turn
+with no spend ceiling. The add-on logs each such turn at WARN, with the agent and the session, and counts it in
+`agentkourier_cma_uncapped_turns_total`. The session stays uncapped until it is archived, after `SESSION_IDLE_TTL` for
+instance; a context's next session is created with the budget.
+
+With `maxListCost` removed, the add-on removes the budget of each of the agent's budgeted sessions before that session's
+next turn, so that a limit the agent no longer has does not stop it. A removal that fails is logged at WARN, and the
+turn runs on the budget the session has; the next turn tries again. Without `maxListCost`, the add-on reads a session's
+budget only when it does not know that the session has none: once for a session it created with a budget, or restored
+after a restart or a takeover.
+
+The Anthropic Go SDK (v2.16.0) also documents that the API refuses a budget, as `model_not_budgetable`, unless every model
+the session can run has a public list price. The add-on does not check this: when the API refuses a session's create, the
+message that needed the session is answered with an error.
+
+### Time
+
+`timeout` bounds each turn from when its message is sent to the session. Past it, the add-on sends the session
+`user.interrupt` and fails the task with "The agent ran past its turn limit of 1h0m0s, so the adapter interrupted it."
+(the limit as Go writes a duration) and the status metadata `code: timeout`, which selects Agent Kourier's timeout notice
+in the thread. No session event resets it, unlike `TOOL_RESULT_TIMEOUT`. A turn that pauses on an approval ends there:
+the answer starts a turn with a whole `timeout` of its own. The session is kept.
+
 ## The ClaudeManagedAgent resource
 
 `ClaudeManagedAgent`, group `cma.agentkourier.dev`, version `v1alpha1`, is namespaced and has a status subresource. A
@@ -141,6 +198,8 @@ status:
 | `spec.environmentId` | Yes | The environment each new session runs in: `env_` and then letters and digits, at most 128 characters. |
 | `spec.vaultIds` | No | The [vaults](#vaults) each new session is created with, in order: each `vlt_` and then letters and digits, at most 128 characters, none twice, at most `16`<!--addon-limit:cma.vault-ids--> of them. A writer replaces the list whole. |
 | `spec.callerTokenDigests` | Yes | The SHA-256 digests of the tokens that may call the agent ([Caller check](#caller-check)): each `sha256:` and then 64 lower-case hex digits, none twice, `1` to `4`<!--addon-limit:cma.caller-digests--> of them. |
+| `spec.turnLimits.maxListCost` | No | The US dollars of list cost each turn of the agent's sessions may spend ([Turn limits](#turn-limits)), as a string: from `0.01`<!--addon-limit:cma.turn-list-cost-min--> to `1000`<!--addon-limit:cma.turn-list-cost-max-->, with at most two decimal places, such as `"20"` or `"0.50"`: `"020"` and `".5"` are refused. Left out, a turn's spend has no bound. |
+| `spec.turnLimits.timeout` | No | How long each turn of the agent's sessions may run ([Turn limits](#turn-limits)), as a duration: from `1m`<!--addon-limit:cma.turn-timeout-min--> to `24h`<!--addon-limit:cma.turn-timeout-max-->. Left out, a turn's time has no bound. |
 | `status.url` | Written by the add-on | The agent's A2A URL, for the `url` of an `a2a` AgentBackend: `PUBLIC_URL` without its trailing `/a2a`, then `/a2a/agents/<namespace>/<name>`. Written once the agent is accepted, and removed when it is not. |
 | `status.agentId` | Written by the add-on | The agent the resource is served on: `spec.agentId`, or the agent the add-on made for `spec.agent`, once it has made one. Written once the agent is accepted, and removed when it is not. |
 | `status.agentVersion` | Written by the add-on | For a defined agent, the agent's version as the add-on's last write, or its last listing of the workspace, gave it. Absent for an agent the spec names. |
@@ -233,6 +292,10 @@ Every change below takes effect without a restart, and none of them cuts a runni
 - **Caller digests.** The next request is checked against the new list: a removed digest is refused from then on. A
   turn already running goes on.
 - **Vaults.** Sessions created from then on carry the new list. Existing sessions keep theirs.
+- **Turn limits.** Each context's next turn runs under the new limits, in the session it has
+  ([Turn limits](#turn-limits)). A new `maxListCost` is the budget of each session created from then on, and sets the
+  budget of each existing one before its next turn. A session created before the agent had `maxListCost` has no budget
+  and cannot take one, so its turns run with no spend ceiling.
 - **Agent or environment (a retirement).** The agent's sessions on the old agent or environment are archived: each one
   no turn holds at once, and each other one when its last running turn ends. The context's next turn runs in a new
   session on the new agent, under the same A2A context ID, so the thread carries on with no notice and without the old
@@ -796,14 +859,15 @@ ServiceMonitor of the add-on's own. The families without an `agent` label count 
 
 | Metric | Type | What it counts |
 |---|---|---|
-| `agentkourier_cma_turns_total{outcome}` | Counter | Turns, by how they ended: `completed`, `input_required` (paused on a tool approval), `failed`, `canceled`, `timeout` (no session event for `TOOL_RESULT_TIMEOUT` while the turn waited on a tool the sandbox runs, or on the session to resume after a `requires_action` idle that came straight after its result), or `interrupted` (failed by the leader after a restart or a takeover) |
-| `agentkourier_cma_operation_duration_seconds{operation,outcome}` | Histogram | Calls to the Managed Agents API, `create_session`, `stream` (timed while it opens), `send`, `list_sessions` or `archive`, and, for the [defined agents](#defined-agents), `create_agent`, `update_agent`, `list_agents` or `archive_agent`, by `success`, `cancelled`, `timeout`, the HTTP status the API answered, or `error` |
+| `agentkourier_cma_turns_total{outcome}` | Counter | Turns, by how they ended: `completed`, `input_required` (paused on a tool approval), `failed`, `canceled`, `timeout` (past the agent's `spec.turnLimits.timeout`, or no session event for `TOOL_RESULT_TIMEOUT` while the turn waited on a tool the sandbox runs, or on the session to resume after a `requires_action` idle that came straight after its result), `budget_reached` (the session reached its budget, the agent's `spec.turnLimits.maxListCost`), or `interrupted` (failed by the leader after a restart or a takeover) |
+| `agentkourier_cma_operation_duration_seconds{operation,outcome}` | Histogram | Calls to the Managed Agents API, `create_session`, `stream` (timed while it opens), `send`, `list_sessions` or `archive`; `get_session` and `update_session`, which read and set a session's budget for [turn limits](#turn-limits); and, for the [defined agents](#defined-agents), `create_agent`, `update_agent`, `list_agents` or `archive_agent`, by `success`, `cancelled`, `timeout`, the HTTP status the API answered, or `error` |
 | `agentkourier_cma_auth_refused_total{reason}` | Counter | Requests a caller check refused, by `missing` or `invalid` |
 | `agentkourier_cma_sessions` | Gauge | Contexts with a session: on the leader, every context the store holds; on a standby, 0 |
 | `agentkourier_cma_sessions_archived_total{reason}` | Counter | Sessions the add-on let go of, by `idle` (archived after `SESSION_IDLE_TTL`), `superseded` (a context's extra session, or one on an agent or environment its agent no longer runs, archived at start or takeover), `gone` (a stored session no longer listed, forgotten at start or takeover, not archived), `removed` (a session of an agent the add-on stopped serving) or `retired` (a session of an agent whose agent or environment changed) |
 | `agentkourier_cma_agent_turns_total{agent,outcome}` | Counter | Turns, by agent and by the outcomes of `agentkourier_cma_turns_total` |
 | `agentkourier_cma_agent_sessions{agent}` | Gauge | Contexts with a session, by agent, as `agentkourier_cma_sessions` counts them |
 | `agentkourier_cma_agent_sessions_archived_total{agent,reason}` | Counter | Sessions let go of, by agent and by the reasons of `agentkourier_cma_sessions_archived_total` |
+| `agentkourier_cma_uncapped_turns_total{agent}` | Counter | Turns that ran with no spend ceiling although their agent has `spec.turnLimits.maxListCost`, because their session has no budget ([Turn limits](#turn-limits)) |
 | `agentkourier_cma_agent_busy_total{agent}` | Counter | Messages answered busy (`-32004`) because their agent already ran `CMA_MAX_RUNNING_TURNS_PER_AGENT` turns |
 | `agentkourier_cma_agent_auth_refused_total{agent,reason}` | Counter | Requests a `ClaudeManagedAgent`'s check refused, by the agent whose path they reached, and by `missing` or `invalid`. Refusals at `/a2a` are counted only in `agentkourier_cma_auth_refused_total`. |
 | `agentkourier_cma_agents{state}` | Gauge | Agents by state: `served` (the single agent, and each `ClaudeManagedAgent` this replica routes to), `pending` (accepted, not yet restored by the leader, or, for a defined agent, whose agent it has not yet made), `invalid_spec`, `id_not_allowed` and `agent_limit_reached` (not accepted, for the reason its `Accepted` condition names) |
@@ -837,6 +901,11 @@ attribute `agentkourier.cma.agent` (the `agent` label's value), and each call to
 - **Session errors are only logged.** A `session.error` event is written to the add-on's log; the turn goes on until the
   session idles or terminates.
 - **A restart fails the turns in flight**, and keeps paused approvals.
+- **A spend limit is a session budget.** Claude Managed Agents caps a session, not a turn: the add-on sets the budget
+  before each turn from the cost the API reports, and a session created before the agent had `maxListCost` runs with no
+  ceiling ([Turn limits](#turn-limits)). `maxListCost` is from `0.01`<!--addon-limit:cma.turn-list-cost-min--> to
+  `1000`<!--addon-limit:cma.turn-list-cost-max--> US dollars, and `timeout` from `1m`<!--addon-limit:cma.turn-timeout-min-->
+  to `24h`<!--addon-limit:cma.turn-timeout-max-->.
 - **A bounded number of agents and turns.** At most `CMA_MAX_AGENTS` agents, and `CMA_MAX_RUNNING_TURNS_PER_AGENT`
   running turns for each.
 - **One workspace.** Every agent shares the add-on's API key.
