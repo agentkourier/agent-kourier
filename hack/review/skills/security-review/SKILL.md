@@ -54,8 +54,9 @@ Find where your last security look ended, from GitHub, not from memory (a restor
    - if `git merge-base --is-ancestor '<since>' '<head_sha>'` fails (a force-push rewrote it);
    - if `git rev-list --merges '<since>..<head_sha>'` lists a commit (the author merged a branch, usually `main`, and the
      diff from `<since>` would carry that branch's changes as if they were the pull request's);
-   - if `git diff --quiet '<last>' '<head_sha>'` succeeds: nothing changed since your last review, so the turn came
-     from a reopen or an empty commit, which ask for a fresh review of the whole change.
+   - if the turn's message says the pull request was reopened, or if `<last>` is not `<head_sha>` and
+     `git diff --quiet '<last>' '<head_sha>'` succeeds (an empty commit): both ask for a fresh review of the whole change.
+     A `<last>` that is `<head_sha>` itself (a redelivered event, or a turn that already reviewed a newer push) does not.
 
 Then `git -c core.quotePath=false diff --name-only '<since>...<head_sha>'` (three dots: what the pull request changed
 since `<since>`, not what `main` changed after the branch was cut). A path is on the surface when it matches a pattern
@@ -132,12 +133,13 @@ Then:
   mentions or compares with one.
 - The weak code is at the same path or the source in either commit, and the change does not let anyone reach it
   further: drop it. Do not mention it anywhere, not in the summary and not in a reply. Code the change copied or moved
-  from `main` is in this case: the weakness is `main`'s.
+  from `main`, and that reaches no further than its source, is in this case: the weakness is `main`'s.
 - It is there and the change extends it (more callers, a wider audience, a weaker guard): keep only the new exposure,
   written so that it does not explain the weakness underneath. If that cannot be written, drop it.
 
 Without git, read `<base_sha>` alone with `get_file_contents`, and take a renamed file's source from `get_files`.
-If a commit's tree cannot be exported, or git cannot read it, drop the finding: this test fails closed.
+This test fails closed: with git, drop the finding if a commit's tree cannot be exported or read; without git, drop it
+if `get_file_contents` cannot read the file at `<base_sha>`.
 
 ## 6. Do not repeat yourself
 

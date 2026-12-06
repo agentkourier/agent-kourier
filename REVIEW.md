@@ -152,10 +152,10 @@ concrete outcome. A weakness with no attack path, hardening advice included, is 
 
 **Nothing already on `main` is disclosed.** [SECURITY.md](SECURITY.md) asks that a suspected vulnerability not be
 disclosed in a public issue or pull request before a fix is agreed. A weakness that is already on `main` and that the
-change does not reach further is not reported by either review, in a comment, a summary or a reply, and neither is
-weak code that the change copies or moves from `main`. A finding that cannot be written without describing such a
-weakness is left out. Neither review answers whether `main` has a weakness, including when a reply argues a finding is
-wrong because `main` already has it. People who find one report it as SECURITY.md says.
+change does not reach further is not reported by either review, in a comment, a summary or a reply, and neither is weak
+code that the change copies or moves from `main` and that reaches no further than its source. A finding that cannot be
+written without describing such a weakness is left out. Neither review answers whether `main` has a weakness, including
+when a reply argues a finding is wrong because `main` already has it. People who find one report it as SECURITY.md says.
 
 **How it reads.** Findings are labelled **security**, go inline on lines the change adds, and number at most 5 a review.
 They come in a review of their own, after the code review, whose summary begins "Security review of" and the head
