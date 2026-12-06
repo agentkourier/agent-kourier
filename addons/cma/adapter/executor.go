@@ -414,9 +414,11 @@ const (
 //   - With a limit, it sets the session's budget to the list cost the session has consumed plus perTurn, so that each
 //     turn may spend perTurn, whatever the turns before it spent; while the API does not report the consumed cost, to
 //     the session's budget plus perTurn. If the API refuses that as budget_not_raised (the consumed cost it reported
-//     was behind), it tries once more, with the larger of the budget and the consumed cost, plus perTurn.
+//     was behind), it reads the session again and tries once more, with the larger of the budget and the consumed cost
+//     that read reports, plus perTurn.
 //   - A session with no budget (one created before the limit was set, or whose budget was removed) cannot take one: its
-//     turn runs with no spend ceiling, logged at WARN and counted (Metrics.UncappedTurn).
+//     turn runs with no spend ceiling, logged at WARN and counted (Metrics.UncappedTurn). Once the executor knows that
+//     a session has none, it reads the session no more.
 //   - Without a limit, it removes the budget of a session that has one, so that the session's spend is not capped by a
 //     limit the agent no longer has. A failure of that is logged, and the turn runs on the budget the session has.
 //
@@ -425,10 +427,13 @@ func (e *Executor) budgetTurn(ctx context.Context, owner string, cs *contextSess
 	e.mu.Lock()
 	known := cs.budget
 	e.mu.Unlock()
-	if perTurn == 0 && known == budgetNone {
+	log := e.logger().With("agent", agentLabel(owner), "session", cs.id)
+	if known == budgetNone {
+		if perTurn > 0 {
+			e.uncapped(log, owner)
+		}
 		return "", nil
 	}
-	log := e.logger().With("agent", agentLabel(owner), "session", cs.id)
 	spend, err := e.Sessions.Spend(ctx, cs.id)
 	switch {
 	case err != nil && perTurn == 0:
@@ -462,8 +467,22 @@ func (e *Executor) budgetTurn(ctx context.Context, owner string, cs *contextSess
 		return "", nil
 	}
 	err = e.Sessions.SetBudget(ctx, cs.id, &ceiling)
-	if retry := max(*spend.Ceiling, base) + perTurn; errors.Is(err, ErrBudgetNotRaised) && retry != ceiling {
-		err = e.Sessions.SetBudget(ctx, cs.id, &retry)
+	if errors.Is(err, ErrBudgetNotRaised) {
+		// The consumed cost the API reported was behind the one it checks: read it again, and try once more from that.
+		again, rerr := e.Sessions.Spend(ctx, cs.id)
+		switch {
+		case rerr != nil:
+			return spendUnreadText, fmt.Errorf("read the session's spend again after budget_not_raised: %w", rerr)
+		case again.Ceiling == nil:
+			err = ErrBudgetCreateOnly // removed since the first read: the case below
+		default:
+			retry := *again.Ceiling
+			if again.Consumed != nil {
+				retry = max(retry, *again.Consumed)
+			}
+			retry += perTurn
+			err = e.Sessions.SetBudget(ctx, cs.id, &retry)
+		}
 	}
 	switch {
 	case errors.Is(err, ErrBudgetCreateOnly):

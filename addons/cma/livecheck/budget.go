@@ -16,6 +16,9 @@ import (
 // spec.turnLimits.maxListCost of 1 would.
 const perTurn = 100
 
+// reachTurns bounds the short turns the scenario runs in a session whose budget is a cent, waiting for budget_reached.
+const reachTurns = 10
+
 // listCostWait bounds the wait for a session's list cost after a turn, which the API may report late.
 const listCostWait = 15 * time.Second
 
@@ -33,8 +36,8 @@ func runBudget(ctx context.Context, getenv func(string) string, client *anthropi
 // documents them: a session made with a budget reports it; after a turn, it reports its list cost (said, not failed,
 // when it does not: the add-on then raises from the budget); a raise to the consumed cost plus a turn's limit is taken
 // and reported; a budget at the consumed cost is refused as budget_not_raised; a removal is taken, and a budget after
-// it is refused as budget_create_only, as is a budget on a session made without one; and a turn of a session whose
-// budget is a cent stops with budget_reached. The two refusals are matched as the add-on matches them, which checks
+// it is refused as budget_create_only, as is a budget on a session made without one; and a session whose budget is a
+// cent, never raised, stops with budget_reached within reachTurns short turns. The two refusals are matched as the add-on matches them, which checks
 // where the API's error puts its reason. The agent and the sessions are archived at the end whatever happened.
 func (d *definer) budget(ctx context.Context) (err error) {
 	def := agents.Definition{
@@ -124,15 +127,27 @@ func (d *definer) budget(ctx context.Context) (err error) {
 	if err != nil {
 		return err
 	}
-	stop, _, err := d.turnIn(ctx, tiny, "Write the whole numbers from 1 to 3000 in words, separated by commas.")
-	switch {
-	case err != nil:
-		return err
-	case stop != "budget_reached":
-		return fmt.Errorf("a turn of a session whose budget is a cent idled with %s, want budget_reached", stop)
+	// The API stops a session's new model requests once its consumed cost reaches the budget, not the one in flight, so
+	// a turn that a single request completes may end with end_turn past the budget. Short turns, each one request, go
+	// on until one is stopped: that one shows the API refused a model request at the budget and said budget_reached.
+	for n := 1; n <= reachTurns; n++ {
+		stop, _, err := d.turnIn(ctx, tiny, "Reply with exactly the word pong.")
+		switch {
+		case err != nil:
+			return err
+		case stop == "budget_reached":
+			d.say("a session whose budget is a cent stops with budget_reached on turn %d", n)
+			return nil
+		case stop != "end_turn":
+			return fmt.Errorf("turn %d of a session whose budget is a cent idled with %s, want end_turn or budget_reached", n, stop)
+		}
 	}
-	d.say("a turn of a session whose budget is a cent stops with budget_reached")
-	return nil
+	consumed, err = d.listCost(ctx, s, tiny)
+	if err != nil {
+		return err
+	}
+	return fmt.Errorf("%d turns of a session whose budget is a cent all ended with end_turn (list cost %s), want budget_reached",
+		reachTurns, centsText(consumed))
 }
 
 // wantBudget checks that session id reports the budget want, in US cents (nil for none), after what happened.

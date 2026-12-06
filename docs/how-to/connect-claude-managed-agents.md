@@ -497,8 +497,8 @@ spec:
 15. Optional: the vaults of step 2, in order, each listed in your namespace's `vaultIds`.
 16. One to four digests, as for an agent you reference.
 17. Optional: the US dollars of list cost each turn may spend, as a string, from 0.01 to 1000 with at most two decimal
-    places. Each session is created with it as its budget, and the budget is raised by it before each later turn. A
-    session created before you set it has no budget and runs with no ceiling
+    places. Each session is created with it as its budget, and before each later turn its budget is set to what the
+    session has spent plus it. A session created before you set it has no budget and runs with no ceiling
     ([Turn limits](../reference/claude-managed-agents.md#turn-limits)).
 18. Optional: how long each turn may run, from `1m` to `24h`. Past it, the add-on interrupts the session and fails the
     task, and the thread shows Agent Kourier's timeout notice.

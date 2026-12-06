@@ -135,17 +135,20 @@ whole life, at list price whatever discount the workspace has. The add-on turns 
   Each turn may so spend `maxListCost`, whatever the turns before it spent. While the API reports no consumed cost, the
   add-on adds `maxListCost` to the budget instead. A budget already at that value is left as it is.
 - If the API refuses the new budget as `budget_not_raised`, which it does for a budget at or below the consumed cost,
-  the add-on tries once more from the larger of the budget and the consumed cost it read. A second refusal fails the
-  turn. A read or a write of the budget that fails also fails the turn. Each of these fails it before its message is
+  the add-on reads the session again and tries once more: the larger of the budget and the consumed cost that second
+  read reports, plus `maxListCost`. A second refusal fails the turn. A read or a write of the budget that fails also
+  fails the turn. Each of these fails it before its message is
   sent to the session, with a fixed text that says which step failed.
 - A session that reaches its budget stops with `budget_reached`. The task fails with "The agent stopped:
   budget_reached." and the status metadata `code: budget`, and the thread shows Agent Kourier's failure notice, which
-  names no cause. The session is kept: the context's next turn raises the budget again.
+  names no cause. The session is kept: before the context's next turn the add-on sets the budget again, to what the
+  session has consumed plus `maxListCost`.
 
 The API takes a budget only when it creates a session. A session created without one cannot be given one, and a budget
 removed from a session cannot be set again. A session created before the agent had `maxListCost` therefore runs each turn
 with no spend ceiling. The add-on logs each such turn at WARN, with the agent and the session, and counts it in
-`agentkourier_cma_uncapped_turns_total`. The session stays uncapped until it is archived, after `SESSION_IDLE_TTL` for
+`agentkourier_cma_uncapped_turns_total`. Once the add-on knows that a session has no budget, it does not read the session
+again, so its turns cannot fail on a read. The session stays uncapped until it is archived, after `SESSION_IDLE_TTL` for
 instance; a context's next session is created with the budget.
 
 With `maxListCost` removed, the add-on removes the budget of each of the agent's budgeted sessions before that session's

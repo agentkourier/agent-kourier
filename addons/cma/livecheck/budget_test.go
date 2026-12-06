@@ -10,22 +10,23 @@ import (
 	"github.com/agentkourier/agent-kourier/addons/cma/internal/fakecma"
 )
 
-// spender is the agent of a workspace that charges each turn 3 cents of list cost and, with enforce set, stops a
-// session whose budget is a cent with budget_reached before it says anything, as the API documents a session that
-// reaches its budget.
+// spender is the agent of a workspace that charges each turn 3 cents of list cost and, with enforce set, stops a turn
+// with budget_reached before it says anything once the session has consumed its budget, as the API documents a
+// session that reaches its budget: so a session whose budget is a cent completes one turn, past its budget, and stops
+// the next.
 func spender(fake *fakecma.Server, enforce bool) fakecma.Script {
 	return func(_ context.Context, session fakecma.Session, in fakecma.Received) []fakecma.Event {
 		if in.Type != fakecma.TypeUserMessage {
 			return nil
 		}
-		if enforce && session.Budget != nil && *session.Budget == 1 {
+		var spent int64
+		if session.ListCost != nil {
+			spent = *session.ListCost
+		}
+		if enforce && session.Budget != nil && spent >= *session.Budget {
 			return []fakecma.Event{fakecma.Running(), fakecma.Idle("budget_reached")}
 		}
-		spent := int64(3)
-		if session.ListCost != nil {
-			spent += *session.ListCost
-		}
-		fake.SetListCost(session.ID, spent)
+		fake.SetListCost(session.ID, spent+3)
 		return []fakecma.Event{fakecma.Running(), fakecma.Say("pong"), fakecma.Idle("end_turn")}
 	}
 }

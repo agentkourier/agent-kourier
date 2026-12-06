@@ -3,6 +3,7 @@ package adapter
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -144,6 +145,9 @@ type fakeBackend struct {
 	spendErr   error // returned, once, by the next Spend
 	// budgetErrs are returned, one each, by the next SetBudget calls, which then change nothing.
 	budgetErrs []error
+	// refused runs, under mu, when SetBudget answers ErrBudgetNotRaised, with the session's record: what a test
+	// changes there, the next Spend reads.
+	refused func(f *fakeBackend, r *fakeSession)
 	// budgets are the budgets SetBudget was called with, in order, by session; a removal is -1.
 	budgets map[string][]int64
 	// spendReads counts the Spend calls.
@@ -250,12 +254,21 @@ func (f *fakeBackend) SetBudget(_ context.Context, session string, budget *int64
 		record = *budget
 	}
 	f.budgets[session] = append(f.budgets[session], record)
+	r, ok := f.records[session]
+	err := f.setBudget(r, ok, session, budget)
+	if errors.Is(err, ErrBudgetNotRaised) && f.refused != nil && ok {
+		f.refused(f, r)
+	}
+	return err
+}
+
+// setBudget is SetBudget's answer for r, the record of session (ok if there is one), under mu.
+func (f *fakeBackend) setBudget(r *fakeSession, ok bool, session string, budget *int64) error {
 	if len(f.budgetErrs) > 0 {
 		err := f.budgetErrs[0]
 		f.budgetErrs = f.budgetErrs[1:]
 		return err
 	}
-	r, ok := f.records[session]
 	switch {
 	case !ok:
 		return fmt.Errorf("no session %s", session)

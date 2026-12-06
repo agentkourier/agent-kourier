@@ -18,8 +18,9 @@
 // environment, makes two sessions, and archives all three, even when a check fails.
 //
 // The budget scenario, also run only when ONLY names it, needs the same three variables. It checks the calls the
-// add-on makes for a ClaudeManagedAgent's turn limits (budget.go): it makes one agent and three sessions, runs three
-// turns, and archives them all, even when a check fails. It spends a few cents of list cost at most.
+// add-on makes for a ClaudeManagedAgent's turn limits (budget.go): it makes one agent and three sessions, runs one short
+// turn in the first and up to 10 in the third, and archives them all, even when a check fails. Each turn asks for one
+// word, so the scenario spends well under a dollar of list cost.
 package main
 
 import (

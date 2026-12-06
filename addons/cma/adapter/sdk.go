@@ -115,27 +115,27 @@ func budgetRefusal(err error) error {
 		return err
 	}
 	for _, r := range []error{ErrBudgetNotRaised, ErrBudgetCreateOnly} {
-		if names(body, r.Error()) {
+		if containsString(body, r.Error()) {
 			return fmt.Errorf("%w: %w", r, err)
 		}
 	}
 	return err
 }
 
-// names reports whether v, a decoded JSON value, holds the string s, at any depth.
-func names(v any, s string) bool {
+// containsString reports whether v, a decoded JSON value, holds the string s, at any depth.
+func containsString(v any, s string) bool {
 	switch v := v.(type) {
 	case string:
 		return v == s
 	case []any:
 		for _, e := range v {
-			if names(e, s) {
+			if containsString(e, s) {
 				return true
 			}
 		}
 	case map[string]any:
 		for _, e := range v {
-			if names(e, s) {
+			if containsString(e, s) {
 				return true
 			}
 		}
