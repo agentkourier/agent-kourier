@@ -124,9 +124,10 @@ func TestABudgetAlreadyRightIsLeft(t *testing.T) {
 	}
 }
 
-// A raise the API refuses as budget_not_raised (the consumed cost it reported was behind) is tried once more, from a
-// second read: the larger of the budget and the consumed cost that read reports, plus the limit. A second refusal, or
-// a second read that fails, fails the turn with a fixed text, before its message is sent.
+// A raise the API refuses (it names no reason; the consumed cost it reported may have been behind) is tried once more,
+// from a second read: the larger of the budget and the consumed cost that read reports, plus the limit. A second
+// refusal, a second try that fails, or a second read that fails, fails the turn with a fixed text, before its message
+// is sent.
 func TestARefusedRaiseIsTriedOnceThenFailsTheTurn(t *testing.T) {
 	spentMore := func(_ *fakeBackend, r *fakeSession) { r.consumed = cents(3000) }
 	for _, tc := range []struct {
@@ -138,14 +139,16 @@ func TestARefusedRaiseIsTriedOnceThenFailsTheTurn(t *testing.T) {
 		state             a2a.TaskState
 		text              string
 	}{
-		{"second try succeeds", 500, 2000, []error{ErrBudgetNotRaised}, nil, []int64{2500, 4000}, a2a.TaskStateCompleted, ""},
-		{"second try refused", 500, 2000, []error{ErrBudgetNotRaised, ErrBudgetNotRaised}, nil, []int64{2500, 4000},
+		{"second try succeeds", 500, 2000, []error{ErrBudgetRefused}, nil, []int64{2500, 4000}, a2a.TaskStateCompleted, ""},
+		{"second try refused", 500, 2000, []error{ErrBudgetRefused, ErrBudgetRefused}, nil, []int64{2500, 4000},
 			a2a.TaskStateFailed, budgetRefusedText},
+		{"second try fails", 500, 2000, []error{ErrBudgetRefused, errors.New("down")}, nil, []int64{2500, 4000},
+			a2a.TaskStateFailed, budgetUnsetText},
 		// After a turn that reached its budget, the consumed cost may be past it: the second try is from the same read.
-		{"consumed past the budget", 2100, 2000, []error{ErrBudgetNotRaised}, nil, []int64{4100, 4100}, a2a.TaskStateCompleted, ""},
-		{"the second read shows more spend", 500, 2000, []error{ErrBudgetNotRaised}, spentMore, []int64{2500, 5000},
+		{"consumed past the budget", 2100, 2000, []error{ErrBudgetRefused}, nil, []int64{4100, 4100}, a2a.TaskStateCompleted, ""},
+		{"the second read shows more spend", 500, 2000, []error{ErrBudgetRefused}, spentMore, []int64{2500, 5000},
 			a2a.TaskStateCompleted, ""},
-		{"the second read fails", 500, 2000, []error{ErrBudgetNotRaised},
+		{"the second read fails", 500, 2000, []error{ErrBudgetRefused},
 			func(f *fakeBackend, _ *fakeSession) { f.spendErr = errors.New("down") }, []int64{2500}, a2a.TaskStateFailed, spendUnreadText},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -177,8 +180,9 @@ func TestARefusedRaiseIsTriedOnceThenFailsTheTurn(t *testing.T) {
 	}
 }
 
-// A spend that cannot be read, or a budget that cannot be set, fails a turn under a spend limit with a fixed text that
-// names the step, and sends the session nothing.
+// A spend that cannot be read, or a budget that cannot be set for a failure that is no refusal, fails a turn under a
+// spend limit with a fixed text that names the step, and sends the session nothing: only a refusal reads the session
+// again.
 func TestABudgetThatCannotBeAppliedFailsTheTurn(t *testing.T) {
 	apiDown := errors.New("the API is down: test-token-must-not-show")
 	for _, tc := range []struct {
@@ -203,6 +207,9 @@ func TestABudgetThatCannotBeAppliedFailsTheTurn(t *testing.T) {
 			}
 			if n := len(fake.sentEvents()); n != 1 {
 				t.Errorf("sent %d events, want the first turn's alone", n)
+			}
+			if fake.spendReads != 1 {
+				t.Errorf("spend read %d times, want once", fake.spendReads)
 			}
 		})
 	}
@@ -261,14 +268,27 @@ func TestAnUncappedSessionIsNotReadAgain(t *testing.T) {
 	wantSeries(t, tel, map[string]string{`agentkourier_cma_uncapped_turns_total{agent="legacy"}`: "2"})
 }
 
-// A budget the API will not take, because it was removed since the read, runs the turn uncapped too.
+// A budget the API refuses because the session's budget was removed between the read and the set, elsewhere, runs the
+// turn uncapped too, counted: the second read finds no budget. The session is known to have none from then on.
 func TestABudgetRemovedElsewhereRunsUncapped(t *testing.T) {
-	fake, _, h, tel, _ := restoredLimited(t, twenty, cents(2000), cents(100))
-	fake.budgetErrs = []error{ErrBudgetCreateOnly}
-	if task, _ := turn(t, h, userText("c1", "go")); task.Status.State != a2a.TaskStateCompleted {
-		t.Fatalf("state = %s (%q), want completed", task.Status.State, statusText(task))
+	fake, _, h, tel, log := restoredLimited(t, twenty, cents(2000), cents(100))
+	fake.budgetErrs = []error{ErrBudgetRefused}
+	fake.refused = func(_ *fakeBackend, r *fakeSession) { r.budget = nil }
+	for range 2 {
+		if task, _ := turn(t, h, userText("c1", "go")); task.Status.State != a2a.TaskStateCompleted {
+			t.Fatalf("state = %s (%q), want completed", task.Status.State, statusText(task))
+		}
 	}
-	wantSeries(t, tel, map[string]string{`agentkourier_cma_uncapped_turns_total{agent="legacy"}`: "1"})
+	if got, want := fake.budgetCalls("sesn_r"), []int64{2100}; !slices.Equal(got, want) {
+		t.Fatalf("budgets set = %v, want %v: no second try on a session that has no budget", got, want)
+	}
+	if fake.spendReads != 2 {
+		t.Fatalf("spend read %d times, want twice, both before the first turn", fake.spendReads)
+	}
+	wantSeries(t, tel, map[string]string{`agentkourier_cma_uncapped_turns_total{agent="legacy"}`: "2"})
+	if got := strings.Count(log.String(), "no spend ceiling"); got != 2 {
+		t.Fatalf("log has %d warnings of an uncapped turn, want 2:\n%s", got, log.String())
+	}
 }
 
 // A budgeted session restored under limits gets its raise like any other.

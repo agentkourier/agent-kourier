@@ -30,18 +30,22 @@ var defineVars = map[string]string{"ANTHROPIC_API_KEY": fakeAPIKey, "DEFINE_ENVI
 // to the session's answer, as the API pins it. With moving set it adds the agent's current version instead, as a
 // workspace that moved sessions to a new version would; with bumping set, every update of an agent first edits it, as
 // a workspace that made a version for an update that changes nothing would look to the scenario. With dropBudget set
-// it creates every session without a budget, and with takeEveryBudget it takes a budget on a session that has none,
-// as workspaces that broke the documented budget would.
+// it creates every session without a budget; with takeLostBudget it takes, answering 200 and changing nothing, a
+// budget the fake refuses on a session that has none, and with takeLowBudget one it refuses on a session that has one;
+// with refuseAs set it answers each budget the fake refuses with that status in place of 400: as workspaces that
+// broke the budget the add-on relies on would.
 type workspace struct {
 	fake *fakecma.Server
 
-	mu              sync.Mutex
-	pinned          map[string]int64 // by session ID
-	moving          bool
-	bumping         bool
-	dropBudget      bool
-	takeEveryBudget bool
-	requests        int
+	mu             sync.Mutex
+	pinned         map[string]int64 // by session ID
+	moving         bool
+	bumping        bool
+	dropBudget     bool
+	takeLostBudget bool
+	takeLowBudget  bool
+	refuseAs       int
+	requests       int
 }
 
 func (w *workspace) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
@@ -96,15 +100,25 @@ func (w *workspace) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		reply(rw, rec)
 	case isSession && budgetUpdate(r, rest):
 		rec := w.forward(r)
-		w.mu.Lock()
-		take := w.takeEveryBudget
-		w.mu.Unlock()
-		if take && rec.Code == http.StatusBadRequest && strings.Contains(rec.Body.String(), "budget_create_only") {
-			rw.Header().Set("Content-Type", "application/json")
-			_, _ = rw.Write([]byte("{}"))
+		if rec.Code != http.StatusBadRequest {
+			reply(rw, rec)
 			return
 		}
-		reply(rw, rec)
+		session, _ := w.fake.Session(strings.TrimPrefix(rest, "/"))
+		w.mu.Lock()
+		take := w.takeLostBudget && session.Budget == nil || w.takeLowBudget && session.Budget != nil
+		refuseAs := w.refuseAs
+		w.mu.Unlock()
+		switch {
+		case take:
+			rw.Header().Set("Content-Type", "application/json")
+			_, _ = rw.Write([]byte("{}"))
+		case refuseAs != 0:
+			rec.Code = refuseAs
+			reply(rw, rec)
+		default:
+			reply(rw, rec)
+		}
 	case isAgent && !strings.Contains(agentRest, "/") && r.Method == http.MethodPost:
 		w.mu.Lock()
 		bumping := w.bumping

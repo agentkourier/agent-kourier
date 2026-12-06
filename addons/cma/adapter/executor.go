@@ -405,7 +405,7 @@ func (e *Executor) Execute(ctx context.Context, ec *a2asrv.ExecutorContext) iter
 const (
 	spendUnreadText   = "The adapter could not read the session's spend, so it did not start the turn."
 	budgetUnsetText   = "The adapter could not set the session's budget for this turn, so it did not start the turn."
-	budgetRefusedText = "Claude Managed Agents refused to raise the session's budget for this turn (budget_not_raised), so the adapter did not start the turn."
+	budgetRefusedText = "Claude Managed Agents refused the session's budget for this turn, so the adapter did not start the turn."
 )
 
 // budgetTurn readies the budget of cs, a session of owner that the turn about to start did not create, for perTurn, the
@@ -413,12 +413,13 @@ const (
 //
 //   - With a limit, it sets the session's budget to the list cost the session has consumed plus perTurn, so that each
 //     turn may spend perTurn, whatever the turns before it spent; while the API does not report the consumed cost, to
-//     the session's budget plus perTurn. If the API refuses that as budget_not_raised (the consumed cost it reported
-//     was behind), it reads the session again and tries once more, with the larger of the budget and the consumed cost
-//     that read reports, plus perTurn.
-//   - A session with no budget (one created before the limit was set, or whose budget was removed) cannot take one: its
-//     turn runs with no spend ceiling, logged at WARN and counted (Metrics.UncappedTurn). Once the executor knows that
-//     a session has none, it reads the session no more.
+//     the session's budget plus perTurn. If the API refuses that, it reads the session again, as the API names its
+//     reason only in prose: a session that has no budget now is the case below; otherwise (the consumed cost it
+//     reported may have been behind) it tries once more, with the larger of the budget and the consumed cost that read
+//     reports, plus perTurn, and a second refusal or failure fails the turn.
+//   - A session with no budget (one created before the limit was set, or whose budget was removed, even between the
+//     read and the set) cannot take one: its turn runs with no spend ceiling, logged at WARN and counted
+//     (Metrics.UncappedTurn). Once the executor knows that a session has none, it reads the session no more.
 //   - Without a limit, it removes the budget of a session that has one, so that the session's spend is not capped by a
 //     limit the agent no longer has. A failure of that is logged, and the turn runs on the budget the session has.
 //
@@ -467,33 +468,34 @@ func (e *Executor) budgetTurn(ctx context.Context, owner string, cs *contextSess
 		return "", nil
 	}
 	err = e.Sessions.SetBudget(ctx, cs.id, &ceiling)
-	if errors.Is(err, ErrBudgetNotRaised) {
-		// The consumed cost the API reported was behind the one it checks: read it again, and try once more from that.
-		again, rerr := e.Sessions.Spend(ctx, cs.id)
-		switch {
-		case rerr != nil:
-			return spendUnreadText, fmt.Errorf("read the session's spend again after budget_not_raised: %w", rerr)
-		case again.Ceiling == nil:
-			err = ErrBudgetCreateOnly // removed since the first read: the case below
-		default:
-			retry := *again.Ceiling
-			if again.Consumed != nil {
-				retry = max(retry, *again.Consumed)
-			}
-			retry += perTurn
-			err = e.Sessions.SetBudget(ctx, cs.id, &retry)
+	if !errors.Is(err, ErrBudgetRefused) {
+		if err != nil {
+			return budgetUnsetText, fmt.Errorf("set the session's budget: %w", err)
 		}
+		return "", nil
 	}
+	// The API names no reason a program can read, so the session tells which: its budget was removed since the read,
+	// or the consumed cost the API reported was behind the one it checks.
+	again, err := e.Sessions.Spend(ctx, cs.id)
 	switch {
-	case errors.Is(err, ErrBudgetCreateOnly):
-		// The budget was removed since the read, elsewhere: the session never takes one again.
+	case err != nil:
+		return spendUnreadText, fmt.Errorf("read the session's spend again after a refused budget: %w", err)
+	case again.Ceiling == nil:
+		// Removed since the read, elsewhere: the session never takes one again.
 		e.knowBudget(cs, budgetNone)
 		e.uncapped(log, owner)
 		return "", nil
-	case errors.Is(err, ErrBudgetNotRaised):
-		return budgetRefusedText, fmt.Errorf("set the session's budget: %w", err)
+	}
+	retry := *again.Ceiling
+	if again.Consumed != nil {
+		retry = max(retry, *again.Consumed)
+	}
+	retry += perTurn
+	switch err := e.Sessions.SetBudget(ctx, cs.id, &retry); {
+	case errors.Is(err, ErrBudgetRefused):
+		return budgetRefusedText, fmt.Errorf("set the session's budget a second time: %w", err)
 	case err != nil:
-		return budgetUnsetText, fmt.Errorf("set the session's budget: %w", err)
+		return budgetUnsetText, fmt.Errorf("set the session's budget a second time: %w", err)
 	}
 	return "", nil
 }

@@ -2,33 +2,86 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"maps"
 	"net/http"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
+
+	"github.com/anthropics/anthropic-sdk-go/v2"
 
 	"github.com/agentkourier/agent-kourier/addons/cma/internal/fakecma"
 )
 
-// spender is the agent of a workspace that charges each turn 3 cents of list cost and, with enforce set, stops a turn
-// with budget_reached before it says anything once the session has consumed its budget, as the API documents a
-// session that reaches its budget: so a session whose budget is a cent completes one turn, past its budget, and stops
-// the next.
-func spender(fake *fakecma.Server, enforce bool) fakecma.Script {
-	return func(_ context.Context, session fakecma.Session, in fakecma.Received) []fakecma.Event {
-		if in.Type != fakecma.TypeUserMessage {
-			return nil
-		}
-		var spent int64
-		if session.ListCost != nil {
-			spent = *session.ListCost
-		}
-		if enforce && session.Budget != nil && spent >= *session.Budget {
-			return []fakecma.Event{fakecma.Running(), fakecma.Idle("budget_reached")}
-		}
-		fake.SetListCost(session.ID, spent+3)
-		return []fakecma.Event{fakecma.Running(), fakecma.Say("pong"), fakecma.Idle("end_turn")}
+// spender is the agent of a workspace that charges each turn 3 cents of list cost, but the first free turns of each
+// session nothing, and, with enforce set, stops a turn with budget_reached before it says anything once the session has
+// consumed its budget, as the API documents a session that reaches its budget: so a session whose budget is a cent
+// completes the first turn that is charged, past its budget, and stops the next. turns counts the user messages each
+// session got.
+type spender struct {
+	fake    *fakecma.Server
+	enforce bool
+	free    int
+
+	mu    sync.Mutex
+	turns map[string]int
+}
+
+func newSpender(fake *fakecma.Server, enforce bool, free int) *spender {
+	return &spender{fake: fake, enforce: enforce, free: free, turns: map[string]int{}}
+}
+
+func (s *spender) script(_ context.Context, session fakecma.Session, in fakecma.Received) []fakecma.Event {
+	if in.Type != fakecma.TypeUserMessage {
+		return nil
 	}
+	s.mu.Lock()
+	s.turns[session.ID]++
+	n := s.turns[session.ID]
+	s.mu.Unlock()
+	var spent int64
+	if session.ListCost != nil {
+		spent = *session.ListCost
+	}
+	if s.enforce && session.Budget != nil && spent >= *session.Budget {
+		return []fakecma.Event{fakecma.Running(), fakecma.Idle("budget_reached")}
+	}
+	if n > s.free {
+		spent += 3
+	}
+	s.fake.SetListCost(session.ID, spent)
+	return []fakecma.Event{fakecma.Running(), fakecma.Say("pong"), fakecma.Idle("end_turn")}
+}
+
+// turnsOf is the number of user messages session id got.
+func (s *spender) turnsOf(id string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.turns[id]
+}
+
+// runBudgetSaying runs the budget scenario against client, as runBudget does, and returns the lines it said.
+func runBudgetSaying(t *testing.T, client *anthropic.Client) ([]string, error) {
+	t.Helper()
+	d, err := newDefiner("budget", getenv(defineVars), client)
+	if err != nil {
+		t.Fatalf("newDefiner: %v", err)
+	}
+	var said []string
+	d.say = func(format string, args ...any) { said = append(said, fmt.Sprintf(format, args...)) }
+	return said, d.budget(defineContext(t))
+}
+
+// said reports whether a line of lines contains each of parts.
+func said(lines []string, parts ...string) bool {
+	for _, l := range lines {
+		if !slices.ContainsFunc(parts, func(p string) bool { return !strings.Contains(l, p) }) {
+			return true
+		}
+	}
+	return false
 }
 
 // The scenario refuses to start, before any call, unless each of the define scenario's variables is set, and names
@@ -53,32 +106,66 @@ func TestBudgetNeedsItsVariables(t *testing.T) {
 	}
 }
 
-// Against a workspace that keeps budgets as the docs say, every check passes, and the agent and every session the
-// scenario made are archived.
+// Against a workspace that keeps budgets as the add-on relies on, every check passes, and the agent and every session
+// the scenario made are archived. While the first session's list cost is under a cent, the scenario runs longer turns,
+// at most spendTurns, before it sets a budget at that cost; a cost that stays under a cent is said, and that check
+// left out. Each refusal is said with the API's status, error type and message, and never the key.
 func TestBudgetPassesAgainstTheFake(t *testing.T) {
-	w, client := newWorkspace(t)
-	w.fake.SetScript(spender(w.fake, true))
-	if err := runBudget(defineContext(t), getenv(defineVars), client); err != nil {
-		t.Fatalf("runBudget: %v", err)
-	}
-	made := w.fake.Agents()
-	if len(made) != 1 || !made[0].Archived {
-		t.Fatalf("the workspace has agents %+v, want the one the scenario made, archived", made)
-	}
-	sessions := w.fake.Sessions()
-	if len(sessions) != 3 {
-		t.Fatalf("the workspace has %d sessions, want 3", len(sessions))
-	}
-	for _, s := range sessions {
-		if !s.Archived {
-			t.Errorf("session %s is not archived", s.ID)
-		}
+	for _, tc := range []struct {
+		name       string
+		free       int
+		firstTurns int
+		atConsumed bool
+	}{
+		{"the first turn costs a cent", 0, 1, true},
+		{"the first turns are free", 2, 3, true},
+		{"every turn the scenario runs is free", 1 + spendTurns, 1 + spendTurns, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, client := newWorkspace(t)
+			sp := newSpender(w.fake, true, tc.free)
+			w.fake.SetScript(sp.script)
+			lines, err := runBudgetSaying(t, client)
+			if err != nil {
+				t.Fatalf("budget: %v\n%s", err, strings.Join(lines, "\n"))
+			}
+			sessions := w.fake.Sessions()
+			if len(sessions) != 3 {
+				t.Fatalf("the workspace has %d sessions, want 3", len(sessions))
+			}
+			if got := sp.turnsOf(sessions[0].ID); got != tc.firstTurns {
+				t.Errorf("the first session got %d turns, want %d", got, tc.firstTurns)
+			}
+			for _, s := range sessions {
+				if !s.Archived {
+					t.Errorf("session %s is not archived", s.ID)
+				}
+			}
+			made := w.fake.Agents()
+			if len(made) != 1 || !made[0].Archived {
+				t.Fatalf("the workspace has agents %+v, want the one the scenario made, archived", made)
+			}
+			if got := said(lines, "at the consumed cost", "is refused: HTTP 400 invalid_request_error"); got != tc.atConsumed {
+				t.Errorf("said a refusal at the consumed cost = %v, want %v:\n%s", got, tc.atConsumed, strings.Join(lines, "\n"))
+			}
+			if !tc.atConsumed && !said(lines, "not checked", "under a cent") {
+				t.Errorf("the scenario did not say it left out the check at the consumed cost:\n%s", strings.Join(lines, "\n"))
+			}
+			for _, want := range []string{"after a removal", "made without one"} {
+				if !said(lines, want, "is refused: HTTP 400 invalid_request_error") {
+					t.Errorf("the scenario did not say the refusal %s with its status and type:\n%s", want, strings.Join(lines, "\n"))
+				}
+			}
+			if said(lines, fakeAPIKey) {
+				t.Errorf("the scenario said the API key:\n%s", strings.Join(lines, "\n"))
+			}
+		})
 	}
 }
 
-// The scenario fails, and still archives what it made, when the workspace breaks what the docs say: a session that
-// does not report the budget it was made with, a budget added to a session made without one, or a turn that runs past
-// a budget of a cent.
+// The scenario fails, and still archives what it made, when the workspace breaks what the add-on relies on: a session
+// that does not report the budget it was made with, a budget taken at the consumed cost, a budget added to a session
+// whose budget was removed, a refusal that is not a 400, or a turn that runs past a budget of a cent.
 func TestBudgetFailsWhenTheWorkspaceBreaksTheDocs(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -86,12 +173,14 @@ func TestBudgetFailsWhenTheWorkspaceBreaksTheDocs(t *testing.T) {
 		wants string
 	}{
 		{"the budget is not kept", func(w *workspace) { w.dropBudget = true }, "reports no budget"},
-		{"a budget is added after create", func(w *workspace) { w.takeEveryBudget = true }, "budget_create_only"},
-		{"the budget is not enforced", func(w *workspace) { w.fake.SetScript(spender(w.fake, false)) }, "want budget_reached"},
+		{"a budget at the consumed cost is taken", func(w *workspace) { w.takeLowBudget = true }, "at the consumed cost (3 cents), want a refusal: the API took it"},
+		{"a budget is added after a removal", func(w *workspace) { w.takeLostBudget = true }, "after a removal, want a refusal: the API took it"},
+		{"a refusal is not a 400", func(w *workspace) { w.refuseAs = http.StatusUnprocessableEntity }, "want a refusal"},
+		{"the budget is not enforced", func(w *workspace) { w.fake.SetScript(newSpender(w.fake, false, 0).script) }, "want budget_reached"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w, client := newWorkspace(t)
-			w.fake.SetScript(spender(w.fake, true))
+			w.fake.SetScript(newSpender(w.fake, true, 0).script)
 			tc.set(w)
 			err := runBudget(defineContext(t), getenv(defineVars), client)
 			if err == nil || !strings.Contains(err.Error(), tc.wants) {

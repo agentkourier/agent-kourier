@@ -417,8 +417,9 @@ func (s *Server) get(w http.ResponseWriter, id string) {
 }
 
 // update answers a session update. The fake reads its budget alone: an object replaces the budget of a session
-// created with one if it is above the consumed list cost, null removes it, and a body without it changes nothing. A
-// refusal names its reason (budget_not_raised or budget_create_only) in error.details.error_code.
+// created with one if it is above the consumed list cost, null removes it, and a body without it changes nothing. It
+// refuses a budget as the live API does (2026-12-06): 400, an invalid_request_error with a type and a message alone,
+// whose reason is in the message's prose and in no code.
 func (s *Server) update(w http.ResponseWriter, r *http.Request, id string) {
 	var body map[string]json.RawMessage
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -450,11 +451,13 @@ func (s *Server) update(w http.ResponseWriter, r *http.Request, id string) {
 			return
 		}
 		if session.Budget == nil {
-			refuse(w, "budget_create_only", "a budget cannot be added to a session created without one")
+			apiError(w, http.StatusBadRequest, "invalid_request_error",
+				"`budget` can only be attached when a session is created: a session that has no budget cannot gain one.")
 			return
 		}
 		if session.ListCost != nil && c <= *session.ListCost {
-			refuse(w, "budget_not_raised", "the budget must be above the session's consumed list cost")
+			apiError(w, http.StatusBadRequest, "invalid_request_error",
+				"`budget.max_list_cost` must be above the list cost the session has consumed.")
 			return
 		}
 		session.Budget = &c
@@ -786,12 +789,4 @@ func apiError(w http.ResponseWriter, status int, kind, message string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(map[string]any{"type": "error", "error": map[string]string{"type": kind, "message": message}})
-}
-
-// refuse answers 400 with an invalid_request_error whose details name reason.
-func refuse(w http.ResponseWriter, reason, message string) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusBadRequest)
-	_ = json.NewEncoder(w).Encode(map[string]any{"type": "error", "error": map[string]any{"type": "invalid_request_error",
-		"message": message, "details": map[string]string{"error_code": reason}}})
 }

@@ -167,34 +167,52 @@ func TestSetBudgetSendsTheCeilingOrNull(t *testing.T) {
 	}
 }
 
-// The API's refusals of a budget update are told apart by their reason, wherever the error body puts it, and a
-// message that only mentions a reason is neither.
-func TestSetBudgetNamesTheRefusal(t *testing.T) {
+// liveRefusal is the body the API answered a budget update it refused with, in a live run (2026-12-06): an
+// invalid_request_error whose reason is in its message alone.
+const liveRefusal = `{"type":"error","error":{"type":"invalid_request_error","message":"` + "`budget`" + ` can only be attached when a session is created: a session that has no budget cannot gain one, and removing a budget is permanent. A session's existing budget may be raised, lowered, or removed."},"request_id":"req_test"}`
+
+// Any 400 the API answers a budget update with is a refusal of that budget, ErrBudgetRefused, whatever its body says
+// or leaves out: the API names its reason only in prose. Any other failure is not, and every one keeps the API's error
+// for the metrics.
+func TestSetBudgetRefusalIsA400(t *testing.T) {
 	for _, tc := range []struct {
-		name  string
-		reply string
-		want  error
+		name    string
+		status  int
+		reply   string
+		refused bool
 	}{
-		{"code in details", `{"type":"error","error":{"type":"invalid_request_error","message":"no","details":{"error_code":"budget_not_raised"}}}`, ErrBudgetNotRaised},
-		{"reason beside the message", `{"type":"error","error":{"type":"invalid_request_error","message":"no","reason":"budget_create_only"}}`, ErrBudgetCreateOnly},
-		{"only in the message", `{"type":"error","error":{"type":"invalid_request_error","message":"rejected: budget_not_raised"}}`, nil},
-		{"another refusal", `{"type":"error","error":{"type":"invalid_request_error","message":"no","details":{"error_code":"model_not_budgetable"}}}`, nil},
+		{"the live body", http.StatusBadRequest, liveRefusal, true},
+		{"a reason in the details", http.StatusBadRequest, `{"type":"error","error":{"type":"invalid_request_error","message":"no","details":{"error_code":"model_not_budgetable"}}}`, true},
+		{"no body", http.StatusBadRequest, `{}`, true},
+		{"a server error", http.StatusInternalServerError, `{"type":"error","error":{"type":"api_error","message":"budget_not_raised"}}`, false},
+		{"unauthorized", http.StatusUnauthorized, `{"type":"error","error":{"type":"authentication_error","message":"no"}}`, false},
+		{"forbidden", http.StatusForbidden, `{"type":"error","error":{"type":"permission_error","message":"no"}}`, false},
+		{"not found", http.StatusNotFound, `{"type":"error","error":{"type":"not_found_error","message":"no"}}`, false},
+		{"rate limited", http.StatusTooManyRequests, `{"type":"error","error":{"type":"rate_limit_error","message":"no"}}`, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			sdk := sdkAt(t, &sessionUpdates{status: http.StatusBadRequest, reply: tc.reply})
+			sdk := sdkAt(t, &sessionUpdates{status: tc.status, reply: tc.reply})
 			err := sdk.SetBudget(t.Context(), "sesn_1", cents(100))
 			if err == nil {
-				t.Fatal("SetBudget succeeded, want the refusal")
+				t.Fatal("SetBudget succeeded, want the API's error")
 			}
-			for _, sentinel := range []error{ErrBudgetNotRaised, ErrBudgetCreateOnly} {
-				if got := errors.Is(err, sentinel); got != errors.Is(tc.want, sentinel) {
-					t.Errorf("errors.Is(%v, %v) = %v", err, sentinel, got)
-				}
+			if got := errors.Is(err, ErrBudgetRefused); got != tc.refused {
+				t.Errorf("errors.Is(%v, ErrBudgetRefused) = %v, want %v", err, got, tc.refused)
 			}
-			if status, ok := statusOf(err); !ok || status != http.StatusBadRequest {
-				t.Errorf("statusOf = %d, %v; want the API's 400 kept for the metrics", status, ok)
+			if status, ok := statusOf(err); !ok || status != tc.status {
+				t.Errorf("statusOf = %d, %v; want the API's %d kept for the metrics", status, ok, tc.status)
 			}
 		})
+	}
+}
+
+// A network failure is no refusal.
+func TestSetBudgetNetworkFailureIsNoRefusal(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	srv.Close()
+	sdk := &SDK{Client: anthropic.NewClient(option.WithBaseURL(srv.URL), option.WithAPIKey("fake-api-key-for-tests"), option.WithMaxRetries(0))}
+	if err := sdk.SetBudget(t.Context(), "sesn_1", cents(100)); err == nil || errors.Is(err, ErrBudgetRefused) {
+		t.Fatalf("SetBudget = %v, want an error that is not ErrBudgetRefused", err)
 	}
 }
 

@@ -145,8 +145,8 @@ type fakeBackend struct {
 	spendErr   error // returned, once, by the next Spend
 	// budgetErrs are returned, one each, by the next SetBudget calls, which then change nothing.
 	budgetErrs []error
-	// refused runs, under mu, when SetBudget answers ErrBudgetNotRaised, with the session's record: what a test
-	// changes there, the next Spend reads.
+	// refused runs, under mu, when SetBudget answers ErrBudgetRefused, with the session's record: what a test changes
+	// there, the next Spend reads.
 	refused func(f *fakeBackend, r *fakeSession)
 	// budgets are the budgets SetBudget was called with, in order, by session; a removal is -1.
 	budgets map[string][]int64
@@ -244,8 +244,8 @@ func (f *fakeBackend) Spend(_ context.Context, session string) (Spend, error) {
 	return Spend{Ceiling: copyCents(r.budget), Consumed: copyCents(r.consumed)}, nil
 }
 
-// SetBudget sets the session's budget as the API does: it refuses one for a session with no budget, and one at or
-// below what the session has consumed.
+// SetBudget sets the session's budget as the API does: it refuses, with ErrBudgetRefused alone as the API names no
+// reason, one for a session with no budget, and one at or below what the session has consumed.
 func (f *fakeBackend) SetBudget(_ context.Context, session string, budget *int64) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -256,7 +256,7 @@ func (f *fakeBackend) SetBudget(_ context.Context, session string, budget *int64
 	f.budgets[session] = append(f.budgets[session], record)
 	r, ok := f.records[session]
 	err := f.setBudget(r, ok, session, budget)
-	if errors.Is(err, ErrBudgetNotRaised) && f.refused != nil && ok {
+	if errors.Is(err, ErrBudgetRefused) && f.refused != nil && ok {
 		f.refused(f, r)
 	}
 	return err
@@ -274,10 +274,8 @@ func (f *fakeBackend) setBudget(r *fakeSession, ok bool, session string, budget 
 		return fmt.Errorf("no session %s", session)
 	case budget == nil:
 		r.budget = nil
-	case r.budget == nil:
-		return ErrBudgetCreateOnly
-	case r.consumed != nil && *budget <= *r.consumed:
-		return ErrBudgetNotRaised
+	case r.budget == nil, r.consumed != nil && *budget <= *r.consumed:
+		return ErrBudgetRefused
 	default:
 		r.budget = copyCents(budget)
 	}

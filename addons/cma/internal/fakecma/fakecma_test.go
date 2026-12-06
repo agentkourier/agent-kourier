@@ -2,10 +2,14 @@ package fakecma_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -186,9 +190,9 @@ func centsText(c *int64) string {
 }
 
 // A session created with a budget keeps it, reports it with the list cost a test sets, and takes a raise and a
-// removal through the SDK as the API does: a budget at or below the consumed cost is refused as budget_not_raised, and
-// a budget on a session that has none, never given or removed, as budget_create_only. A session created without one
-// reports neither.
+// removal through the SDK as the API does: a budget at or below the consumed cost, and a budget on a session that has
+// none, never given or removed, are refused as the live API refuses them (refusedAsLive), and change nothing. A
+// session created without one reports neither.
 func TestBudget(t *testing.T) {
 	fake := fakecma.New()
 	sdk := serve(t, fake)
@@ -215,9 +219,8 @@ func TestBudget(t *testing.T) {
 	fake.SetListCost(id, 1500)
 	spend(cents(2000), cents(1500))
 
-	if err := sdk.SetBudget(ctx, id, cents(1500)); !errors.Is(err, adapter.ErrBudgetNotRaised) {
-		t.Fatalf("a budget at the consumed cost: %v, want budget_not_raised", err)
-	}
+	refusedAsLive(t, sdk.SetBudget(ctx, id, cents(1500)), "a budget at the consumed cost")
+	spend(cents(2000), cents(1500))
 	if err := sdk.SetBudget(ctx, id, cents(3500)); err != nil {
 		t.Fatalf("a raise: %v", err)
 	}
@@ -226,9 +229,8 @@ func TestBudget(t *testing.T) {
 		t.Fatalf("a removal: %v", err)
 	}
 	spend(nil, cents(1500))
-	if err := sdk.SetBudget(ctx, id, cents(5000)); !errors.Is(err, adapter.ErrBudgetCreateOnly) {
-		t.Fatalf("a budget after a removal: %v, want budget_create_only", err)
-	}
+	refusedAsLive(t, sdk.SetBudget(ctx, id, cents(5000)), "a budget after a removal")
+	spend(nil, cents(1500))
 
 	bare, err := sdk.CreateSession(ctx, "t", nil, nil)
 	if err != nil {
@@ -237,10 +239,36 @@ func TestBudget(t *testing.T) {
 	if got, err := sdk.Spend(ctx, bare); err != nil || got.Ceiling != nil || got.Consumed != nil {
 		t.Fatalf("a session without a budget: %s of %s, %v; want neither", centsText(got.Consumed), centsText(got.Ceiling), err)
 	}
-	if err := sdk.SetBudget(ctx, bare, cents(100)); !errors.Is(err, adapter.ErrBudgetCreateOnly) {
-		t.Fatalf("a budget on a session created without one: %v, want budget_create_only", err)
-	}
-	if err := sdk.SetBudget(ctx, "sesn_missing", cents(100)); err == nil || errors.Is(err, adapter.ErrBudgetCreateOnly) {
+	refusedAsLive(t, sdk.SetBudget(ctx, bare, cents(100)), "a budget on a session created without one")
+	if err := sdk.SetBudget(ctx, "sesn_missing", cents(100)); err == nil || errors.Is(err, adapter.ErrBudgetRefused) {
 		t.Fatalf("a budget on a session the fake does not hold: %v, want a plain error", err)
+	}
+}
+
+// refusedAsLive checks that err, the answer to a budget update, is the refusal the live API gives (2026-12-06): a 400
+// whose body is an invalid_request_error with a type and a message and nothing else, naming no reason code, which
+// SetBudget reports as ErrBudgetRefused.
+func refusedAsLive(t *testing.T, err error, what string) {
+	t.Helper()
+	if !errors.Is(err, adapter.ErrBudgetRefused) {
+		t.Fatalf("%s: %v, want ErrBudgetRefused", what, err)
+	}
+	var apiErr *anthropic.Error
+	if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusBadRequest {
+		t.Fatalf("%s: %v, want the API's 400", what, err)
+	}
+	var body map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(apiErr.RawJSON()), &body); err != nil {
+		t.Fatalf("%s: the body %q: %v", what, apiErr.RawJSON(), err)
+	}
+	var inner map[string]string
+	if err := json.Unmarshal(body["error"], &inner); err != nil {
+		t.Fatalf("%s: the body's error %q is not an object of strings: %v", what, body["error"], err)
+	}
+	if got := slices.Sorted(maps.Keys(inner)); !slices.Equal(got, []string{"message", "type"}) || inner["type"] != "invalid_request_error" {
+		t.Fatalf("%s: the body's error is %v, want an invalid_request_error with a message alone", what, inner)
+	}
+	if strings.Contains(apiErr.RawJSON(), "budget_") {
+		t.Fatalf("%s: the body %q names a reason code, which the live API's does not", what, apiErr.RawJSON())
 	}
 }

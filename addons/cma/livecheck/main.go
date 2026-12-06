@@ -19,8 +19,9 @@
 //
 // The budget scenario, also run only when ONLY names it, needs the same three variables. It checks the calls the
 // add-on makes for a ClaudeManagedAgent's turn limits (budget.go): it makes one agent and three sessions, runs one short
-// turn in the first and up to 10 in the third, and archives them all, even when a check fails. Each turn asks for one
-// word, so the scenario spends well under a dollar of list cost.
+// turn in the first, then up to 5 longer ones (about 600 words each) while its list cost is under a cent, and up to 10
+// short ones in the third, and archives them all, even when a check fails. With a small model such as Haiku the
+// scenario spends a few cents of list cost, and the session that runs the longer turns has a budget of a dollar.
 package main
 
 import (

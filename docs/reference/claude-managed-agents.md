@@ -134,11 +134,13 @@ whole life, at list price whatever discount the workspace has. The add-on turns 
   (`get_session`) and sets its budget (`update_session`) to the list cost the session has consumed plus `maxListCost`.
   Each turn may so spend `maxListCost`, whatever the turns before it spent. While the API reports no consumed cost, the
   add-on adds `maxListCost` to the budget instead. A budget already at that value is left as it is.
-- If the API refuses the new budget as `budget_not_raised`, which it does for a budget at or below the consumed cost,
-  the add-on reads the session again and tries once more: the larger of the budget and the consumed cost that second
-  read reports, plus `maxListCost`. A second refusal fails the turn. A read or a write of the budget that fails also
-  fails the turn. Each of these fails it before its message is
-  sent to the session, with a fixed text that says which step failed.
+- If the API refuses the new budget (it answers `400`), the add-on reads the session again: the API gives the reason
+  for a refusal only in the words of its error message, which the add-on does not parse. A session that no longer has a
+  budget, because it was removed since the first read, runs the turn with no spend ceiling, as described below.
+  Otherwise the add-on tries once more, because the consumed cost the API reported may have been behind: the larger of
+  the budget and the consumed cost that second read reports, plus `maxListCost`. A second refusal fails the turn, and so
+  does a read or a write of the budget that fails. Each of these fails it before its message is sent to the session,
+  with a fixed text that says which step failed.
 - A session that reaches its budget stops with `budget_reached`. The task fails with "The agent stopped:
   budget_reached." and the status metadata `code: budget`, and the thread shows Agent Kourier's failure notice, which
   names no cause. The session is kept: before the context's next turn the add-on sets the budget again, to what the
@@ -159,7 +161,7 @@ after a restart or a takeover.
 
 The Anthropic Go SDK (v2.16.0) also documents that the API refuses a budget, as `model_not_budgetable`, unless every model
 the session can run has a public list price. The add-on does not check this: when the API refuses a session's create, the
-message that needed the session is answered with an error.
+message that needed the session is answered with an error, and when it refuses a later budget, the turn fails as above.
 
 ### Time
 

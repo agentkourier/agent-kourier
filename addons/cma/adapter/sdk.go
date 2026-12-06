@@ -90,57 +90,18 @@ func amountCents(a anthropic.BetaMonetaryAmount) (int64, error) {
 	return c, nil
 }
 
-// SetBudget implements Sessions. A refusal for budget_not_raised or budget_create_only wraps ErrBudgetNotRaised or
-// ErrBudgetCreateOnly, beside the API's error.
+// SetBudget implements Sessions. An answer of 400 wraps ErrBudgetRefused, beside the API's error; any other failure is
+// returned as it is.
 func (s *SDK) SetBudget(ctx context.Context, sessionID string, budget *int64) error {
 	params := anthropic.BetaSessionUpdateParams{Budget: param.NullStruct[anthropic.BetaManagedAgentsBudgetLimitParam]()}
 	if budget != nil {
 		params.Budget = budgetParam(*budget)
 	}
 	_, err := s.Client.Beta.Sessions.Update(ctx, sessionID, params)
-	return budgetRefusal(err)
-}
-
-// budgetRefusal wraps err in ErrBudgetNotRaised or ErrBudgetCreateOnly when the API's error body names that reason.
-// The SDK (v2.16.0) documents the reasons but not where its error body puts them, so any string of the body that is
-// exactly the reason counts: the error's code (error.details.error_code, as the SDK reads other codes) or another
-// field. A message that only mentions it does not.
-func budgetRefusal(err error) error {
-	var apiErr *anthropic.Error
-	if !errors.As(err, &apiErr) {
-		return err
-	}
-	var body any
-	if json.Unmarshal([]byte(apiErr.RawJSON()), &body) != nil {
-		return err
-	}
-	for _, r := range []error{ErrBudgetNotRaised, ErrBudgetCreateOnly} {
-		if containsString(body, r.Error()) {
-			return fmt.Errorf("%w: %w", r, err)
-		}
+	if apiErr := (*anthropic.Error)(nil); errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusBadRequest {
+		return fmt.Errorf("%w: %w", ErrBudgetRefused, err)
 	}
 	return err
-}
-
-// containsString reports whether v, a decoded JSON value, holds the string s, at any depth.
-func containsString(v any, s string) bool {
-	switch v := v.(type) {
-	case string:
-		return v == s
-	case []any:
-		for _, e := range v {
-			if containsString(e, s) {
-				return true
-			}
-		}
-	case map[string]any:
-		for _, e := range v {
-			if containsString(e, s) {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // AllSessions implements Sessions. It pages through every unarchived session of the workspace, of any agent, and keeps

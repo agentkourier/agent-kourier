@@ -37,8 +37,9 @@ type Sessions interface {
 	// Spend reads the session's budget and the list cost it has consumed.
 	Spend(ctx context.Context, sessionID string) (Spend, error)
 	// SetBudget sets the session's spend ceiling to budget, in US cents of list cost, or removes it when budget is nil.
-	// The API refuses a ceiling at or below what the session has consumed (ErrBudgetNotRaised), and one for a session
-	// created without a budget, or whose budget was removed (ErrBudgetCreateOnly).
+	// The API refuses (ErrBudgetRefused) a ceiling at or below what the session has consumed, one for a session created
+	// without a budget or whose budget was removed, and, as the SDK documents, one for a session that can run a model
+	// with no public list price.
 	SetBudget(ctx context.Context, sessionID string, budget *int64) error
 }
 
@@ -50,15 +51,11 @@ type Spend struct {
 	Consumed *int64
 }
 
-// The API's refusals of a budget update, as SetBudget reports them: its reasons budget_not_raised and
-// budget_create_only.
-var (
-	// ErrBudgetNotRaised is a ceiling at or below what the session has consumed.
-	ErrBudgetNotRaised = errors.New("budget_not_raised")
-	// ErrBudgetCreateOnly is a ceiling for a session that has no budget: one created without one, or whose budget was
-	// removed.
-	ErrBudgetCreateOnly = errors.New("budget_create_only")
-)
+// ErrBudgetRefused is the API's refusal of a budget update, as SetBudget reports it: any 400 the update is answered
+// with. The SDK (v2.16.0) documents the reasons budget_not_raised, budget_create_only and model_not_budgetable, but the
+// API names its reason only in the prose of its message (a live run, 2026-12-06), so the adapter does not tell them
+// apart from the error: it reads the session again, and a session with no budget is one that cannot take one.
+var ErrBudgetRefused = errors.New("the API refused the budget")
 
 // Backend is a Creator and the workspace's Sessions in one, as SDK is: the legacy agent's, which NewBackend builds.
 type Backend interface {
