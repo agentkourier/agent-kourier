@@ -89,6 +89,79 @@ an unsupported claim in a pull request's description, unless a page or a decisio
 - A claim about code outside the diff names the file and line.
 - Fewer findings that hold beat many that might. A finding the reviewer could not confirm by reading the code is left out.
 
+## Merge risk
+
+Findings say what to fix. Merge risk says how much harm the change can do if a reviewer missed something: how far it
+reaches, how well it is proven, how hard it is to undo, and whether anyone would notice it breaking. Every code review rates
+the whole pull request at its head, not only the commits since the last review. The rating informs the people who merge;
+it is not a finding and it changes no review's event.
+
+**The categories.** Each gets one of three ratings, scored 1, 2 or 3:
+
+| Category | 1 | 2 | 3 | Weight |
+|---|---|---|---|---|
+| Alignment | good | fair | poor | 1 |
+| Impact | small | medium | large | 2 |
+| Verification | good | fair | poor | 2 |
+| Rollback cost | low | medium | high | 1.5 |
+| Error detection | good (or not applicable) | fair | poor | 1 |
+
+- **Alignment.** The code does what the title, the description and the linked issue say, and nothing else unannounced. A
+  change of behaviour the description does not mention, an assumption it does not state, or a drive-by edit it does not
+  name lowers the rating. More than one concern in one pull request does too.
+- **Impact.** The blast radius, counting every caller and every installed config, not the size of the diff. A small diff
+  is still large when it touches a sensitive area:
+  - an "Always check" item marked important: the outbox and the turn path, the leader's fence, the store schema and its
+    migrations, a `v1alpha1` field, chart value or environment variable that installed configs use, public text;
+  - the security surface below, above all identity, Secrets, redaction, webhook and caller checks, trigger templates and
+    untrusted text, RBAC, NetworkPolicies, and what a fork's CI run can reach;
+  - a dependency bump, in any module, and the images and release scripts.
+
+  Name each sensitive area touched. Say so plainly when the change widens access, loosens validation, or lets a token or
+  user text reach a log, an event or the agent unmarked.
+- **Verification.** Each changed behaviour has evidence that would fail without the change:
+  - a test in the diff; a store change in `internal/store/storetest`, a config change in `internal/config/sourcetest`;
+  - behaviour that crosses the broker, an agent and a chat platform, a kind tier run (`make e2e-fast`, `e2e-full` or
+    `e2e-ax`) named in the description;
+  - what people see in Slack, Teams or GitHub: a screenshot, a recording or a named probe, before and after;
+  - a change that can move latency, memory or throughput: a benchmark or profile, before and after.
+
+  Evidence in the description counts when it says what ran and what it showed; "tested locally" alone is missing evidence.
+  Before-and-after beats after alone. An edge case is tested, or the description says why not and the code shows it is
+  handled. Missing evidence a change needs makes the rating poor, however good the code reads.
+- **Rollback cost.** What reverting the merge commit undoes. A code-only change is a two-way door: low. A one-way door is
+  high: a migration an older release cannot run on, a default the API server stores into objects, a renamed or removed
+  field, value or variable without the upgrade note the "Rollback" and "Installed configs" checks ask for, data deleted or
+  rewritten, anything a release publishes (a tag, an image, a chart). Medium is in between: undone by a revert plus a
+  step the upgrade guide documents, such as a chart value installs must set back.
+- **Error detection.** If the change breaks in a cluster, a metric, a trace, an audit record, a resource's status or a log
+  at warning or above says so before a user reports it. An error dropped or logged and ignored, a fallback that hides a
+  bad config, or a retry that never surfaces a lasting failure lowers the rating. A change with nothing that runs (docs,
+  tests, these review rules) is not applicable and scores 1.
+
+**The score.** The weighted mean of the five scores: the sum of score times weight, divided by 7.5. Below 1.5 is **low**,
+from 1.5 to below 2.25 is **medium**, 2.25 and above is **high**. Only the levels are written; the arithmetic is not.
+
+**How it reads.** The code review's summary carries a block in this form:
+
+```text
+**Merge risk: medium**
+
+- **Alignment**: good
+- **Impact**: large
+  - Changes the outbox's retry delays (`internal/outbox/outbox.go`), which every post goes through.
+- **Verification**: fair
+  - No test reaches the new cap on the delay; the existing cases use the default.
+- **Rollback cost**: low
+- **Error detection**: fair
+  - The dropped-retry branch logs at debug and records no metric.
+```
+
+A category rated 1 has no bullets. Every other category lists the gaps that raised it, each one line, at most 3, with
+`path:line` where it helps. A gap that is also an inline finding points to it instead of repeating it. A gap may name a
+sensitive area the change touches but never describes a security weakness: one the change adds is the security review's,
+and the gap says only "see the security review"; one already on `main` is not reported at all ("The security review").
+
 ## The security review
 
 A change to code that ships or builds gets a second review, for security alone, which looks for weaknesses the change
@@ -163,6 +236,7 @@ A Claude Managed Agent reviews every pull request on every push, drafts included
 and what can stop a review, is in [`hack/review/`](hack/review/README.md).
 
 - It only comments. It never approves and never requests changes: people and the branch's rules decide what merges.
+- Each code review's summary rates the pull request's [merge risk](#merge-risk). A high rating blocks nothing.
 - At most 10 inline comments a code review, at most 3 of them nits. Only its first code review of a pull request has nits.
 - It does not raise a finding again that an open or resolved thread has on the same lines.
 - It answers only when mentioned (`@kourier-review`), once a mention, with at most 2 replies in one code-comment thread. After
