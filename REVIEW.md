@@ -106,38 +106,48 @@ it is not a finding and it changes no review's event.
 | Rollback cost | low | medium | high | 1.5 |
 | Error detection | good (or not applicable) | fair | poor | 1 |
 
-- **Alignment.** The code does what the title, the description and the linked issue say, and nothing else unannounced. A
-  change of behaviour the description does not mention, an assumption it does not state, or a drive-by edit it does not
-  name lowers the rating. More than one concern in one pull request does too.
-- **Impact.** The blast radius, counting every caller and every installed config, not the size of the diff. A small diff
-  is still large when it touches a sensitive area:
-  - an "Always check" item marked important: the outbox and the turn path, the leader's fence, the store schema and its
-    migrations, a `v1alpha1` field, chart value or environment variable that installed configs use, public text;
-  - the security surface below, above all identity, Secrets, redaction, webhook and caller checks, trigger templates and
-    untrusted text, RBAC, NetworkPolicies, and what a fork's CI run can reach;
-  - a dependency bump, in any module, and the images and release scripts.
+- **Alignment.** The code does what the title and the description say, and nothing else unannounced. A change of
+  behaviour the description does not mention, an assumption it does not state, or a drive-by edit it does not name lowers
+  the rating. More than one concern in one pull request does too. The review agent cannot read issues, so it rates from
+  the title and the description alone.
+- **Impact.** The blast radius, counting every caller and every installed config, not the size of the diff.
+  - **Small**: the change stays inside one package or page, and no caller, installed config or user sees different
+    behaviour, apart from the fix itself.
+  - **Medium**: callers, installed configs or users see different behaviour, and no sensitive area is touched.
+  - **Large**: the change touches a sensitive area, however small the diff: the outbox and the turn path, the leader's
+    fence, the store schema and its migrations, a `v1alpha1` field, chart value or environment variable that installed
+    configs use, identity, Secrets and redaction, webhook and caller checks, trigger templates and untrusted text, RBAC
+    and NetworkPolicies, what a fork's CI run can reach, a dependency bump in any module, the images and the release
+    scripts.
 
   Name each sensitive area touched, and what the change does there (a verb added to a Role, a check moved, a field now
   logged). Whether that is a security weakness is not said here: the end of this section says what a gap may say.
 - **Verification.** Each changed behaviour has evidence that would fail without the change:
   - a test in the diff; a store change in `internal/store/storetest`, a config change in `internal/config/sourcetest`;
-  - behaviour that crosses the broker, an agent and a chat platform, a kind tier run (`make e2e-fast`, `e2e-full` or
-    `e2e-ax`) named in the description;
+  - behaviour that crosses the broker, an agent and a chat platform: a run of the kind tier it touches (`make e2e-fast`,
+    `e2e-full`, `e2e-teams`, `e2e-two-apps`, `e2e-ax` or `e2e-cma`) named in the description;
   - what people see in Slack, Teams or GitHub: a screenshot, a recording or a named probe, before and after;
   - a change that can move latency, memory or throughput: a benchmark or profile, before and after.
 
   Evidence in the description counts when it says what ran and what it showed; "tested locally" alone is missing evidence.
-  Before-and-after beats after alone. An edge case is tested, or the description says why not and the code shows it is
-  handled. Missing evidence a change needs makes the rating poor, however good the code reads.
-- **Rollback cost.** What reverting the merge commit undoes. A code-only change is a two-way door: low. A one-way door is
-  high: a migration an older release cannot run on, a default the API server stores into objects, a renamed or removed
-  field, value or variable without the upgrade note the "Rollback" and "Installed configs" checks ask for, data deleted or
-  rewritten, anything a release publishes (a tag, an image, a chart). Medium is in between: undone by a revert plus a
-  step the upgrade guide documents, such as a chart value installs must set back.
+  An edge case is tested, or the description says why not and the code shows it is handled.
+  - **Good**: every changed behaviour and its edge cases have evidence, before and after where the list above asks for it.
+  - **Fair**: the main path has evidence, but an edge case does not, or a before-and-after is only an after.
+  - **Poor**: a changed behaviour has no evidence at all, however good the code reads.
+
+  A change with no behaviour of its own (a page, these rules) needs no test: it is good when its claims hold against the
+  code, as "Public text" and "Evidence" ask.
+- **Rollback cost.** What reverting the merge commit leaves behind.
+  - **Low**: nothing; a code-only change is a two-way door.
+  - **Medium**: state the older release must take as it is, such as a migration it still runs on or rows in a new
+    table, or a step the upgrade guide documents, such as a chart value installs must set back.
+  - **High**: a one-way door: a migration an older release cannot run on, a default the API server stores into objects,
+    a renamed or removed field, value or variable without the upgrade note the "Rollback" and "Installed configs" checks
+    ask for, data deleted or rewritten.
 - **Error detection.** If the change breaks in a cluster, a metric, a trace, an audit record, a resource's status or a log
   at warning or above says so before a user reports it. An error dropped or logged and ignored, a fallback that hides a
   bad config, or a retry that never surfaces a lasting failure lowers the rating. A change with nothing that runs (docs,
-  tests, these review rules) is not applicable and scores 1.
+  tests, these review rules) is written "✅ not applicable" and scores 1.
 
 **The score.** The weighted mean of the five scores: the sum of score times weight, divided by 7.5. Below 1.5 is **low**,
 from 1.5 to below 2.25 is **medium**, 2.25 and above is **high**, written with the same marks: ✅ low, 👀 medium, ⚠️ high.
@@ -159,9 +169,11 @@ Only the levels are written; the arithmetic is not.
 ```
 
 A category rated 1 has no bullets. Every other category lists the gaps that raised it, each one line, at most 3, with
-`path:line` where it helps. A gap that is also an inline finding points to it instead of repeating it. A gap may name a
-sensitive area the change touches but never describes a security weakness: one the change adds is the security review's,
-and the gap says only "see the security review"; one already on `main` is not reported at all ("The security review").
+`path:line` where it helps. A gap that is also a finding, in this review or in an open thread from an earlier one, points
+to it instead of repeating it. A gap may name a sensitive area the change touches but never describes a security weakness.
+One the change adds is a security finding, from the security review or, where that review did not run, from the code
+review, and the gap points to it; one that nobody reported is not described in a gap either. One already on `main` is not
+reported at all ("The security review").
 
 ## The security review
 
