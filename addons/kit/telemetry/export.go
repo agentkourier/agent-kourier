@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net"
+	"net/url"
 	"regexp"
 	"sync"
 	"syscall"
@@ -66,10 +67,29 @@ func (e safeExporter) warn(msg string, err error) {
 
 // The exporter exposes an HTTP status only in its message. These anchored patterns read the
 // three digits and nothing else: a collector's response body follows them and could say anything.
+// The exporter gives up on a retried status when its retry time has elapsed or when the next wait
+// would pass it; it words the two differently.
 var (
 	statusPattern    = regexp.MustCompile(`^(?:traces export: )?failed to send to \S+: ([1-5][0-9][0-9]) `)
-	retryablePattern = regexp.MustCompile(`^(?:traces export: )?max retry time elapsed: retry-able request failure: body: `)
+	retryablePattern = regexp.MustCompile(`^(?:traces export: )?max retry time (?:elapsed|would elapse): retry-able request failure: body: `)
+	// timeoutPattern is the export timeout cancelling the exporter between two retries.
+	timeoutPattern = regexp.MustCompile(`^(?:traces export: )?` + exportTimeoutCause + `: `)
 )
+
+// exportTimeoutCause is the text of the cause otlptracehttp (since v1.48.0) gives the context it
+// bounds an export with; a request that the timeout stops fails with it in place of
+// context.DeadlineExceeded. The exporter does not export the error, so only its text identifies it.
+const exportTimeoutCause = "exporter export timeout"
+
+// isExportTimeout reports whether err is the exporter's export timeout: a request it stopped
+// (a *url.Error around the timeout's cause), or the timeout ending its retries.
+func isExportTimeout(err error) bool {
+	var u *url.Error
+	if errors.As(err, &u) && u.Err != nil && u.Err.Error() == exportTimeoutCause {
+		return true
+	}
+	return timeoutPattern.MatchString(err.Error())
+}
 
 // exportClass maps an exporter error to a bounded class: refused, timeout, dns, tls, an HTTP
 // status such as http_401, http_retryable (the exporter retried 429, 502, 503 or 504 until it
@@ -84,7 +104,7 @@ func exportClass(err error) string {
 		return "cancelled"
 	case errors.Is(err, syscall.ECONNREFUSED):
 		return "refused"
-	case isTimeout(err):
+	case isTimeout(err), isExportTimeout(err):
 		return "timeout"
 	case errors.As(err, &dns):
 		return "dns"
