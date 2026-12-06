@@ -141,6 +141,10 @@ whole life, at list price whatever discount the workspace has. The add-on turns 
   cost, plus `maxListCost`. A second refusal fails the turn, and so
   does a read or a write of the budget that fails. Each of these fails it before its message is sent to the session,
   with a fixed text that says which step failed.
+- The turn of an answer to a paused approval is the exception for a read or a write that fails: the add-on answers with
+  an error and sends nothing, so the task stays paused and Agent Kourier asks the person again, saying the answer could
+  not be delivered. Failing the task would drop the answer while the session still waits for it. A budget refused
+  twice still fails the task, since it would refuse every answer again.
 - A session that reaches its budget stops with `budget_reached`. The task fails with "The agent stopped:
   budget_reached." and the status metadata `code: budget`, and the thread shows Agent Kourier's failure notice, which
   names no cause. The session is kept: before the context's next turn the add-on sets the budget again, to what the

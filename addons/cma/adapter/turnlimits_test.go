@@ -2,6 +2,7 @@ package adapter
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"log/slog"
 	"slices"
@@ -210,6 +211,70 @@ func TestABudgetThatCannotBeAppliedFailsTheTurn(t *testing.T) {
 			}
 			if fake.spendReads != 1 {
 				t.Errorf("spend read %d times, want once", fake.spendReads)
+			}
+		})
+	}
+}
+
+// An answer to a paused task whose budget cannot be read or written stays paused, with nothing sent to the session, so
+// that the person can answer again; once the API is back, the same answer completes the task. A budget the API refuses
+// twice would refuse every answer again, so it fails the task.
+func TestABudgetFailureOnAnAnswer(t *testing.T) {
+	apiDown := errors.New("the API is down: test-token-must-not-show")
+	for _, tc := range []struct {
+		name   string
+		spoil  func(*fakeBackend)
+		paused bool
+	}{
+		{"spend unread", func(f *fakeBackend) { f.spendErr = apiDown }, true},
+		{"budget unset", func(f *fakeBackend) { f.budgetErrs = []error{apiDown} }, true},
+		{"refused twice", func(f *fakeBackend) { f.budgetErrs = []error{ErrBudgetRefused, ErrBudgetRefused} }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := newFake(approvalScript)
+			_, h := limited(t, fake, twenty, newTelemetry(t, nil), &syncBuffer{})
+			paused, _ := turn(t, h, userText("", "go"))
+			if paused.Status.State != a2a.TaskStateInputRequired {
+				t.Fatalf("state = %s, want input-required", paused.Status.State)
+			}
+			fake.spent(onlySession(t, fake), cents(100), cents(2000))
+			fake.mu.Lock()
+			tc.spoil(fake)
+			fake.mu.Unlock()
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			var streamErr error
+			for _, err := range h.SendStreamingMessage(ctx, &a2a.SendMessageRequest{Message: approvalReply(paused, true, "")}) {
+				if err != nil {
+					streamErr = err
+				}
+			}
+			for _, s := range fake.sentEvents() {
+				if s.out.Confirmation != nil {
+					t.Fatal("the answer was sent although its budget was not applied")
+				}
+			}
+			after, err := h.GetTask(ctx, &a2a.GetTaskRequest{ID: paused.ID})
+			if err != nil {
+				t.Fatalf("GetTask: %v", err)
+			}
+			if !tc.paused {
+				if after.Status.State != a2a.TaskStateFailed || statusText(after) != budgetRefusedText {
+					t.Fatalf("task = %s (%q), want failed with %q", after.Status.State, statusText(after), budgetRefusedText)
+				}
+				return
+			}
+			if streamErr == nil || after.Status.State != a2a.TaskStateInputRequired {
+				t.Fatalf("stream error %v, task %s; want an error and the task still paused", streamErr, after.Status.State)
+			}
+			if strings.Contains(streamErr.Error(), "test-token-must-not-show") {
+				t.Errorf("the caller's error carries the backend's error text: %v", streamErr)
+			}
+			fake.mu.Lock()
+			fake.spendErr = nil
+			fake.mu.Unlock()
+			if done, _ := turn(t, h, approvalReply(paused, true, "")); done.Status.State != a2a.TaskStateCompleted {
+				t.Fatalf("the answer given again = %s (%q), want completed", done.Status.State, statusText(done))
 			}
 		})
 	}

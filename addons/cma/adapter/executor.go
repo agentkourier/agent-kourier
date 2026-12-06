@@ -357,6 +357,16 @@ func (e *Executor) Execute(ctx context.Context, ec *a2asrv.ExecutorContext) iter
 		session := cs.id
 		if !turn.fresh {
 			if text, err := e.budgetTurn(ctx, owner, cs, turn.limits.MaxListCostCents); err != nil {
+				// An answer to a paused task whose budget could not be read or written stays paused, as a Stream or Send
+				// error leaves it, so that the person can answer again: failing it would drop the answer, with the session
+				// still waiting on it. A budget the API refused twice would refuse every answer again, so it fails the task.
+				// The caller gets the fixed text; the error, which is the API's, is logged.
+				if text != budgetRefusedText && ec.StoredTask != nil && ec.StoredTask.Status.State == a2a.TaskStateInputRequired {
+					e.logger().Warn("apply the agent's spend limit to an answer; the task stays paused", "agent",
+						agentLabel(owner), "session", session, "task", ec.TaskID, "error", err)
+					yield(nil, errors.New(text))
+					return
+				}
 				e.logger().Warn("apply the agent's spend limit to a turn; the turn fails", "agent", agentLabel(owner),
 					"session", session, "task", ec.TaskID, "error", err)
 				// A new task exists only once submitted: its first event must be the task.
