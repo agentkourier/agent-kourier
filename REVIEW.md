@@ -117,8 +117,8 @@ it is not a finding and it changes no review's event.
     untrusted text, RBAC, NetworkPolicies, and what a fork's CI run can reach;
   - a dependency bump, in any module, and the images and release scripts.
 
-  Name each sensitive area touched. Say so plainly when the change widens access, loosens validation, or lets a token or
-  user text reach a log, an event or the agent unmarked.
+  Name each sensitive area touched, and what the change does there (a verb added to a Role, a check moved, a field now
+  logged). Whether that is a security weakness is not said here: the end of this section says what a gap may say.
 - **Verification.** Each changed behaviour has evidence that would fail without the change:
   - a test in the diff; a store change in `internal/store/storetest`, a config change in `internal/config/sourcetest`;
   - behaviour that crosses the broker, an agent and a chat platform, a kind tier run (`make e2e-fast`, `e2e-full` or
