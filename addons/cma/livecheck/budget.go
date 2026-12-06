@@ -37,8 +37,9 @@ func runBudget(ctx context.Context, getenv func(string) string, client *anthropi
 // when it does not: the add-on then raises from the budget); a raise to the consumed cost plus a turn's limit is taken
 // and reported; a budget at the consumed cost is refused as budget_not_raised; a removal is taken, and a budget after
 // it is refused as budget_create_only, as is a budget on a session made without one; and a session whose budget is a
-// cent, never raised, stops with budget_reached within reachTurns short turns. The two refusals are matched as the add-on matches them, which checks
-// where the API's error puts its reason. The agent and the sessions are archived at the end whatever happened.
+// cent, never raised, stops with budget_reached within reachTurns short turns. The two refusals are matched as the
+// add-on matches them, which checks where the API's error puts its reason. The agent and the sessions are archived at
+// the end whatever happened.
 func (d *definer) budget(ctx context.Context) (err error) {
 	def := agents.Definition{
 		Name:    "Agent Kourier livecheck " + d.install,
