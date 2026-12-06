@@ -58,7 +58,7 @@ func TestAgentCreateAndGet(t *testing.T) {
 	ctx := t.Context()
 	params := newAgent("one", "claude-sonnet-5-5")
 	params.Description = anthropic.String("reviews")
-	params.Model.Effort.OfBetaManagedAgentsModelConfigsEffortBetaManagedAgentsEffortLevel = anthropic.String("high")
+	params.Model.Effort.OfBetaManagedAgentsModelConfigEffortBetaManagedAgentsEffortLevel = anthropic.String("high")
 	params.MCPServers = []anthropic.BetaManagedAgentsURLMCPServerParams{{Name: "github", URL: "https://mcp.example.com/mcp"}}
 	params.Tools = []anthropic.BetaAgentNewParamsToolUnion{{OfMCPToolset: &anthropic.BetaManagedAgentsMCPToolsetParams{MCPServerName: "github"}}}
 	created, err := client.Beta.Agents.New(ctx, params)
@@ -110,7 +110,7 @@ func TestAgentUpdate(t *testing.T) {
 	ctx := t.Context()
 	params := newAgent("one", "claude-sonnet-5-5")
 	params.Description = anthropic.String("reviews")
-	params.Model.Effort.OfBetaManagedAgentsModelConfigsEffortBetaManagedAgentsEffortLevel = anthropic.String("high")
+	params.Model.Effort.OfBetaManagedAgentsModelConfigEffortBetaManagedAgentsEffortLevel = anthropic.String("high")
 	params.Model.Speed = anthropic.BetaManagedAgentsModelConfigParamsSpeedFast
 	params.MCPServers = []anthropic.BetaManagedAgentsURLMCPServerParams{{Name: "github", URL: "https://mcp.example.com/mcp"}}
 	params.Tools = []anthropic.BetaAgentNewParamsToolUnion{{OfMCPToolset: &anthropic.BetaManagedAgentsMCPToolsetParams{MCPServerName: "github"}}}

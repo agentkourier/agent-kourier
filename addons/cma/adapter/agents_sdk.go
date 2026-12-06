@@ -188,7 +188,7 @@ func model(m agents.Model) anthropic.BetaManagedAgentsModelConfigParams {
 		Speed: anthropic.BetaManagedAgentsModelConfigParamsSpeed(cmp.Or(m.Speed, string(anthropic.BetaManagedAgentsModelConfigParamsSpeedStandard))),
 	}
 	if m.Effort != "" {
-		out.Effort.OfBetaManagedAgentsModelConfigsEffortBetaManagedAgentsEffortLevel = anthropic.String(m.Effort)
+		out.Effort.OfBetaManagedAgentsModelConfigEffortBetaManagedAgentsEffortLevel = anthropic.String(m.Effort)
 	}
 	return out
 }
