@@ -96,9 +96,9 @@ reaches, how well it is proven, how hard it is to undo, and whether anyone would
 the whole pull request at its head, not only the commits since the last review. The rating informs the people who merge;
 it is not a finding and it changes no review's event.
 
-**The categories.** Each gets one of three ratings, scored 1, 2 or 3:
+**The categories.** Each gets one of three ratings, scored 1, 2 or 3 and written with the mark above its column:
 
-| Category | 1 | 2 | 3 | Weight |
+| Category | 1 ✅ | 2 👀 | 3 ⚠️ | Weight |
 |---|---|---|---|---|
 | Alignment | good | fair | poor | 1 |
 | Impact | small | medium | large | 2 |
@@ -140,20 +140,21 @@ it is not a finding and it changes no review's event.
   tests, these review rules) is not applicable and scores 1.
 
 **The score.** The weighted mean of the five scores: the sum of score times weight, divided by 7.5. Below 1.5 is **low**,
-from 1.5 to below 2.25 is **medium**, 2.25 and above is **high**. Only the levels are written; the arithmetic is not.
+from 1.5 to below 2.25 is **medium**, 2.25 and above is **high**, written with the same marks: ✅ low, 👀 medium, ⚠️ high.
+Only the levels are written; the arithmetic is not.
 
 **How it reads.** The code review's summary carries a block in this form:
 
 ```text
-**Merge risk: medium**
+**Merge risk: 👀 medium**
 
-- **Alignment**: good
-- **Impact**: large
+- **Alignment**: ✅ good
+- **Impact**: ⚠️ large
   - Changes the outbox's retry delays (`internal/outbox/outbox.go`), which every post goes through.
-- **Verification**: fair
+- **Verification**: 👀 fair
   - No test reaches the new cap on the delay; the existing cases use the default.
-- **Rollback cost**: low
-- **Error detection**: fair
+- **Rollback cost**: ✅ low
+- **Error detection**: 👀 fair
   - The dropped-retry branch logs at debug and records no metric.
 ```
 
