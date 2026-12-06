@@ -418,7 +418,7 @@ func (s *Server) get(w http.ResponseWriter, id string) {
 
 // update answers a session update. The fake reads its budget alone: an object replaces the budget of a session
 // created with one if it is above the consumed list cost, null removes it, and a body without it changes nothing. It
-// refuses a budget as the live API does (2026-12-06): 400, an invalid_request_error with a type and a message alone,
+// refuses a budget as the live API refused one in testing (2026-12-06): 400, an invalid_request_error with a type and a message alone,
 // whose reason is in the message's prose and in no code.
 func (s *Server) update(w http.ResponseWriter, r *http.Request, id string) {
 	var body map[string]json.RawMessage

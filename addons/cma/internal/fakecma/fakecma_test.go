@@ -191,7 +191,7 @@ func centsText(c *int64) string {
 
 // A session created with a budget keeps it, reports it with the list cost a test sets, and takes a raise and a
 // removal through the SDK as the API does: a budget at or below the consumed cost, and a budget on a session that has
-// none, never given or removed, are refused as the live API refuses them (refusedAsLive), and change nothing. A
+// none, never given or removed, are refused as the live API refused one in testing (refusedAsLive), and change nothing. A
 // session created without one reports neither.
 func TestBudget(t *testing.T) {
 	fake := fakecma.New()

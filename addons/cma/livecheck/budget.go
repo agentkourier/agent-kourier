@@ -40,16 +40,18 @@ func runBudget(ctx context.Context, getenv func(string) string, client *anthropi
 	return d.budget(ctx)
 }
 
-// budget makes an agent tagged with d's install, and checks what the add-on relies on for turn limits. The API names
-// the reason of a refused budget only in the prose of its message, so the add-on takes any 400 as a refusal
-// (adapter.ErrBudgetRefused) and reads the session to tell which it was; the scenario checks, in order:
+// budget makes an agent tagged with d's install, and checks what the add-on relies on for turn limits. The add-on does
+// not read the reason of a refused budget from the error (the refusal seen live gave it only in prose): it takes any 400
+// as a refusal (adapter.ErrBudgetRefused) and reads the session to tell which it was. The scenario checks, in order:
 //
 //   - a session made with a budget reports it; after a turn it reports its list cost (said, not failed, when it does
 //     not: the add-on then raises from the budget);
 //   - while that cost is under a cent, up to spendTurns longer turns bring it to one; a raise to the larger of the
 //     budget and the cost, plus a turn's limit, is taken and reported;
 //   - a budget at the consumed cost is refused with a 400 and leaves the budget as it was (said and left out when the
-//     cost stayed under a cent);
+//     cost stayed under a cent). The add-on does not depend on this refusal, only on the budget staying as it was when
+//     there is one: a budget taken, or another failure, is said, the checks after it run, and it fails the scenario at
+//     the end;
 //   - a removal is taken, and the session then reports no budget; a budget after it is refused with a 400 and the
 //     session still reports none; so is a budget on a session made without one;
 //   - a session whose budget is a cent, never raised, stops with budget_reached within reachTurns short turns.
@@ -69,6 +71,9 @@ func (d *definer) budget(ctx context.Context) (err error) {
 		return fmt.Errorf("create the agent: %w", err)
 	}
 	defer func() { err = errors.Join(err, d.cleanup(ctx, made.ID, false)) }()
+	// soft is the failure of a check the add-on does not depend on, returned with whatever ends the scenario.
+	var soft error
+	defer func() { err = errors.Join(soft, err) }()
 	d.say("made agent %s, install tag %s", made.ID, d.install)
 	s := &adapter.SDK{Client: d.client}
 
@@ -118,8 +123,18 @@ func (d *definer) budget(ctx context.Context) (err error) {
 	d.say("a raise from %d to %d cents is taken", perTurn, raised)
 
 	if consumed != nil && *consumed > 0 {
-		if err := d.refused(ctx, s, first, consumed, &raised, fmt.Sprintf("a budget at the consumed cost (%d cents)", *consumed)); err != nil {
-			return err
+		what := fmt.Sprintf("a budget at the consumed cost (%d cents)", *consumed)
+		switch err := s.SetBudget(ctx, first, consumed); {
+		case errors.Is(err, adapter.ErrBudgetRefused):
+			if err := d.unchanged(ctx, s, first, err, &raised, what); err != nil {
+				return err
+			}
+		case err == nil:
+			d.say("%s is taken, not refused; the checks after it go on", what)
+			soft = fmt.Errorf("%s, want a refusal: %w", what, taken(err))
+		default:
+			d.say("%s is not refused with a 400: %v; the checks after it go on", what, err)
+			soft = fmt.Errorf("%s, want a refusal: %w", what, err)
 		}
 	} else {
 		d.say("a budget at the consumed cost not checked: the list cost stayed under a cent after %d longer turns", spendTurns)
@@ -200,16 +215,22 @@ func (d *definer) refused(ctx context.Context, s *adapter.SDK, id string, budget
 	if !errors.Is(err, adapter.ErrBudgetRefused) {
 		return fmt.Errorf("%s, want a refusal: %w", what, taken(err))
 	}
+	return d.unchanged(ctx, s, id, err, want, what)
+}
+
+// unchanged checks that session id still reports want, its budget before (nil for none), after refusal, the API's
+// refusal of what, and says the refusal.
+func (d *definer) unchanged(ctx context.Context, s *adapter.SDK, id string, refusal error, want *int64, what string) error {
 	if err := d.wantBudget(ctx, s, id, want, "after "+what+" was refused"); err != nil {
 		return err
 	}
-	d.say("%s is refused: %s; the budget stays %s", what, refusal(err), centsText(want))
+	d.say("%s is refused: %s; the budget stays %s", what, describeRefusal(refusal), centsText(want))
 	return nil
 }
 
-// refusal describes err, the API's refusal of a budget, for a line of output: its HTTP status, error type and message,
+// describeRefusal describes err, the API's refusal of a budget, for a line of output: its HTTP status, error type and message,
 // and request ID when it has one. The key is in none of them.
-func refusal(err error) string {
+func describeRefusal(err error) string {
 	var apiErr *anthropic.Error
 	if !errors.As(err, &apiErr) {
 		return err.Error()

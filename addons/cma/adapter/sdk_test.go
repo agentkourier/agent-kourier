@@ -172,7 +172,7 @@ func TestSetBudgetSendsTheCeilingOrNull(t *testing.T) {
 const liveRefusal = `{"type":"error","error":{"type":"invalid_request_error","message":"` + "`budget`" + ` can only be attached when a session is created: a session that has no budget cannot gain one, and removing a budget is permanent. A session's existing budget may be raised, lowered, or removed."},"request_id":"req_test"}`
 
 // Any 400 the API answers a budget update with is a refusal of that budget, ErrBudgetRefused, whatever its body says
-// or leaves out: the API names its reason only in prose. Any other failure is not, and every one keeps the API's error
+// or leaves out: the adapter does not read the reason from the error. Any other failure is not, and every one keeps the API's error
 // for the metrics.
 func TestSetBudgetRefusalIsA400(t *testing.T) {
 	for _, tc := range []struct {

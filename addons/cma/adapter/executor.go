@@ -413,8 +413,8 @@ const (
 //
 //   - With a limit, it sets the session's budget to the list cost the session has consumed plus perTurn, so that each
 //     turn may spend perTurn, whatever the turns before it spent; while the API does not report the consumed cost, to
-//     the session's budget plus perTurn. If the API refuses that, it reads the session again, as the API names its
-//     reason only in prose: a session that has no budget now is the case below; otherwise (the consumed cost it
+//     the session's budget plus perTurn. If the API refuses that, it does not read the reason from the error but
+//     reads the session again: a session that has no budget now is the case below; otherwise (the consumed cost it
 //     reported may have been behind) it tries once more, with the larger of the budget and the consumed cost that read
 //     reports, plus perTurn, and a second refusal or failure fails the turn.
 //   - A session with no budget (one created before the limit was set, or whose budget was removed, even between the
@@ -474,12 +474,13 @@ func (e *Executor) budgetTurn(ctx context.Context, owner string, cs *contextSess
 		}
 		return "", nil
 	}
-	// The API names no reason a program can read, so the session tells which: its budget was removed since the read,
-	// or the consumed cost the API reported was behind the one it checks.
-	again, err := e.Sessions.Spend(ctx, cs.id)
+	// The adapter does not read the reason from the error (the refusal seen live gave it only in prose), so the session
+	// tells which: its budget was removed since the read, or the consumed cost the API reported was behind the one it
+	// checks.
+	again, rerr := e.Sessions.Spend(ctx, cs.id)
 	switch {
-	case err != nil:
-		return spendUnreadText, fmt.Errorf("read the session's spend again after a refused budget: %w", err)
+	case rerr != nil:
+		return spendUnreadText, fmt.Errorf("read the session's spend again after a refused budget (%w): %w", err, rerr)
 	case again.Ceiling == nil:
 		// Removed since the read, elsewhere: the session never takes one again.
 		e.knowBudget(cs, budgetNone)

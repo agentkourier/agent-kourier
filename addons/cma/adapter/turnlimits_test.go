@@ -124,10 +124,10 @@ func TestABudgetAlreadyRightIsLeft(t *testing.T) {
 	}
 }
 
-// A raise the API refuses (it names no reason; the consumed cost it reported may have been behind) is tried once more,
-// from a second read: the larger of the budget and the consumed cost that read reports, plus the limit. A second
-// refusal, a second try that fails, or a second read that fails, fails the turn with a fixed text, before its message
-// is sent.
+// A raise the API refuses (the adapter reads no reason from the error; the consumed cost it reported may have been
+// behind) is tried once more, from a second read: the larger of the budget and the consumed cost that read reports,
+// plus the limit. A second refusal, a second try that fails, or a second read that fails, fails the turn with a fixed
+// text, before its message is sent.
 func TestARefusedRaiseIsTriedOnceThenFailsTheTurn(t *testing.T) {
 	spentMore := func(_ *fakeBackend, r *fakeSession) { r.consumed = cents(3000) }
 	for _, tc := range []struct {

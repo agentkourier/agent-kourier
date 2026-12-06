@@ -164,27 +164,44 @@ func TestBudgetPassesAgainstTheFake(t *testing.T) {
 }
 
 // The scenario fails, and still archives what it made, when the workspace breaks what the add-on relies on: a session
-// that does not report the budget it was made with, a budget taken at the consumed cost, a budget added to a session
-// whose budget was removed, a refusal that is not a 400, or a turn that runs past a budget of a cent.
+// that does not report the budget it was made with, a budget added to a session whose budget was removed, a refusal
+// that is not a 400, or a turn that runs past a budget of a cent. A budget taken at the consumed cost, which the add-on
+// does not depend on, fails the scenario too, but only at the end: the checks after it still run and say what they
+// found.
 func TestBudgetFailsWhenTheWorkspaceBreaksTheDocs(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		set   func(*workspace)
 		wants string
+		said  []string // lines the scenario still says
 	}{
-		{"the budget is not kept", func(w *workspace) { w.dropBudget = true }, "reports no budget"},
-		{"a budget at the consumed cost is taken", func(w *workspace) { w.takeLowBudget = true }, "at the consumed cost (3 cents), want a refusal: the API took it"},
-		{"a budget is added after a removal", func(w *workspace) { w.takeLostBudget = true }, "after a removal, want a refusal: the API took it"},
-		{"a refusal is not a 400", func(w *workspace) { w.refuseAs = http.StatusUnprocessableEntity }, "want a refusal"},
-		{"the budget is not enforced", func(w *workspace) { w.fake.SetScript(newSpender(w.fake, false, 0).script) }, "want budget_reached"},
+		{"the budget is not kept", func(w *workspace) { w.dropBudget = true }, "reports no budget", nil},
+		{"a budget at the consumed cost is taken", func(w *workspace) { w.takeLowBudget = true },
+			"at the consumed cost (3 cents), want a refusal: the API took it", []string{
+				"at the consumed cost (3 cents) is taken, not refused",
+				"a removal is taken",
+				"a budget after a removal is refused",
+				"a budget on a session made without one is refused",
+				"stops with budget_reached",
+			}},
+		{"a budget is added after a removal", func(w *workspace) { w.takeLostBudget = true }, "after a removal, want a refusal: the API took it", nil},
+		{"a refusal is not a 400", func(w *workspace) { w.refuseAs = http.StatusUnprocessableEntity }, "after a removal, want a refusal", []string{
+			"at the consumed cost (3 cents) is not refused with a 400",
+		}},
+		{"the budget is not enforced", func(w *workspace) { w.fake.SetScript(newSpender(w.fake, false, 0).script) }, "want budget_reached", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w, client := newWorkspace(t)
 			w.fake.SetScript(newSpender(w.fake, true, 0).script)
 			tc.set(w)
-			err := runBudget(defineContext(t), getenv(defineVars), client)
+			lines, err := runBudgetSaying(t, client)
 			if err == nil || !strings.Contains(err.Error(), tc.wants) {
-				t.Fatalf("runBudget = %v, want a failure with %q", err, tc.wants)
+				t.Fatalf("budget = %v, want a failure with %q", err, tc.wants)
+			}
+			for _, want := range tc.said {
+				if !said(lines, want) {
+					t.Errorf("the scenario did not say %q:\n%s", want, strings.Join(lines, "\n"))
+				}
 			}
 			for _, a := range w.fake.Agents() {
 				if !a.Archived {
