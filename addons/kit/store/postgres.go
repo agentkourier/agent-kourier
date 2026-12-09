@@ -36,6 +36,10 @@ func OpenPostgres(ctx context.Context, dsn string, opts Options) (*DB, error) {
 	if opts.MigrationLockKey == 0 {
 		return nil, errors.New("open postgres store: no migration lock key (Options.MigrationLockKey is 0)")
 	}
+	addonTable, err := addonVersionTable(opts.AddonVersionTable)
+	if err != nil {
+		return nil, fmt.Errorf("open postgres store: %w", err)
+	}
 	for name, d := range map[string]time.Duration{"idle_in_transaction_session_timeout": PostgresIdleInTxTimeout, "statement_timeout": PostgresStatementTimeout} {
 		if _, set := cfg.ConnConfig.RuntimeParams[name]; !set {
 			cfg.ConnConfig.RuntimeParams[name] = strconv.FormatInt(d.Milliseconds(), 10)
@@ -50,7 +54,7 @@ func OpenPostgres(ctx context.Context, dsn string, opts Options) (*DB, error) {
 		return nil, fmt.Errorf("open postgres store: connect: %w", err)
 	}
 	c := &pgConn{pool: pool, std: stdlib.OpenDBFromPool(pool), lockKey: opts.MigrationLockKey}
-	db := newDB(c, opts)
+	db := newDB(c, opts, addonTable)
 	db.elects = true
 	if err := db.migrateKit(ctx, "migrations/postgres", opts.Prepare); err != nil {
 		_ = db.Close()

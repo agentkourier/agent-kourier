@@ -3,7 +3,9 @@ package store
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -58,6 +60,9 @@ func testEveryWriteIsFenced(t *testing.T, s *Store) {
 	if _, err := s.Create(ctx, seed); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := s.Claim(ctx, ClaimAgent, "agent_1", "team-a", time.Now()); err != nil {
+		t.Fatal(err)
+	}
 	var mu sync.Mutex
 	calls := 0
 	kitstore.SetFenceForTest(s.DB, func(context.Context, kitstore.Querier) error {
@@ -86,6 +91,11 @@ func testEveryWriteIsFenced(t *testing.T, s *Store) {
 		"ForgetSession":      func() error { return s.ForgetSession(ctx, auth.Caller, "c1", "sesn_1", future) },
 		"ForgetPausedBefore": func() error { return s.ForgetPausedBefore(ctx, auth.Caller, future, "t2") },
 		"ForgetPausedTask":   func() error { return s.ForgetPausedTask(ctx, auth.Caller, "t1") },
+		"Claim": func() error {
+			_, err := s.Claim(ctx, ClaimAgent, "agent_2", "team-a", future)
+			return err
+		},
+		"LapseClaims": func() error { _, err := s.LapseClaims(ctx, future); return err },
 	}
 	for name, write := range writes {
 		if err := write(); !errors.Is(err, errFenced) {
@@ -103,6 +113,47 @@ func testEveryWriteIsFenced(t *testing.T, s *Store) {
 	if _, err := s.Get(ctx, "t2"); !errors.Is(err, a2a.ErrTaskNotFound) {
 		t.Fatalf("a fenced Create stored its task: %v", err)
 	}
+	if claims, err := s.Claims(ctx); err != nil || len(claims) != 1 || claims[0].ID != "agent_1" {
+		t.Fatalf("fenced claim writes changed the claims: %+v, %v", claims, err)
+	}
+}
+
+// The two backends' migrations are one list: the same files, translated, and none holds a ?, which the Postgres
+// querier would number.
+func TestMigrationsInStep(t *testing.T) {
+	names := func(dir string) []string {
+		t.Helper()
+		entries, err := fs.ReadDir(migrationFiles, dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, e := range entries {
+			body, err := fs.ReadFile(migrationFiles, dir+"/"+e.Name())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(body), "?") {
+				t.Errorf("%s/%s holds a ?, which the Postgres querier would take for a placeholder", dir, e.Name())
+			}
+			out = append(out, e.Name())
+		}
+		return out
+	}
+	sq, pg := names("migrations/sqlite"), names("migrations/postgres")
+	if len(sq) == 0 || !slices.Equal(sq, pg) {
+		t.Fatalf("sqlite's migrations %v, postgres's %v: want the same files", sq, pg)
+	}
+}
+
+// claimVersions counts the migrations the store has recorded in its own version table on s's database.
+func claimVersions(t *testing.T, s *Store) int {
+	t.Helper()
+	var n int
+	if err := s.Reader().QueryRow(context.Background(), `SELECT COUNT(*) FROM `+versionTable).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
 }
 
 func openPostgres(t *testing.T, dsn string) *Store {
@@ -152,9 +203,12 @@ func TestPostgresReplicasMigrateTogether(t *testing.T) {
 			t.Cleanup(func() { _ = s.Close() })
 		}
 	}
-	got, want := kitMigrations(t, openPostgres(t, dsn)), kitMigrations(t, openPostgres(t, pgtest.DSN(t)))
-	if got != want {
+	shared, alone := openPostgres(t, dsn), openPostgres(t, pgtest.DSN(t))
+	if got, want := kitMigrations(t, shared), kitMigrations(t, alone); got != want {
 		t.Fatalf("kit_schema_migrations has %d rows, want the %d one store records", got, want)
+	}
+	if got, want := claimVersions(t, shared), claimVersions(t, alone); got != want || got == 0 {
+		t.Fatalf("%s has %d rows, want the %d one store records", versionTable, got, want)
 	}
 }
 
