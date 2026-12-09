@@ -280,10 +280,35 @@
                           "models": {"type": "array", "uniqueItems": true, "minItems": 1, "maxItems": 64, "items": {"type": "string", "maxLength": 128, "pattern": "^[a-z0-9][a-z0-9.-]*$"}},
                           "mcpServerHosts": {"type": "array", "uniqueItems": true, "maxItems": 64, "items": {"type": "string", "maxLength": 253, "pattern": "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)*$"}}
                         }
+                      },
+                      "agentReferences": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["models"],
+                        "description": "lets the namespace's ClaudeManagedAgents reference their agent (spec.agentRef): its model must be one of models, and each of its MCP servers' hosts one of mcpServerHosts",
+                        "properties": {
+                          "models": {"type": "array", "uniqueItems": true, "minItems": 1, "maxItems": 64, "items": {"type": "string", "maxLength": 128, "pattern": "^[a-z0-9][a-z0-9.-]*$"}},
+                          "mcpServerHosts": {"type": "array", "uniqueItems": true, "maxItems": 64, "items": {"type": "string", "maxLength": 253, "pattern": "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)*$"}}
+                        }
+                      },
+                      "environmentRefs": {
+                        "type": "array",
+                        "uniqueItems": true,
+                        "maxItems": 64,
+                        "description": "the Environments of other namespaces that the namespace's ClaudeManagedAgents may reference (spec.environmentRef)",
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": ["namespace", "name"],
+                          "properties": {
+                            "namespace": {"type": "string", "maxLength": 63, "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"},
+                            "name": {"type": "string", "maxLength": 253, "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"}
+                          }
+                        }
                       }
                     }
                   },
-                  "description": "namespace name to the CMA IDs its ClaudeManagedAgents may name, and to agentDefinitions when they may define agents; at most 500 namespaces and 64 IDs of a kind each, each ID of a ClaudeManagedAgent's ID shape and at most 128 characters; agentDefinitions with 1 to 64 model IDs of at most 128 characters and at most 64 MCP server hosts, lower-case DNS names of at most 253 characters; the add-on's own limits; the file is at most 1 MiB"
+                  "description": "namespace name to the CMA IDs its ClaudeManagedAgents may name, to agentDefinitions when they may define agents, to agentReferences when they may reference agents, and to environmentRefs, the Environments of other namespaces they may reference; at most 500 namespaces and 64 IDs of a kind each, each ID of a ClaudeManagedAgent's ID shape and at most 128 characters; agentDefinitions and agentReferences each with 1 to 64 model IDs of at most 128 characters and at most 64 MCP server hosts, lower-case DNS names of at most 253 characters; at most 64 environmentRefs, each a namespace name and an object name of at most 253 characters, none twice; the add-on's own limits; the file is at most 1 MiB"
                 },
                 "maxAgents": {"type": "integer", "minimum": 1, "maximum": 500, "description": "CMA_MAX_AGENTS: the most agents served, the single agent included; 1 to 500, the add-on's own bounds"},
                 "maxRunningTurnsPerAgent": {"type": "integer", "minimum": 1, "maximum": 100, "description": "CMA_MAX_RUNNING_TURNS_PER_AGENT: the most turns each agent runs at once; 1 to 100, the add-on's own bounds"}

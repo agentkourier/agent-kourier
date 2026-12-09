@@ -63,6 +63,25 @@ func defining(definitions string) string {
 	return `{"team-a": {"agentDefinitions": ` + definitions + `}}`
 }
 
+// referencing is an allowlist of team-a alone, whose agentReferences is references.
+func referencing(references string) string {
+	return `{"team-a": {"agentReferences": ` + references + `}}`
+}
+
+// envRefs is an allowlist of team-a alone, whose environmentRefs is refs.
+func envRefs(refs string) string {
+	return `{"team-a": {"environmentRefs": ` + refs + `}}`
+}
+
+// refList is a JSON list of n distinct environment references, each in namespace and named prefix and its number.
+func refList(namespace, prefix string, n int) string {
+	out := make([]string, n)
+	for i := range out {
+		out[i] = fmt.Sprintf(`{"namespace": %q, "name": "%s%d"}`, namespace, prefix, i)
+	}
+	return "[" + strings.Join(out, ",") + "]"
+}
+
 // namespaces is an allowlist of n namespaces, each with an empty entry.
 func namespaces(n int) string {
 	out := make([]string, n)
@@ -134,9 +153,13 @@ func TestEmptyAllowlist(t *testing.T) {
 
 // Each refusal is the whole error, so that none of them grows a copy of the file's contents.
 func TestAllowlistRefused(t *testing.T) {
-	const objectOf = "is not an object of agentIds, environmentIds, vaultIds and agentDefinitions"
-	const otherKey = "has a key other than agentIds, environmentIds, vaultIds and agentDefinitions"
+	const objectOf = "is not an object of agentIds, environmentIds, vaultIds, agentDefinitions, agentReferences and environmentRefs"
+	const otherKey = "has a key other than agentIds, environmentIds, vaultIds, agentDefinitions, agentReferences and environmentRefs"
 	const definitionsOf = "the allowlist's namespace 1: agentDefinitions is not an object of models and mcpServerHosts"
+	const referencesOf = "the allowlist's namespace 1: agentReferences is not an object of models and mcpServerHosts"
+	const refsOf = "the allowlist's namespace 1: environmentRefs is not a list of objects of namespace and name"
+	const refNamespaceShape = "is not a namespace name: lowercase letters, digits and '-', at most 63, starting and ending with a letter or digit"
+	const refNameShape = "is not a resource name: lower-case letters, digits, '-' and '.', starting and ending with a letter or digit"
 	const modelShape = "is not a model ID: lower-case letters, digits, '.' and '-', starting with a letter or digit"
 	const hostShape = "is not a host name: a lower-case DNS name, with no scheme, port, path or wildcard"
 	for _, tc := range []struct {
@@ -247,6 +270,70 @@ func TestAllowlistRefused(t *testing.T) {
 			"the allowlist's namespace 1: agentDefinitions.mcpServerHosts entry 1 " + hostShape},
 		{"definitions refused in the second namespace", `{"team-a": {}, "team-b": {"agentDefinitions": {"models": []}}}`,
 			"the allowlist's namespace 2: agentDefinitions.models is empty: name at least one model ID"},
+		// agentReferences has agentDefinitions' shape and rules, and its refusals name it.
+		{"references key in other case", `{"team-a": {"AgentReferences": {"models": ["m"]}}}`, "the allowlist's namespace 1 " + otherKey},
+		{"references a list", referencing(`[]`), referencesOf},
+		{"references null", referencing(`null`), referencesOf},
+		{"references with an unknown key", referencing(`{"models": ["m"], "agentIds": []}`),
+			"the allowlist's namespace 1: agentReferences has a key other than models and mcpServerHosts"},
+		{"references without models", referencing(`{"mcpServerHosts": ["mcp.example.com"]}`),
+			"the allowlist's namespace 1: agentReferences.models is empty: name at least one model ID"},
+		{"references empty", referencing(`{}`), "the allowlist's namespace 1: agentReferences.models is empty: name at least one model ID"},
+		{"references models not a list", referencing(`{"models": "claude-sonnet-5-5"}`),
+			"the allowlist's namespace 1: agentReferences.models is not a list of strings"},
+		{"references model repeated", referencing(`{"models": ["a", "a"]}`), "the allowlist's namespace 1: agentReferences.models entry 2 repeats entry 1"},
+		{"references model in capitals", referencing(`{"models": ["Claude-sonnet-5-5"]}`), "the allowlist's namespace 1: agentReferences.models entry 1 " + modelShape},
+		{"references empty host", referencing(`{"models": ["m"], "mcpServerHosts": [""]}`),
+			"the allowlist's namespace 1: agentReferences.mcpServerHosts entry 1 is empty"},
+		{"references host with a wildcard", referencing(`{"models": ["m"], "mcpServerHosts": ["*.example.com"]}`),
+			"the allowlist's namespace 1: agentReferences.mcpServerHosts entry 1 " + hostShape},
+		{"references host repeated", referencing(`{"models": ["m"], "mcpServerHosts": ["a.example.com", "a.example.com"]}`),
+			"the allowlist's namespace 1: agentReferences.mcpServerHosts entry 2 repeats entry 1"},
+		{"references refused beside good definitions", `{"team-a": {"agentDefinitions": {"models": ["m"]}, "agentReferences": {"models": []}}}`,
+			"the allowlist's namespace 1: agentReferences.models is empty: name at least one model ID"},
+		// environmentRefs: a list of {namespace, name}, each a namespace name and a resource name, none named twice.
+		{"refs key in other case", `{"team-a": {"EnvironmentRefs": []}}`, "the allowlist's namespace 1 " + otherKey},
+		{"refs an object", envRefs(`{"namespace": "platform", "name": "shared"}`), refsOf},
+		{"refs a string", envRefs(`"platform/shared"`), refsOf},
+		{"ref a string", envRefs(`["platform/shared"]`),
+			"the allowlist's namespace 1: environmentRefs entry 1 is not an object of namespace and name"},
+		{"ref null", envRefs(`[{"namespace": "platform", "name": "shared"}, null]`),
+			"the allowlist's namespace 1: environmentRefs entry 2 is not an object of namespace and name"},
+		{"ref with an unknown key", envRefs(`[{"namespace": "platform", "name": "shared", "kind": "Environment"}]`),
+			"the allowlist's namespace 1: environmentRefs entry 1 has a key other than namespace and name"},
+		{"ref key in other case", envRefs(`[{"Namespace": "platform", "name": "shared"}]`),
+			"the allowlist's namespace 1: environmentRefs entry 1 has a key other than namespace and name"},
+		{"ref without a namespace", envRefs(`[{"name": "shared"}]`), "the allowlist's namespace 1: environmentRefs entry 1 has no namespace"},
+		{"ref with an empty namespace", envRefs(`[{"namespace": "", "name": "shared"}]`), "the allowlist's namespace 1: environmentRefs entry 1 has no namespace"},
+		{"ref with a null namespace", envRefs(`[{"namespace": null, "name": "shared"}]`), "the allowlist's namespace 1: environmentRefs entry 1 has no namespace"},
+		{"ref without a name", envRefs(`[{"namespace": "platform"}]`), "the allowlist's namespace 1: environmentRefs entry 1 has no name"},
+		{"ref with an empty name", envRefs(`[{"namespace": "platform", "name": ""}]`), "the allowlist's namespace 1: environmentRefs entry 1 has no name"},
+		{"ref namespace not a string", envRefs(`[{"namespace": 7, "name": "shared"}]`),
+			"the allowlist's namespace 1: environmentRefs entry 1's namespace is not a string"},
+		{"ref name not a string", envRefs(`[{"namespace": "platform", "name": ["shared"]}]`),
+			"the allowlist's namespace 1: environmentRefs entry 1's name is not a string"},
+		{"ref namespace in capitals", envRefs(`[{"namespace": "Platform", "name": "shared"}]`),
+			"the allowlist's namespace 1: environmentRefs entry 1's namespace " + refNamespaceShape},
+		{"ref namespace with a dot", envRefs(`[{"namespace": "platform.a", "name": "shared"}]`),
+			"the allowlist's namespace 1: environmentRefs entry 1's namespace " + refNamespaceShape},
+		{"ref name in capitals", envRefs(`[{"namespace": "platform", "name": "Shared"}]`),
+			"the allowlist's namespace 1: environmentRefs entry 1's name " + refNameShape},
+		{"ref name with an underscore", envRefs(`[{"namespace": "platform", "name": "shared_env"}]`),
+			"the allowlist's namespace 1: environmentRefs entry 1's name " + refNameShape},
+		{"ref name with a slash", envRefs(`[{"namespace": "platform", "name": "platform/shared"}]`),
+			"the allowlist's namespace 1: environmentRefs entry 1's name " + refNameShape},
+		{"ref name starting with a dash", envRefs(`[{"namespace": "platform", "name": "-shared"}]`),
+			"the allowlist's namespace 1: environmentRefs entry 1's name " + refNameShape},
+		{"ref name ending with a dot", envRefs(`[{"namespace": "platform", "name": "shared."}]`),
+			"the allowlist's namespace 1: environmentRefs entry 1's name " + refNameShape},
+		{"ref name with an empty label", envRefs(`[{"namespace": "platform", "name": "shared..env"}]`),
+			"the allowlist's namespace 1: environmentRefs entry 1's name " + refNameShape},
+		{"ref name with a trailing newline", envRefs(`[{"namespace": "platform", "name": "shared\n"}]`),
+			"the allowlist's namespace 1: environmentRefs entry 1's name " + refNameShape},
+		{"ref repeated", envRefs(`[{"namespace": "platform", "name": "a"}, {"namespace": "platform", "name": "b"}, {"name": "a", "namespace": "platform"}]`),
+			"the allowlist's namespace 1: environmentRefs entry 3 repeats entry 1"},
+		{"refs refused in the second namespace", `{"team-a": {}, "team-b": {"environmentRefs": [{"namespace": "platform"}]}}`,
+			"the allowlist's namespace 2: environmentRefs entry 1 has no name"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := LoadAllowlist(writeAllowlist(t, tc.content))
@@ -304,6 +391,27 @@ func TestAllowlistLimits(t *testing.T) {
 		{"host past the length cap", defining(`{"models": ["m"], "mcpServerHosts": ["` + longHost(maxHostLength+1) + `"]}`),
 			fmt.Sprintf("the allowlist's namespace 1: agentDefinitions.mcpServerHosts entry 1 is longer than %d characters", maxHostLength)},
 		{"host label at 63", defining(`{"models": ["m"], "mcpServerHosts": ["` + strings.Repeat("a", 63) + `.example.com"]}`), ""},
+		{"reference models at the cap", referencing(`{"models": ` + ids("claude-", maxAllowlistModels) + `}`), ""},
+		{"reference models past the cap", referencing(`{"models": ` + ids("claude-", maxAllowlistModels+1) + `}`),
+			fmt.Sprintf("the allowlist's namespace 1: agentReferences.models names %d model IDs, and a namespace may name at most %d", maxAllowlistModels+1, maxAllowlistModels)},
+		{"reference model past the length cap", referencing(`{"models": ["` + long("claude-", v1alpha1.MaxModelIDLength+1) + `"]}`),
+			fmt.Sprintf("the allowlist's namespace 1: agentReferences.models entry 1 is longer than %d characters", v1alpha1.MaxModelIDLength)},
+		{"reference hosts at the cap", referencing(`{"models": ["m"], "mcpServerHosts": ` + ids("mcp", maxAllowlistMCPHosts) + `}`), ""},
+		{"reference hosts past the cap", referencing(`{"models": ["m"], "mcpServerHosts": ` + ids("mcp", maxAllowlistMCPHosts+1) + `}`),
+			fmt.Sprintf("the allowlist's namespace 1: agentReferences.mcpServerHosts names %d hosts, and a namespace may name at most %d", maxAllowlistMCPHosts+1, maxAllowlistMCPHosts)},
+		{"reference host past the length cap", referencing(`{"models": ["m"], "mcpServerHosts": ["` + longHost(maxHostLength+1) + `"]}`),
+			fmt.Sprintf("the allowlist's namespace 1: agentReferences.mcpServerHosts entry 1 is longer than %d characters", maxHostLength)},
+		{"no environment refs", envRefs(`[]`), ""},
+		{"environment refs at the cap", envRefs(refList("platform", "env-", maxAllowlistEnvironmentRefs)), ""},
+		{"environment refs past the cap", envRefs(refList("platform", "env-", maxAllowlistEnvironmentRefs+1)),
+			fmt.Sprintf("the allowlist's namespace 1: environmentRefs names %d environments, and a namespace may name at most %d", maxAllowlistEnvironmentRefs+1, maxAllowlistEnvironmentRefs)},
+		{"environment ref namespace at 63", envRefs(`[{"namespace": "` + strings.Repeat("a", 63) + `", "name": "shared"}]`), ""},
+		{"environment ref namespace of 64", envRefs(`[{"namespace": "` + strings.Repeat("a", 64) + `", "name": "shared"}]`),
+			"the allowlist's namespace 1: environmentRefs entry 1's namespace is not a namespace name: lowercase letters, digits and '-', at most 63, starting and ending with a letter or digit"},
+		{"environment ref name at the length cap", envRefs(`[{"namespace": "platform", "name": "` + longHost(maxResourceNameLength) + `"}]`), ""},
+		{"environment ref name past the length cap", envRefs(`[{"namespace": "platform", "name": "` + longHost(maxResourceNameLength+1) + `"}]`),
+			fmt.Sprintf("the allowlist's namespace 1: environmentRefs entry 1's name is longer than %d characters", maxResourceNameLength)},
+		{"environment ref name with a label past 63", envRefs(`[{"namespace": "platform", "name": "` + strings.Repeat("a", 100) + `.shared"}]`), ""},
 		{"file at the cap", padded(small, maxAllowlistBytes), ""},
 		{"file past the cap", padded(small, maxAllowlistBytes+1), "the allowlist is larger than 1 MiB"},
 	} {
@@ -340,6 +448,16 @@ func TestAllowlistRefusalHidesTheContents(t *testing.T) {
 		defining(`{"models": "` + canary + `"}`),
 		defining(`{"models": ["m"], "mcpServerHosts": ["` + canary + `"]}`),
 		defining(`{"models": ["m"], "mcpServerHosts": ["` + strings.ToLower(canary) + `"]}`),
+		referencing(`"` + canary + `"`),
+		referencing(`{"` + canary + `": []}`),
+		referencing(`{"models": ["` + canary + `"]}`),
+		referencing(`{"models": ["m"], "mcpServerHosts": ["` + canary + `"]}`),
+		envRefs(`"` + canary + `"`),
+		envRefs(`["` + canary + `"]`),
+		envRefs(`[{"` + canary + `": "x"}]`),
+		envRefs(`[{"namespace": "` + canary + `", "name": "shared"}]`),
+		envRefs(`[{"namespace": "platform", "name": "` + canary + `"}]`),
+		envRefs(`[{"namespace": "platform", "name": "shared", "x": "` + canary + `"}]`),
 	} {
 		_, err := LoadAllowlist(writeAllowlist(t, content))
 		if err == nil || strings.Contains(err.Error(), canary) || strings.Contains(strings.ToLower(err.Error()), strings.ToLower(canary)) {
@@ -353,6 +471,9 @@ func TestAllowlistRefusalHidesTheContents(t *testing.T) {
 		defining(`{"models": ["` + shaped + `"], "mcpServerHosts": ["` + shaped + `", "` + shaped + `"]}`),
 		defining(`{"models": ["` + shaped + `"], "mcpServerHosts": ["` + shaped + `"], "extra": []}`),
 		`{"team-a": {"agentDefinitions": {"models": ["` + shaped + `"]}}, "team-a": {}}`,
+		referencing(`{"models": ["` + shaped + `", "` + shaped + `"]}`),
+		envRefs(`[{"namespace": "` + shaped + `", "name": "` + shaped + `"}, {"namespace": "` + shaped + `", "name": "` + shaped + `"}]`),
+		envRefs(`[{"namespace": "` + shaped + `", "name": "` + shaped + `"}, {"namespace": "` + shaped + `"}]`),
 	} {
 		_, err := LoadAllowlist(writeAllowlist(t, content))
 		if err == nil || strings.Contains(err.Error(), shaped) {
@@ -645,6 +766,164 @@ func TestAllowlistReloadKeepsTheLastGoodDefinitions(t *testing.T) {
 		a.reload(slog.New(slog.DiscardHandler))
 		teamA, ok := a.Current().Namespace("team-a")
 		if !ok || !teamA.AllowsDefinition() || !teamA.AllowsModel("m1") || !teamA.AllowsMCPHost("h1.example.com") {
+			t.Fatalf("after %s: team-a = %+v, %v; want the last good entry", content, teamA, ok)
+		}
+		select {
+		case <-changed:
+			t.Fatalf("after %s: Changed closed", content)
+		default:
+		}
+	}
+}
+
+// agentReferences grants a namespace the right to reference its agents (spec.agentRef), bounded by the models and MCP server
+// hosts it lists, apart from agentDefinitions' bounds; environmentRefs lists the Environments of other namespaces it may
+// reference. A namespace without either has neither right.
+func TestAllowlistReferences(t *testing.T) {
+	a, err := LoadAllowlist(writeAllowlist(t, `{
+		"team-a": {"agentReferences": {"models": ["claude-sonnet-5-5"], "mcpServerHosts": ["mcp.github.example.com"]},
+			"environmentRefs": [{"namespace": "platform", "name": "shared"}, {"namespace": "platform", "name": "gpu.large"}]},
+		"team-b": {"agentDefinitions": {"models": ["claude-opus-5-5"], "mcpServerHosts": ["kb.example.com"]}},
+		"team-c": {"agentReferences": {"models": ["claude-opus-5-5"], "mcpServerHosts": []}, "environmentRefs": []}
+	}`))
+	if err != nil {
+		t.Fatalf("LoadAllowlist: %v", err)
+	}
+	ns := func(name string) Namespace {
+		t.Helper()
+		n, ok := a.Current().Namespace(name)
+		if !ok {
+			t.Fatalf("%s is not in the allowlist", name)
+		}
+		return n
+	}
+	teamA, teamB, teamC := ns("team-a"), ns("team-b"), ns("team-c")
+	for _, tc := range []struct {
+		name string
+		got  bool
+		want bool
+	}{
+		{"team-a may reference", teamA.AllowsReferences(), true},
+		{"team-a may not define", teamA.AllowsDefinition(), false},
+		{"team-a claude-sonnet-5-5", teamA.AllowsReferenceModel("claude-sonnet-5-5"), true},
+		{"team-a claude-sonnet-5-5 for a definition", teamA.AllowsModel("claude-sonnet-5-5"), false},
+		{"team-a claude-opus-5-5, team-c's", teamA.AllowsReferenceModel("claude-opus-5-5"), false},
+		{"team-a a model in other case", teamA.AllowsReferenceModel("Claude-sonnet-5-5"), false},
+		{"team-a an empty model", teamA.AllowsReferenceModel(""), false},
+		{"team-a mcp.github.example.com", teamA.AllowsReferenceMCPHost("mcp.github.example.com"), true},
+		{"team-a the host for a definition", teamA.AllowsMCPHost("mcp.github.example.com"), false},
+		{"team-a the host in other case", teamA.AllowsReferenceMCPHost("MCP.GitHub.example.com"), true},
+		{"team-a a subdomain of the host", teamA.AllowsReferenceMCPHost("x.mcp.github.example.com"), false},
+		{"team-a the host with a port", teamA.AllowsReferenceMCPHost("mcp.github.example.com:443"), false},
+		{"team-a the host with U+0130 for i", teamA.AllowsReferenceMCPHost("mcp.g\u0130thub.example.com"), false},
+		{"team-a an empty host", teamA.AllowsReferenceMCPHost(""), false},
+		{"team-a platform/shared", teamA.AllowsEnvironmentRef("platform", "shared"), true},
+		{"team-a platform/gpu.large", teamA.AllowsEnvironmentRef("platform", "gpu.large"), true},
+		{"team-a shared in another namespace", teamA.AllowsEnvironmentRef("team-b", "shared"), false},
+		{"team-a another name in platform", teamA.AllowsEnvironmentRef("platform", "other"), false},
+		{"team-a the name and namespace swapped", teamA.AllowsEnvironmentRef("shared", "platform"), false},
+		{"team-a the name in other case", teamA.AllowsEnvironmentRef("platform", "Shared"), false},
+		{"team-a an empty reference", teamA.AllowsEnvironmentRef("", ""), false},
+		{"team-b may define", teamB.AllowsDefinition(), true},
+		{"team-b may not reference", teamB.AllowsReferences(), false},
+		{"team-b its definition model, not for a reference", teamB.AllowsReferenceModel("claude-opus-5-5"), false},
+		{"team-b its definition host, not for a reference", teamB.AllowsReferenceMCPHost("kb.example.com"), false},
+		{"team-b no environment reference", teamB.AllowsEnvironmentRef("platform", "shared"), false},
+		{"team-c may reference, with an empty host list", teamC.AllowsReferences(), true},
+		{"team-c claude-opus-5-5", teamC.AllowsReferenceModel("claude-opus-5-5"), true},
+		{"team-c no host", teamC.AllowsReferenceMCPHost("mcp.github.example.com"), false},
+		{"team-c no environment reference", teamC.AllowsEnvironmentRef("platform", "shared"), false},
+	} {
+		if tc.got != tc.want {
+			t.Errorf("%s: allowed %v, want %v", tc.name, tc.got, tc.want)
+		}
+	}
+}
+
+// A reload that changes agentReferences or environmentRefs changes the allowlist: Changed closes. One that changes only
+// their order, or writes an empty list for an absent one, does not.
+func TestAllowlistChangedByReferences(t *testing.T) {
+	const base = `{"team-a": {"agentReferences": {"models": ["m1", "m2"], "mcpServerHosts": ["h1.example.com"]},
+		"environmentRefs": [{"namespace": "platform", "name": "a"}, {"namespace": "infra", "name": "b"}]}}`
+	for _, tc := range []struct {
+		name, content string
+		changed       bool
+	}{
+		{"all in another order", `{"team-a": {"environmentRefs": [{"name": "b", "namespace": "infra"}, {"namespace": "platform", "name": "a"}],
+			"agentReferences": {"mcpServerHosts": ["h1.example.com"], "models": ["m2", "m1"]}}}`, false},
+		{"references removed", `{"team-a": {"environmentRefs": [{"namespace": "platform", "name": "a"}, {"namespace": "infra", "name": "b"}]}}`, true},
+		{"a reference model added", `{"team-a": {"agentReferences": {"models": ["m1", "m2", "m3"], "mcpServerHosts": ["h1.example.com"]},
+			"environmentRefs": [{"namespace": "platform", "name": "a"}, {"namespace": "infra", "name": "b"}]}}`, true},
+		{"a reference host removed", `{"team-a": {"agentReferences": {"models": ["m1", "m2"]},
+			"environmentRefs": [{"namespace": "platform", "name": "a"}, {"namespace": "infra", "name": "b"}]}}`, true},
+		{"references moved to definitions", `{"team-a": {"agentDefinitions": {"models": ["m1", "m2"], "mcpServerHosts": ["h1.example.com"]},
+			"environmentRefs": [{"namespace": "platform", "name": "a"}, {"namespace": "infra", "name": "b"}]}}`, true},
+		{"environment refs removed", `{"team-a": {"agentReferences": {"models": ["m1", "m2"], "mcpServerHosts": ["h1.example.com"]}}}`, true},
+		{"an environment ref added", `{"team-a": {"agentReferences": {"models": ["m1", "m2"], "mcpServerHosts": ["h1.example.com"]},
+			"environmentRefs": [{"namespace": "platform", "name": "a"}, {"namespace": "infra", "name": "b"}, {"namespace": "infra", "name": "c"}]}}`, true},
+		{"an environment ref's namespace changed", `{"team-a": {"agentReferences": {"models": ["m1", "m2"], "mcpServerHosts": ["h1.example.com"]},
+			"environmentRefs": [{"namespace": "platform", "name": "a"}, {"namespace": "platform", "name": "b"}]}}`, true},
+		{"namespace and name swapped", `{"team-a": {"agentReferences": {"models": ["m1", "m2"], "mcpServerHosts": ["h1.example.com"]},
+			"environmentRefs": [{"namespace": "a", "name": "platform"}, {"namespace": "infra", "name": "b"}]}}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := writeAllowlist(t, base)
+			a, err := LoadAllowlist(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			changed := a.Changed()
+			rewrite(t, path, tc.content)
+			a.reload(slog.New(slog.DiscardHandler))
+			select {
+			case <-changed:
+				if !tc.changed {
+					t.Fatal("Changed closed after an edit that changes nothing")
+				}
+			default:
+				if tc.changed {
+					t.Fatal("Changed did not close")
+				}
+			}
+		})
+	}
+
+	// From an absent environmentRefs to an empty one is no change.
+	path := writeAllowlist(t, `{"team-a": {"agentReferences": {"models": ["m1"]}}}`)
+	a, err := LoadAllowlist(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := a.Changed()
+	rewrite(t, path, `{"team-a": {"agentReferences": {"models": ["m1"], "mcpServerHosts": []}, "environmentRefs": []}}`)
+	a.reload(slog.New(slog.DiscardHandler))
+	select {
+	case <-changed:
+		t.Fatal("Changed closed after empty lists replaced absent ones")
+	default:
+	}
+}
+
+// A reload whose agentReferences or environmentRefs breaks a rule keeps the last good allowlist, references included.
+func TestAllowlistReloadKeepsTheLastGoodReferences(t *testing.T) {
+	path := writeAllowlist(t, `{"team-a": {"agentReferences": {"models": ["m1"], "mcpServerHosts": ["h1.example.com"]},
+		"environmentRefs": [{"namespace": "platform", "name": "shared"}]}}`)
+	a, err := LoadAllowlist(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := a.Changed()
+	for _, content := range []string{
+		referencing(`{"models": []}`),
+		referencing(`null`),
+		envRefs(`[{"namespace": "platform"}]`),
+		envRefs(`[{"namespace": "platform", "name": "shared"}, {"namespace": "platform", "name": "shared"}]`),
+	} {
+		rewrite(t, path, content)
+		a.reload(slog.New(slog.DiscardHandler))
+		teamA, ok := a.Current().Namespace("team-a")
+		if !ok || !teamA.AllowsReferences() || !teamA.AllowsReferenceModel("m1") || !teamA.AllowsReferenceMCPHost("h1.example.com") ||
+			!teamA.AllowsEnvironmentRef("platform", "shared") {
 			t.Fatalf("after %s: team-a = %+v, %v; want the last good entry", content, teamA, ok)
 		}
 		select {

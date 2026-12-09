@@ -55,8 +55,14 @@ var cmaManagedRefusals = func() []refusal {
 	allowlist := func(entry string) []string {
 		return []string{"--set-json", "addons.cma.managedAgents.allowlist=" + entry}
 	}
-	// d is the location of team-a's agentDefinitions.
+	// d is the location of team-a's agentDefinitions, r of its agentReferences, and e of its environmentRefs.
 	d := p + "/allowlist/team-a/agentDefinitions"
+	r := p + "/allowlist/team-a/agentReferences"
+	e := p + "/allowlist/team-a/environmentRefs"
+	envRefs := make([]string, 65)
+	for i := range envRefs {
+		envRefs[i] = fmt.Sprintf(`{"namespace":"platform","name":"env-%d"}`, i)
+	}
 	// long is an ID of one character more than the 128 a ClaudeManagedAgent's may have.
 	long := func(prefix string) string { return prefix + strings.Repeat("a", 129-len(prefix)) }
 	return []refusal{
@@ -108,6 +114,37 @@ var cmaManagedRefusals = func() []refusal {
 			"at '" + d + "/mcpServerHosts/0'", managed},
 		{"an agentDefinitions key the add-on does not read", allowlist(`{"team-a":{"agentDefinitions":{"models":["m"],"tools":[]}}}`),
 			"at '" + d + "': additional properties 'tools' not allowed", managed},
+		// An entry's agentReferences, of agentDefinitions' shape, and its environmentRefs, which addons/cma/config's
+		// TestChartManagedAgentsLimits holds to the add-on's parser.
+		{"agentReferences without models", allowlist(`{"team-a":{"agentReferences":{"mcpServerHosts":["mcp.example.com"]}}}`),
+			"at '" + r + "': missing property 'models'", managed},
+		{"agentReferences with no model", allowlist(`{"team-a":{"agentReferences":{"models":[]}}}`), "at '" + r + "/models': minItems", managed},
+		{"more reference models than the add-on takes", allowlist(`{"team-a":{"agentReferences":{"models":[` + strings.Join(models(65), ",") + `]}}}`),
+			"at '" + r + "/models': maxItems", managed},
+		{"an upper-case reference model", allowlist(`{"team-a":{"agentReferences":{"models":["Claude-haiku-5-5"]}}}`), "at '" + r + "/models/0'", managed},
+		{"a reference MCP host with a wildcard", allowlist(`{"team-a":{"agentReferences":{"models":["m"],"mcpServerHosts":["a.example.com","*.example.com"]}}}`),
+			"at '" + r + "/mcpServerHosts/1'", managed},
+		{"an agentReferences key the add-on does not read", allowlist(`{"team-a":{"agentReferences":{"models":["m"],"agentIds":[]}}}`),
+			"at '" + r + "': additional properties 'agentIds' not allowed", managed},
+		{"environmentRefs that are not a list", allowlist(`{"team-a":{"environmentRefs":{"namespace":"platform","name":"shared"}}}`), "at '" + e + "': got object, want array", managed},
+		{"more environmentRefs than the add-on takes", allowlist(`{"team-a":{"environmentRefs":[` + strings.Join(envRefs, ",") + `]}}`),
+			"at '" + e + "': maxItems", managed},
+		{"an environmentRef named twice", allowlist(`{"team-a":{"environmentRefs":[{"namespace":"platform","name":"shared"},{"name":"shared","namespace":"platform"}]}}`),
+			"at '" + e + "': items at 0 and 1 are equal", managed},
+		{"an environmentRef without a namespace", allowlist(`{"team-a":{"environmentRefs":[{"name":"shared"}]}}`),
+			"at '" + e + "/0': missing property 'namespace'", managed},
+		{"an environmentRef without a name", allowlist(`{"team-a":{"environmentRefs":[{"namespace":"platform"}]}}`),
+			"at '" + e + "/0': missing property 'name'", managed},
+		{"an environmentRef key the add-on does not read", allowlist(`{"team-a":{"environmentRefs":[{"namespace":"platform","name":"shared","kind":"Environment"}]}}`),
+			"at '" + e + "/0': additional properties 'kind' not allowed", managed},
+		{"an environmentRef namespace that is not a namespace name", allowlist(`{"team-a":{"environmentRefs":[{"namespace":"platform.a","name":"shared"}]}}`),
+			"at '" + e + "/0/namespace'", managed},
+		{"an environmentRef namespace longer than 63", allowlist(`{"team-a":{"environmentRefs":[{"namespace":"` + strings.Repeat("a", 64) + `","name":"shared"}]}}`),
+			"at '" + e + "/0/namespace'", managed},
+		{"an environmentRef name that is not an object name", allowlist(`{"team-a":{"environmentRefs":[{"namespace":"platform","name":"Shared_env"}]}}`),
+			"at '" + e + "/0/name'", managed},
+		{"an environmentRef name longer than 253", allowlist(`{"team-a":{"environmentRefs":[{"namespace":"platform","name":"` + strings.Repeat("a", 254) + `"}]}}`),
+			"at '" + e + "/0/name'", managed},
 		// The two integer settings' bounds, which addons/cma/config's TestChartManagedAgentsLimits holds to the add-on's.
 		{"no agents", []string{"--set", "addons.cma.managedAgents.maxAgents=0"}, p + "/maxAgents", managed},
 		{"more agents than the add-on takes", []string{"--set", "addons.cma.managedAgents.maxAgents=501"}, p + "/maxAgents", managed},
@@ -191,7 +228,8 @@ func TestCMAManagedAgents(t *testing.T) {
 	if len(cm.Data) != 1 {
 		t.Fatalf("ConfigMap data %v; want the one key allowlist.json", cm.Data)
 	}
-	var got map[string]map[string][]string
+	// An entry's values are lists of IDs and, for agentReferences and environmentRefs, objects and lists of objects.
+	var got map[string]map[string]any
 	if err := json.Unmarshal([]byte(cm.Data["allowlist.json"]), &got); err != nil {
 		t.Fatalf("allowlist.json %q: %v", cm.Data["allowlist.json"], err)
 	}
@@ -203,7 +241,7 @@ func TestCMAManagedAgents(t *testing.T) {
 		Addons struct {
 			CMA struct {
 				ManagedAgents struct {
-					Allowlist map[string]map[string][]string `json:"allowlist"`
+					Allowlist map[string]map[string]any `json:"allowlist"`
 				} `json:"managedAgents"`
 			} `json:"cma"`
 		} `json:"addons"`
