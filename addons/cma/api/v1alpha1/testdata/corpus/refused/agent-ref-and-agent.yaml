@@ -1,0 +1,15 @@
+# refused at: spec.agentId
+# both agent and agentRef
+apiVersion: cma.agentkourier.dev/v1alpha1
+kind: ClaudeManagedAgent
+metadata:
+  name: agent-ref-and-agent
+  namespace: team-a
+spec:
+  agent:
+    model: {id: claude-sonnet-5-5}
+  agentRef:
+    name: sre-incident-supervisor
+  environmentId: env_011CZkZ9X2dpNyB7HsEFoRfW
+  callerTokenDigests:
+    - sha256:de7b3ff4fe2c0d2f03e9077723f14a24911c1e6a4a849da8c49ac54699ab8d25

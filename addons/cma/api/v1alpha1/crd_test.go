@@ -254,9 +254,19 @@ func TestSchemaCopiesTheGoRules(t *testing.T) {
 		{"spec.vaultIds", "x-kubernetes-list-type", root.at(t, "spec.vaultIds").str("x-kubernetes-list-type"), "atomic"},
 		{"spec.vaultIds", "x-kubernetes-validations", fmt.Sprint(root.at(t, "spec.vaultIds").rules()), fmt.Sprint([]celRule{{Rule: uniqueRule, Message: "must not repeat a vault ID"}})},
 		{"spec.callerTokenDigests", "x-kubernetes-list-type", root.at(t, "spec.callerTokenDigests").str("x-kubernetes-list-type"), "set"},
-		{"spec", "required", fmt.Sprint(root.at(t, "spec").strings("required")), "[callerTokenDigests environmentId]"},
+		{"spec", "required", fmt.Sprint(root.at(t, "spec").strings("required")), "[callerTokenDigests]"},
 		{"spec", "x-kubernetes-validations", fmt.Sprint(root.at(t, "spec").rules()), fmt.Sprint([]celRule{
-			{Rule: ruleOneOf, Message: "set exactly one of agentId and agent", FieldPath: ".agentId"}})},
+			{Rule: ruleOneAgent, Message: "set exactly one of agentId, agent and agentRef", FieldPath: ".agentId"},
+			{Rule: ruleOneEnvironment, Message: "set exactly one of environmentId and environmentRef", FieldPath: ".environmentId"}})},
+
+		{"spec.agentRef", "required", fmt.Sprint(root.at(t, "spec.agentRef").strings("required")), "[name]"},
+		{"spec.agentRef.name", "pattern", root.at(t, "spec.agentRef.name").str("pattern"), objectNamePattern.String()},
+		{"spec.agentRef.name", "maxLength", root.at(t, "spec.agentRef.name").num("maxLength"), MaxObjectNameLength},
+		{"spec.environmentRef", "required", fmt.Sprint(root.at(t, "spec.environmentRef").strings("required")), "[name]"},
+		{"spec.environmentRef.name", "pattern", root.at(t, "spec.environmentRef.name").str("pattern"), objectNamePattern.String()},
+		{"spec.environmentRef.name", "maxLength", root.at(t, "spec.environmentRef.name").num("maxLength"), MaxObjectNameLength},
+		{"spec.environmentRef.namespace", "pattern", root.at(t, "spec.environmentRef.namespace").str("pattern"), optionalNamespacePattern.String()},
+		{"spec.environmentRef.namespace", "maxLength", root.at(t, "spec.environmentRef.namespace").num("maxLength"), MaxNamespaceLength},
 
 		{"spec.agent", "required", fmt.Sprint(root.at(t, "spec.agent").strings("required")), "[model]"},
 		{"spec.agent", "x-kubernetes-validations", fmt.Sprint(root.at(t, "spec.agent").rules()), fmt.Sprint([]celRule{
@@ -304,6 +314,7 @@ func TestSchemaCopiesTheGoRules(t *testing.T) {
 		{"spec.agent.tools[].configs[].name", "pattern", root.at(t, "spec.agent.tools[].configs[].name").str("pattern"), namePattern.String()},
 		{"spec.agent.tools[].configs[].permissionPolicy.type", "pattern", root.at(t, "spec.agent.tools[].configs[].permissionPolicy.type").str("pattern"), policyPattern.String()},
 		{"status.agentId", "type", root.at(t, "status.agentId").str("type"), "string"},
+		{"status.environmentId", "type", root.at(t, "status.environmentId").str("type"), "string"},
 		{"status.agentVersion", "type", root.at(t, "status.agentVersion").str("type"), "integer"},
 		{"status.conditions", "maxItems", root.at(t, "status.conditions").num("maxItems"), 16},
 		{"status.conditions", "x-kubernetes-list-type", root.at(t, "status.conditions").str("x-kubernetes-list-type"), "map"},
@@ -346,11 +357,12 @@ var evaluated = map[string]bool{
 // uniqueRule is the CEL rule that keeps the entries of an atomic list unique.
 const uniqueRule = "self.all(v, self.exists_one(w, w == v))"
 
-// The CEL rules of spec.agent, by their text. Each literal a rule names (a tool type, the names of the agent toolset's
+// The CEL rules of the spec and spec.agent, by their text. Each literal a rule names (a tool type, the names of the agent toolset's
 // tools) is built from the Go value that Validate reads, so a rule whose marker in types.go names another value is in
 // the schema under a text that celRules does not have, and TestSchemaHasOnlyEvaluatedKeywords fails.
 var (
-	ruleOneOf          = "has(self.agentId) != has(self.agent)"
+	ruleOneAgent       = "[has(self.agentId), has(self.agent), has(self.agentRef)].exists_one(x, x)"
+	ruleOneEnvironment = "has(self.environmentId) != has(self.environmentRef)"
 	ruleDeclared       = "!has(self.tools) || self.tools.all(t, t.type != '" + MCPToolsetType + "' || (has(t.mcpServerName) && has(self.mcpServers) && self.mcpServers.exists(s, s.name == t.mcpServerName)))"
 	ruleNamedOnce      = "!has(self.mcpServers) || self.mcpServers.all(s, has(self.tools) && self.tools.exists_one(t, t.type == '" + MCPToolsetType + "' && has(t.mcpServerName) && t.mcpServerName == s.name))"
 	ruleOneToolset     = "size(self.filter(t, t.type == '" + AgentToolsetType + "')) <= 1"
@@ -383,7 +395,19 @@ var celRules = map[string]func(v any) bool{
 		}
 		return true
 	},
-	ruleOneOf: func(v any) bool { spec := object(v); return has(spec, "agentId") != has(spec, "agent") },
+	ruleOneAgent: func(v any) bool {
+		spec, set := object(v), 0
+		for _, field := range []string{"agentId", "agent", "agentRef"} {
+			if has(spec, field) {
+				set++
+			}
+		}
+		return set == 1
+	},
+	ruleOneEnvironment: func(v any) bool {
+		spec := object(v)
+		return has(spec, "environmentId") != has(spec, "environmentRef")
+	},
 	ruleDeclared: func(v any) bool {
 		agent := object(v)
 		return !has(agent, "tools") || all(agent["tools"], func(t map[string]any) bool {
@@ -725,7 +749,39 @@ func agreementProbes() []func(*ClaudeManagedAgent) {
 			func(a *ClaudeManagedAgent) { a.Spec.VaultIDs = append(vaults(n), "vlt_0") })
 	}
 	probes = append(probes, func(a *ClaudeManagedAgent) { a.Spec.VaultIDs = []string{} })
+	probes = append(probes, referenceProbes()...)
 	return append(probes, agentProbes()...)
+}
+
+// referenceProbes are changes to valid() at the edges of the rules of spec.agentRef and spec.environmentRef: which of
+// each one-of choice are set, and the shapes and caps of a reference's name and namespace.
+func referenceProbes() []func(*ClaudeManagedAgent) {
+	var probes []func(*ClaudeManagedAgent)
+	for _, agentID := range []string{"", "agent_1"} {
+		for _, agent := range []*AgentDefinition{nil, prReviewer()} {
+			for _, ref := range []*LocalRef{nil, {Name: "supervisor"}} {
+				probes = append(probes, func(a *ClaudeManagedAgent) { a.Spec.AgentID, a.Spec.Agent, a.Spec.AgentRef = agentID, agent, ref })
+			}
+		}
+	}
+	for _, environmentID := range []string{"", "env_1"} {
+		for _, ref := range []*Ref{nil, {Name: "sre"}, {Name: "sre", Namespace: "platform"}} {
+			probes = append(probes, func(a *ClaudeManagedAgent) { a.Spec.EnvironmentID, a.Spec.EnvironmentRef = environmentID, ref })
+		}
+	}
+	names := every([]string{"a", "0", "-", ".", "A", "_", "é", "\n"}, 2)
+	for _, n := range []int{62, 63, 64, MaxObjectNameLength - 1, MaxObjectNameLength, MaxObjectNameLength + 1, 600} {
+		names = append(names, strings.Repeat("a", n), objectName(n))
+	}
+	for _, name := range names {
+		probes = append(probes,
+			func(a *ClaudeManagedAgent) { a.Spec.AgentID, a.Spec.AgentRef = "", &LocalRef{Name: name} },
+			func(a *ClaudeManagedAgent) { a.Spec.EnvironmentID, a.Spec.EnvironmentRef = "", &Ref{Name: name} },
+			func(a *ClaudeManagedAgent) {
+				a.Spec.EnvironmentID, a.Spec.EnvironmentRef = "", &Ref{Name: "sre", Namespace: name}
+			})
+	}
+	return probes
 }
 
 // agentProbes are changes to valid() at the edges of each rule of spec.agent: each one defines prReviewer() in place of

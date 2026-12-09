@@ -170,8 +170,8 @@ spec:
         description: |-
           ClaudeManagedAgent declares one Claude Managed Agents agent for the CMA add-on to serve as an A2A agent of its own,
           at /a2a/agents/<namespace>/<name>, to the callers whose token digests it lists. It names an agent made in the
-          workspace (agentId) or defines one (agent). The add-on serves it only when the operator's allowlist lets its
-          namespace use every ID it names, and writes the outcome to its status.
+          workspace (agentId), defines one (agent), or refers to one that Crossplane declares (agentRef). The add-on serves it
+          only when the operator's allowlist lets its namespace use every ID it names, and writes the outcome to its status.
         properties:
           apiVersion:
             description: |-
@@ -193,14 +193,14 @@ spec:
           spec:
             description: |-
               ClaudeManagedAgentSpec is the desired state of a ClaudeManagedAgent: the Managed Agents agent each new session runs,
-              named or defined, the IDs each new session is created with, and who may call it. Set exactly one of agentId and
-              agent.
+              named, defined or referred to, the environment and vaults each new session is created with, and who may call it. Set
+              exactly one of agentId, agent and agentRef, and exactly one of environmentId and environmentRef.
             properties:
               agent:
                 description: |-
                   Agent defines the Managed Agents agent that each new session runs, in the structure of the Agents API's create
                   request with its names in camelCase. The add-on makes the agent in the workspace and keeps it as this field says.
-                  Set it or agentId, not both.
+                  Set exactly one of agentId, agent and agentRef.
                 properties:
                   description:
                     description: 'Description says what the agent does: at most 2048
@@ -430,10 +430,26 @@ spec:
               agentId:
                 description: |-
                   AgentID is the Managed Agents agent, made in the workspace, that each new session runs: agent_ and then letters
-                  and digits, at most 128 characters. Set it or agent, not both.
+                  and digits, at most 128 characters. Set exactly one of agentId, agent and agentRef.
                 maxLength: 128
                 pattern: ^agent_[A-Za-z0-9]+$
                 type: string
+              agentRef:
+                description: |-
+                  AgentRef names the Agent of managedagents.anthropic.m.agentkourier.dev, in this resource's namespace, whose agent
+                  each new session runs: the add-on reads the agent's ID from that Agent's crossplane.io/external-name annotation.
+                  Set exactly one of agentId, agent and agentRef.
+                properties:
+                  name:
+                    description: |-
+                      Name is the object's name: at most 253 lower-case letters, digits, '-' or '.', starting and ending with a letter
+                      or digit.
+                    maxLength: 253
+                    pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                    type: string
+                required:
+                - name
+                type: object
               callerTokenDigests:
                 description: |-
                   CallerTokenDigests are the SHA-256 digests of the tokens that may call the agent, each sha256: and then 64
@@ -450,10 +466,33 @@ spec:
               environmentId:
                 description: |-
                   EnvironmentID is the Managed Agents environment that each new session runs in: env_ and then letters and digits,
-                  at most 128 characters.
+                  at most 128 characters. Set exactly one of environmentId and environmentRef.
                 maxLength: 128
                 pattern: ^env_[A-Za-z0-9]+$
                 type: string
+              environmentRef:
+                description: |-
+                  EnvironmentRef names the Environment of managedagents.anthropic.m.agentkourier.dev whose environment each new
+                  session runs in: the add-on reads the environment's ID from that Environment's crossplane.io/external-name
+                  annotation. Set exactly one of environmentId and environmentRef.
+                properties:
+                  name:
+                    description: |-
+                      Name is the object's name: at most 253 lower-case letters, digits, '-' or '.', starting and ending with a letter
+                      or digit.
+                    maxLength: 253
+                    pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                    type: string
+                  namespace:
+                    description: |-
+                      Namespace is the object's namespace: at most 63 lower-case letters, digits or '-', starting and ending with a
+                      letter or digit. Left out, the ClaudeManagedAgent's own.
+                    maxLength: 63
+                    pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$
+                    type: string
+                required:
+                - name
+                type: object
               vaultIds:
                 description: |-
                   VaultIDs are the vaults that each new session is created with, in order: each vlt_ and then letters and digits,
@@ -471,20 +510,23 @@ spec:
                   rule: self.all(v, self.exists_one(w, w == v))
             required:
             - callerTokenDigests
-            - environmentId
             type: object
             x-kubernetes-validations:
             - fieldPath: .agentId
-              message: set exactly one of agentId and agent
-              rule: has(self.agentId) != has(self.agent)
+              message: set exactly one of agentId, agent and agentRef
+              rule: '[has(self.agentId), has(self.agent), has(self.agentRef)].exists_one(x,
+                x)'
+            - fieldPath: .environmentId
+              message: set exactly one of environmentId and environmentRef
+              rule: has(self.environmentId) != has(self.environmentRef)
           status:
             description: Status is the observed state of the agent, written by the
               add-on through the status subresource.
             properties:
               agentId:
                 description: |-
-                  AgentID is the Managed Agents agent the resource is served on: spec.agentId, or the agent the add-on made for
-                  spec.agent.
+                  AgentID is the Managed Agents agent the resource is served on: spec.agentId, the agent the add-on made for
+                  spec.agent, or the external name of the Agent that spec.agentRef names.
                 type: string
               agentVersion:
                 description: AgentVersion is the version of the defined agent that
@@ -554,6 +596,11 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
+              environmentId:
+                description: |-
+                  EnvironmentID is the Managed Agents environment the resource is served in: spec.environmentId, or the external
+                  name of the Environment that spec.environmentRef names.
+                type: string
               url:
                 description: URL is the agent's A2A URL, for the url of an a2a AgentBackend,
                   set once the agent is accepted.
