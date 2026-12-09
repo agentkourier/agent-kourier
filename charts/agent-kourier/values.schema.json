@@ -295,7 +295,7 @@
                         "type": "array",
                         "uniqueItems": true,
                         "maxItems": 64,
-                        "description": "Environments by namespace and name, none in the entry's own namespace (which the add-on refuses, and this schema cannot); the add-on checks them but serves no ClaudeManagedAgent through them yet",
+                        "description": "Environments by namespace and name, none in the entry's own namespace (which this schema cannot state: the render refuses it, and the add-on does too); the add-on checks them but serves no ClaudeManagedAgent through them yet",
                         "items": {
                           "type": "object",
                           "additionalProperties": false,

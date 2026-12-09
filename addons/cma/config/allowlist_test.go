@@ -790,7 +790,9 @@ func TestAllowlistReferences(t *testing.T) {
 		"team-a": {"agentReferences": {"models": ["claude-sonnet-5-5"], "mcpServerHosts": ["mcp.github.example.com"]},
 			"environmentRefs": [{"namespace": "platform", "name": "shared"}, {"namespace": "platform", "name": "gpu.large"}]},
 		"team-b": {"agentDefinitions": {"models": ["claude-opus-5-5"], "mcpServerHosts": ["kb.example.com"]}},
-		"team-c": {"agentReferences": {"models": ["claude-opus-5-5"], "mcpServerHosts": []}, "environmentRefs": []}
+		"team-c": {"agentReferences": {"models": ["claude-opus-5-5"], "mcpServerHosts": []}, "environmentRefs": []},
+		"team-d": {"agentDefinitions": {"models": ["claude-haiku-5-5"], "mcpServerHosts": ["kb.example.com"]},
+			"agentReferences": {"models": ["claude-sonnet-5-5"], "mcpServerHosts": ["mcp.github.example.com"]}}
 	}`))
 	if err != nil {
 		t.Fatalf("LoadAllowlist: %v", err)
@@ -803,7 +805,7 @@ func TestAllowlistReferences(t *testing.T) {
 		}
 		return n
 	}
-	teamA, teamB, teamC := ns("team-a"), ns("team-b"), ns("team-c")
+	teamA, teamB, teamC, teamD := ns("team-a"), ns("team-b"), ns("team-c"), ns("team-d")
 	for _, tc := range []struct {
 		name string
 		got  bool
@@ -839,6 +841,16 @@ func TestAllowlistReferences(t *testing.T) {
 		{"team-c claude-opus-5-5", teamC.AllowsReferenceModel("claude-opus-5-5"), true},
 		{"team-c no host", teamC.AllowsReferenceMCPHost("mcp.github.example.com"), false},
 		{"team-c no environment reference", teamC.AllowsEnvironmentRef("platform", "shared"), false},
+		{"team-d may define", teamD.AllowsDefinition(), true},
+		{"team-d may reference", teamD.AllowsReferences(), true},
+		{"team-d its definition model", teamD.AllowsModel("claude-haiku-5-5"), true},
+		{"team-d its definition model, not for a reference", teamD.AllowsReferenceModel("claude-haiku-5-5"), false},
+		{"team-d its reference model", teamD.AllowsReferenceModel("claude-sonnet-5-5"), true},
+		{"team-d its reference model, not for a definition", teamD.AllowsModel("claude-sonnet-5-5"), false},
+		{"team-d its definition host", teamD.AllowsMCPHost("kb.example.com"), true},
+		{"team-d its definition host, not for a reference", teamD.AllowsReferenceMCPHost("kb.example.com"), false},
+		{"team-d its reference host", teamD.AllowsReferenceMCPHost("mcp.github.example.com"), true},
+		{"team-d its reference host, not for a definition", teamD.AllowsMCPHost("mcp.github.example.com"), false},
 	} {
 		if tc.got != tc.want {
 			t.Errorf("%s: allowed %v, want %v", tc.name, tc.got, tc.want)
@@ -869,6 +881,8 @@ func TestAllowlistChangedByReferences(t *testing.T) {
 			"environmentRefs": [{"namespace": "platform", "name": "a"}, {"namespace": "infra", "name": "b"}, {"namespace": "infra", "name": "c"}]}}`, true},
 		{"an environment ref's namespace changed", `{"team-a": {"agentReferences": {"models": ["m1", "m2"], "mcpServerHosts": ["h1.example.com"]},
 			"environmentRefs": [{"namespace": "platform", "name": "a"}, {"namespace": "platform", "name": "b"}]}}`, true},
+		{"refs of one namespace in another order", `{"team-a": {"agentReferences": {"models": ["m1", "m2"], "mcpServerHosts": ["h1.example.com"]},
+			"environmentRefs": [{"namespace": "infra", "name": "b"}, {"namespace": "platform", "name": "a"}]}}`, false},
 		{"namespace and name swapped", `{"team-a": {"agentReferences": {"models": ["m1", "m2"], "mcpServerHosts": ["h1.example.com"]},
 			"environmentRefs": [{"namespace": "a", "name": "platform"}, {"namespace": "infra", "name": "b"}]}}`, true},
 	} {
@@ -894,27 +908,37 @@ func TestAllowlistChangedByReferences(t *testing.T) {
 		})
 	}
 
-	// Two refs of one name in two namespaces, in either order, are no change: the order compares namespaces too.
-	path := writeAllowlist(t, `{"team-a": {"environmentRefs": [{"namespace": "platform", "name": "shared"}, {"namespace": "infra", "name": "shared"}]}}`)
+	// Two refs that share a name, or a namespace, in either order are no change: the order compares namespaces and then names.
+	for _, tc := range []struct{ name, before, after string }{
+		{"one name in two namespaces",
+			`{"team-a": {"environmentRefs": [{"namespace": "platform", "name": "shared"}, {"namespace": "infra", "name": "shared"}]}}`,
+			`{"team-a": {"environmentRefs": [{"namespace": "infra", "name": "shared"}, {"namespace": "platform", "name": "shared"}]}}`},
+		{"two names in one namespace",
+			`{"team-a": {"environmentRefs": [{"namespace": "platform", "name": "a"}, {"namespace": "platform", "name": "b"}]}}`,
+			`{"team-a": {"environmentRefs": [{"namespace": "platform", "name": "b"}, {"namespace": "platform", "name": "a"}]}}`},
+	} {
+		path := writeAllowlist(t, tc.before)
+		a, err := LoadAllowlist(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		changed := a.Changed()
+		rewrite(t, path, tc.after)
+		a.reload(slog.New(slog.DiscardHandler))
+		select {
+		case <-changed:
+			t.Fatalf("%s: Changed closed after two refs swapped places", tc.name)
+		default:
+		}
+	}
+
+	// From an absent environmentRefs to an empty one is no change.
+	path := writeAllowlist(t, `{"team-a": {"agentReferences": {"models": ["m1"]}}}`)
 	a, err := LoadAllowlist(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	changed := a.Changed()
-	rewrite(t, path, `{"team-a": {"environmentRefs": [{"namespace": "infra", "name": "shared"}, {"namespace": "platform", "name": "shared"}]}}`)
-	a.reload(slog.New(slog.DiscardHandler))
-	select {
-	case <-changed:
-		t.Fatal("Changed closed after two refs of one name swapped places")
-	default:
-	}
-
-	// From an absent environmentRefs to an empty one is no change.
-	path = writeAllowlist(t, `{"team-a": {"agentReferences": {"models": ["m1"]}}}`)
-	if a, err = LoadAllowlist(path); err != nil {
-		t.Fatal(err)
-	}
-	changed = a.Changed()
 	rewrite(t, path, `{"team-a": {"agentReferences": {"models": ["m1"], "mcpServerHosts": []}, "environmentRefs": []}}`)
 	a.reload(slog.New(slog.DiscardHandler))
 	select {

@@ -143,6 +143,11 @@ var cmaManagedRefusals = func() []refusal {
 			"at '" + e + "/0/namespace'", managed},
 		{"an environmentRef name that is not an object name", allowlist(`{"team-a":{"environmentRefs":[{"namespace":"platform","name":"Shared_env"}]}}`),
 			"at '" + e + "/0/name'", managed},
+		// The add-on refuses an entry in the namespace's own namespace, which the schema cannot say: the render refuses it, by
+		// the namespace key and the entry's position.
+		{"an environmentRef in the entry's own namespace",
+			allowlist(`{"team-a":{"environmentRefs":[{"namespace":"platform","name":"shared"}]},"team-b":{"environmentRefs":[{"namespace":"team-a","name":"x"},{"namespace":"team-b","name":"shared"}]}}`),
+			"addons.cma.managedAgents.allowlist.team-b.environmentRefs entry 2 names team-b, the entry's own namespace", managed},
 		{"an environmentRef name longer than 253", allowlist(`{"team-a":{"environmentRefs":[{"namespace":"platform","name":"` + strings.Repeat("a", 254) + `"}]}}`),
 			"at '" + e + "/0/name'", managed},
 		// The two integer settings' bounds, which addons/cma/config's TestChartManagedAgentsLimits holds to the add-on's.
