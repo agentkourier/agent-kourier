@@ -83,9 +83,8 @@ const (
 // MaxObjectNameLength and ObjectNamePattern are the cap and shape of the name of the object that spec.agentRef or
 // spec.environmentRef names, and MaxNamespaceLength and NamespacePattern those of spec.environmentRef.namespace: a
 // Kubernetes object's name, a DNS subdomain, and a namespace's, a DNS label, as k8s.io/apimachinery's
-// IsDNS1123Subdomain and IsDNS1123Label check them. They are exported for the operator's allowlist (package config),
-// which names the environments a namespace may refer to in other namespaces with the same shapes, so that it cannot
-// name one no reference may carry.
+// IsDNS1123Subdomain and IsDNS1123Label check them. They are exported so that the operator's allowlist (package config)
+// can hold any object it names to the same shapes, and name none that no reference may carry.
 const (
 	MaxObjectNameLength = 253
 	ObjectNamePattern   = `^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
