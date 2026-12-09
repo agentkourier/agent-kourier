@@ -38,7 +38,8 @@ const (
 	maxAllowlistMCPHosts = 64
 	// maxHostLength is the most characters of a DNS name (RFC 1035), and so of an MCP server host.
 	maxHostLength = 253
-	// maxAllowlistEnvironmentRefs is the most Environments of other namespaces that one namespace's environmentRefs may name.
+	// maxAllowlistEnvironmentRefs is the most Environments that one namespace's environmentRefs may name, each in another
+	// namespace.
 	maxAllowlistEnvironmentRefs = 64
 	// maxResourceNameLength is the most characters of a Kubernetes object's name, a DNS-1123 subdomain, and so of the name of
 	// an environmentRefs entry.
@@ -120,8 +121,8 @@ func compareRefs(a, b objectRef) int {
 
 // Namespace is what the ClaudeManagedAgents of one namespace may name: the CMA agents, environments and vaults the
 // operator allows it; whether they may define an agent, and whether they may reference one, each with which models and
-// which MCP server hosts; and the Environments of other namespaces they may reference. Each list is sorted, since its
-// order in the file means nothing.
+// which MCP server hosts; and the Environments, each in another namespace, that environmentRefs names. Each list is sorted,
+// since its order in the file means nothing.
 type Namespace struct {
 	agents, environments, vaults []string
 	// models and mcpHosts are the lists of the entry's agentDefinitions, both empty without it; with it, models never is.
@@ -180,8 +181,8 @@ func (n Namespace) AllowsReferenceMCPHost(host string) bool {
 }
 
 // AllowsEnvironmentRef reports whether the entry's environmentRefs lists the Environment name in namespace, exactly: a
-// Kubernetes name has no case to fold. A reference within the namespace's own namespace needs no entry, which is the
-// caller's rule, not this one's.
+// Kubernetes name has no case to fold. It never lists one in the entry's own namespace, which the parser refuses: the
+// namespace writes its own Environments' external names, so a grant by name would let it pick the ID.
 func (n Namespace) AllowsEnvironmentRef(namespace, name string) bool {
 	return slices.Contains(n.envRefs, objectRef{namespace: namespace, name: name})
 }
@@ -221,8 +222,8 @@ func (e Entries) equal(o Entries) bool {
 // IDs, as in {"team-a": {"agentIds": ["agent_…"], "environmentIds": ["env_…"], "vaultIds": ["vlt_…"]}};
 // agentDefinitions and agentReferences, each an object of models, a list of model IDs, and mcpServerHosts, a list of host
 // names, as in {"agentDefinitions": {"models": ["claude-…"], "mcpServerHosts": ["mcp.example.com"]}}; and environmentRefs,
-// a list of objects of namespace and name, as in {"environmentRefs": [{"namespace": "platform", "name": "shared"}]}. Any
-// other key is refused, as are a namespace or a list's entry named twice. Watch re-reads it.
+// a list of objects of namespace and name, as in {"environmentRefs": [{"namespace": "platform", "name": "shared"}]}, none in
+// the entry's own namespace. Any other key is refused, as are a namespace or a list's entry named twice. Watch re-reads it.
 //
 // An error about the file never shows what it holds: a namespace, a key or a list's entry is named by its position in the
 // file, counting from 1, and a syntax error by its byte offset, so that a credential pasted into the file stays out of the log.
@@ -361,7 +362,7 @@ func parseAllowlist(content []byte) (Entries, error) {
 		case dup:
 			return Entries{}, fmt.Errorf("the allowlist's namespace %d repeats namespace %d", i, first)
 		}
-		ns, err := parseNamespace(i, raw)
+		ns, err := parseNamespace(i, name, raw)
 		if err != nil {
 			return Entries{}, err
 		}
@@ -381,9 +382,9 @@ func parseAllowlist(content []byte) (Entries, error) {
 	return Entries{namespaces: namespaces}, nil
 }
 
-// parseNamespace parses the entry, raw, of the allowlist's namespace at position i. The decoder has checked that raw is
-// valid JSON.
-func parseNamespace(i int, raw json.RawMessage) (Namespace, error) {
+// parseNamespace parses the entry, raw, of the allowlist's namespace name at position i. The decoder has checked that raw
+// is valid JSON.
+func parseNamespace(i int, name string, raw json.RawMessage) (Namespace, error) {
 	fields, ok := object(raw)
 	if !ok {
 		return Namespace{}, fmt.Errorf("the allowlist's namespace %d is not an object of %s", i, entryKeysText)
@@ -428,7 +429,7 @@ func parseNamespace(i int, raw json.RawMessage) (Namespace, error) {
 	}
 	if raw, ok := fields[environmentRefsKey]; ok {
 		var err error
-		if ns.envRefs, err = parseEnvironmentRefs(raw); err != nil {
+		if ns.envRefs, err = parseEnvironmentRefs(name, raw); err != nil {
 			return Namespace{}, fmt.Errorf("the allowlist's namespace %d: %w", i, err)
 		}
 	}
@@ -464,10 +465,11 @@ func parseDefinitions(key string, raw json.RawMessage) (models, mcpHosts []strin
 	return models, mcpHosts, nil
 }
 
-// parseEnvironmentRefs parses a namespace's environmentRefs, raw: a list of at most maxAllowlistEnvironmentRefs objects,
-// each of a namespace, a namespace name, and a name, a Kubernetes object's name, and none named twice. A refusal names an
-// entry by its position and never shows it. The list it returns is sorted by compareRefs.
-func parseEnvironmentRefs(raw json.RawMessage) ([]objectRef, error) {
+// parseEnvironmentRefs parses the environmentRefs, raw, of the allowlist's namespace own: a list of at most
+// maxAllowlistEnvironmentRefs objects, each of a namespace, a namespace name other than own, and a name, a Kubernetes
+// object's name, and none named twice. A refusal names an entry by its position and never shows it. The list it returns
+// is sorted by compareRefs.
+func parseEnvironmentRefs(own string, raw json.RawMessage) ([]objectRef, error) {
 	var list []json.RawMessage
 	if err := json.Unmarshal(raw, &list); err != nil {
 		return nil, fmt.Errorf("%s is not a list of objects of namespace and name", environmentRefsKey)
@@ -482,6 +484,9 @@ func parseEnvironmentRefs(raw json.RawMessage) ([]objectRef, error) {
 		ref, err := parseEnvironmentRef(at, raw)
 		if err != nil {
 			return nil, err
+		}
+		if ref.namespace == own {
+			return nil, fmt.Errorf("%s names the namespace's own namespace", at)
 		}
 		if first, ok := seen[ref]; ok {
 			return nil, fmt.Errorf("%s repeats entry %d", at, first)

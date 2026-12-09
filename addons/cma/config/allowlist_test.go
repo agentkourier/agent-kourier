@@ -334,6 +334,12 @@ func TestAllowlistRefused(t *testing.T) {
 			"the allowlist's namespace 1: environmentRefs entry 3 repeats entry 1"},
 		{"refs refused in the second namespace", `{"team-a": {}, "team-b": {"environmentRefs": [{"namespace": "platform"}]}}`,
 			"the allowlist's namespace 2: environmentRefs entry 1 has no name"},
+		// A namespace's own Environments are not granted by name: the namespace writes their external names itself.
+		{"ref to the namespace's own namespace", envRefs(`[{"namespace": "platform", "name": "a"}, {"namespace": "team-a", "name": "shared"}]`),
+			"the allowlist's namespace 1: environmentRefs entry 2 names the namespace's own namespace"},
+		{"ref to its own namespace in the second namespace",
+			`{"team-a": {"environmentRefs": [{"namespace": "team-b", "name": "shared"}]}, "team-b": {"environmentRefs": [{"namespace": "team-b", "name": "shared"}]}}`,
+			"the allowlist's namespace 2: environmentRefs entry 1 names the namespace's own namespace"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := LoadAllowlist(writeAllowlist(t, tc.content))
@@ -888,13 +894,27 @@ func TestAllowlistChangedByReferences(t *testing.T) {
 		})
 	}
 
-	// From an absent environmentRefs to an empty one is no change.
-	path := writeAllowlist(t, `{"team-a": {"agentReferences": {"models": ["m1"]}}}`)
+	// Two refs of one name in two namespaces, in either order, are no change: the order compares namespaces too.
+	path := writeAllowlist(t, `{"team-a": {"environmentRefs": [{"namespace": "platform", "name": "shared"}, {"namespace": "infra", "name": "shared"}]}}`)
 	a, err := LoadAllowlist(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	changed := a.Changed()
+	rewrite(t, path, `{"team-a": {"environmentRefs": [{"namespace": "infra", "name": "shared"}, {"namespace": "platform", "name": "shared"}]}}`)
+	a.reload(slog.New(slog.DiscardHandler))
+	select {
+	case <-changed:
+		t.Fatal("Changed closed after two refs of one name swapped places")
+	default:
+	}
+
+	// From an absent environmentRefs to an empty one is no change.
+	path = writeAllowlist(t, `{"team-a": {"agentReferences": {"models": ["m1"]}}}`)
+	if a, err = LoadAllowlist(path); err != nil {
+		t.Fatal(err)
+	}
+	changed = a.Changed()
 	rewrite(t, path, `{"team-a": {"agentReferences": {"models": ["m1"], "mcpServerHosts": []}, "environmentRefs": []}}`)
 	a.reload(slog.New(slog.DiscardHandler))
 	select {
@@ -918,6 +938,7 @@ func TestAllowlistReloadKeepsTheLastGoodReferences(t *testing.T) {
 		referencing(`null`),
 		envRefs(`[{"namespace": "platform"}]`),
 		envRefs(`[{"namespace": "platform", "name": "shared"}, {"namespace": "platform", "name": "shared"}]`),
+		envRefs(`[{"namespace": "platform", "name": "shared"}, {"namespace": "team-a", "name": "shared"}]`),
 	} {
 		rewrite(t, path, content)
 		a.reload(slog.New(slog.DiscardHandler))
