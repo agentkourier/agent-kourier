@@ -1,7 +1,7 @@
 // Package storetest is the conformance suite of what the adapter's store adds to the kit's task state, which the kit's
 // own suite (addons/kit/store/storetest) covers: each context's CMA session, kept as the context's ref, the tasks of
-// an archived session forgotten, and the claims of Claude Managed Agents IDs. The adapter's SQLite and Postgres stores both run it, so that the adapter can rely
-// on the same behaviour from either.
+// an archived session forgotten, and the claims of Claude Managed Agents IDs. The adapter's SQLite and Postgres stores
+// both run it, so that the adapter can rely on the same behaviour from either.
 package storetest
 
 import (
@@ -316,8 +316,9 @@ func mustClaim(t *testing.T, s *store.Store, kind store.ClaimKind, id, namespace
 	}
 }
 
-// The first namespace to claim an ID holds it: its own later claims touch the claim's last sighting, another
-// namespace's change nothing and learn the holder. An agent's and an environment's claims of one ID are apart.
+// The first namespace to claim an ID holds it: its own later claims move the claim's last sighting forward, never
+// back, and another namespace's change nothing and learn the holder. An agent's and an environment's claims of one ID
+// are apart.
 func testClaim(t *testing.T, h Harness) {
 	s, clk := open(t, h)
 	t0 := clk.Now()
@@ -327,6 +328,8 @@ func testClaim(t *testing.T, h Harness) {
 	mustClaim(t, s, store.ClaimAgent, "agent_1", "team-a", t0, "team-a")
 	mustClaim(t, s, store.ClaimAgent, "agent_1", "team-b", t0.Add(time.Minute), "team-a")
 	mustClaim(t, s, store.ClaimAgent, "agent_1", "team-a", t0.Add(time.Hour), "team-a")
+	// The holder's claim at an earlier time (a leader whose clock lags) leaves the last sighting where it was.
+	mustClaim(t, s, store.ClaimAgent, "agent_1", "team-a", t0.Add(30*time.Minute), "team-a")
 	mustClaim(t, s, store.ClaimAgent, "agent_1", "team-b", t0.Add(2*time.Hour), "team-a")
 	mustClaim(t, s, store.ClaimEnvironment, "agent_1", "team-b", t0.Add(3*time.Hour), "team-b")
 	mustClaim(t, s, store.ClaimEnvironment, "env_1", "team-a", t0.Add(4*time.Hour), "team-a")

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"net/url"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"github.com/a2aproject/a2a-go/v2/a2a"
 	_ "github.com/jackc/pgx/v5/stdlib" // registers the "pgx" database/sql driver, for the fixture's connection
 
+	"github.com/agentkourier/agent-kourier/addons/kit/auth"
 	kitstore "github.com/agentkourier/agent-kourier/addons/kit/store"
 	"github.com/agentkourier/agent-kourier/addons/kit/store/pgtest"
 )
@@ -208,41 +210,79 @@ func TestPostgresRefusesAnEarlierLayout(t *testing.T) {
 	}
 }
 
-// A rollback: the previous release opens a database this build migrated. That release opens the kit's database with
-// the same Prepare, which refuses schema_migrations and context_sessions, and applies no migration of the adapter's
-// (oldOpen). This build records its migrations in a version table of its own, so the previous release opens the
-// database, and this build, back again, finds its claims as it left them.
+// The previous release opens the kit's database with the same Prepare, which refuses schema_migrations and
+// context_sessions, and applies no migration of the adapter's (oldOpen). This build records its migrations in a version
+// table of its own, so the two open each other's databases: an upgrade applies the claims table and keeps the previous
+// release's rows, and a rollback opens a database this build migrated, which this build, back again, finds as it left
+// it.
 
-func TestSQLiteRollbackOpensThisBuildsDatabase(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "cma.db")
-	testRollback(t,
-		func() (*Store, error) { return OpenSQLite(context.Background(), path, Options{}) },
-		func() (*kitstore.DB, error) {
-			return kitstore.OpenSQLite(context.Background(), path, kitstore.Options{Noun: noun, Prepare: refuseEarlierLayout(sqliteEarlierLayout)})
-		})
+// releases opens one database as this build (open) and as the previous release (oldOpen). On Postgres each takes the
+// lease, as one holder, so that it may write.
+type releases struct {
+	open    func() (*Store, error)
+	oldOpen func() (*kitstore.Store, error)
 }
 
-func TestPostgresRollbackOpensThisBuildsDatabase(t *testing.T) {
+func sqliteReleases(t *testing.T) releases {
+	path := filepath.Join(t.TempDir(), "cma.db")
+	return releases{
+		open: func() (*Store, error) { return OpenSQLite(context.Background(), path, Options{}) },
+		oldOpen: func() (*kitstore.Store, error) {
+			db, err := kitstore.OpenSQLite(context.Background(), path, kitstore.Options{Noun: noun, Prepare: refuseEarlierLayout(sqliteEarlierLayout)})
+			if err != nil {
+				return nil, err
+			}
+			return kitstore.NewStore(db, kitstore.TaskOptions{}), nil
+		},
+	}
+}
+
+func postgresReleases(t *testing.T) releases {
 	dsn := pgtest.DSN(t)
-	testRollback(t,
-		func() (*Store, error) {
+	return releases{
+		open: func() (*Store, error) {
 			s, err := OpenPostgres(context.Background(), dsn, Options{})
 			if err == nil {
 				mustLead(t, s, "a", time.Hour)
 			}
 			return s, err
 		},
-		func() (*kitstore.DB, error) {
-			return kitstore.OpenPostgres(context.Background(), dsn, kitstore.Options{Noun: noun, MigrationLockKey: migrateLockKey,
+		oldOpen: func() (*kitstore.Store, error) {
+			db, err := kitstore.OpenPostgres(context.Background(), dsn, kitstore.Options{Noun: noun, MigrationLockKey: migrateLockKey,
 				Prepare: refuseEarlierLayout(postgresEarlierLayout)})
-		})
+			if err != nil {
+				return nil, err
+			}
+			if _, ok, err := db.TryLead(context.Background(), "a", "http://a:8090", time.Hour); err != nil || !ok {
+				_ = db.Close()
+				return nil, fmt.Errorf("the previous release's TryLead: %v, %w", ok, err)
+			}
+			return kitstore.NewStore(db, kitstore.TaskOptions{}), nil
+		},
+	}
 }
 
-func testRollback(t *testing.T, open func() (*Store, error), oldOpen func() (*kitstore.DB, error)) {
+func TestSQLiteRollbackOpensThisBuildsDatabase(t *testing.T) { testRollback(t, sqliteReleases(t)) }
+
+func TestPostgresRollbackOpensThisBuildsDatabase(t *testing.T) { testRollback(t, postgresReleases(t)) }
+
+func TestSQLiteUpgradeFromThePreviousRelease(t *testing.T) { testUpgrade(t, sqliteReleases(t)) }
+
+func TestPostgresUpgradeFromThePreviousRelease(t *testing.T) { testUpgrade(t, postgresReleases(t)) }
+
+// claimsAre fails the test unless s holds the one claim of agent_1, by team-a.
+func claimsAre(t *testing.T, s *Store, when string) {
+	t.Helper()
+	if got, err := s.Claims(context.Background()); err != nil || len(got) != 1 || got[0].ID != "agent_1" || got[0].Namespace != "team-a" {
+		t.Fatalf("claims %s: %+v, %v; want agent_1's by team-a", when, got, err)
+	}
+}
+
+func testRollback(t *testing.T, r releases) {
 	t.Helper()
 	ctx := context.Background()
 	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
-	s, err := open()
+	s, err := r.open()
 	if err != nil {
 		t.Fatalf("the open: %v", err)
 	}
@@ -254,7 +294,7 @@ func testRollback(t *testing.T, open func() (*Store, error), oldOpen func() (*ki
 		t.Fatal(err)
 	}
 
-	old, err := oldOpen()
+	old, err := r.oldOpen()
 	if err != nil {
 		t.Fatalf("the previous release's open of this build's database: %v", err)
 	}
@@ -262,14 +302,83 @@ func testRollback(t *testing.T, open func() (*Store, error), oldOpen func() (*ki
 		t.Fatal(err)
 	}
 
-	again, err := open()
+	again, err := r.open()
 	if err != nil {
 		t.Fatalf("this build's open after the previous release's: %v", err)
 	}
 	defer func() { _ = again.Close() }()
-	if got, err := again.Claims(ctx); err != nil || len(got) != 1 || got[0].ID != "agent_1" || got[0].Namespace != "team-a" {
-		t.Fatalf("claims after the round trip: %+v, %v", got, err)
+	claimsAre(t, again, "after the round trip")
+	if n := claimVersions(t, again); n != versions {
+		t.Fatalf("%s has %d rows after a reopen, want the %d it had", versionTable, n, versions)
 	}
+}
+
+// An upgrade: the previous release made the database and wrote a task and its context's session in it. This build
+// opens it, applies its migrations, keeps those rows and takes a claim; the previous release then still opens it, and
+// this build, back again, has lost nothing.
+func testUpgrade(t *testing.T, r releases) {
+	t.Helper()
+	ctx := asKourier()
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	old, err := r.oldOpen()
+	if err != nil {
+		t.Fatalf("the previous release's open of a new database: %v", err)
+	}
+	if _, err := old.Create(ctx, &a2a.Task{ID: "t1", ContextID: "c1", Status: a2a.TaskStatus{State: a2a.TaskStateInputRequired}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := old.PutContext(ctx, kitstore.Context{Owner: auth.Caller, ContextID: "c1", LastActive: now, Ref: "sesn_1"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// kept checks that s has the previous release's task and session.
+	kept := func(s *Store, when string) {
+		t.Helper()
+		if got, err := s.Get(ctx, "t1"); err != nil || got.Task.Status.State != a2a.TaskStateInputRequired {
+			t.Fatalf("the previous release's task %s: %+v, %v", when, got, err)
+		}
+		if got, err := s.Sessions(ctx); err != nil || len(got) != 1 || got[0].SessionID != "sesn_1" || !got[0].LastActive.Equal(now) {
+			t.Fatalf("the previous release's session %s: %+v, %v", when, got, err)
+		}
+	}
+
+	s, err := r.open()
+	if err != nil {
+		t.Fatalf("this build's open of the previous release's database: %v", err)
+	}
+	if n := claimVersions(t, s); n == 0 {
+		t.Fatalf("%s records no migration after the upgrade", versionTable)
+	}
+	kept(s, "after the upgrade")
+	if holder, err := s.Claim(ctx, ClaimAgent, "agent_1", "team-a", now); err != nil || holder != "team-a" {
+		t.Fatalf("a claim after the upgrade: %q, %v", holder, err)
+	}
+	versions := claimVersions(t, s)
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	old, err = r.oldOpen()
+	if err != nil {
+		t.Fatalf("the previous release's open after the upgrade: %v", err)
+	}
+	if got, err := old.Get(ctx, "t1"); err != nil || got.Task.Status.State != a2a.TaskStateInputRequired {
+		t.Fatalf("the previous release's task, read by it after the upgrade: %+v, %v", got, err)
+	}
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	again, err := r.open()
+	if err != nil {
+		t.Fatalf("this build's reopen after the previous release's: %v", err)
+	}
+	defer func() { _ = again.Close() }()
+	kept(again, "after the round trip")
+	claimsAre(t, again, "after the round trip")
 	if n := claimVersions(t, again); n != versions {
 		t.Fatalf("%s has %d rows after a reopen, want the %d it had", versionTable, n, versions)
 	}

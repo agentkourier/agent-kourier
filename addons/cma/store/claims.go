@@ -32,8 +32,9 @@ type Claim struct {
 }
 
 // Claim claims id, of kind, for namespace at now, and returns the namespace that holds it. An ID no namespace holds
-// becomes namespace's; the holder's own claim sets the claim's LastSeen to now; another namespace's changes nothing.
-// A claim with no ID or namespace, or of a kind other than ClaimAgent and ClaimEnvironment, is refused.
+// becomes namespace's; the holder's own claim moves the claim's LastSeen forward to now, never back (a leader whose
+// clock lags leaves it); another namespace's changes nothing. A claim with no ID or namespace, or of a kind other than
+// ClaimAgent and ClaimEnvironment, is refused.
 func (s *Store) Claim(ctx context.Context, kind ClaimKind, id, namespace string, now time.Time) (string, error) {
 	if id == "" || namespace == "" || (kind != ClaimAgent && kind != ClaimEnvironment) {
 		return "", fmt.Errorf("claim %s %q for namespace %q: it needs an ID, a namespace and the kind %s or %s",
@@ -42,7 +43,8 @@ func (s *Store) Claim(ctx context.Context, kind ClaimKind, id, namespace string,
 	var holder string
 	err := s.Write(ctx, func(q kitstore.Querier) error {
 		if _, err := q.Exec(ctx, `INSERT INTO id_claims (id, kind, namespace, first_seen, last_seen) VALUES (?, ?, ?, ?, ?)
-			ON CONFLICT (id, kind) DO UPDATE SET last_seen = excluded.last_seen WHERE id_claims.namespace = excluded.namespace`,
+			ON CONFLICT (id, kind) DO UPDATE SET last_seen = excluded.last_seen
+			WHERE id_claims.namespace = excluded.namespace AND excluded.last_seen > id_claims.last_seen`,
 			id, string(kind), namespace, now.UnixNano(), now.UnixNano()); err != nil {
 			return err
 		}
