@@ -84,7 +84,7 @@ func TestTurnOutcomesAreCounted(t *testing.T) {
 		{"completed", script(say("ok"), idle(stopEndTurn)), telemetry.TurnCompleted},
 		{"input required", approvalScript, telemetry.TurnInputRequired},
 		{"failed", script(idle("retries_exhausted")), telemetry.TurnFailed},
-		{"timeout", script(toolUse("sevt_read", "read", nil, permissionAllow)), turnTimeout},
+		{"stalled on a sandbox tool", script(toolUse("sevt_read", "read", nil, permissionAllow)), turnTimeout},
 		{"budget reached", script(say("partial"), idle(stopBudgetReached)), turnBudgetReached},
 		{"canceled", kitScript, telemetry.TurnCanceled},
 	} {

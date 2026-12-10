@@ -809,18 +809,23 @@ func (e *Executor) ValidateMessage(_ context.Context, msg *a2a.Message, paused *
 	return err
 }
 
-// FailedOutcome names a failed turn whose status message carries a code (runtime.TurnClassifier): timeout, a turn that
-// ran past its time limit, or waited too long for a sandbox tool's result or for the session to resume after a
-// requires_action idle that came straight after it, is turnTimeout; budget, a turn whose session reached its budget, is
-// turnBudgetReached. Any other failed turn is the runtime's failed.
+// FailedOutcome names a failed turn whose status message carries a code (runtime.TurnClassifier): timeout with the
+// limit timeout, a turn that ran past its time limit, is turnTimeLimitReached; timeout alone, a turn that waited too long
+// for a sandbox tool's result or for the session to resume after a requires_action idle that came straight after it, is
+// turnTimeout; budget, a turn whose session reached its budget, is turnBudgetReached. Any other failed turn is the
+// runtime's failed.
 func (e *Executor) FailedOutcome(status a2a.TaskStatus) telemetry.TurnOutcome {
 	if status.Message == nil {
 		return ""
 	}
-	switch status.Message.Metadata["code"] {
-	case "timeout":
+	md := status.Message.Metadata
+	switch md[codeKey] {
+	case codeTimeout:
+		if md[limitKey] == limitTimeout {
+			return turnTimeLimitReached
+		}
 		return turnTimeout
-	case "budget":
+	case codeBudget:
 		return turnBudgetReached
 	}
 	return ""

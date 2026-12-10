@@ -100,8 +100,8 @@ A self-hosted sandbox that cannot be scheduled sends no event at all, and the se
 When a turn waits on a built-in tool that the sandbox runs (one the agent may run, or one a person approved) — or waits
 for the session to resume after an ignored trailing `requires_action` idle whose sandbox tool results already arrived —
 and no session event arrives for `TOOL_RESULT_TIMEOUT`, the add-on sends the session `user.interrupt`. It fails the task
-with the status metadata `code: timeout`, which selects Agent Kourier's timeout notice in the thread. A tool that runs
-silently for longer is cut off the same way.
+with the status metadata `code: timeout`, which selects Agent Kourier's timeout notice in the thread, and
+`agentkourier_cma_turns_total` counts the turn `timeout`. A tool that runs silently for longer is cut off the same way.
 
 MCP tools do not run in the sandbox, and a model that is thinking after the session has resumed is not waiting on a
 tool, so neither is timed.
@@ -123,6 +123,24 @@ spec:
 
 A turn reads the limits as it starts, so a change reaches each context's next turn, and a turn already running keeps
 the limits it started with ([Changes while it is served](#changes-while-it-is-served)).
+
+### What the agent is told
+
+The first message of each session the add-on creates for an agent with turn limits ends, after a blank line, with one
+line that names them: how long a turn may run, what it may spend at list price, and, unless `TOOL_RESULT_TIMEOUT` is
+`0`, how long the turn may wait for one sandbox command to return. The line asks the agent to put what it has found in
+its reply before a limit is reached, and to say what is left undone. With `timeout: 1h`, `maxListCost: "20"` and the
+default `TOOL_RESULT_TIMEOUT`, it reads:
+
+```text
+Each turn ends if it runs longer than 1h, spends $20.00 at list price, or waits more than 10m for one sandbox command to return. Before a limit is reached, put what you have found in your reply and say what is left undone.
+```
+
+The line is part of the user message, not a system message: the add-on does not know the model of an agent it does not
+define. The session's later turns do not repeat it, so a limit changed while the session lives runs its next turn
+without telling the agent. A context whose session was archived gets a new session, and the line again. An agent
+with no turn limits gets no line, and neither does an agent that has only `TOOL_RESULT_TIMEOUT`, which every agent has:
+that timeout mostly ends a turn whose sandbox never started, which the agent cannot help.
 
 ### Spend
 
@@ -171,8 +189,10 @@ message that needed the session is answered with an error, and when it refuses a
 
 `timeout` bounds each turn from when its message is sent to the session. Past it, the add-on sends the session
 `user.interrupt` and fails the task with "The agent ran past its turn limit of 1h0m0s, so the adapter interrupted it."
-(the limit as Go writes a duration) and the status metadata `code: timeout`, which selects Agent Kourier's timeout notice
-in the thread. No session event resets it, unlike `TOOL_RESULT_TIMEOUT`. A turn that pauses on an approval ends there:
+(the limit as Go writes a duration) and the status metadata `code: timeout` and `limit: timeout`. The code selects Agent
+Kourier's timeout notice in the thread, as a [sandbox that never starts](#a-sandbox-that-never-starts) does, and the limit
+counts the turn `time_limit_reached` in `agentkourier_cma_turns_total` rather than `timeout`. No session event resets
+it, unlike `TOOL_RESULT_TIMEOUT`. A turn that pauses on an approval ends there:
 the answer starts a turn with a whole `timeout` of its own. The session is kept.
 
 ## The ClaudeManagedAgent resource
@@ -307,7 +327,8 @@ Every change below takes effect without a restart, and none of them cuts a runni
 - **Turn limits.** Each context's next turn runs under the new limits, in the session it has
   ([Turn limits](#turn-limits)). A new `maxListCost` is the budget of each session created from then on, and sets the
   budget of each existing one before its next turn. A session created before the agent had `maxListCost` has no budget
-  and cannot take one, so its turns run with no spend ceiling.
+  and cannot take one, so its turns run with no spend ceiling. An existing session is not told the new limits: only a
+  session created from then on is ([What the agent is told](#what-the-agent-is-told)).
 - **Agent or environment (a retirement).** The agent's sessions on the old agent or environment are archived: each one
   no turn holds at once, and each other one when its last running turn ends. The context's next turn runs in a new
   session on the new agent, under the same A2A context ID, so the thread carries on with no notice and without the old
@@ -872,7 +893,7 @@ ServiceMonitor of the add-on's own. The families without an `agent` label count 
 
 | Metric | Type | What it counts |
 |---|---|---|
-| `agentkourier_cma_turns_total{outcome}` | Counter | Turns, by how they ended: `completed`, `input_required` (paused on a tool approval), `failed`, `canceled`, `timeout` (past the agent's `spec.turnLimits.timeout`, or no session event for `TOOL_RESULT_TIMEOUT` while the turn waited on a tool the sandbox runs, or on the session to resume after a `requires_action` idle that came straight after its result), `budget_reached` (the session reached its budget, the agent's `spec.turnLimits.maxListCost`), or `interrupted` (failed by the leader after a restart or a takeover) |
+| `agentkourier_cma_turns_total{outcome}` | Counter | Turns, by how they ended: `completed`, `input_required` (paused on a tool approval), `failed`, `canceled`, `timeout` (no session event for `TOOL_RESULT_TIMEOUT` while the turn waited on a tool the sandbox runs, or on the session to resume after a `requires_action` idle that came straight after its result), `time_limit_reached` (past the agent's `spec.turnLimits.timeout`), `budget_reached` (the session reached its budget, the agent's `spec.turnLimits.maxListCost`), or `interrupted` (failed by the leader after a restart or a takeover) |
 | `agentkourier_cma_operation_duration_seconds{operation,outcome}` | Histogram | Calls to the Managed Agents API, `create_session`, `stream` (timed while it opens), `send`, `list_sessions` or `archive`; `get_session` and `update_session`, which read and set a session's budget for [turn limits](#turn-limits); and, for the [defined agents](#defined-agents), `create_agent`, `update_agent`, `list_agents` or `archive_agent`, by `success`, `cancelled`, `timeout`, the HTTP status the API answered, or `error` |
 | `agentkourier_cma_auth_refused_total{reason}` | Counter | Requests a caller check refused, by `missing` or `invalid` |
 | `agentkourier_cma_sessions` | Gauge | Contexts with a session: on the leader, every context the store holds; on a standby, 0 |

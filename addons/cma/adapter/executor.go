@@ -202,6 +202,17 @@ const pausedSessionGoneText = "The agent's session for this task has ended, so t
 // attrAgent is the turn span's attribute that names its agent (agentLabel).
 const attrAgent = "agentkourier.cma.agent"
 
+// The status metadata of a turn the adapter fails on a limit. codeKey's value is what Agent Kourier reads to choose its
+// notice (codeTimeout selects its timeout notice), and what FailedOutcome reads to name the turn's outcome. limitKey,
+// beside codeTimeout, marks a turn that ran past its agent's time limit rather than one that stalled.
+const (
+	codeKey      = "code"
+	codeTimeout  = "timeout"
+	codeBudget   = "budget"
+	limitKey     = "limit"
+	limitTimeout = "timeout"
+)
+
 var (
 	_ a2asrv.AgentExecutor     = (*Executor)(nil)
 	_ runtime.Restorer         = (*Executor)(nil)
@@ -377,6 +388,9 @@ func (e *Executor) Execute(ctx context.Context, ec *a2asrv.ExecutorContext) iter
 					a2a.NewMessageForTask(a2a.MessageRoleAgent, ec, a2a.NewTextPart(text))), nil)
 				return
 			}
+		}
+		if turn.fresh {
+			out = withLimitsNote(out, limitsNote(turn.limits, e.ToolResultTimeout))
 		}
 		// Open the stream before sending: it delivers only what happens after it opens.
 		stream, err := e.Sessions.Stream(ctx, session)
@@ -953,6 +967,64 @@ func (e *Executor) outbound(ec *a2asrv.ExecutorContext) (out []Outbound, known m
 	return []Outbound{UserMessage(msg)}, known, nil
 }
 
+// limitsNote is the line that tells the agent the limits the adapter holds each turn of its session to: limits, the
+// agent's turn limits, and stall, ToolResultTimeout (0 for none). It is "" for an agent with no turn limit: the stall
+// timeout, which every agent has, mostly ends a turn whose sandbox never started, which the agent cannot help, so it
+// adds no line to the prompt of an agent whose owner set no limit. It goes in the user message, not a system message,
+// since a system message is refused on some models, and the adapter does not know the model of an agent it does not
+// define.
+func limitsNote(limits agents.TurnLimits, stall time.Duration) string {
+	var ends []string
+	if limits.Timeout > 0 {
+		ends = append(ends, "runs longer than "+shortDuration(limits.Timeout))
+	}
+	if c := limits.MaxListCostCents; c > 0 {
+		ends = append(ends, fmt.Sprintf("spends $%d.%02d at list price", c/100, c%100))
+	}
+	if len(ends) == 0 {
+		return ""
+	}
+	if stall > 0 {
+		ends = append(ends, "waits more than "+shortDuration(stall)+" for one sandbox command to return")
+	}
+	list := ends[0]
+	switch n := len(ends); {
+	case n == 2:
+		list += " or " + ends[1]
+	case n > 2:
+		list = strings.Join(ends[:n-1], ", ") + ", or " + ends[n-1]
+	}
+	return "Each turn ends if it " + list + ". Before a limit is reached, put what you have found in your " +
+		"reply and say what is left undone."
+}
+
+// withLimitsNote returns out with note after its message's text, a blank line between, or out as it is when note is
+// "". out is a fresh session's first send: one message, never the answer to a pause, which only a session that paused
+// can take.
+func withLimitsNote(out []Outbound, note string) []Outbound {
+	if note == "" {
+		return out
+	}
+	for i, o := range out {
+		if o.Message != nil {
+			out[i] = UserMessage(*o.Message + "\n\n" + note)
+		}
+	}
+	return out
+}
+
+// shortDuration writes d as Go does, without its zero minutes and seconds: 1h, 1h30m, 10m, 1m30s.
+func shortDuration(d time.Duration) string {
+	s := d.String()
+	if strings.HasSuffix(s, "m0s") {
+		s = strings.TrimSuffix(s, "0s")
+	}
+	if strings.HasSuffix(s, "h0m") {
+		s = strings.TrimSuffix(s, "0m")
+	}
+	return s
+}
+
 // turnState is what one turn has seen of the session.
 type turnState struct {
 	ec                 *a2asrv.ExecutorContext
@@ -1029,7 +1101,8 @@ func (e *Executor) follow(ctx context.Context, stream EventStream, t *turnState,
 				t.log.Warn("interrupt a session past its turn's time limit", "error", err)
 			}
 			failed := t.status(a2a.TaskStateFailed, fmt.Sprintf("The agent ran past its turn limit of %s, so the adapter interrupted it.", t.limit))
-			failed.Status.Message.Metadata = map[string]any{"code": "timeout"}
+			// The code selects Agent Kourier's timeout notice, as a stall's does; the limit tells the two apart in the metrics.
+			failed.Status.Message.Metadata = map[string]any{codeKey: codeTimeout, limitKey: limitTimeout}
 			yield(failed, nil)
 			return
 		case <-stall:
@@ -1052,7 +1125,7 @@ func (e *Executor) follow(ctx context.Context, stream EventStream, t *turnState,
 			}
 			failed := t.status(a2a.TaskStateFailed, msg)
 			// Agent Kourier shows a backend's failure only as a fixed notice; this code selects its timeout notice.
-			failed.Status.Message.Metadata = map[string]any{"code": "timeout"}
+			failed.Status.Message.Metadata = map[string]any{codeKey: codeTimeout}
 			yield(failed, nil)
 			return
 		case ev, ok := <-events:
@@ -1161,7 +1234,7 @@ func (t *turnState) translate(ev Event) ([]a2a.Event, bool) {
 			failed := t.status(a2a.TaskStateFailed, "The agent stopped: "+ev.StopReason.Type+".")
 			if ev.StopReason.Type == stopBudgetReached {
 				// The session reached its budget: the turn's spend limit. The code names it for the metrics.
-				failed.Status.Message.Metadata = map[string]any{"code": "budget"}
+				failed.Status.Message.Metadata = map[string]any{codeKey: codeBudget}
 			}
 			return []a2a.Event{failed}, true
 		}
