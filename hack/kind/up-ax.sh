@@ -11,7 +11,7 @@ AX_VERSION=${AX_E2E_VERSION:-v0.4.0-rc.2}
 AX_RUNNER_VOLUME=${AX_E2E_RUNNER_VOLUME:-}
 if [ -z "${AX_RUNNER_VOLUME}" ]; then
   [ "${AX_VERSION}" = v0.4.0-rc.2 ] || die "AX_E2E_RUNNER_VOLUME is required with a different AX release"
-  AX_RUNNER_VOLUME=ghcr.io/google/ax/ax-runner-volume@sha256:a85dc4ac3e4b060d9157e3f80c01463544e79a0e92106bacad1e4f3f3cf5e4d5
+  AX_RUNNER_VOLUME=ghcr.io/google/ax/ax-runner-volume@sha256:b9c3410f6a99bbf436b49af0912c84b00671c91f97a31d7356efc635343ed3ff
 fi
 REGISTRY=kind-registry # Substrate's pinned local profile uses this name inside kind.
 FIXTURE=localhost:5003/ax-launcher-fixture:local
