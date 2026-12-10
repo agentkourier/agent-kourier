@@ -104,6 +104,7 @@ func (m *Manager) tooLarge(t *tstate, err error) (outcome, error) {
 	}
 	t.told(NoticeFailed, detail)
 	m.cfg.Sink.Notice(m.ctx, t.key, Notice{ID: tooLargeNoticeID(t), Kind: NoticeFailed, MessageRef: t.r.MessageRef, Detail: detail})
+	m.report(t, TurnResponseTooLarge) // before the mark, as fail does
 	if merr := m.cfg.Store.MarkReplyDelivered(context.WithoutCancel(m.ctx), t.r.ID, m.cfg.Now()); merr != nil && !errors.Is(merr, store.ErrNotFound) {
 		m.cfg.Logger.WarnContext(m.ctx, "session: could not mark the turn of a task whose reply was too large delivered", "key", t.key, "turn", t.r.ID, "error", merr)
 	}

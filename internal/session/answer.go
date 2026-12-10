@@ -38,8 +38,8 @@ func (m *Manager) answer(c *convo, work answerWork) (outcome, error) {
 	}
 	t.ackReply = work.reply
 	t.r.TraceParent, t.r.TraceState = work.parent, work.state
-	t.texted = false                             // the answer's output is a message of its own: what the question said is not part of it
-	t.text, t.endKind, t.endDetail = nil, "", "" // and so is its report: a new slice, so the paused turn's is not written to
+	t.texted = false                                                // the answer's output is a message of its own: what the question said is not part of it
+	t.text, t.endKind, t.endDetail, t.reported = nil, "", "", false // and so is its report: a new slice, so the paused turn's is not written to
 	if msg.ContextID == "" {
 		msg.ContextID = t.sess.ContextID
 	}

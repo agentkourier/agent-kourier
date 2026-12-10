@@ -569,6 +569,7 @@ type tstate struct {
 	text      []agent.TextEvent // the latest text of each artifact, in the order of first appearance, for the turn's report; kept as texted is
 	endKind   NoticeKind        // the last notice of the turn's ending that the thread was told, and its detail, for the turn's report (told)
 	endDetail string
+	reported  bool // the turn's ending was handed to Config.OnTurnReport (Manager.report): finish reports no more
 	handed    bool // the last drive ended with the task followed again, or the turn tried again after an unknown outcome: what it showed waits for the next attempt's sink turn
 	takes     bool // the attempt continues what an earlier attempt of the turn may have shown: a resend, or what convo.left handed on
 	key       Key

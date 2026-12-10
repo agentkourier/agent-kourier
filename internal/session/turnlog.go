@@ -148,11 +148,22 @@ func (m *Manager) finish(t *tstate, outcome TurnOutcome, extra ...any) {
 		attrs = append(attrs, "duration_ms", m.cfg.Now().Sub(start).Milliseconds())
 	}
 	m.cfg.OnTurnEnd(t.sess.Binding, outcome)
-	if m.cfg.OnTurnReport != nil {
-		m.cfg.OnTurnReport(m.ctx, TurnReport{Binding: t.sess.Binding, Key: t.key, TurnID: t.outputTurn().ID, Outcome: outcome,
-			Text: slices.Clone(t.text), NoticeKind: t.endKind, NoticeDetail: t.endDetail})
-	}
+	m.report(t, outcome)
 	m.cfg.Logger.InfoContext(m.turnContext(t), "session turn ended", append(attrs, extra...)...) // after the report: whoever sees the line finds it counted
+}
+
+// report hands the ending of the turn t to Config.OnTurnReport, once for t: a path that marks the turn delivered before finish
+// (fail, tooLarge) reports first, so that a mark that fails, or a crash between the two, does not lose the report, and finish then
+// reports nothing more. A turn that a failed mark leaves queued is a new attempt, whose report is of the same turn: the hook's
+// queue takes the two as one post. The context is not the shutdown's, as for the other writes of a turn's end: a turn that ends
+// while the manager closes is still reported.
+func (m *Manager) report(t *tstate, outcome TurnOutcome) {
+	if m.cfg.OnTurnReport == nil || t.reported {
+		return
+	}
+	t.reported = true
+	m.cfg.OnTurnReport(context.WithoutCancel(m.ctx), TurnReport{Binding: t.sess.Binding, Key: t.key, TurnID: t.outputTurn().ID, Outcome: outcome,
+		Text: slices.Clone(t.text), NoticeKind: t.endKind, NoticeDetail: t.endDetail})
 }
 
 // unacknowledge removes every durable acknowledgment source held by the turn. An answer keeps the

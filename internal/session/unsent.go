@@ -156,6 +156,7 @@ func (m *Manager) fail(t *tstate, class TurnOutcome, why string, cause error) (o
 		m.notice(t, NoticeFailed, why)
 	}
 	m.cfg.Logger.Warn("session turn failed", "key", t.key, "binding", t.sess.Binding, "message", t.r.ID, "reason", why, "error", cause)
+	m.report(t, class) // before the mark: a mark that fails leaves the turn for another attempt, and must not leave it unreported
 	if err := m.cfg.Store.MarkReplyDelivered(context.WithoutCancel(m.ctx), t.r.ID, m.cfg.Now()); err != nil {
 		return ended, err
 	}
