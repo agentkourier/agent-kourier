@@ -14,11 +14,14 @@ import (
 // ResolvedBinding is a Binding with the backend and connection its references name. Treat it as read-only. The Binding and
 // the backend are copies of the structs of the Set that Resolve or ResolvePartial took over, which share with the Set what
 // those hold (strings, slices, maps), so that a Snapshot keeps alive only the objects it serves and not the slices of the Set
-// they came from. The connection points into the Set.
+// they came from. The connections point into the Set.
 type ResolvedBinding struct {
 	Binding    *v1alpha1.Binding
 	Backend    *v1alpha1.AgentBackend
 	Connection *v1alpha1.ChatConnection
+	// Report is the Slack connection that spec.chat.report names, whose app posts the ending of each turn of the Binding in the
+	// report's channel; nil for a Binding with no report.
+	Report *v1alpha1.ChatConnection
 }
 
 // channelKey identifies a chat channel on one connection.
@@ -324,7 +327,8 @@ func (r *resolver) binding(b *v1alpha1.Binding) {
 	if conn != nil && !r.fitsPlatform(from, b, conn) {
 		conn = nil
 	}
-	if backend == nil || conn == nil {
+	report, reportOK := r.reportConnection(from, b)
+	if backend == nil || conn == nil || !reportOK {
 		return
 	}
 
@@ -335,7 +339,7 @@ func (r *resolver) binding(b *v1alpha1.Binding) {
 		r.served[backend] = &be
 	}
 	nb := *b
-	rb := ResolvedBinding{&nb, r.served[backend], conn}
+	rb := ResolvedBinding{Binding: &nb, Backend: r.served[backend], Connection: conn, Report: report}
 	key := channelKey{identity{"ChatConnection", conn.Namespace, conn.Name}, b.Spec.Chat.Channel}
 	if first, taken := r.snap.byChannel[key]; taken {
 		r.reject(from, ReasonChannelConflict, "spec.chat.channel", fmt.Errorf("%s on %s is already bound by %s",
@@ -344,6 +348,29 @@ func (r *resolver) binding(b *v1alpha1.Binding) {
 	}
 	r.snap.bindings[from] = rb
 	r.snap.byChannel[key] = rb
+}
+
+// reportConnection follows the reference of b's report, if b has one, as a connectionRef is followed, and rejects b when it cannot be
+// followed or names a connection that is not a Slack one: a report is posted by a Slack app. It returns the connection, nil for a
+// Binding with no report, and whether b may be served. The rejections are those of a connectionRef, so the set of reasons is the same.
+func (r *resolver) reportConnection(from identity, b *v1alpha1.Binding) (*v1alpha1.ChatConnection, bool) {
+	rep := b.Spec.Chat.Report
+	if rep == nil {
+		return nil, true
+	}
+	const path = "spec.chat.report.connectionRef"
+	conn, reason, err := find(r.conns, KindChatConnection, ReasonConnectionNotFound, from, rep.ConnectionRef,
+		func(c *v1alpha1.ChatConnection) []string { return c.Spec.AllowedNamespaces })
+	if err != nil {
+		r.reject(from, reason, path, err)
+		return nil, false
+	}
+	if conn.Spec.Platform != v1alpha1.PlatformSlack {
+		r.reject(from, ReasonUnsupportedOnPlatform, path, fmt.Errorf("%s is on the %q platform: a report is posted by a Slack connection (see %s)",
+			identity{KindChatConnection, conn.Namespace, conn.Name}, conn.Spec.Platform, PlatformsPage))
+		return nil, false
+	}
+	return conn, true
 }
 
 // fitsPlatform rejects b for each chat ID it names and each feature it asks for that the platform of conn does not take, and

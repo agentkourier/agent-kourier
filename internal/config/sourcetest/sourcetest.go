@@ -147,6 +147,25 @@ func Valid(t *testing.T) []string {
 	return docs
 }
 
+// webhookConnectionName is the name of the connection of the webhook fixture, in ConnectionNamespace.
+const webhookConnectionName = "github"
+
+// webhookDocs returns the webhook fixture of the API types, a connection and a Binding of it (api/v1alpha1/testdata/webhook), which refer to
+// the backend of the valid corpus.
+func webhookDocs(t *testing.T) []string {
+	t.Helper()
+	dir := filepath.Join(repoRoot(), "api", "v1alpha1", "testdata", "webhook")
+	var docs []string
+	for _, name := range []string{"connection.yaml", "binding.yaml"} {
+		b, err := os.ReadFile(filepath.Join(dir, name)) //nolint:gosec // dir is the repository's own testdata, found from this file; name is one of two constants
+		if err != nil {
+			t.Fatal(err)
+		}
+		docs = append(docs, string(b))
+	}
+	return docs
+}
+
 // Connection is the namespace and name of the connection of the valid corpus, which a source that serves one connection
 // is told to serve.
 const (
@@ -392,6 +411,14 @@ var crossCases = []crossCase{
 		config.ReasonAgentNamespaceNotAllowed, "spec.agent.namespace: AgentBackend agent-kourier-system/kagent-pilot does not allow agents in namespace kagent"},
 	{"a channel that two Bindings claim", "binding-minimal.yaml", "channel: G0123456789", "channel: C0123456789", config.ReasonChannelConflict,
 		"is already bound by Binding sre/"},
+	// The cases of a file under webhook/ add the webhook fixture to the corpus (webhookDocs): its connection, which is not a Slack one, and
+	// its Binding, sre/pr-review, whose report a case points at a connection.
+	{"a report to a connection that is not found", "webhook/binding.yaml", "    triggers:\n",
+		"    report: {connectionRef: {namespace: agent-kourier-system, name: nope}, channel: C0123456789}\n    triggers:\n",
+		config.ReasonConnectionNotFound, "spec.chat.report.connectionRef: ChatConnection agent-kourier-system/nope not found"},
+	{"a report to a connection that is not a Slack one", "webhook/binding.yaml", "    triggers:\n",
+		"    report: {connectionRef: {namespace: agent-kourier-system, name: github}, channel: C0123456789}\n    triggers:\n",
+		config.ReasonUnsupportedOnPlatform, `spec.chat.report.connectionRef: ChatConnection agent-kourier-system/github is on the "webhook" platform`},
 }
 
 // chatOnlyRoute is the routing line of the spec corpus' Binding sre/chat-only, which names no output and is served with the default.
@@ -556,13 +583,17 @@ func refusedEdit(t *testing.T, opts Options, c chatIDCase) {
 func crossObject(t *testing.T, f Factory, base Corpus) {
 	for _, c := range crossCases {
 		t.Run(c.name, func(t *testing.T) {
-			docs := Valid(t)
-			i := map[string]int{"agentbackend.yaml": 0, "chatconnection.yaml": 1, "binding.yaml": 2, "binding-minimal.yaml": 3}[c.file]
+			docs, conn := Valid(t), base.Connection
+			if strings.HasPrefix(c.file, "webhook/") {
+				// The webhook connection is the one a source that serves one connection serves, so that it reads the webhook Binding.
+				docs, conn = append(docs, webhookDocs(t)...), v1alpha1.ObjectRef{Namespace: ConnectionNamespace, Name: webhookConnectionName}
+			}
+			i := map[string]int{"agentbackend.yaml": 0, "chatconnection.yaml": 1, "binding.yaml": 2, "binding-minimal.yaml": 3, "webhook/connection.yaml": 4, "webhook/binding.yaml": 5}[c.file]
 			if !strings.Contains(docs[i], c.from) {
 				t.Fatalf("the corpus case %q is stale: %s has no %q", c.name, c.file, c.from)
 			}
 			docs[i] = strings.Replace(docs[i], c.from, c.to, 1)
-			src := f(t, Corpus{Name: base.Name, Docs: docs, Connection: base.Connection})
+			src := f(t, Corpus{Name: base.Name, Docs: docs, Connection: conn})
 
 			strict, _ := read(t, src)
 			if got := routingStrict(t, strict); !strings.HasPrefix(got, "error:") || !strings.Contains(got, c.problem) {
