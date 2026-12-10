@@ -754,6 +754,8 @@ type snapshot struct {
 type agentStatus struct {
 	// id is the agent's ID: the spec's, or the one the leader made for the definition; "" while it has none.
 	id string
+	// environmentID is the environment the agent is served in: the spec's.
+	environmentID string
 	// version is the defined agent's version, as the last write or listing gave it; 0 for an agent the spec names.
 	version int64
 	// defined is set for an agent the spec defines, which alone has a Synced condition: syncReason and syncMessage.
@@ -795,10 +797,10 @@ func (m *Manager) agentStatuses(verdicts map[string]verdict) map[string]agentSta
 		}
 		def := v.agent.Definition
 		if def == nil {
-			out[key] = agentStatus{id: v.agent.AgentID}
+			out[key] = agentStatus{id: v.agent.AgentID, environmentID: v.agent.EnvironmentID}
 			continue
 		}
-		as := agentStatus{defined: true, syncReason: ReasonPending, syncMessage: syncPendingText}
+		as := agentStatus{environmentID: v.agent.EnvironmentID, defined: true, syncReason: ReasonPending, syncMessage: syncPendingText}
 		wa, indexed := m.def.index[def.Owner]
 		if indexed {
 			as.id, as.version = wa.ID, wa.Version

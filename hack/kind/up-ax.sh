@@ -11,7 +11,7 @@ AX_VERSION=${AX_E2E_VERSION:-v0.4.0-rc.2}
 AX_RUNNER_VOLUME=${AX_E2E_RUNNER_VOLUME:-}
 if [ -z "${AX_RUNNER_VOLUME}" ]; then
   [ "${AX_VERSION}" = v0.4.0-rc.2 ] || die "AX_E2E_RUNNER_VOLUME is required with a different AX release"
-  AX_RUNNER_VOLUME=ghcr.io/google/ax/ax-runner-volume@sha256:a85dc4ac3e4b060d9157e3f80c01463544e79a0e92106bacad1e4f3f3cf5e4d5
+  AX_RUNNER_VOLUME=ghcr.io/google/ax/ax-runner-volume@sha256:b9c3410f6a99bbf436b49af0912c84b00671c91f97a31d7356efc635343ed3ff
 fi
 REGISTRY=kind-registry # Substrate's pinned local profile uses this name inside kind.
 FIXTURE=localhost:5003/ax-launcher-fixture:local
@@ -47,7 +47,7 @@ if docker inspect "${REGISTRY}" >/dev/null 2>&1; then
   docker start "${REGISTRY}" >/dev/null
 else
   docker run -d --name "${REGISTRY}" --network kind --label dev.agent-kourier.ax-launcher-proof=true \
-    -p 127.0.0.1:5003:5000 registry:3@sha256:82f6ff4a7f982960c8aa51617fea3aabc485df6e55cce80d22deb1de36f1bc3c >/dev/null
+    -p 127.0.0.1:5003:5000 registry:3@sha256:29172d09b5bc18e830ee72cb587f969766f6305b479daacab52575e1bbc27469 >/dev/null
 fi
 if [ "$(docker inspect -f '{{if index .NetworkSettings.Networks "kind"}}yes{{end}}' "${REGISTRY}")" != yes ]; then
   docker network connect kind "${REGISTRY}"

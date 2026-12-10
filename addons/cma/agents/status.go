@@ -18,9 +18,9 @@ import (
 	"github.com/agentkourier/agent-kourier/addons/cma/api/v1alpha1"
 )
 
-// The status writer tells each ClaudeManagedAgent's team what became of it: status.url, status.agentId and
-// status.agentVersion, and the conditions Accepted, Ready and, for an agent the spec defines, Synced, which only the
-// leader writes, by server-side apply of the status subresource. Each message is fixed text the
+// The status writer tells each ClaudeManagedAgent's team what became of it: status.url, status.agentId,
+// status.environmentId and status.agentVersion, and the conditions Accepted, Ready and, for an agent the spec defines,
+// Synced, which only the leader writes, by server-side apply of the status subresource. Each message is fixed text the
 // add-on composes, naming fields and never a value of the spec, cut to maxMessage bytes.
 const (
 	// FieldManager is the field manager of every status write. It is fixed, so that every replica that ever led owns
@@ -87,10 +87,11 @@ type statusState struct {
 
 // status is what the writer writes of an object.
 type status struct {
-	url          string
-	agentID      string
-	agentVersion int64
-	conditions   []metav1.Condition // Accepted, Ready and, for a defined agent, Synced, by type
+	url           string
+	agentID       string
+	environmentID string
+	agentVersion  int64
+	conditions    []metav1.Condition // Accepted, Ready and, for a defined agent, Synced, by type
 }
 
 func newStatusWriter(client dynamic.Interface, get func(string) *unstructured.Unstructured, snap func() *snapshot,
@@ -184,10 +185,10 @@ func (w *statusWriter) write(ctx context.Context, key string, st *statusState, w
 	}
 }
 
-// desired is the status of the object of v: once it is accepted, status.url, the agent it is served on and, for an
-// agent the spec defines, its version and the Synced condition; and always Accepted and Ready. Each condition keeps the
-// lastTransitionTime cur gives it when its status is the same, else it is at. An object not accepted has no agent and
-// no Synced condition: Accepted says why.
+// desired is the status of the object of v: once it is accepted, status.url, the agent and environment it is served on
+// and, for an agent the spec defines, its version and the Synced condition; and always Accepted and Ready. Each
+// condition keeps the lastTransitionTime cur gives it when its status is the same, else it is at. An object not
+// accepted has no agent, no environment and no Synced condition: Accepted says why.
 func desired(v verdict, s *snapshot, cur status, at metav1.Time) status {
 	accepted := metav1.Condition{Type: ConditionAccepted, Status: metav1.ConditionTrue, Reason: ReasonAccepted, Message: acceptedText}
 	ready := metav1.Condition{Type: ConditionReady, Status: metav1.ConditionFalse, Reason: ReasonNotAccepted, Message: notAcceptedText}
@@ -208,7 +209,7 @@ func desired(v verdict, s *snapshot, cur status, at metav1.Time) status {
 	}
 	out.conditions = []metav1.Condition{accepted, ready}
 	if v.reason == "" {
-		out.agentID = agent.id
+		out.agentID, out.environmentID = agent.id, agent.environmentID
 		if agent.defined {
 			out.agentVersion = agent.version
 			synced := metav1.Condition{Type: ConditionSynced, Status: metav1.ConditionFalse, Reason: agent.syncReason, Message: agent.syncMessage}
@@ -230,11 +231,11 @@ func desired(v verdict, s *snapshot, cur status, at metav1.Time) status {
 	return out
 }
 
-// same reports whether s says what o says of the writer's fields: the url, the agent and its version, and every field
-// of Accepted, Ready and Synced but the time of the transition, which is kept when the status is the same. A condition
-// of another type is not the writer's to compare.
+// same reports whether s says what o says of the writer's fields: the url, the agent, its environment and its version,
+// and every field of Accepted, Ready and Synced but the time of the transition, which is kept when the status is the
+// same. A condition of another type is not the writer's to compare.
 func (s status) same(o status) bool {
-	if s.url != o.url || s.agentID != o.agentID || s.agentVersion != o.agentVersion {
+	if s.url != o.url || s.agentID != o.agentID || s.environmentID != o.environmentID || s.agentVersion != o.agentVersion {
 		return false
 	}
 	mine, theirs := byType(s.conditions), byType(o.conditions)
@@ -248,8 +249,8 @@ func (s status) same(o status) bool {
 	return true
 }
 
-// object is the body of the apply: the kind and the name, status.url, agentId and agentVersion when there are, and the
-// conditions.
+// object is the body of the apply: the kind and the name, status.url, agentId, environmentId and agentVersion when
+// there are, and the conditions.
 func (s status) object(namespace, name string) *unstructured.Unstructured {
 	items := make([]any, 0, len(s.conditions))
 	for _, c := range s.conditions {
@@ -265,6 +266,9 @@ func (s status) object(namespace, name string) *unstructured.Unstructured {
 	if s.agentID != "" {
 		st["agentId"] = s.agentID
 	}
+	if s.environmentID != "" {
+		st["environmentId"] = s.environmentID
+	}
 	if s.agentVersion != 0 {
 		st["agentVersion"] = s.agentVersion
 	}
@@ -275,12 +279,13 @@ func (s status) object(namespace, name string) *unstructured.Unstructured {
 	}}
 }
 
-// currentStatus is the status obj holds: its url, its agent and version, and its conditions. A field that does not
-// decode reads as absent, and is written over.
+// currentStatus is the status obj holds: its url, its agent, environment and version, and its conditions. A field that
+// does not decode reads as absent, and is written over.
 func currentStatus(obj *unstructured.Unstructured) status {
 	var out status
 	out.url, _, _ = unstructured.NestedString(obj.Object, "status", "url")
 	out.agentID, _, _ = unstructured.NestedString(obj.Object, "status", "agentId")
+	out.environmentID, _, _ = unstructured.NestedString(obj.Object, "status", "environmentId")
 	switch v, _, _ := unstructured.NestedFieldNoCopy(obj.Object, "status", "agentVersion"); n := v.(type) {
 	case int64:
 		out.agentVersion = n

@@ -108,6 +108,12 @@ func TestSelectServedDecidesEachObjectAlone(t *testing.T) {
 			"does not let this namespace use the model in spec.agent.model.id; use the host of spec.agent.mcpServers[0].url; name the ID in spec.environmentId."},
 		{"a defined agent that is not valid", object("team-a", "six", t0, map[string]any{"agent": map[string]any{},
 			"environmentId": "env_a", "callerTokenDigests": []any{digestA}}), ReasonInvalidSpec, "spec.agent.model: required."},
+		// References are not served yet: a resource that sets one is refused as one naming an ID not listed.
+		{"an agent reference", object("team-a", "seven", t0, map[string]any{"agentRef": map[string]any{"name": "supervisor"},
+			"environmentId": "env_a", "callerTokenDigests": []any{digestA}}), ReasonIDNotAllowed, "the ID in spec.agentId."},
+		{"an environment reference", object("team-a", "seven", t0, map[string]any{"agentId": "agent_a1",
+			"environmentRef": map[string]any{"name": "sre"}, "callerTokenDigests": []any{digestA}}), ReasonIDNotAllowed,
+			"the ID in spec.environmentId."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			good := object("team-a", "neighbour", t0.Add(time.Hour), spec("agent_a1", "env_a"))
