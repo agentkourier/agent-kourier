@@ -4,9 +4,9 @@
 #                 A fork's pull_request run gets a read-only token and cannot label, so the job skips it.
 #   push to main  labels the pull request a squash merge came from, a fork's included, with the title it merged under.
 # The job holds pull-requests: write, so it runs the script as it is on the default branch (main), never a pull
-# request's copy. A branch of this repository is not only a maintainer's: a coding agent pushes agentic/** branches,
-# and while it cannot change a workflow it can change hack/, so the pull request's tree would hand that token to code
-# the agent wrote. Nor the pull request's base: a pull request may target any branch, one its author pushed included.
+# request's copy. A branch of this repository is not only a maintainer's: a coding agent pushes agentic/** branches.
+# Its GitHub App has no Workflows permission, so it cannot change a workflow, but it can change hack/, and the pull
+# request's tree would hand that token to code the agent wrote. Nor the pull request's base: a pull request may target any branch, one its author pushed included.
 # The script reads the pull request (or the merged commit) through the API by number and SHA, nothing from the tree,
 # so main's copy labels any pull request. A change to the script runs here once it merges; hack/github/test.sh, in
 # make test-scripts, tests it on the pull request.
