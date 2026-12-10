@@ -436,6 +436,7 @@ func (b *Binding) Validate() error {
 		outputs = append(outputs, string(OutputNone))
 	}
 	p.oneOf("spec.chat.output", string(s.Chat.Output), outputs...)
+	p.report("spec.chat.report", s.Chat.Report, s.Chat.Output)
 	p.oneOf("spec.chat.progress", string(s.Chat.Progress), string(ProgressSteps), string(ProgressStepsAndActivity), string(ProgressActivity))
 	p.oneOf("spec.chat.threadReplies", string(s.Chat.ThreadReplies), string(ThreadRepliesAll), string(ThreadRepliesMention))
 	p.oneOf("spec.chat.botMentions", string(s.Chat.BotMentions), string(BotMentionsAny), string(BotMentionsNone))
@@ -460,6 +461,26 @@ func (b *Binding) Validate() error {
 	p.cappedDuration("spec.interactions.timeout", s.Interactions.Timeout, MaxInteractionTimeout)
 	p.cappedDuration("spec.session.threadTTL", s.Session.ThreadTTL, MaxThreadTTL)
 	return errors.Join(p...)
+}
+
+// report checks a Binding's report, if it has one: it is taken only with output none, its connection is a reference, and its channel is a
+// Slack channel's ID. Whether the connection is there and is a Slack one is resolution's to say.
+func (p *problems) report(path string, r *ChatReport, output OutputMode) {
+	if r == nil {
+		return
+	}
+	if output != OutputNone {
+		p.add(path, "is taken only with output none, by a Binding whose triggers are all webhookEvent")
+	}
+	p.objectRef(path+".connectionRef", &r.ConnectionRef)
+	switch c := r.Channel; {
+	case c == "":
+		p.add(path+".channel", "required")
+	case len(c) > maxSlackIDLen:
+		p.maxBytes(path+".channel", c, maxSlackIDLen)
+	case !slackChannelID.MatchString(c):
+		p.add(path+".channel", "invalid channel %q: must be a Slack channel ID such as C0123456789, not a name", c)
+	}
 }
 
 func (p *problems) mentions(path string, mentions []ChatMention) {
