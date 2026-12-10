@@ -8,6 +8,7 @@ import (
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
 
+	"github.com/agentkourier/agent-kourier/internal/agent"
 	"github.com/agentkourier/agent-kourier/internal/redact"
 	"github.com/agentkourier/agent-kourier/internal/store"
 )
@@ -65,6 +66,25 @@ func TurnOutcomes() []TurnOutcome {
 
 // Valid reports whether o is one of TurnOutcomes.
 func (o TurnOutcome) Valid() bool { return slices.Contains(TurnOutcomes(), o) }
+
+// TurnReport is how one turn ended, for Config.OnTurnReport. It holds what the agent said: it is never logged.
+type TurnReport struct {
+	// Binding is the name of the turn's Binding, namespace/name, and Key the thread it ran in.
+	Binding string
+	Key     Key
+	// TurnID names the turn whose output this is, the same across a restart that finds the turn again (TurnRef.MessageID): an
+	// answer's continuation is a turn of its own.
+	TurnID  string
+	Outcome TurnOutcome
+	// Text is the latest text of each artifact of the turn, in the order the artifacts first appeared, as the agent sent it: what a
+	// renderer cleans and shows. Empty when the agent said nothing.
+	Text []agent.TextEvent
+	// NoticeKind and NoticeDetail are the last notice the turn told its thread of how it ended (that the task failed, was cancelled,
+	// lost its session, or was given up on), in Agent Kourier's own words and never the agent's; empty when it told none, as a turn
+	// that completed with something to show does not. A notice that a turn waits, is retried or was acknowledged is not one of them.
+	NoticeKind   NoticeKind
+	NoticeDetail string
+}
 
 // stateOutcome is the outcome of a task that reached the terminal state s.
 func stateOutcome(s a2a.TaskState) TurnOutcome {
@@ -128,6 +148,10 @@ func (m *Manager) finish(t *tstate, outcome TurnOutcome, extra ...any) {
 		attrs = append(attrs, "duration_ms", m.cfg.Now().Sub(start).Milliseconds())
 	}
 	m.cfg.OnTurnEnd(t.sess.Binding, outcome)
+	if m.cfg.OnTurnReport != nil {
+		m.cfg.OnTurnReport(m.ctx, TurnReport{Binding: t.sess.Binding, Key: t.key, TurnID: t.outputTurn().ID, Outcome: outcome,
+			Text: slices.Clone(t.text), NoticeKind: t.endKind, NoticeDetail: t.endDetail})
+	}
 	m.cfg.Logger.InfoContext(m.turnContext(t), "session turn ended", append(attrs, extra...)...) // after the report: whoever sees the line finds it counted
 }
 
@@ -220,6 +244,7 @@ func (m *Manager) taskEnded(t *tstate, task *a2a.Task) {
 	case state == a2a.TaskStateCanceled:
 		kind = NoticeTaskCanceled
 	}
+	t.told(kind, detail)
 	switch {
 	case kind == "":
 	case task.ID == "": // the agent replied with a Message: no task to name the notice after, so it is the turn's

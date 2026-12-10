@@ -363,6 +363,10 @@ type Config struct {
 	// OnTurnEnd is called once for each turn that ends, with the Binding's name and how it ended, for a
 	// metric. It must not block.
 	OnTurnEnd func(binding string, outcome TurnOutcome)
+	// OnTurnReport, if set, is called once for each turn that ends, after OnTurnEnd, with how it ended and what it said (TurnReport),
+	// whatever the Binding's output: a Binding that renders nothing has its turns read all the same. It is called off the manager's lock,
+	// on the runner's goroutine, so it may write to the store and must not block for longer. Nil reports nothing.
+	OnTurnReport func(ctx context.Context, r TurnReport)
 	// AnswerWatcher, if set, is told of each answer that was not delivered (see AnswerWatcher). Nil tells no one, and the
 	// manager's notice is the only word of it.
 	AnswerWatcher AnswerWatcher
