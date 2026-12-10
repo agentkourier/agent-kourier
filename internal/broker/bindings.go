@@ -195,7 +195,7 @@ func (b *Bindings) Backend(name string) (session.Backend, error) {
 		RootContext:              rootContextOf(b.opts.Platforms, v1alpha1.NamespacedName(rb.Connection.Namespace, rb.Connection.Name)),
 		Mentions:                 rb.Binding.Spec.Chat.Mentions,
 		MaxMentions:              rb.Binding.Spec.Chat.MentionCap(),
-		MentionPrompt:            render.MentionPrompt(rb.Binding.Spec.Chat.Mentions),
+		MentionPrompt:            render.MentionPrompt(rb.Binding.Spec.Chat.Mentions, rb.Binding.Spec.Chat.MentionCap()),
 		AcknowledgmentEnabled:    ackEnabled,
 		AcknowledgmentEmoji:      ackEmoji,
 		AcknowledgmentConfigured: true,

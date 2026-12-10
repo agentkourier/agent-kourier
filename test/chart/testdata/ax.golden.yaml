@@ -253,7 +253,7 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    agentkourier.dev/schema-sha256: cb161194e8b8d873a626882ad1ef0a46344e958ef12173f9ac71a0dcb4467c12
+    agentkourier.dev/schema-sha256: af72fef0f73c95eb8d8f144d2b1eb171e02e28afb505e700b44a21bbb4e59eb3
     argocd.argoproj.io/sync-options: Prune=false,Delete=false
     controller-gen.kubebuilder.io/version: v0.23.0
     helm.sh/resource-policy: keep
@@ -438,8 +438,8 @@ spec:
                   maxMentionsPerTurn:
                     default: 2
                     description: |-
-                      MaxMentionsPerTurn is the most people one turn mentions, at most 10; the people after them are not mentioned. It defaults to 2.
-                      0 is refused: to notify nobody, leave mentions empty.
+                      MaxMentionsPerTurn is the most people one turn mentions, at most 10; the people after them are not mentioned. The line that
+                      tells the agent the names it may use tells it this cap too. It defaults to 2. 0 is refused: to notify nobody, leave mentions empty.
                     maximum: 10
                     minimum: 1
                     type: integer

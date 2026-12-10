@@ -2,6 +2,7 @@ package render
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -395,16 +396,22 @@ func QuestionMentionMessage(m v1alpha1.ChatMention) chat.Message {
 }
 
 // MentionPrompt is the line a session's first prompt ends with on a Binding that declares people, which tells the agent the
-// names it may use, or "" on one that declares none. Without it the model would have to guess them. It names no user: the
-// agent never supplies an ID.
-func MentionPrompt(declared []v1alpha1.ChatMention) string {
-	if len(declared) == 0 {
+// names it may use and limit, the most people one turn notifies (chat.maxMentionsPerTurn), or "" on one that declares none.
+// Without it the model would have to guess them. It names no user: the agent never supplies an ID. A limit below 1 is ""
+// too: Mentions then notifies nobody, so no name is worth telling (validation refuses a chat.maxMentionsPerTurn of 0).
+func MentionPrompt(declared []v1alpha1.ChatMention, limit int) string {
+	if len(declared) == 0 || limit < 1 {
 		return ""
 	}
 	names := make([]string, len(declared))
 	for i, m := range declared {
 		names[i] = m.Name
 	}
+	people, after := "people", "them"
+	if limit == 1 {
+		people, after = "person", "that one"
+	}
 	return "To notify someone in this thread, write @name in your reply or question, outside code. You may use these names: " +
-		strings.Join(names, ", ") + ". No other name notifies anyone, and neither does a user ID."
+		strings.Join(names, ", ") + ". No other name notifies anyone, and neither does a user ID. Each turn notifies at most " +
+		strconv.Itoa(limit) + " " + people + "; names after " + after + " notify nobody."
 }
