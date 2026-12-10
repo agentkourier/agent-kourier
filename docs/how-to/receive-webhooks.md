@@ -336,6 +336,8 @@ shown. The text is posted as data: Agent Kourier escapes `<`, `>` and `&`, so a 
 The report goes through the same outbox as every post: it is queued when the turn ends, posted once even if the turn's ending is
 handled twice, and tried again when Slack fails it for that try only. A report whose Slack connection does not run waits until it
 does, for at most the `7d` of a post that was never posted ([Limits](../reference/limits.md#what-the-broker-keeps-and-logs)).
+A turn has one report, and it shows the turn's first ending: a turn that failed is reported before Agent Kourier records it as
+handled, and if that record fails and the turn is tried again, the report of its later ending is not posted.
 
 What the Binding needs:
 
