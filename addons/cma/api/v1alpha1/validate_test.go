@@ -3,10 +3,12 @@ package v1alpha1
 import (
 	"fmt"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/validation"
 )
 
 // Digests of obviously fake tokens, for the tests only.
@@ -106,6 +108,19 @@ func servers(n int) ([]MCPServer, []AgentTool) {
 	return s, t
 }
 
+// objectName returns a valid object name of n characters (at least 1): labels of 63 letters joined by dots.
+func objectName(n int) string {
+	var b strings.Builder
+	for b.Len() < n {
+		if b.Len() > 0 && b.Len()%64 == 63 && b.Len() < n-1 {
+			b.WriteByte('.')
+			continue
+		}
+		b.WriteByte('a')
+	}
+	return b.String()
+}
+
 // toolConfigs returns n configs of MCP tools, t0 to t<n-1>.
 func toolConfigs(n int) []ToolConfig {
 	c := make([]ToolConfig, n)
@@ -199,6 +214,48 @@ var validateCases = []validateCase{
 	{"environmentId past the length cap", func(a *ClaudeManagedAgent) {
 		a.Spec.EnvironmentID = "env_" + strings.Repeat("a", MaxIDLength-len("env_")+1)
 	}, []string{"spec.environmentId"}},
+
+	{"an agent reference", func(a *ClaudeManagedAgent) {
+		a.Spec.AgentID, a.Spec.AgentRef = "", &LocalRef{Name: "sre-incident-supervisor"}
+	}, nil},
+	{"an environment reference in the resource's namespace", func(a *ClaudeManagedAgent) {
+		a.Spec.EnvironmentID, a.Spec.EnvironmentRef = "", &Ref{Name: "flatcar-sre"}
+	}, nil},
+	{"an environment reference in another namespace", func(a *ClaudeManagedAgent) {
+		a.Spec.EnvironmentID, a.Spec.EnvironmentRef = "", &Ref{Name: "shared-sandbox", Namespace: "platform"}
+	}, nil},
+	{"references at the length caps", func(a *ClaudeManagedAgent) {
+		a.Spec.AgentID, a.Spec.AgentRef = "", &LocalRef{Name: objectName(MaxObjectNameLength)}
+		a.Spec.EnvironmentID, a.Spec.EnvironmentRef = "", &Ref{Name: objectName(MaxObjectNameLength), Namespace: strings.Repeat("a", MaxNamespaceLength)}
+	}, nil},
+	{"agentId and agentRef both", func(a *ClaudeManagedAgent) { a.Spec.AgentRef = &LocalRef{Name: "supervisor"} }, []string{"spec.agentId"}},
+	{"agent and agentRef both", func(a *ClaudeManagedAgent) {
+		defined(func(*AgentDefinition) {})(a)
+		a.Spec.AgentRef = &LocalRef{Name: "supervisor"}
+	}, []string{"spec.agentId"}},
+	{"agentId, agent and agentRef", func(a *ClaudeManagedAgent) {
+		a.Spec.Agent, a.Spec.AgentRef = prReviewer(), &LocalRef{Name: "supervisor"}
+	}, []string{"spec.agentId"}},
+	{"an agent reference with no name", func(a *ClaudeManagedAgent) { a.Spec.AgentID, a.Spec.AgentRef = "", &LocalRef{} }, []string{"spec.agentRef.name"}},
+	{"an agent reference in upper case", func(a *ClaudeManagedAgent) {
+		a.Spec.AgentID, a.Spec.AgentRef = "", &LocalRef{Name: "Supervisor"}
+	}, []string{"spec.agentRef.name"}},
+	{"an agent reference past the length cap", func(a *ClaudeManagedAgent) {
+		a.Spec.AgentID, a.Spec.AgentRef = "", &LocalRef{Name: objectName(MaxObjectNameLength + 1)}
+	}, []string{"spec.agentRef.name"}},
+	{"environmentId and environmentRef both", func(a *ClaudeManagedAgent) { a.Spec.EnvironmentRef = &Ref{Name: "flatcar-sre"} }, []string{"spec.environmentId"}},
+	{"an environment reference with no name", func(a *ClaudeManagedAgent) {
+		a.Spec.EnvironmentID, a.Spec.EnvironmentRef = "", &Ref{Namespace: "platform"}
+	}, []string{"spec.environmentRef.name"}},
+	{"an environment reference starting with a dash", func(a *ClaudeManagedAgent) {
+		a.Spec.EnvironmentID, a.Spec.EnvironmentRef = "", &Ref{Name: "-sre"}
+	}, []string{"spec.environmentRef.name"}},
+	{"an environment reference in a namespace that is not a DNS label", func(a *ClaudeManagedAgent) {
+		a.Spec.EnvironmentID, a.Spec.EnvironmentRef = "", &Ref{Name: "flatcar-sre", Namespace: "team.b"}
+	}, []string{"spec.environmentRef.namespace"}},
+	{"an environment reference in a namespace past the length cap", func(a *ClaudeManagedAgent) {
+		a.Spec.EnvironmentID, a.Spec.EnvironmentRef = "", &Ref{Name: "flatcar-sre", Namespace: strings.Repeat("a", MaxNamespaceLength+1)}
+	}, []string{"spec.environmentRef.namespace"}},
 
 	{"17 vaults", func(a *ClaudeManagedAgent) { a.Spec.VaultIDs = vaults(maxVaultIDs + 1) }, []string{"spec.vaultIds"}},
 	{"17 bad vaults are one problem", func(a *ClaudeManagedAgent) {
@@ -384,6 +441,8 @@ func TestValidateNeverQuotesAValue(t *testing.T) {
 		EnvironmentID:      "env-" + marker,
 		VaultIDs:           []string{"vlt-" + marker, "vlt-" + marker},
 		CallerTokenDigests: []string{"test-token-" + marker, "test-token-" + marker},
+		AgentRef:           &LocalRef{Name: marker},
+		EnvironmentRef:     &Ref{Name: marker, Namespace: marker},
 	}
 	a.Spec.Agent = &AgentDefinition{
 		Name:  strings.Repeat(marker, maxName),
@@ -410,6 +469,29 @@ func TestValidateNeverQuotesAValue(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), marker) {
 		t.Errorf("a problem quotes a value of the object:\n%v", err)
+	}
+}
+
+// TestReferenceShapesAreKubernetesNames holds the shapes and caps of a reference's name and namespace to
+// k8s.io/apimachinery's own checks of an object's name (a DNS subdomain) and a namespace (a DNS label), and the
+// namespace's optional shape to the same one but for the empty string, which reads as left out.
+func TestReferenceShapesAreKubernetesNames(t *testing.T) {
+	names := every([]string{"a", "0", "-", ".", "A", "_"}, 3)
+	for _, n := range []int{62, 63, 64, MaxObjectNameLength - 1, MaxObjectNameLength, MaxObjectNameLength + 1} {
+		names = append(names, strings.Repeat("a", n), objectName(n))
+	}
+	names = append(names, "a\n", "a.b\n", " a", "é", "a..b", "a.-b")
+	shaped := func(v string, maxLen int, shape *regexp.Regexp) bool { return len(v) <= maxLen && shape.MatchString(v) }
+	for _, v := range names {
+		if got, want := shaped(v, MaxObjectNameLength, objectNamePattern), len(validation.IsDNS1123Subdomain(v)) == 0; got != want {
+			t.Errorf("object name %q: ObjectNamePattern and MaxObjectNameLength say %v, IsDNS1123Subdomain %v", v, got, want)
+		}
+		if got, want := shaped(v, MaxNamespaceLength, namespacePattern), len(validation.IsDNS1123Label(v)) == 0; got != want {
+			t.Errorf("namespace %q: NamespacePattern and MaxNamespaceLength say %v, IsDNS1123Label %v", v, got, want)
+		}
+		if got, want := optionalNamespacePattern.MatchString(v), v == "" || namespacePattern.MatchString(v); got != want {
+			t.Errorf("namespace %q: the optional pattern says %v, want %v", v, got, want)
+		}
 	}
 }
 

@@ -1,11 +1,12 @@
 // Package storetest is the conformance suite of what the adapter's store adds to the kit's task state, which the kit's
-// own suite (addons/kit/store/storetest) covers: each context's CMA session, kept as the context's ref, and the tasks
-// of an archived session forgotten. The adapter's SQLite and Postgres stores both run it, so that the adapter can rely
-// on the same behaviour from either.
+// own suite (addons/kit/store/storetest) covers: each context's CMA session, kept as the context's ref, the tasks of
+// an archived session forgotten, and the claims of Claude Managed Agents IDs. The adapter's SQLite and Postgres stores
+// both run it, so that the adapter can rely on the same behaviour from either.
 package storetest
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -52,6 +53,9 @@ func Run(t *testing.T, h Harness) {
 		{"ForgetPaused", testForgetPaused},
 		{"Owners", testOwners},
 		{"Reopen", testReopen},
+		{"Claim", testClaim},
+		{"ClaimRefusals", testClaimRefusals},
+		{"LapseClaims", testLapseClaims},
 	} {
 		t.Run(tc.name, func(t *testing.T) { tc.fn(t, h) })
 	}
@@ -260,6 +264,9 @@ func testReopen(t *testing.T, h Harness) {
 	if err := s.PutSession(context.Background(), store.Session{Owner: auth.Caller, ContextID: "c1", SessionID: "sesn_1", LastActive: clk.Now()}); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := s.Claim(context.Background(), store.ClaimAgent, "agent_1", "team-a", clk.Now()); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
@@ -277,6 +284,115 @@ func testReopen(t *testing.T, h Harness) {
 	if got := sessions(t, again); got["c1"].SessionID != "sesn_1" || !got["c1"].LastActive.Equal(clk.Now()) {
 		t.Fatalf("sessions after reopen: %+v", got)
 	}
+	want := []store.Claim{{Kind: store.ClaimAgent, ID: "agent_1", Namespace: "team-a", FirstSeen: clk.Now(), LastSeen: clk.Now()}}
+	if got := claims(t, again); !equalClaims(got, want) {
+		t.Fatalf("claims after reopen: %+v, want %+v", got, want)
+	}
+}
+
+// claims reads every claim of s.
+func claims(t *testing.T, s *store.Store) []store.Claim {
+	t.Helper()
+	got, err := s.Claims(context.Background())
+	if err != nil {
+		t.Fatalf("Claims: %v", err)
+	}
+	return got
+}
+
+// equalClaims compares claims field by field, their times by instant.
+func equalClaims(a, b []store.Claim) bool {
+	return slices.EqualFunc(a, b, func(x, y store.Claim) bool {
+		return x.Kind == y.Kind && x.ID == y.ID && x.Namespace == y.Namespace && x.FirstSeen.Equal(y.FirstSeen) && x.LastSeen.Equal(y.LastSeen)
+	})
+}
+
+// mustClaim claims id of kind for namespace at now and checks the holder Claim returns.
+func mustClaim(t *testing.T, s *store.Store, kind store.ClaimKind, id, namespace string, now time.Time, holder string) {
+	t.Helper()
+	got, err := s.Claim(context.Background(), kind, id, namespace, now)
+	if err != nil || got != holder {
+		t.Fatalf("Claim(%s %s for %s) = %q, %v; want holder %q", kind, id, namespace, got, err, holder)
+	}
+}
+
+// The first namespace to claim an ID holds it: its own later claims move the claim's last sighting forward, never
+// back, and another namespace's change nothing and learn the holder. An agent's and an environment's claims of one ID
+// are apart.
+func testClaim(t *testing.T, h Harness) {
+	s, clk := open(t, h)
+	t0 := clk.Now()
+	if got := claims(t, s); len(got) != 0 {
+		t.Fatalf("a new store's claims = %+v, want none", got)
+	}
+	mustClaim(t, s, store.ClaimAgent, "agent_1", "team-a", t0, "team-a")
+	mustClaim(t, s, store.ClaimAgent, "agent_1", "team-b", t0.Add(time.Minute), "team-a")
+	mustClaim(t, s, store.ClaimAgent, "agent_1", "team-a", t0.Add(time.Hour), "team-a")
+	// The holder's claim at an earlier time (a leader whose clock lags) leaves the last sighting where it was.
+	mustClaim(t, s, store.ClaimAgent, "agent_1", "team-a", t0.Add(30*time.Minute), "team-a")
+	mustClaim(t, s, store.ClaimAgent, "agent_1", "team-b", t0.Add(2*time.Hour), "team-a")
+	mustClaim(t, s, store.ClaimEnvironment, "agent_1", "team-b", t0.Add(3*time.Hour), "team-b")
+	mustClaim(t, s, store.ClaimEnvironment, "env_1", "team-a", t0.Add(4*time.Hour), "team-a")
+	want := []store.Claim{
+		{Kind: store.ClaimAgent, ID: "agent_1", Namespace: "team-a", FirstSeen: t0, LastSeen: t0.Add(time.Hour)},
+		{Kind: store.ClaimEnvironment, ID: "agent_1", Namespace: "team-b", FirstSeen: t0.Add(3 * time.Hour), LastSeen: t0.Add(3 * time.Hour)},
+		{Kind: store.ClaimEnvironment, ID: "env_1", Namespace: "team-a", FirstSeen: t0.Add(4 * time.Hour), LastSeen: t0.Add(4 * time.Hour)},
+	}
+	if got := claims(t, s); !equalClaims(got, want) {
+		t.Fatalf("claims = %+v, want %+v", got, want)
+	}
+}
+
+// A claim with no ID or namespace, or of a kind the store does not know, is refused and writes nothing.
+func testClaimRefusals(t *testing.T, h Harness) {
+	s, clk := open(t, h)
+	for _, tc := range []struct {
+		kind          store.ClaimKind
+		id, namespace string
+	}{
+		{store.ClaimAgent, "", "team-a"},
+		{store.ClaimAgent, "agent_1", ""},
+		{"", "agent_1", "team-a"},
+		{"vault", "vlt_1", "team-a"},
+	} {
+		if got, err := s.Claim(context.Background(), tc.kind, tc.id, tc.namespace, clk.Now()); err == nil {
+			t.Errorf("Claim(%q, %q, %q) = %q, want a refusal", tc.kind, tc.id, tc.namespace, got)
+		}
+	}
+	if got := claims(t, s); len(got) != 0 {
+		t.Fatalf("claims after refused claims = %+v, want none", got)
+	}
+}
+
+// LapseClaims deletes the claims last seen before its cutoff, and only those, and counts them; the lapsed IDs are free
+// for the next namespace that claims them.
+func testLapseClaims(t *testing.T, h Harness) {
+	s, clk := open(t, h)
+	ctx := context.Background()
+	t0 := clk.Now()
+	mustClaim(t, s, store.ClaimAgent, "agent_old", "team-a", t0, "team-a")
+	mustClaim(t, s, store.ClaimEnvironment, "env_old", "team-a", t0, "team-a")
+	mustClaim(t, s, store.ClaimAgent, "agent_touched", "team-a", t0, "team-a")
+	mustClaim(t, s, store.ClaimAgent, "agent_touched", "team-a", t0.Add(time.Hour), "team-a")
+	mustClaim(t, s, store.ClaimAgent, "agent_edge", "team-a", t0.Add(time.Hour), "team-a")
+	// Another namespace's sighting of an ID does not keep its holder's claim alive.
+	mustClaim(t, s, store.ClaimAgent, "agent_old", "team-b", t0.Add(2*time.Hour), "team-a")
+
+	n, err := s.LapseClaims(ctx, t0.Add(time.Hour))
+	if err != nil || n != 2 {
+		t.Fatalf("LapseClaims = %d, %v; want the 2 claims last seen before the cutoff", n, err)
+	}
+	want := []store.Claim{
+		{Kind: store.ClaimAgent, ID: "agent_edge", Namespace: "team-a", FirstSeen: t0.Add(time.Hour), LastSeen: t0.Add(time.Hour)},
+		{Kind: store.ClaimAgent, ID: "agent_touched", Namespace: "team-a", FirstSeen: t0, LastSeen: t0.Add(time.Hour)},
+	}
+	if got := claims(t, s); !equalClaims(got, want) {
+		t.Fatalf("claims after LapseClaims = %+v, want %+v", got, want)
+	}
+	if n, err := s.LapseClaims(ctx, t0.Add(time.Hour)); err != nil || n != 0 {
+		t.Fatalf("a second LapseClaims = %d, %v; want none", n, err)
+	}
+	mustClaim(t, s, store.ClaimAgent, "agent_old", "team-b", t0.Add(3*time.Hour), "team-b")
 }
 
 // The paused tasks of an archived session are forgotten, with their message IDs, while the context keeps its other
