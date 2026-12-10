@@ -342,6 +342,22 @@ func TestIdleBeforeRunningIsIgnored(t *testing.T) {
 	}
 }
 
+// A turn translates only from its message's echo on: an idle, or another turn's output, that the stream delivers
+// before it is not the turn's, even after a status_running.
+func TestEventsBeforeTheEchoAreNotTheTurns(t *testing.T) {
+	fake := newFake(func(_ string, out Outbound) []Event {
+		if out.Message == nil {
+			return nil
+		}
+		return []Event{running(), say("old work"), idle(stopEndTurn), running(), {Type: evUserMessage, ProcessedAt: processed()},
+			say("real answer"), idle(stopEndTurn)}
+	})
+	task, _ := turn(t, newHandler(t, fake, 0), userText("", "go"))
+	if task.Status.State != a2a.TaskStateCompleted || artifactText(task) != "real answer" {
+		t.Fatalf("turn = %s with %q, want completed with its own answer alone", task.Status.State, artifactText(task))
+	}
+}
+
 func TestKeepaliveDuringSilence(t *testing.T) {
 	var fake *fakeBackend
 	fake = newFake(func(session string, out Outbound) []Event {

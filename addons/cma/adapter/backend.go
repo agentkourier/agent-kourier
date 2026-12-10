@@ -135,6 +135,7 @@ type EventError struct {
 // The event types the adapter acts on.
 const (
 	evUserMessage       = "user.message"
+	evUserInterrupt     = "user.interrupt"
 	evAgentMessage      = "agent.message"
 	evAgentToolUse      = "agent.tool_use"
 	evAgentToolResult   = "agent.tool_result"
@@ -146,6 +147,7 @@ const (
 	evStatusRunning     = "session.status_running"
 	evStatusIdle        = "session.status_idle"
 	evStatusTerminated  = "session.status_terminated"
+	evThreadStatusIdle  = "session.thread_status_idle" // a thread's idle: the primary's, or a child's cross-posted
 	stopEndTurn         = "end_turn"
 	stopRequiresAction  = "requires_action"
 	stopBudgetReached   = "budget_reached"

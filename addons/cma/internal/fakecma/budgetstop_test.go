@@ -14,7 +14,7 @@ import (
 	"github.com/agentkourier/agent-kourier/addons/cma/internal/fakecma"
 )
 
-// seen is what a stream delivered: each event's type, and the text of each agent.message, by its type.
+// seen is what a stream delivered: each event's type, and the text of each agent.message.
 type seen struct{ types, said []string }
 
 // events reads stream on a goroutine of its own until the test ends, so that a test can wait for an event with a
