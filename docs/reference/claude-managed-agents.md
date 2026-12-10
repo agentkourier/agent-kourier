@@ -418,7 +418,8 @@ reads it from the file `CMA_ALLOWLIST_FILE` names, a JSON object of namespaces:
   one of its `vaultIds` are in that namespace's lists. Any namespace may create one; one the allowlist does not name
   gets `IDNotAllowed`. There are no wildcards.
 - A key is a namespace name. Each list is optional, names an ID once, and holds IDs of the shape and length a
-  `ClaudeManagedAgent` may name. The one other key allowed is `agentDefinitions`.
+  `ClaudeManagedAgent` may name. The other keys allowed are `agentDefinitions`, and `agentReferences` and
+  `environmentRefs`, which the add-on checks but does not act on yet.
 - **`agentDefinitions`** lets the namespace's `ClaudeManagedAgent`s define their agent (`spec.agent`); without it they may
   only name one. It has two keys, and no other:
     - `models`, required: the model IDs a defined agent may run on, `1` to `64`<!--addon-limit:cma.allowlist-models-->,

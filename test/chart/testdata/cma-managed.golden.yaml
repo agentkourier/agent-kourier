@@ -57,7 +57,7 @@ subjects:
 ---
 apiVersion: v1
 data:
-  allowlist.json: '{"team-a":{"agentIds":["agent_0123456789"],"environmentIds":["env_0123456789"],"vaultIds":["vlt_0123456789"]},"team-b":{"agentIds":["agent_abcdef","agent_fedcba"],"environmentIds":["env_abcdef"]}}'
+  allowlist.json: '{"team-a":{"agentIds":["agent_0123456789"],"environmentIds":["env_0123456789"],"vaultIds":["vlt_0123456789"]},"team-b":{"agentIds":["agent_abcdef","agent_fedcba"],"agentReferences":{"mcpServerHosts":["mcp.example.com"],"models":["claude-sonnet-5-5"]},"environmentIds":["env_abcdef"],"environmentRefs":[{"name":"shared","namespace":"platform"}]}}'
 kind: ConfigMap
 metadata:
   labels:

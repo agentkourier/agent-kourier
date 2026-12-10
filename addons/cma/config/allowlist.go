@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -30,30 +31,52 @@ const (
 	// maxAllowlistBytes is the largest allowlist file read, 1 MiB, which is also the most a ConfigMap may hold
 	// (Kubernetes's documentation).
 	maxAllowlistBytes = 1 << 20
-	// maxAllowlistModels is the most model IDs one namespace's agentDefinitions may name; it must name at least one.
+	// maxAllowlistModels is the most model IDs one namespace's agentDefinitions, or its agentReferences, may name; each must
+	// name at least one.
 	maxAllowlistModels = 64
-	// maxAllowlistMCPHosts is the most MCP server hosts one namespace's agentDefinitions may name.
+	// maxAllowlistMCPHosts is the most MCP server hosts one namespace's agentDefinitions, or its agentReferences, may name.
 	maxAllowlistMCPHosts = 64
 	// maxHostLength is the most characters of a DNS name (RFC 1035), and so of an MCP server host.
 	maxHostLength = 253
+	// maxAllowlistEnvironmentRefs is the most Environments that one namespace's environmentRefs may name, each in another
+	// namespace.
+	maxAllowlistEnvironmentRefs = 64
+	// maxResourceNameLength is the most characters of a Kubernetes object's name, a DNS-1123 subdomain, and so of the name of
+	// an environmentRefs entry.
+	maxResourceNameLength = 253
 )
 
 // hostPattern is the shape of an MCP server host: a lower-case DNS name, labels of 1 to 63 letters, digits and '-' that
 // start and end with a letter or digit, joined by dots. It has no scheme, port, path, trailing dot or wildcard.
 const hostPattern = `^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?(\.[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)*$`
 
+// resourceNamePattern is the shape of a Kubernetes object's name, a DNS-1123 subdomain: lower-case letters, digits, '-' and
+// '.', in labels that start and end with a letter or digit, joined by dots. Unlike a host's, a label may pass 63 characters.
+const resourceNamePattern = `^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
+
 // AllowlistReloadInterval is how often Watch re-reads the allowlist file, as the kit re-reads the token file.
 const AllowlistReloadInterval = 5 * time.Second
 
-// The keys of a namespace's entry in the allowlist file, and of its agentDefinitions.
+// The keys of a namespace's entry in the allowlist file, of its agentDefinitions and agentReferences, and of an entry of its
+// environmentRefs.
 const (
 	agentIDsKey         = "agentIds"
 	environmentIDsKey   = "environmentIds"
 	vaultIDsKey         = "vaultIds"
 	agentDefinitionsKey = "agentDefinitions"
+	agentReferencesKey  = "agentReferences"
+	environmentRefsKey  = "environmentRefs"
 	modelsKey           = "models"
 	mcpServerHostsKey   = "mcpServerHosts"
+	refNamespaceKey     = "namespace"
+	refNameKey          = "name"
 )
+
+// entryKeys are the keys a namespace's entry may have.
+var entryKeys = []string{agentIDsKey, environmentIDsKey, vaultIDsKey, agentDefinitionsKey, agentReferencesKey, environmentRefsKey}
+
+// entryKeysText names entryKeys in a refusal.
+const entryKeysText = "agentIds, environmentIds, vaultIds, agentDefinitions, agentReferences and environmentRefs"
 
 // listShape is what one list of a namespace's entry may hold: how many entries, and what each must be. Each entry has
 // the shape and the most characters that a ClaudeManagedAgent's field of that kind may have (package v1alpha1; for a
@@ -77,7 +100,7 @@ var idShapes = map[string]listShape{
 		"a vault ID: vlt_ and then letters and digits"},
 }
 
-// The shapes of agentDefinitions' two lists.
+// The shapes of the two lists of agentDefinitions, and of agentReferences.
 var (
 	modelsShape = listShape{maxAllowlistModels, "model IDs", regexp.MustCompile(v1alpha1.ModelIDPattern), v1alpha1.MaxModelIDLength,
 		"a model ID: lower-case letters, digits, '.' and '-', starting with a letter or digit"}
@@ -85,19 +108,37 @@ var (
 		"a host name: a lower-case DNS name, with no scheme, port, path or wildcard"}
 )
 
+// resourceNameRE is resourceNamePattern compiled.
+var resourceNameRE = regexp.MustCompile(resourceNamePattern)
+
+// objectRef names a Kubernetes object by its namespace and name.
+type objectRef struct{ namespace, name string }
+
+// compareRefs orders references by namespace and then name.
+func compareRefs(a, b objectRef) int {
+	return cmp.Or(strings.Compare(a.namespace, b.namespace), strings.Compare(a.name, b.name))
+}
+
 // Namespace is what the ClaudeManagedAgents of one namespace may name: the CMA agents, environments and vaults the
-// operator allows it, and whether they may define an agent, with which models and which MCP server hosts. Each list is
-// sorted, since its order in the file means nothing.
+// operator allows it; whether they may define an agent, and whether they may reference one, each with which models and
+// which MCP server hosts; and the Environments, each in another namespace, that environmentRefs names. Each list is sorted,
+// since its order in the file means nothing.
 type Namespace struct {
 	agents, environments, vaults []string
 	// models and mcpHosts are the lists of the entry's agentDefinitions, both empty without it; with it, models never is.
 	models, mcpHosts []string
+	// refModels and refMCPHosts are the lists of the entry's agentReferences, both empty without it; with it, refModels
+	// never is.
+	refModels, refMCPHosts []string
+	// envRefs are the entry's environmentRefs, sorted by compareRefs.
+	envRefs []objectRef
 }
 
-// equal reports whether n and o allow the same IDs, and the same definitions.
+// equal reports whether n and o allow the same IDs, the same definitions and the same references.
 func (n Namespace) equal(o Namespace) bool {
 	return slices.Equal(n.agents, o.agents) && slices.Equal(n.environments, o.environments) && slices.Equal(n.vaults, o.vaults) &&
-		slices.Equal(n.models, o.models) && slices.Equal(n.mcpHosts, o.mcpHosts)
+		slices.Equal(n.models, o.models) && slices.Equal(n.mcpHosts, o.mcpHosts) &&
+		slices.Equal(n.refModels, o.refModels) && slices.Equal(n.refMCPHosts, o.refMCPHosts) && slices.Equal(n.envRefs, o.envRefs)
 }
 
 // AllowsAgent reports whether the namespace may name the CMA agent id.
@@ -122,6 +163,28 @@ func (n Namespace) AllowsModel(id string) bool { return slices.Contains(n.models
 // Otherwise the match is exact, and a subdomain of a listed host is not allowed.
 func (n Namespace) AllowsMCPHost(host string) bool {
 	return slices.Contains(n.mcpHosts, asciiLower(host))
+}
+
+// AllowsReferences reports whether the namespace may reference its agents (the entry has agentReferences): name, in
+// spec.agentRef, an agent that a managed resource holds, whose model AllowsReferenceModel allows and whose MCP servers'
+// hosts AllowsReferenceMCPHost allows. Its bounds are apart from agentDefinitions': a namespace may have either, or both.
+func (n Namespace) AllowsReferences() bool { return len(n.refModels) > 0 }
+
+// AllowsReferenceModel reports whether an agent the namespace references may use the model id, exactly as the allowlist
+// names it.
+func (n Namespace) AllowsReferenceModel(id string) bool { return slices.Contains(n.refModels, id) }
+
+// AllowsReferenceMCPHost reports whether an agent the namespace references may name an MCP server at host, matched as
+// AllowsMCPHost matches one.
+func (n Namespace) AllowsReferenceMCPHost(host string) bool {
+	return slices.Contains(n.refMCPHosts, asciiLower(host))
+}
+
+// AllowsEnvironmentRef reports whether the entry's environmentRefs lists the Environment name in namespace, exactly: a
+// Kubernetes name has no case to fold. It never lists one in the entry's own namespace, which the parser refuses: the
+// namespace writes its own Environments' external names, so a grant by name would let it pick the ID.
+func (n Namespace) AllowsEnvironmentRef(namespace, name string) bool {
+	return slices.Contains(n.envRefs, objectRef{namespace: namespace, name: name})
 }
 
 // asciiLower is s with 'A' to 'Z' mapped to 'a' to 'z', and every other character, Unicode letters included, kept.
@@ -156,10 +219,11 @@ func (e Entries) equal(o Entries) bool {
 
 // Allowlist is the operator's allowlist, read from the file CMA_ALLOWLIST_FILE names: a JSON object whose keys are
 // namespaces and whose values are objects with any of the keys agentIds, environmentIds and vaultIds, each a list of
-// IDs, as in {"team-a": {"agentIds": ["agent_…"], "environmentIds": ["env_…"], "vaultIds": ["vlt_…"]}}, and
-// agentDefinitions, an object of models, a list of model IDs, and mcpServerHosts, a list of host names, as in
-// {"agentDefinitions": {"models": ["claude-…"], "mcpServerHosts": ["mcp.example.com"]}}. Any other key is refused, as are a
-// namespace or a list's entry named twice. Watch re-reads it.
+// IDs, as in {"team-a": {"agentIds": ["agent_…"], "environmentIds": ["env_…"], "vaultIds": ["vlt_…"]}};
+// agentDefinitions and agentReferences, each an object of models, a list of model IDs, and mcpServerHosts, a list of host
+// names, as in {"agentDefinitions": {"models": ["claude-…"], "mcpServerHosts": ["mcp.example.com"]}}; and environmentRefs,
+// a list of objects of namespace and name, as in {"environmentRefs": [{"namespace": "platform", "name": "shared"}]}, none in
+// the entry's own namespace. Any other key is refused, as are a namespace or a list's entry named twice. Watch re-reads it.
 //
 // An error about the file never shows what it holds: a namespace, a key or a list's entry is named by its position in the
 // file, counting from 1, and a syntax error by its byte offset, so that a credential pasted into the file stays out of the log.
@@ -298,7 +362,7 @@ func parseAllowlist(content []byte) (Entries, error) {
 		case dup:
 			return Entries{}, fmt.Errorf("the allowlist's namespace %d repeats namespace %d", i, first)
 		}
-		ns, err := parseNamespace(i, raw)
+		ns, err := parseNamespace(i, name, raw)
 		if err != nil {
 			return Entries{}, err
 		}
@@ -318,17 +382,17 @@ func parseAllowlist(content []byte) (Entries, error) {
 	return Entries{namespaces: namespaces}, nil
 }
 
-// parseNamespace parses the entry, raw, of the allowlist's namespace at position i. The decoder has checked that raw is
-// valid JSON.
-func parseNamespace(i int, raw json.RawMessage) (Namespace, error) {
+// parseNamespace parses the entry, raw, of the allowlist's namespace name at position i. The decoder has checked that raw
+// is valid JSON.
+func parseNamespace(i int, name string, raw json.RawMessage) (Namespace, error) {
 	fields, ok := object(raw)
 	if !ok {
-		return Namespace{}, fmt.Errorf("the allowlist's namespace %d is not an object of agentIds, environmentIds, vaultIds and agentDefinitions", i)
+		return Namespace{}, fmt.Errorf("the allowlist's namespace %d is not an object of %s", i, entryKeysText)
 	}
 	// encoding/json matches a struct's keys in any case, so the keys are checked here, exactly.
 	for key := range fields {
-		if key != agentIDsKey && key != environmentIDsKey && key != vaultIDsKey && key != agentDefinitionsKey {
-			return Namespace{}, fmt.Errorf("the allowlist's namespace %d has a key other than agentIds, environmentIds, vaultIds and agentDefinitions", i)
+		if !slices.Contains(entryKeys, key) {
+			return Namespace{}, fmt.Errorf("the allowlist's namespace %d has a key other than %s", i, entryKeysText)
 		}
 	}
 	var ns Namespace
@@ -348,28 +412,43 @@ func parseNamespace(i int, raw json.RawMessage) (Namespace, error) {
 		}
 		*f.into = ids
 	}
-	if raw, ok := fields[agentDefinitionsKey]; ok {
+	for _, f := range []struct {
+		key              string
+		models, mcpHosts *[]string
+	}{
+		{agentDefinitionsKey, &ns.models, &ns.mcpHosts}, {agentReferencesKey, &ns.refModels, &ns.refMCPHosts},
+	} {
+		raw, ok := fields[f.key]
+		if !ok {
+			continue
+		}
 		var err error
-		if ns.models, ns.mcpHosts, err = parseDefinitions(raw); err != nil {
+		if *f.models, *f.mcpHosts, err = parseDefinitions(f.key, raw); err != nil {
+			return Namespace{}, fmt.Errorf("the allowlist's namespace %d: %w", i, err)
+		}
+	}
+	if raw, ok := fields[environmentRefsKey]; ok {
+		var err error
+		if ns.envRefs, err = parseEnvironmentRefs(name, raw); err != nil {
 			return Namespace{}, fmt.Errorf("the allowlist's namespace %d: %w", i, err)
 		}
 	}
 	return ns, nil
 }
 
-// parseDefinitions parses a namespace's agentDefinitions, raw: an object of models, 1 to maxAllowlistModels model IDs,
-// and mcpServerHosts, at most maxAllowlistMCPHosts host names, which may be absent.
-func parseDefinitions(raw json.RawMessage) (models, mcpHosts []string, err error) {
+// parseDefinitions parses a namespace's agentDefinitions or agentReferences, raw, under key: an object of models, 1 to
+// maxAllowlistModels model IDs, and mcpServerHosts, at most maxAllowlistMCPHosts host names, which may be absent.
+func parseDefinitions(key string, raw json.RawMessage) (models, mcpHosts []string, err error) {
 	fields, ok := object(raw)
 	if !ok {
-		return nil, nil, fmt.Errorf("%s is not an object of models and mcpServerHosts", agentDefinitionsKey)
+		return nil, nil, fmt.Errorf("%s is not an object of models and mcpServerHosts", key)
 	}
-	for key := range fields {
-		if key != modelsKey && key != mcpServerHostsKey {
-			return nil, nil, fmt.Errorf("%s has a key other than models and mcpServerHosts", agentDefinitionsKey)
+	for k := range fields {
+		if k != modelsKey && k != mcpServerHostsKey {
+			return nil, nil, fmt.Errorf("%s has a key other than models and mcpServerHosts", key)
 		}
 	}
-	const modelsAt, hostsAt = agentDefinitionsKey + "." + modelsKey, agentDefinitionsKey + "." + mcpServerHostsKey
+	modelsAt, hostsAt := key+"."+modelsKey, key+"."+mcpServerHostsKey
 	if raw, ok := fields[modelsKey]; ok {
 		if models, err = parseList(modelsAt, raw, modelsShape); err != nil {
 			return nil, nil, err
@@ -384,6 +463,87 @@ func parseDefinitions(raw json.RawMessage) (models, mcpHosts []string, err error
 		}
 	}
 	return models, mcpHosts, nil
+}
+
+// parseEnvironmentRefs parses the environmentRefs, raw, of the allowlist's namespace own: a list of at most
+// maxAllowlistEnvironmentRefs objects, each of a namespace, a namespace name other than own, and a name, a Kubernetes
+// object's name, and none named twice. A refusal names an entry by its position and never shows it. The list it returns
+// is sorted by compareRefs.
+func parseEnvironmentRefs(own string, raw json.RawMessage) ([]objectRef, error) {
+	var list []json.RawMessage
+	if err := json.Unmarshal(raw, &list); err != nil {
+		return nil, fmt.Errorf("%s is not a list of objects of namespace and name", environmentRefsKey)
+	}
+	if len(list) > maxAllowlistEnvironmentRefs {
+		return nil, fmt.Errorf("%s names %d environments, and a namespace may name at most %d", environmentRefsKey, len(list), maxAllowlistEnvironmentRefs)
+	}
+	refs := make([]objectRef, 0, len(list))
+	seen := make(map[objectRef]int, len(list))
+	for i, raw := range list {
+		at := fmt.Sprintf("%s entry %d", environmentRefsKey, i+1)
+		ref, err := parseEnvironmentRef(at, raw)
+		if err != nil {
+			return nil, err
+		}
+		if ref.namespace == own {
+			return nil, fmt.Errorf("%s names the namespace's own namespace", at)
+		}
+		if first, ok := seen[ref]; ok {
+			return nil, fmt.Errorf("%s repeats entry %d", at, first)
+		}
+		seen[ref] = i + 1
+		refs = append(refs, ref)
+	}
+	slices.SortFunc(refs, compareRefs)
+	return refs, nil
+}
+
+// parseEnvironmentRef parses raw, the environmentRefs entry that at names in a refusal.
+func parseEnvironmentRef(at string, raw json.RawMessage) (objectRef, error) {
+	fields, ok := object(raw)
+	if !ok {
+		return objectRef{}, fmt.Errorf("%s is not an object of namespace and name", at)
+	}
+	for key := range fields {
+		if key != refNamespaceKey && key != refNameKey {
+			return objectRef{}, fmt.Errorf("%s has a key other than namespace and name", at)
+		}
+	}
+	namespace, err := refField(at, fields, refNamespaceKey)
+	if err != nil {
+		return objectRef{}, err
+	}
+	if !namespaceName(namespace) {
+		return objectRef{}, fmt.Errorf("%s's namespace is not a namespace name: lowercase letters, digits and '-', at most 63, "+
+			"starting and ending with a letter or digit", at)
+	}
+	name, err := refField(at, fields, refNameKey)
+	if err != nil {
+		return objectRef{}, err
+	}
+	switch {
+	case len(name) > maxResourceNameLength:
+		return objectRef{}, fmt.Errorf("%s's name is longer than %d characters", at, maxResourceNameLength)
+	case !resourceNameRE.MatchString(name):
+		return objectRef{}, fmt.Errorf("%s's name is not a resource name: lower-case letters, digits, '-' and '.', "+
+			"starting and ending with a letter or digit", at)
+	}
+	return objectRef{namespace: namespace, name: name}, nil
+}
+
+// refField is the string under key of fields, the environmentRefs entry that at names; it is refused when it is not a
+// string, or is absent, null or empty.
+func refField(at string, fields map[string]json.RawMessage, key string) (string, error) {
+	var value string
+	if raw, ok := fields[key]; ok {
+		if err := json.Unmarshal(raw, &value); err != nil {
+			return "", fmt.Errorf("%s's %s is not a string", at, key)
+		}
+	}
+	if value == "" {
+		return "", fmt.Errorf("%s has no %s", at, key)
+	}
+	return value, nil
 }
 
 // object decodes raw, valid JSON, as an object, and reports whether it is one: null is not.

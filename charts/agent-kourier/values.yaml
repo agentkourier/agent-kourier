@@ -570,7 +570,8 @@ addons:
       # left out may still create one, which is not served. Required, with at least one namespace, when enabled. A key is a
       # namespace name; each list is optional and names an ID once, at most 64 of them, each ID of the shape a ClaudeManagedAgent's
       # must have (agent_, env_ or vlt_ and then letters and digits, at most 128 characters); at most 500 namespaces; no other key
-      # but agentDefinitions, below (the values schema refuses each of these, as the add-on does at start). No wildcards.
+      # but agentDefinitions, agentReferences and environmentRefs, below (the values schema refuses each of these, as the add-on
+      # does at start). No wildcards.
       # An entry may also carry agentDefinitions, which lets that namespace's ClaudeManagedAgents define their agent in the resource
       # (spec.agent) rather than name one made in the Claude console (spec.agentId), within two bounds:
       #   team-a: {environmentIds: [env_011...], agentDefinitions: {models: [claude-sonnet-5-5], mcpServerHosts: [mcp.example.com]}}
@@ -581,6 +582,18 @@ addons:
       # match. With none, it may name no MCP server. A defined agent needs no agentIds; its
       # environmentId and vaultIds are checked against the entry's lists as any other's. An entry without agentDefinitions may not
       # define agents.
+      # An entry may also carry agentReferences, an object of models and mcpServerHosts with the same rules for each list as
+      # agentDefinitions (models required, 1 to 64; mcpServerHosts optional, at most 64), apart from it: an entry may have either
+      # or both, and each list allows only what its own key names.
+      #   team-a: {agentReferences: {models: [claude-sonnet-5-5], mcpServerHosts: [mcp.example.com]}}
+      # And environmentRefs, a list of Environments by namespace and name:
+      #   team-a: {environmentRefs: [{namespace: platform, name: shared}]}
+      # At most 64, none named twice, each with both keys and no other: namespace is a namespace name, and name a Kubernetes
+      # object's name, at most 253 characters of lower-case letters, digits, '-' and '.', in labels that start and end with a
+      # letter or digit. An entry that names the namespace's own namespace is refused too: the values schema cannot state this
+      # rule, so the render refuses it, naming the namespace key and the entry's position, and the add-on refuses it in a file
+      # written by hand. The add-on reads and checks agentReferences and environmentRefs, at start and on each reload, but serves
+      # no ClaudeManagedAgent through them yet.
       # The file is this map as JSON, at most 1 MiB, which no setting changes: past it the add-on does not start, and Kubernetes
       # refuses a ConfigMap whose data passes 1 MiB (a Kubernetes rule, not checked here against Kubernetes). IDs of 30 characters
       # make about 6.2 KiB of JSON for a namespace that names 64 of each kind, so about 160 such namespaces reach 1 MiB. An edit needs
