@@ -104,8 +104,9 @@ func TestADefinedAgentIsMadeAndServed(t *testing.T) {
 		t.Fatalf("agent %+v, want the spec's, named after its object, tagged with the install", agent)
 	}
 	status := cluster.status("team-a", "one")
-	if status["agentId"] != agent.ID || status["agentVersion"] != int64(1) && status["agentVersion"] != float64(1) {
-		t.Fatalf("status %v, want agentId %s and agentVersion 1", status, agent.ID)
+	if status["agentId"] != agent.ID || status["environmentId"] != "env_a" ||
+		status["agentVersion"] != int64(1) && status["agentVersion"] != float64(1) {
+		t.Fatalf("status %v, want agentId %s, environmentId env_a and agentVersion 1", status, agent.ID)
 	}
 	if got := wait(t, send(m.client(t, "team-a/one", tokenA), "c1", "hello")); got.state != a2a.TaskStateCompleted || got.text != "echo: hello" {
 		t.Fatalf("turn = %+v, want completed with the echo", got)
@@ -253,8 +254,8 @@ func TestASwitchToAndFromADefinedAgentRetiresItsSessions(t *testing.T) {
 	cluster := newFakeCluster(t, cmaObject("team-a", "one", t0, "agent_a1", "env_a", tokenA))
 	m := runDefining(t, managedEnv(t, definingAllowlist), cma, cluster)
 	cluster.waitCondition(t, "team-a", "one", agents.ConditionReady, "True", agents.ReasonServed)
-	if got := cluster.status("team-a", "one")["agentId"]; got != "agent_a1" {
-		t.Fatalf("status.agentId %v, want the spec's agent_a1", got)
+	if st := cluster.status("team-a", "one"); st["agentId"] != "agent_a1" || st["environmentId"] != "env_a" {
+		t.Fatalf("status %v, want the spec's agent_a1 and env_a", st)
 	}
 	if cluster.condition("team-a", "one", agents.ConditionSynced) != nil {
 		t.Fatal("a named agent has a Synced condition")

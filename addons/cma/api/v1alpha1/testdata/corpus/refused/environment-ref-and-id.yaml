@@ -1,0 +1,14 @@
+# refused at: spec.environmentId
+# both environmentId and environmentRef
+apiVersion: cma.agentkourier.dev/v1alpha1
+kind: ClaudeManagedAgent
+metadata:
+  name: environment-ref-and-id
+  namespace: team-a
+spec:
+  agentId: agent_011CZkYpogX7uDKUyvBTophP
+  environmentId: env_011CZkZ9X2dpNyB7HsEFoRfW
+  environmentRef:
+    name: flatcar-sre
+  callerTokenDigests:
+    - sha256:de7b3ff4fe2c0d2f03e9077723f14a24911c1e6a4a849da8c49ac54699ab8d25
