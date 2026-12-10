@@ -7,16 +7,22 @@
 // the owner that created them, as the kit keeps them, and a call without an authenticated caller is refused; each
 // session is its owner's context's ref.
 //
-// The store keeps no tables of its own: the kit's migrations make them all. A database an earlier build of the adapter
-// wrote, which kept the sessions in a table of the adapter's (context_sessions) and its migrations in a version table
-// (schema_migrations) this build never makes, is refused at the open, by either table, before anything is written
-// (ErrEarlierLayout).
+// Beside the kit's tables, the store keeps one of its own, the claims of Claude Managed Agents IDs (Claim): each ID is
+// held by the one namespace that claimed it first. Its migrations run after the kit's and are recorded in a version
+// table of the store's own (cma_schema_migrations).
+//
+// A database the adapter's builds before the kit wrote, which kept the sessions in a table of the adapter's
+// (context_sessions) and its migrations in a version table (schema_migrations) this build never makes, is refused at
+// the open, by either table, before anything is written (ErrEarlierLayout). Builds since the kit that keep no table of
+// their own refuse the same two tables and ignore the rest, so they still open a database this build migrated.
 package store
 
 import (
 	"context"
+	"embed"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"strings"
 	"time"
@@ -69,6 +75,30 @@ var _ taskstore.Store = (*Store)(nil)
 func newStore(db *kitstore.DB, opts Options) *Store {
 	return &Store{Store: kitstore.NewStore(db, kitstore.TaskOptions{Now: opts.Now})}
 }
+
+// migrationFiles are the store's migrations, one directory per backend, which run after the kit's.
+//
+//go:embed migrations/sqlite/*.sql migrations/postgres/*.sql
+var migrationFiles embed.FS
+
+// versionTable records the store's migrations. It is not the kit's default, schema_migrations: the open of this build
+// and of every earlier one refuses a database that has that table, as an earlier layout's (refuseEarlierLayout).
+const versionTable = "cma_schema_migrations"
+
+// migrate applies the store's pending migrations of the backend whose files are in dir to db, which the kit opened.
+func migrate(ctx context.Context, db *kitstore.DB, dir string) error {
+	sub, err := fs.Sub(migrationFiles, dir)
+	if err != nil {
+		return err
+	}
+	return db.Migrate(ctx, sub)
+}
+
+// The queries refuseEarlierLayout runs on each backend: whether the database has a table of the earlier layout's.
+const (
+	sqliteEarlierLayout   = `SELECT COUNT(*) > 0 FROM sqlite_master WHERE type = 'table' AND name IN ('context_sessions', 'schema_migrations')`
+	postgresEarlierLayout = `SELECT to_regclass('context_sessions') IS NOT NULL OR to_regclass('schema_migrations') IS NOT NULL`
+)
 
 // refuseEarlierLayout is the open's kitstore.Options Prepare: it refuses a database that has a table of the earlier
 // layout's (its sessions table, or its version table), found by exists, before the kit's migrations write anything.
