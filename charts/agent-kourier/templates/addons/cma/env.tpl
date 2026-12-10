@@ -54,6 +54,14 @@ egress:
 {{- if not $cma.managedAgents.allowlist -}}
 {{- fail "addons.cma.managedAgents.enabled needs addons.cma.managedAgents.allowlist: the namespaces whose ClaudeManagedAgents the add-on may serve, each with the CMA agent, environment and vault IDs they may name. With none, it would serve no ClaudeManagedAgent" -}}
 {{- end -}}
+{{- /* The add-on refuses an environmentRefs entry in the entry's own namespace, which the values schema cannot state. */ -}}
+{{- range $ns, $entry := $cma.managedAgents.allowlist -}}
+{{- range $i, $ref := ($entry | default dict).environmentRefs -}}
+{{- if eq (toString $ref.namespace) $ns -}}
+{{- fail (printf "addons.cma.managedAgents.allowlist.%s.environmentRefs entry %d names %s, the entry's own namespace: a namespace writes the external names of its own Environments, so the add-on refuses to grant one by name. Remove the entry" $ns (add1 $i) $ns) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- if not (include "agentkourier.addon.cma.legacy" .) -}}
 {{- if $cma.auth.tokenSecret.name -}}
 {{- fail "addons.cma.auth.tokenSecret is for the single agent (addons.cma.agentId), and managed agents serve none here: a ClaudeManagedAgent's callers are the token digests in its spec, so the add-on would never read the Secret. Remove addons.cma.auth.tokenSecret.name, or set the single agent" -}}

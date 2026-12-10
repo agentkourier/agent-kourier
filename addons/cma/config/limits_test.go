@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"testing"
 
@@ -39,6 +40,8 @@ func TestAllowlistLimitsPage(t *testing.T) {
 	limitsdoc.Count(t, "cma.allowlist-model-id-length", v1alpha1.MaxModelIDLength)
 	limitsdoc.Count(t, "cma.allowlist-mcp-hosts", maxAllowlistMCPHosts)
 	limitsdoc.Count(t, "cma.allowlist-host-length", maxHostLength)
+	limitsdoc.Count(t, "cma.allowlist-environment-refs", maxAllowlistEnvironmentRefs)
+	limitsdoc.Count(t, "cma.allowlist-resource-name-length", maxResourceNameLength)
 }
 
 // TestChartVaultLimit holds the chart's schema to the add-on's limit: addons.cma.vaultIds has maxItems maxVaultIDs, so
@@ -97,7 +100,7 @@ type idList struct {
 	} `json:"items"`
 }
 
-// definitionsSchema is the schema of an allowlist entry's agentDefinitions.
+// definitionsSchema is the schema of an allowlist entry's agentDefinitions, and of its agentReferences.
 type definitionsSchema struct {
 	Type                 string            `json:"type"`
 	AdditionalProperties json.RawMessage   `json:"additionalProperties"`
@@ -108,8 +111,10 @@ type definitionsSchema struct {
 // TestChartManagedAgentsLimits holds the chart's schema for addons.cma.managedAgents to the add-on's limits, so that a render refuses
 // what the add-on would refuse at start: maxAgents and maxRunningTurnsPerAgent from 1 to their ceilings, and the allowlist's most
 // namespaces, IDs of a kind per namespace, and each ID's shape and length, those of a ClaudeManagedAgent's IDs (package v1alpha1),
-// and an entry's agentDefinitions: no key but models, required with 1 to maxAllowlistModels model IDs, and mcpServerHosts, with
-// at most maxAllowlistMCPHosts hosts, each list unique and each entry of the parser's shape and length. The allowlist file's
+// an entry's agentDefinitions and agentReferences: no key but models, required with 1 to maxAllowlistModels model IDs, and
+// mcpServerHosts, with at most maxAllowlistMCPHosts hosts, each list unique and each entry of the parser's shape and length; and its
+// environmentRefs: at most maxAllowlistEnvironmentRefs, unique, each of a namespace and a name, both required, of the parser's
+// shapes and lengths. The allowlist file's
 // size, 1 MiB, is not a rule the schema can state; the chart's values comment says it. It also holds the defaults that
 // values.yaml writes for the two integer settings to the add-on's.
 func TestChartManagedAgentsLimits(t *testing.T) {
@@ -124,7 +129,10 @@ func TestChartManagedAgentsLimits(t *testing.T) {
 									MaxAgents       bounds `json:"maxAgents"`
 									MaxRunningTurns bounds `json:"maxRunningTurnsPerAgent"`
 									Allowlist       struct {
-										MaxProperties        *int `json:"maxProperties"`
+										MaxProperties *int `json:"maxProperties"`
+										PropertyNames struct {
+											Pattern string `json:"pattern"`
+										} `json:"propertyNames"`
 										AdditionalProperties struct {
 											Properties map[string]json.RawMessage `json:"properties"`
 										} `json:"additionalProperties"`
@@ -177,10 +185,12 @@ func TestChartManagedAgentsLimits(t *testing.T) {
 			t.Errorf("values.schema.json addons.cma.managedAgents.allowlist.*.%s.items.maxLength = %v, want %d (v1alpha1.MaxIDLength)", key, deref(got), v1alpha1.MaxIDLength)
 		}
 	}
-	if len(entry) != 4 {
-		t.Errorf("values.schema.json addons.cma.managedAgents.allowlist entries have %d keys, want the four the add-on reads", len(entry))
+	if len(entry) != 6 {
+		t.Errorf("values.schema.json addons.cma.managedAgents.allowlist entries have %d keys, want the six the add-on reads", len(entry))
 	}
-	chartDefinitionsLimits(t, entry[agentDefinitionsKey])
+	chartDefinitionsLimits(t, agentDefinitionsKey, entry[agentDefinitionsKey])
+	chartDefinitionsLimits(t, agentReferencesKey, entry[agentReferencesKey])
+	chartEnvironmentRefsLimits(t, entry[environmentRefsKey], m.Allowlist.PropertyNames.Pattern)
 
 	c, err := parse(env(nil))
 	if err != nil {
@@ -199,10 +209,11 @@ func TestChartManagedAgentsLimits(t *testing.T) {
 	}
 }
 
-// chartDefinitionsLimits holds raw, the schema of an allowlist entry's agentDefinitions, to the parser's rules.
-func chartDefinitionsLimits(t *testing.T, raw json.RawMessage) {
+// chartDefinitionsLimits holds raw, the schema of an allowlist entry's key, agentDefinitions or agentReferences, to the parser's
+// rules.
+func chartDefinitionsLimits(t *testing.T, key string, raw json.RawMessage) {
 	t.Helper()
-	const at = "values.schema.json addons.cma.managedAgents.allowlist.*." + agentDefinitionsKey
+	at := "values.schema.json addons.cma.managedAgents.allowlist.*." + key
 	var d definitionsSchema
 	if err := json.Unmarshal(raw, &d); err != nil {
 		t.Fatalf("%s: %v, want a schema", at, err)
@@ -245,6 +256,74 @@ func chartDefinitionsLimits(t *testing.T, raw json.RawMessage) {
 		}
 		if got := list.Items.MaxLength; deref(got) != tc.length {
 			t.Errorf("%s.%s.items.maxLength = %v, want %d (%s)", at, tc.key, deref(got), tc.length, tc.lengthName)
+		}
+	}
+}
+
+// chartEnvironmentRefsLimits holds raw, the schema of an allowlist entry's environmentRefs, to the parser's rules: at most
+// maxAllowlistEnvironmentRefs entries, none twice, each an object of a namespace, of the shape of the allowlist's namespace
+// names (namespacePattern, the schema's propertyNames for them) and at most 63 characters, and a name of resourceNamePattern
+// and at most maxResourceNameLength characters, both required and no other key.
+func chartEnvironmentRefsLimits(t *testing.T, raw json.RawMessage, namespacePattern string) {
+	t.Helper()
+	const at = "values.schema.json addons.cma.managedAgents.allowlist.*." + environmentRefsKey
+	type field struct {
+		Type      string `json:"type"`
+		Pattern   string `json:"pattern"`
+		MaxLength *int   `json:"maxLength"`
+	}
+	var s struct {
+		Type        string `json:"type"`
+		MaxItems    *int   `json:"maxItems"`
+		UniqueItems bool   `json:"uniqueItems"`
+		Items       struct {
+			Type                 string           `json:"type"`
+			AdditionalProperties json.RawMessage  `json:"additionalProperties"`
+			Required             []string         `json:"required"`
+			Properties           map[string]field `json:"properties"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(raw, &s); err != nil {
+		t.Fatalf("%s: %v, want a schema", at, err)
+	}
+	if s.Type != "array" || !s.UniqueItems || deref(s.MaxItems) != maxAllowlistEnvironmentRefs {
+		t.Errorf("%s is type %q, uniqueItems %v, maxItems %v; want a unique array of at most %d (maxAllowlistEnvironmentRefs)",
+			at, s.Type, s.UniqueItems, deref(s.MaxItems), maxAllowlistEnvironmentRefs)
+	}
+	if s.Items.Type != "object" || string(s.Items.AdditionalProperties) != "false" {
+		t.Errorf("%s.items is type %q with additionalProperties %s, want an object with no other key", at, s.Items.Type, s.Items.AdditionalProperties)
+	}
+	if !slices.Equal(slices.Sorted(slices.Values(s.Items.Required)), []string{refNameKey, refNamespaceKey}) {
+		t.Errorf("%s.items.required = %v, want [%s %s]", at, s.Items.Required, refNamespaceKey, refNameKey)
+	}
+	if len(s.Items.Properties) != 2 {
+		t.Errorf("%s.items has %d keys, want namespace and name", at, len(s.Items.Properties))
+	}
+	for _, tc := range []struct {
+		key, pattern, patternName string
+		length                    int
+		lengthName                string
+	}{
+		{refNamespaceKey, namespacePattern, "the allowlist's propertyNames", 63, "a namespace name's"},
+		{refNameKey, resourceNamePattern, "resourceNamePattern", maxResourceNameLength, "maxResourceNameLength"},
+	} {
+		f, ok := s.Items.Properties[tc.key]
+		switch {
+		case !ok:
+			t.Errorf("%s.items has no %s", at, tc.key)
+		case f.Type != "string" || f.Pattern != tc.pattern || deref(f.MaxLength) != tc.length:
+			t.Errorf("%s.items.%s is type %q, pattern %q, maxLength %v; want a string of %q (%s), at most %d (%s)",
+				at, tc.key, f.Type, f.Pattern, deref(f.MaxLength), tc.pattern, tc.patternName, tc.length, tc.lengthName)
+		}
+	}
+	if namespacePattern == "" {
+		t.Errorf("values.schema.json addons.cma.managedAgents.allowlist has no propertyNames pattern")
+	}
+	// The namespace pattern is the parser's rule for a namespace name.
+	re := regexp.MustCompile(namespacePattern)
+	for _, name := range []string{"platform", "a", "team-1", "Platform", "-a", "a-", "a.b", "a_b", ""} {
+		if got, want := re.MatchString(name), namespaceName(name); got != want {
+			t.Errorf("the schema's namespace pattern matches %q: %v, and the parser's namespaceName: %v", name, got, want)
 		}
 	}
 }
