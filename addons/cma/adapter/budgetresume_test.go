@@ -340,6 +340,52 @@ func TestTheAbandonWaitsForTheIdleAfterTheInterrupt(t *testing.T) {
 	}
 }
 
+// Resumed work that pauses on a tool call before the interrupt reaches it (a sandbox call, on a self-hosted
+// environment) has not settled: the turn waits, interrupts the work again when it runs again, and sends its message
+// only once the session idles for good.
+func TestAToolPauseAfterTheResumeDoesNotSettleTheWait(t *testing.T) {
+	fake := fakecma.New()
+	fake.SetScript(func(ctx context.Context, s fakecma.Session, in fakecma.Received) []fakecma.Event {
+		if in.Type == fakecma.TypeUserInterrupt {
+			return nil // its echo alone
+		}
+		return fakecma.Echo(ctx, s, in)
+	})
+	id := fake.Seed(fakecma.Session{AgentID: fakeAgentID, EnvironmentID: fakeEnvironmentID, Budget: cents(2000),
+		ListCost: cents(2000), Metadata: map[string]string{contextMetadataKey: "c1"}})
+	exec, rec, h := overFake(t, fake, twenty)
+	exec.abandonBound = 3 * time.Second
+	if err := exec.Restore(t.Context()); err != nil {
+		t.Fatalf("Restore: %v", err)
+	}
+	next := turnInBackground(t, h, userText("c1", "next"))
+	waitUntil(t, "the raise", func() bool { return slices.Contains(rec.writes(), "update") })
+	fake.Publish(id, fakecma.Running())
+	waitUntil(t, "the interrupt", func() bool { return slices.Contains(rec.writes(), fakecma.TypeUserInterrupt) })
+	fake.Publish(id, fakecma.ThreadIdle("requires_action"), fakecma.Idle("requires_action"))
+	time.Sleep(200 * time.Millisecond)
+	if writes := rec.writes(); slices.Contains(writes, fakecma.TypeUserMessage) {
+		t.Fatalf("writes = %q: the message went while the resumed work waited on a tool call", writes)
+	}
+	fake.Publish(id, fakecma.Running(), fakecma.Say("old leftover"))
+	waitUntil(t, "the second interrupt", func() bool {
+		n := 0
+		for _, w := range rec.writes() {
+			if w == fakecma.TypeUserInterrupt {
+				n++
+			}
+		}
+		return n == 2
+	})
+	fake.Publish(id, fakecma.ThreadIdle("end_turn"), fakecma.Idle("end_turn"))
+	r := next()
+	answeredAlone(t, r.task, r.events, "next")
+	want := []string{"update", fakecma.TypeUserInterrupt, fakecma.TypeUserInterrupt, fakecma.TypeUserMessage}
+	if got := rec.writes(); !slices.Equal(got, want) {
+		t.Fatalf("writes = %q, want %q", got, want)
+	}
+}
+
 // A message that cannot be sent once the turn abandoned the work fails the turn; the work is gone all the same, so the
 // mark is cleared, and the context's next turn does not wait.
 func TestAMessageUnsentAfterAnAbandonClearsTheMark(t *testing.T) {

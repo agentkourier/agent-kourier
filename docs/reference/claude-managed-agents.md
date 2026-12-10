@@ -165,7 +165,9 @@ whole life, at list price whatever discount the workspace has. The add-on turns 
   budget is lifted by then, so the context's next message waits only if the spend the API reports shows the session at
   its budget again; otherwise the add-on sends it at once, and work still running from before runs ahead of it in the
   session but stays out of its reply. A `budget_reached` idle that comes during the wait was on its way before the
-  raise, and does not end it. A turn that reached the budget as it ended left nothing, and the next message is sent
+  raise, and does not end it. Nor does a `requires_action` idle after the work resumed: the work paused on a tool call
+  before the interrupt reached it, and the add-on interrupts it again when it runs again. Work that waits on a person's
+  approval does not run again, and the wait ends at its bound. A turn that reached the budget as it ended left nothing, and the next message is sent
   without the wait. The add-on tells the two apart by the thread's idle (`session.thread_status_idle`), which says
   `budget_reached` for the first and `end_turn` for the second; with no thread idle it treats the turn as the first. It
   keeps this in memory only, so after a restart or a takeover, and after a turn that ended before its session went idle

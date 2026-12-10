@@ -516,7 +516,9 @@ func (e *Executor) abandonTimeout() time.Duration {
 // not the interrupt's echo came before it, because the work may end on its own before the interrupt reaches it, and an
 // interrupt that reaches no running work is dropped without an echo: waiting for the echo then would fail a turn that
 // has nothing left. No stop reason is read. The whole wait is bounded by abandonTimeout; past it the turn fails with
-// abandonTimeoutText. An idle with budget_reached is not a settling: it was on its way before the lift. Once the wait
+// abandonTimeoutText. An idle with budget_reached is not a settling: it was on its way before the lift. Nor is a
+// requires_action idle after the work resumed: the work paused on a tool call before the interrupt reached it, and
+// abandon interrupts it again when it runs again. Once the wait
 // ends, or the bound has passed, the mark is cleared, so that a session that never settles fails one turn, not each.
 // Any other failure (an interrupt that cannot be sent, a stream that ends, a cancel) leaves the mark unknown: the
 // lift has undone the stop, and the next turn waits only if the spend the API reports shows the session at its cap
@@ -553,7 +555,8 @@ func (e *Executor) abandon(ctx context.Context, ec *a2asrv.ExecutorContext, cs *
 	// and a turn that fails here leaves the next one to the spend the API reports (budgetTurn), not to a stop at the
 	// budget that the lift has undone.
 	e.setPending(cs, pendingUnknown)
-	resumed := false
+	// resumed is set once the work runs again; interrupted while the turn's interrupt is out for the running it saw.
+	resumed, interrupted := false, false
 	for settled := false; !settled; {
 		select {
 		case <-ctx.Done():
@@ -572,18 +575,28 @@ func (e *Executor) abandon(ctx context.Context, ec *a2asrv.ExecutorContext, cs *
 			}
 			switch ev.Type {
 			case evStatusRunning:
-				if resumed {
+				if interrupted {
 					continue
 				}
-				resumed = true
+				resumed, interrupted = true, true
 				log.Info("the session resumed work it had left at its budget; interrupting it before sending the message")
 				if err := e.Sessions.Send(ctx, cs.id, Outbound{Interrupt: true}); err != nil {
 					log.Warn("interrupt the work the session left at its budget; the turn fails", "error", err)
 					return end(interruptUnsentText)
 				}
 			case evStatusIdle:
-				// A budget_reached idle was on its way before the lift: the session has not settled since.
-				settled = ev.StopReason == nil || ev.StopReason.Type != stopBudgetReached
+				switch {
+				case ev.StopReason != nil && ev.StopReason.Type == stopBudgetReached:
+					// On its way before the lift: the session has not settled since.
+				case resumed && ev.StopReason != nil && ev.StopReason.Type == stopRequiresAction:
+					// The resumed work paused on a tool call before the interrupt reached it: a sandbox call, on a
+					// self-hosted environment, or an approval. An interrupt that reaches no running work is dropped, so
+					// the session has not settled: when the work runs again, the turn interrupts it again. One that
+					// waits on a person never runs again, and the wait ends at its bound.
+					interrupted = false
+				default:
+					settled = true
+				}
 			case evStatusTerminated:
 				return end("The agent's session ended.")
 			}
