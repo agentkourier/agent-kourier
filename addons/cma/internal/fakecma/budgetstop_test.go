@@ -103,8 +103,8 @@ func budgetStops(t *testing.T, stop []fakecma.Event) (*fakecma.Server, *adapter.
 
 // A turn stopped at the budget in the middle of its work ends with a thread idle and a session idle, both
 // budget_reached, and leaves the session at its budget with its work left: a message is refused (400), and an
-// interrupt is taken and does nothing. A raise resumes the work by itself, with no event sent: status_running, then the
-// work left as given.
+// interrupt is taken and does nothing, not even an echo. A raise resumes the work by itself, with no event sent:
+// status_running, then the work left as given.
 func TestStopAtBudgetResumesOnARaise(t *testing.T) {
 	fake, sdk, id, ch := budgetStops(t, fakecma.StopAtBudget(fakecma.Say("part two"), fakecma.Idle("end_turn")))
 	fake.SetResumeDelay(10 * time.Millisecond)
@@ -118,10 +118,10 @@ func TestStopAtBudgetResumesOnARaise(t *testing.T) {
 	if err := sdk.Send(t.Context(), id, adapter.Outbound{Interrupt: true}); err != nil {
 		t.Fatal(err)
 	}
-	if got := until(t, ch, fakecma.TypeUserInterrupt); len(got.types) != 1 {
-		t.Fatalf("an interrupt at the budget delivered %q, want its echo alone", got.types)
-	}
 	quiet(t, ch, "after an interrupt at the budget")
+	if got := fake.Received(id); got[len(got)-1].Type != fakecma.TypeUserInterrupt {
+		t.Fatalf("received %+v, want the interrupt taken", got)
+	}
 	if s, _ := fake.Session(id); !s.AtBudget {
 		t.Fatal("an interrupt at the budget took the session off it")
 	}
@@ -172,30 +172,28 @@ func TestAMessageAfterARaiseFollowsTheWorkLeft(t *testing.T) {
 	}
 }
 
-// An interrupt sent after the raise drops the work left: the session publishes the interrupt's echo and its idle, and
-// none of the work, then answers the next message alone.
-func TestAnInterruptAfterARaiseDropsTheWorkLeft(t *testing.T) {
+// An interrupt sent after the raise, before the work the session resumes has published its status_running, is taken
+// and dropped: no echo, and the work runs to its end.
+func TestAnInterruptBeforeTheResumedRunningIsDropped(t *testing.T) {
 	fake, sdk, id, ch := budgetStops(t, fakecma.StopAtBudget(fakecma.Say("part two"), fakecma.Idle("end_turn")))
-	fake.SetResumeDelay(time.Hour)
+	fake.SetResumeDelay(200 * time.Millisecond)
 	if err := sdk.SetBudget(t.Context(), id, cents(200)); err != nil {
 		t.Fatal(err)
 	}
 	if err := sdk.Send(t.Context(), id, adapter.Outbound{Interrupt: true}); err != nil {
 		t.Fatal(err)
 	}
-	if got := until(t, ch, fakecma.TypeStatusIdle); !slices.Equal(got.types, []string{fakecma.TypeUserInterrupt, fakecma.TypeStatusIdle}) {
-		t.Fatalf("the interrupt delivered %q, want its echo and an idle", got.types)
+	got := until(t, ch, fakecma.TypeStatusIdle)
+	if want := []string{fakecma.TypeStatusRunning, fakecma.TypeAgentMessage, fakecma.TypeStatusIdle}; !slices.Equal(got.types, want) ||
+		!slices.Equal(got.said, []string{"part two"}) {
+		t.Fatalf("the stream delivered %q saying %q, want %q saying the work left, and no echo", got.types, got.said, want)
 	}
-	if err := sdk.Send(t.Context(), id, adapter.UserMessage("next")); err != nil {
-		t.Fatal(err)
-	}
-	if got := until(t, ch, fakecma.TypeStatusIdle); !slices.Equal(got.said, []string{"echo: next"}) {
-		t.Fatalf("the next message's turn said %q, want its answer alone", got.said)
-	}
+	quiet(t, ch, "after the resumed work")
 }
 
-// An interrupt drops what the session has not yet published of the work left when it resumed on its own: here the
-// session waits at a Hold, running, when the interrupt comes.
+// An interrupt sent once the resumed work has published its status_running drops what it has not yet published: the
+// session echoes it, and the primary thread and the session idle with end_turn. Here the session waits at a Hold,
+// running, when the interrupt comes.
 func TestAnInterruptStopsResumedWork(t *testing.T) {
 	release := make(chan struct{})
 	t.Cleanup(func() { close(release) })
@@ -211,14 +209,16 @@ func TestAnInterruptStopsResumedWork(t *testing.T) {
 	if err := sdk.Send(t.Context(), id, adapter.Outbound{Interrupt: true}); err != nil {
 		t.Fatal(err)
 	}
-	if got := until(t, ch, fakecma.TypeStatusIdle); !slices.Equal(got.types, []string{fakecma.TypeUserInterrupt, fakecma.TypeStatusIdle}) {
-		t.Fatalf("the interrupt delivered %q, want its echo and an idle, and none of the work", got.types)
+	got := until(t, ch, fakecma.TypeStatusIdle, "end_turn")
+	if want := []string{fakecma.TypeUserInterrupt, fakecma.TypeThreadIdle, fakecma.TypeStatusIdle}; !slices.Equal(got.types, want) {
+		t.Fatalf("the interrupt delivered %q, want %q, and none of the work", got.types, want)
 	}
 	quiet(t, ch, "after the interrupt")
 }
 
 // A turn stopped at the budget as it ended leaves nothing: a raise publishes a stray status_idle with end_turn by
-// itself, and nothing else, and the next message is answered as usual.
+// itself, and nothing else. An interrupt to the idle session is echoed, and nothing follows it. The next message is
+// answered as usual.
 func TestEndAtBudgetLeavesAStrayIdle(t *testing.T) {
 	fake, sdk, id, ch := budgetStops(t, fakecma.EndAtBudget())
 	fake.SetResumeDelay(10 * time.Millisecond)
@@ -232,6 +232,13 @@ func TestEndAtBudgetLeavesAStrayIdle(t *testing.T) {
 		t.Fatalf("the raise delivered %q, want a stray idle alone", got.types)
 	}
 	quiet(t, ch, "after the stray idle")
+	if err := sdk.Send(t.Context(), id, adapter.Outbound{Interrupt: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got := until(t, ch, fakecma.TypeUserInterrupt); len(got.types) != 1 {
+		t.Fatalf("an interrupt to the idle session delivered %q, want its echo alone", got.types)
+	}
+	quiet(t, ch, "after an interrupt to the idle session")
 	if err := sdk.Send(t.Context(), id, adapter.UserMessage("next")); err != nil {
 		t.Fatal(err)
 	}

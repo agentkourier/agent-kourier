@@ -12,6 +12,20 @@
 // EndAtBudget, and then resumes it as the live API does once its budget is raised or removed. What runs a session is a
 // Script, which answers each event the client sends with the events the session then publishes; the fake publishes
 // each sent event's echo with the answer, as the live API does. It checks no API key and logs nothing.
+//
+// What the fake does with a user.interrupt follows what the live API did (2026-12-10, a Haiku agent):
+//
+//   - Sent while the session is stopped at its budget, it is taken and ignored: no echo, and it is never listed.
+//   - Sent after a raise or removal of the budget but before the work the session resumes has published its
+//     status_running (300 to 400 ms after the update answered, live), it is dropped the same way, and the work runs to
+//     its end.
+//   - Sent while that work runs, it is echoed, and the work stops: the primary thread idles, then the session, both
+//     with end_turn (157 ms after the echo, live).
+//   - Sent to an idle session with nothing pending, it is echoed, and nothing follows (no idle within 10 s, live).
+//   - Otherwise, while a turn runs, the Script answers it, after its echo.
+//
+// A user.message sent while the session is stopped at its budget is refused with a 400 invalid_request_error, as the
+// live API refused one; the live message, which names the events still accepted, is abridged here.
 package fakecma
 
 import (
@@ -161,9 +175,9 @@ func ThreadIdle(reason string) Event {
 // the session is at its budget (Session.AtBudget) and keeps left, the work it had left, which should not be empty. When
 // its budget is raised or removed, the session resumes by itself: it publishes status_running and then left, as given,
 // before it takes the next event sent to it, or DefaultResumeDelay after the raise (SetResumeDelay), whichever comes
-// first; a Hold in left pauses it there. A user.interrupt sent after the raise drops what it has not yet published of
-// left; one sent while the session is at its budget is taken and does nothing, as the live API took one, so the fake
-// publishes its echo alone.
+// first; a Hold in left pauses it there. A user.interrupt sent once it has published its status_running drops what it
+// has not yet published of left, and the session idles; one sent before, or while the session is at its budget, is
+// taken and does nothing, not even an echo (the package doc).
 func StopAtBudget(left ...Event) []Event {
 	idle := Idle("budget_reached")
 	idle.atBudget, idle.left = true, slices.Clone(left)
@@ -555,6 +569,8 @@ type resume struct {
 	events []Event
 	// started is set by the first of the timer and the next event sent to the session, which publishes events.
 	started bool
+	// ran is set once the status_running that events begin with is published: an interrupt stops the work only then.
+	ran bool
 	// canceled is set by an interrupt, which closes stop: what is not yet published is dropped.
 	canceled bool
 	stop     chan struct{}
@@ -601,7 +617,7 @@ func (s *Server) runResume(id string, r *resume) {
 	r.started = true
 	s.mu.Unlock()
 	defer close(r.done)
-	for _, ev := range r.events {
+	for i, ev := range r.events {
 		if ev.hold != nil {
 			select {
 			case <-ev.hold:
@@ -616,12 +632,27 @@ func (s *Server) runResume(id string, r *resume) {
 			break
 		}
 		s.publish(id, ev)
+		if ev.Type == TypeStatusRunning {
+			r.ran = true
+		}
+		if i == len(r.events)-1 && s.resumes[id] == r {
+			delete(s.resumes, id) // ended: an interrupt no longer reaches it
+		}
 		s.mu.Unlock()
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.resumes[id] == r {
 		delete(s.resumes, id)
+	}
+}
+
+// EndStreams ends the open event streams of session id, as a dropped connection would; the session runs on.
+func (s *Server) EndStreams(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, st := range s.streams[id] {
+		st.end()
 	}
 }
 
@@ -752,7 +783,9 @@ func (s *Server) send(w http.ResponseWriter, r *http.Request, id string) {
 	case session.AtBudget && slices.ContainsFunc(in, func(r Received) bool { return r.Type == TypeUserMessage }):
 		// As the live API refused one (2026-12-10).
 		s.mu.Unlock()
-		apiError(w, http.StatusBadRequest, "invalid_request_error", "the session has reached its budget")
+		apiError(w, http.StatusBadRequest, "invalid_request_error", "session budget reached: only "+
+			"user.tool_confirmation, user.tool_result, user.custom_tool_result, and user.interrupt are accepted until the "+
+			"budget is raised")
 		return
 	}
 	s.received[id] = append(s.received[id], in...)
@@ -765,38 +798,43 @@ func (s *Server) send(w http.ResponseWriter, r *http.Request, id string) {
 			if s.ctx.Err() != nil {
 				return
 			}
-			s.take(id, ev)
-			s.Publish(id, s.answer(script, snapshot, ev)...)
+			if events, taken := s.take(id, ev); taken {
+				s.Publish(id, events...)
+				continue
+			}
+			s.Publish(id, withEcho(ev, script(s.ctx, snapshot, ev))...)
 		}
 	}()
 }
 
-// take readies session id for in, an event sent to it: work the session resumes after a raise of its budget is
-// published before in is taken, or, for an interrupt, dropped.
-func (s *Server) take(id string, in Received) {
+// take readies session id for in, an event sent to it, before the script answers it. Work the session resumes after
+// a lift of its budget is published before any other event is taken. An interrupt the script does not answer (the
+// package doc) is taken here: take reports that, with what the session publishes for it.
+func (s *Server) take(id string, in Received) ([]Event, bool) {
 	s.mu.Lock()
 	r := s.resumes[id]
-	if r != nil && in.Type == TypeUserInterrupt {
+	session, ok := s.sessions[id]
+	if in.Type != TypeUserInterrupt {
+		s.mu.Unlock()
+		if r != nil {
+			s.runResume(id, r)
+		}
+		return nil, false
+	}
+	defer s.mu.Unlock()
+	switch {
+	case !ok:
+		return nil, true
+	case session.AtBudget, r != nil && !r.ran:
+		return nil, true // taken and ignored
+	case r != nil:
 		r.cancel()
 		delete(s.resumes, id)
+		return []Event{echo(in), ThreadIdle("end_turn"), Idle("end_turn")}, true
+	case session.Status != StatusRunning:
+		return []Event{echo(in)}, true
 	}
-	s.mu.Unlock()
-	if r != nil && in.Type != TypeUserInterrupt {
-		s.runResume(id, r)
-	}
-}
-
-// answer is what session publishes for in: the script's answer with in's echo, or the echo alone for an interrupt sent
-// while the session is at its budget, which the live API takes and ignores.
-func (s *Server) answer(script Script, session Session, in Received) []Event {
-	s.mu.Lock()
-	current, ok := s.sessions[session.ID]
-	atBudget := ok && current.AtBudget
-	s.mu.Unlock()
-	if atBudget && in.Type == TypeUserInterrupt {
-		return []Event{echo(in)}
-	}
-	return withEcho(in, script(s.ctx, session, in))
+	return nil, false
 }
 
 // withEcho is answer, the events a session publishes for in, with in's echo where the live API puts it: after the

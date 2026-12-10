@@ -126,11 +126,9 @@ func TestStreamAndSend(t *testing.T) {
 	if err := sdk.Send(ctx, id, adapter.Outbound{Interrupt: true}); err != nil {
 		t.Fatal(err)
 	}
+	// The session is idle: the interrupt is echoed, and nothing follows it.
 	if !stream.Next() || stream.Current().Type != fakecma.TypeUserInterrupt {
 		t.Fatalf("after an interrupt the stream has %+v, want its echo", stream.Current())
-	}
-	if !stream.Next() || stream.Current().Type != fakecma.TypeStatusIdle {
-		t.Fatalf("after an interrupt's echo the stream has %+v, want an idle", stream.Current())
 	}
 	got := fake.Received(id)
 	if len(got) != 2 || got[0].Type != fakecma.TypeUserMessage || got[0].Text != "hello" || got[1].Type != fakecma.TypeUserInterrupt {

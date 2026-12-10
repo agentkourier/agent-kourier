@@ -51,6 +51,12 @@ type Spend struct {
 	Consumed *int64
 }
 
+// reached reports whether the session may be at its budget: its consumed cost is at or above the budget, or the API
+// reports no consumed cost, which cannot tell. A session with no budget has none to reach.
+func (s Spend) reached() bool {
+	return s.Ceiling != nil && (s.Consumed == nil || *s.Consumed >= *s.Ceiling)
+}
+
 // ErrBudgetRefused is the API's refusal of a budget update, as SetBudget reports it: any 400 the update is answered
 // with. The SDK (v2.16.0) documents the reasons budget_not_raised, budget_create_only and model_not_budgetable, but the
 // refusal seen in a live run (2026-12-06) gave its reason only in the prose of its message. So the adapter does not

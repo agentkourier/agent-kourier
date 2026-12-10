@@ -33,11 +33,11 @@ const HITLExtension = "https://kagent.dev/extensions/hitl/v1"
 // it moves a session to a new pod.
 const DefaultKeepalive = 60 * time.Second
 
-// abandonWait bounds how long a turn waits, after it interrupts the work its session had left when an earlier turn
-// stopped at the budget (abandon), for the session to take the interrupt and be idle. Past it the turn fails, with
-// abandonTimeoutText, and sends no message. No setting changes it. It covers a model request that the interrupt lets
-// end, and stays well under the 5 minutes after which Agent Kourier cuts a silent stream: the turn sends no update
-// while it waits.
+// abandonWait bounds how long a turn waits, after it lifts the budget of a session that may have left work at it
+// (abandon), for the session to settle: to show it had nothing left, or to resume the work and stop at the turn's
+// interrupt. Past it the turn fails, with abandonTimeoutText, and sends no message. No setting changes it. It covers a
+// model request that the interrupt lets end, and stays well under the 5 minutes after which Agent Kourier cuts a
+// silent stream: the turn sends no update while it waits.
 const abandonWait = 60 * time.Second
 
 // DefaultMaxRunningTurns is how many turns of one agent run at once when Executor.MaxRunningTurns is not set. A message
@@ -127,8 +127,8 @@ type Agent struct {
 	Creator Creator
 	// Limits bound each turn of the owner's sessions: a turn reads them as it starts. A spend limit creates each new
 	// session with a budget of that amount, and sets an existing one's to what it has consumed plus that amount before
-	// each later turn, abandoning any work an earlier turn left at the budget (abandon); a time limit interrupts a turn
-	// that runs longer. The legacy agent has none.
+	// each later turn, abandoning any work an earlier turn left at the budget (abandon), as a removed limit's removal
+	// of the budget does; a time limit interrupts a turn that runs longer. The legacy agent has none.
 	Limits agents.TurnLimits
 }
 
@@ -154,7 +154,7 @@ type contextSession struct {
 	// reads it.
 	budget budgetState
 	// pending is what the executor knows of the work the session's last turn left: unknown for a session it did not
-	// create, until a turn of it ends.
+	// create, until a turn of it ends with the session settled.
 	pending pendingState
 	// removed and retired are set when the owner was removed, or its agent or environment changed, while a turn ran in
 	// the session, or while CMA created it. Such a session is out of the map, so that no other turn joins it, even one
@@ -178,13 +178,14 @@ const (
 // cannot tell it from one that reached the budget as it ended: both say budget_reached. The thread-level idle can: it
 // says budget_reached for the first and end_turn for the second (seen live, 2026-12-10).
 //
-// The mark is kept in memory alone. A session restored after a restart has it unknown, and its first turn under a
-// spend limit takes the safe path, which costs a session with nothing left one interrupt; keeping the mark in the store
-// would need a migration of both stores for that, and a restart that cut a turn off would lose its mark all the same.
+// The mark is kept in memory alone. A session restored after a restart has it unknown, and so does one whose last turn
+// did not see the session settle; the next turn takes the safe path (abandon), which waits only when the session's
+// spend shows it at its cap, and interrupts only work that resumes. Keeping the mark in the store would need a
+// migration of both stores for that, and a restart that cut a turn off would lose its mark all the same.
 type pendingState int
 
 const (
-	pendingUnknown pendingState = iota // restored, found in the store, or its last turn was cut off or lost its stream
+	pendingUnknown pendingState = iota // restored, found in the store, or its last turn ended before the session settled
 	pendingNone                        // created here, or its last turn here ended with nothing left
 	pendingWork                        // its last turn stopped at the budget in the middle of its work
 )
@@ -385,9 +386,10 @@ func (e *Executor) Execute(ctx context.Context, ec *a2asrv.ExecutorContext) iter
 		}
 		defer e.release(ctx, key, cs)
 		session := cs.id
-		// A new message to a session whose last turn may have left work at its budget abandons that work first. The
-		// answer to a paused task never does: the work it resumes is the call it answers.
-		abandoning := !turn.fresh && !turn.resume && turn.limits.MaxListCostCents > 0 && e.pendingOf(cs) != pendingNone
+		// A new message to a session whose last turn may have left work at its budget abandons that work first, once
+		// the turn has raised or removed the budget. The answer to a paused task never does: the work it resumes is the
+		// call it answers.
+		abandoning := !turn.fresh && !turn.resume && e.mayHaveLeftWork(cs)
 		var stream EventStream
 		if abandoning {
 			// Open before the raise: the stream delivers only what happens after it opens, and CMA resumes the work as
@@ -399,7 +401,7 @@ func (e *Executor) Execute(ctx context.Context, ec *a2asrv.ExecutorContext) iter
 			defer func() { _ = stream.Close() }()
 		}
 		if !turn.fresh {
-			raised, text, err := e.budgetTurn(ctx, owner, cs, turn.limits.MaxListCostCents)
+			lifted, text, err := e.budgetTurn(ctx, owner, cs, turn.limits.MaxListCostCents)
 			if err != nil {
 				// An answer to a paused task whose budget could not be read or written stays paused, as a Stream or Send
 				// error leaves it, so that the person can answer again: failing it would drop the answer, with the session
@@ -421,8 +423,8 @@ func (e *Executor) Execute(ctx context.Context, ec *a2asrv.ExecutorContext) iter
 					a2a.NewMessageForTask(a2a.MessageRoleAgent, ec, a2a.NewTextPart(text))), nil)
 				return
 			}
-			// Only a raise lifts a cap the session may have stopped at: a budget left as it is was not reached.
-			abandoning = abandoning && raised
+			// Only a session at its cap can have left work, and only a raise or a removal lets CMA resume it.
+			abandoning = abandoning && lifted
 		}
 		if stream == nil {
 			// Open the stream before sending: it delivers only what happens after it opens.
@@ -459,7 +461,7 @@ func (e *Executor) Execute(ctx context.Context, ec *a2asrv.ExecutorContext) iter
 		}
 		t := &turnState{ec: ec, session: session, names: known, asks: map[string]Event{}, running: map[string]bool{},
 			sandbox: map[string]bool{}, canceled: &turn.canceled, abort: turn.abort, limit: turn.limits.Timeout,
-			log: e.logger().With("session", session, "task", ec.TaskID), pending: pendingNone}
+			log: e.logger().With("session", session, "task", ec.TaskID)}
 		for _, o := range out {
 			if c := o.Confirmation; c != nil && c.Allow {
 				t.running[c.ToolUseID] = true
@@ -474,11 +476,12 @@ func (e *Executor) Execute(ctx context.Context, ec *a2asrv.ExecutorContext) iter
 	}
 }
 
-// pendingOf is what the executor knows of the work cs's last turn left.
-func (e *Executor) pendingOf(cs *contextSession) pendingState {
+// mayHaveLeftWork reports whether cs's last turn may have left work at its budget: the executor does not know that it
+// left none, nor that the session has no budget.
+func (e *Executor) mayHaveLeftWork(cs *contextSession) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return cs.pending
+	return cs.pending != pendingNone && cs.budget != budgetNone
 }
 
 // setPending records what the work cs's last turn left.
@@ -496,24 +499,33 @@ func (e *Executor) abandonTimeout() time.Duration {
 }
 
 // abandon drops the work that cs, the session of the turn of ec, may have left when an earlier turn stopped at its
-// budget (pendingState), once the turn's raise has lifted the cap and before its message is sent. CMA resumes such work
-// by itself after a raise, with no message, and the message would be taken only after it: its output would lead the
-// reply, and its tool calls and approvals would spend the turn's time and budget. The work's turn has already told its
-// thread that it stopped, so the work is abandoned: abandon sends user.interrupt, after the raise, since CMA takes an
-// interrupt sent at the cap and does nothing with it (seen live, 2026-12-10), and waits, on events (the stream opened
-// before the raise), until the session has echoed the interrupt and is not running: the last session status the
-// stream has shown since it opened is idle, or it has shown none. Past abandonTimeout it fails the turn with
-// abandonTimeoutText. Once the session settles, or the bound has passed, the mark is cleared, so that a session that
-// never settles fails one turn, not each; an interrupt that cannot be sent, or a stream that ends, leaves it for the
-// next turn. The wait is not part of the turn's time limit, which starts once the message is sent (follow).
+// budget (pendingState), once the turn has lifted the cap and before its message is sent. CMA resumes such work by
+// itself after a raise or a removal, with no message, and would take the message only after it: its output would lead
+// the reply, and its tool calls and approvals would spend the turn's time and budget. The work's turn has already told
+// its thread that it stopped, so the work is abandoned.
 //
-// The task is submitted and working before the interrupt, so that a cancel during the wait finds it; a cancel wins
-// over whatever ends the wait. abandon reports whether the turn goes on to send its message; when it does not, it has
-// yielded the turn's end.
+// What CMA does after a lift was seen live (2026-12-10). With work left, it resumes it 300 to 400 ms after the update
+// answers, with a session.status_running. With none, it sends a stray session.status_idle about 330 ms after, and no
+// running. A user.interrupt reaches the work only once it runs: one sent at the cap, or after the lift but before the
+// resumed running, is taken and dropped, never echoed, and the work then runs to its end. One sent after the running is
+// echoed, and the session idles 157 ms later, with end_turn: no stop reason of its own.
+//
+// So abandon waits, on events (the stream opened before the lift), for the first of a status_running and a
+// status_idle. An idle first means nothing was left, and the turn goes on. A running first is the work resuming:
+// abandon sends user.interrupt then, and waits for the session's next status_idle. That idle ends the wait whether or
+// not the interrupt's echo came before it, because the work may end on its own before the interrupt reaches it, and an
+// interrupt that reaches no running work is dropped without an echo: waiting for the echo then would fail a turn that
+// has nothing left. No stop reason is read. The whole wait is bounded by abandonTimeout; past it the turn fails with
+// abandonTimeoutText. Once the wait ends, or the bound has passed, the mark is cleared, so that a session that never
+// settles fails one turn, not each; an interrupt that cannot be sent, or a stream that ends, leaves it for the next
+// turn. The wait is not part of the turn's time limit, which starts once the message is sent (follow).
+//
+// The task is submitted and working before the wait: the turn's A2A stream starts with its first event, Agent Kourier
+// fails a call whose answer has not started within 30 seconds, and a cancel during the wait finds the task. A cancel
+// wins over whatever ends the wait. abandon reports whether the turn goes on to send its message; when it does not, it
+// has yielded the turn's end.
 func (e *Executor) abandon(ctx context.Context, ec *a2asrv.ExecutorContext, cs *contextSession, turn *runningTurn,
 	events *sessionEvents, yield func(a2a.Event, error) bool) bool {
-	// The task is submitted and working first: the turn's A2A stream starts with its first event, and Agent Kourier
-	// fails a call whose answer has not started within 30 seconds.
 	if ec.StoredTask == nil && !yield(a2a.NewSubmittedTask(ec, ec.Message), nil) {
 		return false
 	}
@@ -532,38 +544,40 @@ func (e *Executor) abandon(ctx context.Context, ec *a2asrv.ExecutorContext, cs *
 		return false
 	}
 	log := e.logger().With("agent", agentLabel(turn.owner), "session", cs.id, "task", ec.TaskID)
-	log.Info("abandoning the work the session may have left at its budget before sending the message")
-	if err := e.Sessions.Send(ctx, cs.id, Outbound{Interrupt: true}); err != nil {
-		// The mark stays: the context's next turn tries again.
-		log.Warn("interrupt the work the session may have left at its budget; the turn fails", "error", err)
-		return end(interruptUnsentText)
-	}
 	bound := e.abandonTimeout()
 	timer := time.NewTimer(bound)
 	defer timer.Stop()
-	echoed, running := false, false
-	for !echoed || running {
+	resumed := false
+	for settled := false; !settled; {
 		select {
 		case <-ctx.Done():
 			return false
 		case <-turn.abort:
 			return end(agentRemovedText)
 		case <-timer.C:
-			log.Warn("the session did not stop the work it left at its budget; the turn fails", "bound", bound)
+			log.Warn("the session did not settle after its budget was lifted; the turn fails", "bound", bound, "resumed", resumed)
 			e.setPending(cs, pendingNone)
 			return end(fmt.Sprintf(abandonTimeoutText, bound))
 		case ev, ok := <-events.c:
 			if !ok {
-				log.Warn("session stream ended while abandoning the work the session left at its budget", "error", events.err())
+				log.Warn("session stream ended while waiting for the session to settle after its budget was lifted",
+					"error", events.err())
 				return end("The connection to the agent's session was lost.")
 			}
 			switch ev.Type {
-			case evUserInterrupt:
-				echoed = true
 			case evStatusRunning:
-				running = true
+				if resumed {
+					continue
+				}
+				resumed = true
+				log.Info("the session resumed work it had left at its budget; interrupting it before sending the message")
+				if err := e.Sessions.Send(ctx, cs.id, Outbound{Interrupt: true}); err != nil {
+					// The mark stays: the context's next turn tries again.
+					log.Warn("interrupt the work the session left at its budget; the turn fails", "error", err)
+					return end(interruptUnsentText)
+				}
 			case evStatusIdle:
-				running = false
+				settled = true
 			case evStatusTerminated:
 				return end("The agent's session ended.")
 			}
@@ -584,10 +598,10 @@ const (
 	unsentText = "The adapter could not send the message to the agent's session."
 )
 
-// abandonTimeoutText is the status message of a turn whose session did not settle after abandon's interrupt, with the
+// abandonTimeoutText is the status message of a turn whose session did not settle within abandon's bound, with the
 // bound. It names nothing the caller sent.
-const abandonTimeoutText = "The adapter interrupted the work the session had left when it reached its budget, and the " +
-	"session did not stop within %s, so the adapter did not send the message."
+const abandonTimeoutText = "The session did not settle within %s after the adapter lifted its budget, so the adapter " +
+	"did not send the message."
 
 // The status messages of a turn that fails because its owner's spend limit cannot be applied to its session. Each is
 // fixed, and names nothing the caller sent.
@@ -612,12 +626,17 @@ const (
 //   - Without a limit, it removes the budget of a session that has one, so that the session's spend is not capped by a
 //     limit the agent no longer has. A failure of that is logged, and the turn runs on the budget the session has.
 //
-// It reports whether it raised the session's budget, and returns an error, and the fixed text to fail the turn with,
-// only for a limit it could not apply.
-func (e *Executor) budgetTurn(ctx context.Context, owner string, cs *contextSession, perTurn int64) (raised bool, text string, err error) {
+// It reports whether it lifted a cap the session may have stopped at: whether it raised or removed a budget that the
+// session may have reached, as the read before the write shows it (Spend.reached), or as the session's last turn here
+// did (pendingWork). It returns an error, and the fixed text to fail the turn with, only for a limit it could not
+// apply.
+func (e *Executor) budgetTurn(ctx context.Context, owner string, cs *contextSession, perTurn int64) (lifted bool, text string, err error) {
 	e.mu.Lock()
-	known := cs.budget
+	known, pending := cs.budget, cs.pending
 	e.mu.Unlock()
+	// atCap is whether the session may be at its budget before the write. The consumed cost the API reports may lag
+	// behind, so a session whose last turn here stopped at the budget counts as at it whatever the read says.
+	atCap := func(s Spend) bool { return pending == pendingWork || s.reached() }
 	log := e.logger().With("agent", agentLabel(owner), "session", cs.id)
 	if known == budgetNone {
 		if perTurn > 0 {
@@ -646,7 +665,7 @@ func (e *Executor) budgetTurn(ctx context.Context, owner string, cs *contextSess
 		}
 		e.knowBudget(cs, budgetNone)
 		log.Info("removed the budget of a session whose agent has no spend limit")
-		return false, "", nil
+		return atCap(spend), "", nil
 	}
 	e.knowBudget(cs, budgetSet)
 	base := *spend.Ceiling
@@ -662,7 +681,7 @@ func (e *Executor) budgetTurn(ctx context.Context, owner string, cs *contextSess
 		if err != nil {
 			return false, budgetUnsetText, fmt.Errorf("set the session's budget: %w", err)
 		}
-		return true, "", nil
+		return atCap(spend), "", nil
 	}
 	// The adapter does not read the reason from the error (the refusal seen live gave it only in prose), so the session
 	// tells which: its budget was removed since the read, or the consumed cost the API reported was behind the one it
@@ -688,7 +707,7 @@ func (e *Executor) budgetTurn(ctx context.Context, owner string, cs *contextSess
 	case err != nil:
 		return false, budgetUnsetText, fmt.Errorf("set the session's budget a second time: %w", err)
 	}
-	return true, "", nil
+	return atCap(spend) || atCap(again), "", nil
 }
 
 // knowBudget records what the executor has learned of cs's budget.
@@ -1150,7 +1169,8 @@ type turnState struct {
 	// threadIdled and threadAtBudget record the thread idles since the session last ran: whether one came, and whether
 	// one said budget_reached.
 	threadIdled, threadAtBudget bool
-	// pending is what the turn leaves for CMA to resume (pendingState), once it ends.
+	// pending is what the turn leaves for CMA to resume (pendingState), once it ends: unknown until the session settles
+	// with an idle or ends, which translate records.
 	pending pendingState
 	// canceled is set by Cancel before it interrupts the session; nil reads as not canceled.
 	canceled *atomic.Bool
@@ -1221,7 +1241,6 @@ func (e *Executor) follow(ctx context.Context, events *sessionEvents, t *turnSta
 	for {
 		select {
 		case <-ctx.Done():
-			t.pending = pendingUnknown // the session may be running still
 			return
 		case <-t.abort:
 			t.log.Info("the agent was removed; ending its turn")
@@ -1269,7 +1288,6 @@ func (e *Executor) follow(ctx context.Context, events *sessionEvents, t *turnSta
 		case ev, ok := <-events.c:
 			if !ok {
 				t.log.Warn("session stream ended", "error", events.err())
-				t.pending = pendingUnknown // the session may be running still
 				yield(t.status(a2a.TaskStateFailed, "The connection to the agent's session was lost."), nil)
 				return
 			}
@@ -1297,11 +1315,12 @@ func (e *Executor) follow(ctx context.Context, events *sessionEvents, t *turnSta
 // session stopped at its budget brings, or the output of work CMA resumed before taking the message. The echo is
 // matched by its type and its order, the first user.message the stream delivers, not by its event ID: Sessions.Send
 // returns no ID, the IDs of the API's answer to a send have not been checked against the stream's, and only a client
-// sends a user.message; the stream opens before the send and delivers only later events, and the adapter sends a
-// context one message at a time. Nor is it matched by its text, which the API could normalize: a turn that never saw
-// its echo would never end. A session.error and a session's end pass before the echo too, so that the turn logs the
-// first and ends on the second. A turn that answers a paused task sends no user.message, and is not gated: it resumes
-// a session paused on the call it answers, with nothing before it.
+// sends a user.message; the stream opens before the send and delivers only later events, and Agent Kourier sends a
+// context one message at a time (internal/session/accept.go), which the adapter does not enforce for other clients.
+// Nor is it matched by its text, which the API could normalize: a turn that never saw its echo would never end. A
+// session.error and a session's end pass before the echo too, so that the turn logs the first and ends on the second.
+// A turn that answers a paused task sends no user.message, and is not gated: it resumes a session paused on the call
+// it answers, with nothing before it.
 func (t *turnState) translate(ev Event) ([]a2a.Event, bool) {
 	if t.awaitEcho {
 		switch ev.Type {
@@ -1354,6 +1373,7 @@ func (t *turnState) translate(ev Event) ([]a2a.Event, bool) {
 			t.log.Warn("session error", "type", ev.Error.Type, "message", ev.Error.Message)
 		}
 	case evStatusTerminated:
+		t.pending = pendingNone // the session takes no turn again
 		return []a2a.Event{t.status(a2a.TaskStateFailed, "The agent's session ended.")}, true
 	case evStatusIdle:
 		if !t.started || ev.StopReason == nil {
@@ -1362,10 +1382,12 @@ func (t *turnState) translate(ev Event) ([]a2a.Event, bool) {
 		// After a cancel, the session idles because of its interrupt: the turn ends canceled, whichever of this update
 		// and the cancel's own reaches the task first, so the cancel never loses to a completion it caused.
 		if t.canceled != nil && t.canceled.Load() {
+			t.pending = pendingNone
 			return []a2a.Event{a2a.NewStatusUpdateEvent(t.ec, a2a.TaskStateCanceled, nil)}, true
 		}
 		switch ev.StopReason.Type {
 		case stopEndTurn:
+			t.pending = pendingNone
 			return []a2a.Event{a2a.NewStatusUpdateEvent(t.ec, a2a.TaskStateCompleted, nil)}, true
 		case stopRequiresAction:
 			// On a self-hosted environment the session also idles on the calls its sandbox runs, until the worker
@@ -1384,6 +1406,8 @@ func (t *turnState) translate(ev Event) ([]a2a.Event, bool) {
 				}
 				return nil, false
 			}
+			// The session waits on the caller: its next turn answers the pause, or a new message, with nothing left.
+			t.pending = pendingNone
 			pause, err := t.approvalRequest(ask)
 			if err != nil {
 				t.log.Warn("unanswerable pause", "reason", err)
@@ -1392,6 +1416,7 @@ func (t *turnState) translate(ev Event) ([]a2a.Event, bool) {
 			return []a2a.Event{pause}, true
 		default:
 			failed := t.status(a2a.TaskStateFailed, "The agent stopped: "+ev.StopReason.Type+".")
+			t.pending = pendingNone
 			if ev.StopReason.Type == stopBudgetReached {
 				// The session reached its budget: the turn's spend limit. The code names it for the metrics.
 				failed.Status.Message.Metadata = map[string]any{"code": "budget"}
