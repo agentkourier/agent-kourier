@@ -507,13 +507,14 @@ type ChatBinding struct {
 	// +optional
 	Output OutputMode `json:"output"`
 	// Report posts each turn's ending in a channel of a Slack connection: one message at the top level of the channel for each turn
-	// of the Binding that ends, with the Binding, the thread and how the turn ended, then the agent's final text, or, for a turn that
-	// ended with none, the sentence Agent Kourier writes for how it ended. Past 3000 characters (UTF-16 units) the text is cut at a
-	// line and ends in "…". It is posted as data: no mention, broadcast or link in it notifies anyone. Only a Binding with output none
-	// takes a report, which only a Binding whose triggers are all webhookEvent takes. The connection must be a Slack ChatConnection that
-	// this broker serves, and one in another namespace must list the Binding's in its allowedNamespaces: a Binding whose report names a
-	// connection that is not there is refused with the reason ConnectionNotFound, one that is not a Slack connection with the reason
-	// UnsupportedOnPlatform. A broker reading the config from files serves one connection, so a Binding there cannot report.
+	// of the Binding that ends, with the Binding, the thread and how the turn ended, then the agent's final text and, for a turn that
+	// did not complete or completed with no text, the sentence Agent Kourier writes in a thread for how it ended. Past 3000 characters
+	// (UTF-16 units) the text is cut at a line and ends in "…". It is posted as data: no mention or broadcast in it notifies anyone.
+	// Only a Binding with output none takes a report, which only a Binding whose triggers are all webhookEvent takes. The connection
+	// must be a Slack ChatConnection that this broker serves, and one in another namespace must list the Binding's in its
+	// allowedNamespaces: a Binding whose report names a connection that is not there is refused with the reason ConnectionNotFound, one
+	// that does not list its namespace with NamespaceNotAllowed, and one that is not a Slack connection with UnsupportedOnPlatform. A
+	// broker reading the config from files serves one connection, so a Binding there cannot report.
 	// +optional
 	Report *ChatReport `json:"report,omitempty"`
 	// Progress chooses what a live reply shows of the agent's work before its text arrives. steps shows a card for each
