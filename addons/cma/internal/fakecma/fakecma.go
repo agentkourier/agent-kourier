@@ -8,10 +8,10 @@
 // them and never checks. A session may name an agent the fake does not hold, but not one it holds archived. An event
 // stream delivers only the events published after it opened, as the real one does. A session's budget is kept as the
 // API documents it: set at create, raised above the consumed list cost (which a test sets with SetListCost), or
-// removed, never added afterwards; the fake stops no session for reaching it, which a Script does with
-// Idle("budget_reached"). What runs a session is a Script,
-// which answers each event the client sends with the events the session then publishes. It checks no API key and logs
-// nothing.
+// removed, never added afterwards; the fake stops no session for reaching it, which a Script does with StopAtBudget or
+// EndAtBudget, and then resumes it as the live API does once its budget is raised or removed. What runs a session is a
+// Script, which answers each event the client sends with the events the session then publishes; the fake publishes
+// each sent event's echo with the answer, as the live API does. It checks no API key and logs nothing.
 package fakecma
 
 import (
@@ -35,7 +35,15 @@ const (
 	TypeAgentMessage     = "agent.message"
 	TypeStatusRunning    = "session.status_running"
 	TypeStatusIdle       = "session.status_idle"
+	TypeThreadIdle       = "session.thread_status_idle"
 )
+
+// PrimaryThread is the session_thread_id of the thread events the fake publishes: a session's primary thread.
+const PrimaryThread = "sthr_fakeprimary"
+
+// DefaultResumeDelay is how long after a raise of its budget the fake resumes a session stopped at it, when no event is
+// sent to the session first (SetResumeDelay): the live API resumed one about 250 ms after the raise (2026-12-10).
+const DefaultResumeDelay = 250 * time.Millisecond
 
 // The session statuses the fake keeps.
 const (
@@ -63,6 +71,12 @@ type Session struct {
 	Budget *int64
 	// ListCost is the list cost the session has consumed, in US cents, nil while the API reports none.
 	ListCost *int64
+	// AtBudget is set while the session is stopped at its budget (StopAtBudget, EndAtBudget): a user.message is then
+	// refused, and a raise or removal of the budget resumes the session.
+	AtBudget bool
+	// Left is the work a session stopped at its budget had left (StopAtBudget), which it publishes once resumed; nil
+	// for none (EndAtBudget), when it publishes a stray status_idle instead.
+	Left []Event
 }
 
 // clone is a copy of s that shares nothing with it.
@@ -75,6 +89,7 @@ func (s Session) clone() Session {
 	s.Metadata = m
 	s.Budget = cloneCents(s.Budget)
 	s.ListCost = cloneCents(s.ListCost)
+	s.Left = slices.Clone(s.Left)
 	return s
 }
 
@@ -91,6 +106,7 @@ func cloneCents(c *int64) *int64 {
 type Event struct {
 	ID                  string          `json:"id"`
 	Type                string          `json:"type"`
+	SessionThreadID     string          `json:"session_thread_id,omitempty"`
 	Content             []Block         `json:"content,omitempty"`
 	StopReason          *StopReason     `json:"stop_reason,omitempty"`
 	Name                string          `json:"name,omitempty"`
@@ -98,7 +114,17 @@ type Event struct {
 	EvaluatedPermission string          `json:"evaluated_permission,omitempty"`
 	ToolUseID           string          `json:"tool_use_id,omitempty"`
 	ProcessedAt         *time.Time      `json:"processed_at,omitempty"`
+
+	// atBudget marks the idle of StopAtBudget and EndAtBudget, which stops the session at its budget with left.
+	atBudget bool
+	left     []Event
+	// hold marks Hold's event, which is never published.
+	hold <-chan struct{}
 }
+
+// Hold is a point in the work a session stopped at its budget has left (StopAtBudget), which is not published: once
+// resumed, the session waits there until release is closed, or an interrupt stops it.
+func Hold(release <-chan struct{}) Event { return Event{hold: release} }
 
 // Block is a text block of an event's content.
 type Block struct {
@@ -123,6 +149,35 @@ func Say(text string) Event {
 // Idle is a session.status_idle event for reason, such as end_turn, naming the events ids.
 func Idle(reason string, ids ...string) Event {
 	return Event{Type: TypeStatusIdle, StopReason: &StopReason{Type: reason, EventIDs: ids}}
+}
+
+// ThreadIdle is a session.thread_status_idle event of the session's primary thread for reason.
+func ThreadIdle(reason string) Event {
+	return Event{Type: TypeThreadIdle, SessionThreadID: PrimaryThread, StopReason: &StopReason{Type: reason}}
+}
+
+// StopAtBudget is how a turn ends that reached its session's budget between two model requests, with work left, as the
+// live API ended one (2026-12-10): the primary thread idles with budget_reached, then the session. Once it is published
+// the session is at its budget (Session.AtBudget) and keeps left, the work it had left, which should not be empty. When
+// its budget is raised or removed, the session resumes by itself: it publishes status_running and then left, as given,
+// before it takes the next event sent to it, or DefaultResumeDelay after the raise (SetResumeDelay), whichever comes
+// first; a Hold in left pauses it there. A user.interrupt sent after the raise drops what it has not yet published of
+// left; one sent while the session is at its budget is taken and does nothing, as the live API took one, so the fake
+// publishes its echo alone.
+func StopAtBudget(left ...Event) []Event {
+	idle := Idle("budget_reached")
+	idle.atBudget, idle.left = true, slices.Clone(left)
+	return []Event{ThreadIdle("budget_reached"), idle}
+}
+
+// EndAtBudget is how a turn ends that reached its session's budget as it ended, as the live API ended one (2026-12-10):
+// the primary thread idles with end_turn, and the session with budget_reached. Nothing is left: once its budget is
+// raised or removed, the session publishes a stray status_idle with end_turn, as StopAtBudget's session publishes its
+// work, and nothing else.
+func EndAtBudget() []Event {
+	idle := Idle("budget_reached")
+	idle.atBudget = true
+	return []Event{ThreadIdle("end_turn"), idle}
 }
 
 // Received is an event the client sent to a session.
@@ -168,6 +223,10 @@ type Server struct {
 	streams  map[string][]*stream
 	seq      int
 	now      func() time.Time
+	// resumes are the work of sessions whose budget was raised or removed while they were stopped at it, by session
+	// ID, until it is published or dropped; resumeDelay is how long after the raise it is published unprompted.
+	resumes     map[string]*resume
+	resumeDelay time.Duration
 
 	agentOrder   []string // agent IDs, oldest first
 	agents       map[string]*Agent
@@ -178,7 +237,20 @@ type Server struct {
 func New() *Server {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Server{ctx: ctx, cancel: cancel, script: Echo, pageSize: DefaultPageSize, sessions: map[string]*Session{},
-		received: map[string][]Received{}, streams: map[string][]*stream{}, now: time.Now, agents: map[string]*Agent{}}
+		received: map[string][]Received{}, streams: map[string][]*stream{}, now: time.Now, agents: map[string]*Agent{},
+		resumes: map[string]*resume{}, resumeDelay: DefaultResumeDelay}
+}
+
+// SetResumeDelay makes d how long after a raise of its budget a session stopped at it resumes when no event is sent to
+// it first (StopAtBudget); d below 0 is DefaultResumeDelay. A test that needs the session to resume only as the next
+// event arrives sets a delay longer than the test.
+func (s *Server) SetResumeDelay(d time.Duration) {
+	if d < 0 {
+		d = DefaultResumeDelay
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.resumeDelay = d
 }
 
 // SetScript makes script the agent from the next event sent on; nil is Echo.
@@ -272,10 +344,16 @@ func (s *Server) Streams(id string) int {
 }
 
 // Publish delivers events to every open stream of session id, in order, and keeps the session's status in step: a
-// status_running event makes it running, and a status_idle one idle.
+// status_running event makes it running, and a status_idle one idle; the idle of StopAtBudget or EndAtBudget stops it
+// at its budget.
 func (s *Server) Publish(id string, events ...Event) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.publish(id, events...)
+}
+
+// publish is Publish. The caller holds s.mu.
+func (s *Server) publish(id string, events ...Event) {
 	session, ok := s.sessions[id]
 	if !ok {
 		return
@@ -290,6 +368,9 @@ func (s *Server) Publish(id string, events ...Event) {
 			session.Status = StatusRunning
 		case TypeStatusIdle:
 			session.Status = StatusIdle
+		}
+		if ev.atBudget {
+			session.AtBudget, session.Left = true, slices.Clone(ev.left)
 		}
 		session.UpdatedAt = s.now().UTC()
 		raw, err := json.Marshal(ev)
@@ -444,6 +525,7 @@ func (s *Server) update(w http.ResponseWriter, r *http.Request, id string) {
 	case !set:
 	case budget == nil:
 		session.Budget = nil // and, with none, the session never takes one again
+		s.lift(id, session)
 	default:
 		c, err := budget.cents()
 		if err != nil {
@@ -461,9 +543,86 @@ func (s *Server) update(w http.ResponseWriter, r *http.Request, id string) {
 			return
 		}
 		session.Budget = &c
+		s.lift(id, session)
 	}
 	session.UpdatedAt = time.Now()
 	writeJSON(w, wire(*session))
+}
+
+// resume is the work a session publishes once its budget is lifted after it stopped at it. Its fields are guarded by
+// the server's mu.
+type resume struct {
+	events []Event
+	// started is set by the first of the timer and the next event sent to the session, which publishes events.
+	started bool
+	// canceled is set by an interrupt, which closes stop: what is not yet published is dropped.
+	canceled bool
+	stop     chan struct{}
+	// done is closed once events are published, or dropped.
+	done chan struct{}
+}
+
+// cancel drops what r has not yet published. The caller holds the server's mu.
+func (r *resume) cancel() {
+	if !r.canceled {
+		r.canceled = true
+		close(r.stop)
+	}
+}
+
+// lift resumes session id, if it is stopped at its budget, now that its budget is raised or removed: its work left,
+// after status_running, or a stray idle when it has none (StopAtBudget, EndAtBudget). The caller holds s.mu.
+func (s *Server) lift(id string, session *Session) {
+	if !session.AtBudget {
+		return
+	}
+	events := []Event{Idle("end_turn")}
+	if session.Left != nil {
+		events = append([]Event{Running()}, session.Left...)
+	}
+	session.AtBudget, session.Left = false, nil
+	r := &resume{events: events, stop: make(chan struct{}), done: make(chan struct{})}
+	s.resumes[id] = r
+	time.AfterFunc(s.resumeDelay, func() { s.runResume(id, r) })
+}
+
+// runResume publishes r's events to session id, one at a time, until an interrupt cancels it, unless another call has
+// started it. It returns once they are published or dropped, or the fake is closed.
+func (s *Server) runResume(id string, r *resume) {
+	s.mu.Lock()
+	if r.started {
+		s.mu.Unlock()
+		select {
+		case <-r.done:
+		case <-s.ctx.Done():
+		}
+		return
+	}
+	r.started = true
+	s.mu.Unlock()
+	defer close(r.done)
+	for _, ev := range r.events {
+		if ev.hold != nil {
+			select {
+			case <-ev.hold:
+			case <-r.stop:
+			case <-s.ctx.Done():
+			}
+			continue
+		}
+		s.mu.Lock()
+		if r.canceled || s.ctx.Err() != nil {
+			s.mu.Unlock()
+			break
+		}
+		s.publish(id, ev)
+		s.mu.Unlock()
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.resumes[id] == r {
+		delete(s.resumes, id)
+	}
 }
 
 // SetListCost makes c US cents the list cost session id has consumed, as the API reports it from then on.
@@ -533,6 +692,10 @@ func (s *Server) archive(w http.ResponseWriter, id string) {
 		session.Archived = true
 		session.Status = StatusIdle
 		session.UpdatedAt = s.now().UTC()
+		if r := s.resumes[id]; r != nil {
+			r.cancel()
+			delete(s.resumes, id)
+		}
 		for _, st := range s.streams[id] {
 			st.end()
 		}
@@ -586,6 +749,11 @@ func (s *Server) send(w http.ResponseWriter, r *http.Request, id string) {
 		s.mu.Unlock()
 		apiError(w, http.StatusBadRequest, "invalid_request_error", "the session is archived")
 		return
+	case session.AtBudget && slices.ContainsFunc(in, func(r Received) bool { return r.Type == TypeUserMessage }):
+		// As the live API refused one (2026-12-10).
+		s.mu.Unlock()
+		apiError(w, http.StatusBadRequest, "invalid_request_error", "the session has reached its budget")
+		return
 	}
 	s.received[id] = append(s.received[id], in...)
 	session.UpdatedAt = s.now().UTC()
@@ -597,9 +765,56 @@ func (s *Server) send(w http.ResponseWriter, r *http.Request, id string) {
 			if s.ctx.Err() != nil {
 				return
 			}
-			s.Publish(id, script(s.ctx, snapshot, ev)...)
+			s.take(id, ev)
+			s.Publish(id, s.answer(script, snapshot, ev)...)
 		}
 	}()
+}
+
+// take readies session id for in, an event sent to it: work the session resumes after a raise of its budget is
+// published before in is taken, or, for an interrupt, dropped.
+func (s *Server) take(id string, in Received) {
+	s.mu.Lock()
+	r := s.resumes[id]
+	if r != nil && in.Type == TypeUserInterrupt {
+		r.cancel()
+		delete(s.resumes, id)
+	}
+	s.mu.Unlock()
+	if r != nil && in.Type != TypeUserInterrupt {
+		s.runResume(id, r)
+	}
+}
+
+// answer is what session publishes for in: the script's answer with in's echo, or the echo alone for an interrupt sent
+// while the session is at its budget, which the live API takes and ignores.
+func (s *Server) answer(script Script, session Session, in Received) []Event {
+	s.mu.Lock()
+	current, ok := s.sessions[session.ID]
+	atBudget := ok && current.AtBudget
+	s.mu.Unlock()
+	if atBudget && in.Type == TypeUserInterrupt {
+		return []Event{echo(in)}
+	}
+	return withEcho(in, script(s.ctx, session, in))
+}
+
+// withEcho is answer, the events a session publishes for in, with in's echo where the live API puts it: after the
+// status_running that the answer begins with, if it begins with one, and before the rest.
+func withEcho(in Received, answer []Event) []Event {
+	if len(answer) > 0 && answer[0].Type == TypeStatusRunning {
+		return append([]Event{answer[0], echo(in)}, answer[1:]...)
+	}
+	return append([]Event{echo(in)}, answer...)
+}
+
+// echo is the event a session publishes for in, an event sent to it, as it takes it.
+func echo(in Received) Event {
+	ev := Event{Type: in.Type, ToolUseID: in.ToolUseID}
+	if in.Type == TypeUserMessage {
+		ev.Content = []Block{{Type: "text", Text: in.Text}}
+	}
+	return ev
 }
 
 // stream opens an event stream of the session, which delivers each event published from now on as a server-sent

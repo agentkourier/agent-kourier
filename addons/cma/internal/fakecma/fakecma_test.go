@@ -86,8 +86,9 @@ func TestListingPages(t *testing.T) {
 	}
 }
 
-// A stream delivers what is published after it opens: the echo agent's answer to a message, in order. The fake
-// records what was sent, and an interrupt is answered with an idle.
+// A stream delivers what is published after it opens: the echo agent's answer to a message, in order, with the
+// message's echo after the status_running, as the live API orders it. The fake records what was sent, and an interrupt
+// is answered with its echo and an idle.
 func TestStreamAndSend(t *testing.T) {
 	fake := fakecma.New()
 	sdk := serve(t, fake)
@@ -106,24 +107,30 @@ func TestStreamAndSend(t *testing.T) {
 		t.Fatalf("Send: %v", err)
 	}
 	var types []string
-	for len(types) < 3 && stream.Next() {
+	for len(types) < 4 && stream.Next() {
 		ev := stream.Current()
 		types = append(types, ev.Type)
 		if ev.Type == fakecma.TypeAgentMessage && (len(ev.Content) != 1 || ev.Content[0].Text != "echo: hello") {
 			t.Errorf("agent.message %+v", ev)
 		}
+		if ev.Type == fakecma.TypeUserMessage && (len(ev.Content) != 1 || ev.Content[0].Text != "hello") {
+			t.Errorf("the message's echo %+v", ev)
+		}
 		if ev.ID == "" {
 			t.Errorf("event %s has no ID", ev.Type)
 		}
 	}
-	if want := []string{fakecma.TypeStatusRunning, fakecma.TypeAgentMessage, fakecma.TypeStatusIdle}; !slices.Equal(types, want) {
+	if want := []string{fakecma.TypeStatusRunning, fakecma.TypeUserMessage, fakecma.TypeAgentMessage, fakecma.TypeStatusIdle}; !slices.Equal(types, want) {
 		t.Fatalf("stream delivered %q, want %q", types, want)
 	}
 	if err := sdk.Send(ctx, id, adapter.Outbound{Interrupt: true}); err != nil {
 		t.Fatal(err)
 	}
+	if !stream.Next() || stream.Current().Type != fakecma.TypeUserInterrupt {
+		t.Fatalf("after an interrupt the stream has %+v, want its echo", stream.Current())
+	}
 	if !stream.Next() || stream.Current().Type != fakecma.TypeStatusIdle {
-		t.Fatalf("after an interrupt the stream has %+v, want an idle", stream.Current())
+		t.Fatalf("after an interrupt's echo the stream has %+v, want an idle", stream.Current())
 	}
 	got := fake.Received(id)
 	if len(got) != 2 || got[0].Type != fakecma.TypeUserMessage || got[0].Text != "hello" || got[1].Type != fakecma.TypeUserInterrupt {
@@ -157,6 +164,9 @@ func TestScriptAndArchiveEndTheStream(t *testing.T) {
 		t.Fatal(err)
 	}
 	close(release)
+	if !stream.Next() || stream.Current().Type != fakecma.TypeUserMessage {
+		t.Fatalf("the message's echo did not arrive: %+v, %v", stream.Current(), stream.Err())
+	}
 	if !stream.Next() || stream.Current().Type != fakecma.TypeAgentMessage {
 		t.Fatalf("the script's answer did not arrive: %+v, %v", stream.Current(), stream.Err())
 	}
