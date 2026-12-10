@@ -48,9 +48,10 @@ Never run code from the pull request: no `go build`, `go test`, `make`, scripts 
    `get_reviews`. Note every thread's path, lines, whether it is resolved or outdated, and who wrote it. A finding that an
    open or resolved thread already covers on the same lines is not raised again, by you or because a person raised it.
    Your security threads count here too.
-2. **Understand the change.** Read the description, then the whole diff. For each changed function, read its callers and
-   what it calls, at the head. Read the tests the change adds or should have added. For documentation changes, open the code
-   path each changed sentence describes.
+2. **Understand the change.** Read the description, then the whole diff. Read as much code around it, at the head, as you
+   need to judge it: the callers and callees a changed contract reaches, and the tests the change adds or should have
+   added. A rename or a local edit needs less than a changed signature or behaviour. For documentation changes, open the
+   code path each changed sentence describes.
 3. **Find candidates** in the order REVIEW.md gives: correctness, security, tests, the rules in AGENTS.md, documentation.
    Then go through REVIEW.md's "Always check" for each item the change touches, and drop what its "What a review leaves
    alone" lists.
