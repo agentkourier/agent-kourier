@@ -148,6 +148,9 @@ type contextSession struct {
 	// of the owner served again: the turns that hold it archive it when the last of them ends, and the context's next
 	// turn starts a new one.
 	removed, retired bool
+	// untold is set on a session the executor created until a message has reached it: that message carries the limits
+	// note (limitsNote). A session restored, or found in the store, is told already. Guarded by the executor's mu.
+	untold bool
 }
 
 // budgetState is what the executor knows of a session's budget.
@@ -389,7 +392,10 @@ func (e *Executor) Execute(ctx context.Context, ec *a2asrv.ExecutorContext) iter
 				return
 			}
 		}
-		if turn.fresh {
+		e.mu.Lock()
+		untold := cs.untold
+		e.mu.Unlock()
+		if untold {
 			out = withLimitsNote(out, limitsNote(turn.limits, e.ToolResultTimeout))
 		}
 		// Open the stream before sending: it delivers only what happens after it opens.
@@ -402,6 +408,11 @@ func (e *Executor) Execute(ctx context.Context, ec *a2asrv.ExecutorContext) iter
 		if err := e.Sessions.Send(ctx, session, out...); err != nil {
 			yield(nil, fmt.Errorf("send to session: %w", err))
 			return
+		}
+		if untold {
+			e.mu.Lock()
+			cs.untold = false
+			e.mu.Unlock()
 		}
 		if ec.StoredTask == nil {
 			if !yield(a2a.NewSubmittedTask(ec, ec.Message), nil) {
@@ -775,7 +786,7 @@ func (e *Executor) create(ctx context.Context, turn *runningTurn, key sessionKey
 		e.mu.Unlock()
 		return nil, err
 	}
-	cs := &contextSession{id: id, lastActive: e.clock(), turns: 1, budget: state}
+	cs := &contextSession{id: id, lastActive: e.clock(), turns: 1, budget: state, untold: true}
 	// Stored before the map has it, so that no other turn of the context can run before the store knows its session.
 	if err := e.Store.PutSession(ctx, store.Session{Owner: key.owner, ContextID: key.contextID, SessionID: id, LastActive: cs.lastActive}); err != nil {
 		e.logger().Warn("store a new session", "agent", agentLabel(key.owner), "context", key.contextID, "session", id, "error", err)
@@ -968,11 +979,9 @@ func (e *Executor) outbound(ec *a2asrv.ExecutorContext) (out []Outbound, known m
 }
 
 // limitsNote is the line that tells the agent the limits the adapter holds each turn of its session to: limits, the
-// agent's turn limits, and stall, ToolResultTimeout (0 for none). It is "" for an agent with no turn limit: the stall
-// timeout, which every agent has, mostly ends a turn whose sandbox never started, which the agent cannot help, so it
-// adds no line to the prompt of an agent whose owner set no limit. It goes in the user message, not a system message,
-// since a system message is refused on some models, and the adapter does not know the model of an agent it does not
-// define.
+// agent's turn limits, and stall, ToolResultTimeout (0 for none). It goes in the session's first user message. It is ""
+// for an agent with no turn limit: the stall timeout, which every agent has, mostly ends a turn whose sandbox never
+// started, which the agent cannot help, so it adds no line to the prompt of an agent whose owner set no limit.
 func limitsNote(limits agents.TurnLimits, stall time.Duration) string {
 	var ends []string
 	if limits.Timeout > 0 {
@@ -999,8 +1008,8 @@ func limitsNote(limits agents.TurnLimits, stall time.Duration) string {
 }
 
 // withLimitsNote returns out with note after its message's text, a blank line between, or out as it is when note is
-// "". out is a fresh session's first send: one message, never the answer to a pause, which only a session that paused
-// can take.
+// "". out is the first send to reach an untold session: one message, never the answer to a pause, since a session
+// that paused has taken a message.
 func withLimitsNote(out []Outbound, note string) []Outbound {
 	if note == "" {
 		return out

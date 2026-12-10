@@ -136,8 +136,8 @@ default `TOOL_RESULT_TIMEOUT`, it reads:
 Each turn ends if it runs longer than 1h, spends $20.00 at list price, or waits more than 10m for one sandbox command to return. Before a limit is reached, put what you have found in your reply and say what is left undone.
 ```
 
-The line is part of the user message, not a system message: the add-on does not know the model of an agent it does not
-define. The session's later turns do not repeat it, so a limit changed while the session lives runs its next turn
+The line goes in the session's first user message. A message that does not reach the session, because opening its
+stream or sending to it fails, leaves the line to the next message that does. The session's later turns do not repeat it, so a limit changed while the session lives runs its next turn
 without telling the agent. A context whose session was archived gets a new session, and the line again. An agent
 with no turn limits gets no line, and neither does an agent that has only `TOOL_RESULT_TIMEOUT`, which every agent has:
 that timeout mostly ends a turn whose sandbox never started, which the agent cannot help.

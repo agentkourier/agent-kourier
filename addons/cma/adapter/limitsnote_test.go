@@ -1,11 +1,14 @@
 package adapter
 
 import (
+	"context"
+	"errors"
 	"log/slog"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/a2aproject/a2a-go/v2/a2aclient"
 
 	"github.com/agentkourier/agent-kourier/addons/cma/agents"
@@ -91,5 +94,34 @@ func TestNoTurnLimitsAddNoNote(t *testing.T) {
 	turn(t, h, userText(first.ContextID, "again"))
 	if sent := sentTexts(fake); len(sent) != 2 || sent[0] != "go" || sent[1] != "again" {
 		t.Fatalf("sent = %q, want the messages as they came", sent)
+	}
+}
+
+// A first message that never reached the session leaves the session untold: the context's next turn, which finds the
+// session in the map, carries the note, and the turn after it does not.
+func TestAFailedFirstSendLeavesTheNoteForTheNextTurn(t *testing.T) {
+	limits := agents.TurnLimits{Timeout: time.Hour}
+	fake := newFake(done)
+	fake.sendErr = errors.New("503")
+	h := noted(t, fake, limits, 10*time.Minute)
+	for _, err := range h.SendStreamingMessage(context.Background(), &a2a.SendMessageRequest{Message: userText("c1", "lost")}) {
+		_ = err
+	}
+	if n := fake.sessionCount(); n != 1 {
+		t.Fatalf("sessions created = %d, want 1 by the failed turn", n)
+	}
+	fake.mu.Lock()
+	fake.sendErr = nil
+	fake.mu.Unlock()
+	if task, _ := turn(t, h, userText("c1", "go")); task.Status.State != a2a.TaskStateCompleted {
+		t.Fatalf("the retry = %s (%q), want completed", task.Status.State, statusText(task))
+	}
+	turn(t, h, userText("c1", "again"))
+	if n := fake.sessionCount(); n != 1 {
+		t.Fatalf("sessions created = %d, want the one, kept", n)
+	}
+	sent := sentTexts(fake)
+	if want := []string{"go\n\n" + limitsNote(limits, 10*time.Minute), "again"}; len(sent) != 2 || sent[0] != want[0] || sent[1] != want[1] {
+		t.Fatalf("sent = %q, want %q", sent, want)
 	}
 }
