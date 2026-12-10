@@ -90,6 +90,31 @@ type ClaudeManagedAgentSpec struct {
 	// +kubebuilder:validation:items:Pattern=`^sha256:[0-9a-f]{64}$`
 	// +listType=set
 	CallerTokenDigests []string `json:"callerTokenDigests"`
+	// TurnLimits bound each turn of the agent's sessions, in spend and in time. Left out, a turn has neither bound.
+	// +optional
+	TurnLimits *TurnLimits `json:"turnLimits,omitempty"`
+}
+
+// TurnLimits bound each turn of a ClaudeManagedAgent's sessions; a field left out bounds nothing. Each turn gets the
+// bounds anew: they are not shared by the turns of a session.
+type TurnLimits struct {
+	// MaxListCost is the most one turn may spend, in US dollars at list price, as a decimal string with at most two
+	// decimal places: 0.01 to 1000. Each new session is created with a Managed Agents budget of that amount, and before
+	// each later turn the add-on sets the session's budget to what it has spent so far plus that amount. At the
+	// ceiling the session makes no more model requests, and the turn fails.
+	// +kubebuilder:validation:MaxLength=7
+	// +kubebuilder:validation:Pattern=`^(0|[1-9][0-9]{0,3})(\.[0-9]{1,2})?$`
+	// +kubebuilder:validation:XValidation:rule="double(self) >= 0.01 && double(self) <= 1000.0",message="must be between 0.01 and 1000"
+	// +optional
+	MaxListCost string `json:"maxListCost,omitempty"`
+	// Timeout is how long one turn may run, as a duration such as 60m: 1m to 24h. Past it the add-on interrupts the
+	// session and fails the turn with the code timeout. The session stays, and its next turn starts as usual.
+	// +kubebuilder:validation:Type=string
+	// +kubebuilder:validation:MaxLength=64
+	// +kubebuilder:validation:Pattern=`^([-+]?0|[-+]?([0-9]*\.?[0-9]*(ns|us|µs|μs|ms|s|m|h))+)$`
+	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('1m') && duration(self) <= duration('24h')",message="must be between 1m and 24h"
+	// +optional
+	Timeout *metav1.Duration `json:"timeout,omitempty"`
 }
 
 // ClaudeManagedAgentStatus is the observed state of a ClaudeManagedAgent.

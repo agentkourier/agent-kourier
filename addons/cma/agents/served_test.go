@@ -150,6 +150,29 @@ func TestSelectServedKeepsTheSpec(t *testing.T) {
 	}
 }
 
+// The turn limits are served as cents and a duration; an agent without them has none.
+func TestSelectServedReadsTheTurnLimits(t *testing.T) {
+	limited := spec("agent_a1", "env_a")
+	limited["turnLimits"] = map[string]any{"maxListCost": "20.5", "timeout": "60m"}
+	timed := spec("agent_a1", "env_a")
+	timed["turnLimits"] = map[string]any{"timeout": "1m"}
+	objs := []*unstructured.Unstructured{
+		object("team-a", "limited", t0, limited),
+		object("team-a", "timed", t0, timed),
+		object("team-a", "unlimited", t0, spec("agent_a1", "env_a")),
+	}
+	sel := selectServed(objs, allowlist(t, teamAAllowlist).Current(), false, 100, nil)
+	for key, want := range map[string]TurnLimits{
+		"team-a/limited":   {MaxListCostCents: 2050, Timeout: time.Hour},
+		"team-a/timed":     {Timeout: time.Minute},
+		"team-a/unlimited": {},
+	} {
+		if got, ok := sel.served[key]; !ok || got.Limits != want {
+			t.Errorf("%s served %v with limits %+v, want %+v", key, ok, got.Limits, want)
+		}
+	}
+}
+
 // Past the cap the oldest are served and the rest are AgentLimitReached; the single agent takes the first place.
 func TestSelectServedServesTheOldestUpToTheCap(t *testing.T) {
 	allow := allowlist(t, teamAAllowlist).Current()

@@ -18,6 +18,8 @@ const (
 	opSend          telemetry.Operation = "send"
 	opListSessions  telemetry.Operation = "list_sessions"
 	opArchive       telemetry.Operation = "archive"
+	opGetSession    telemetry.Operation = "get_session"
+	opUpdateSession telemetry.Operation = "update_session"
 	opCreateAgent   telemetry.Operation = "create_agent"
 	opUpdateAgent   telemetry.Operation = "update_agent"
 	opListAgents    telemetry.Operation = "list_agents"
@@ -36,9 +38,9 @@ type observed struct {
 	tel  *telemetry.Telemetry
 }
 
-func (o observed) CreateSession(ctx context.Context, title string, metadata map[string]string) (string, error) {
+func (o observed) CreateSession(ctx context.Context, title string, metadata map[string]string, budget *int64) (string, error) {
 	return telemetry.Observe(ctx, o.tel, opCreateSession, statusOf, func(ctx context.Context) (string, error) {
-		return o.next.CreateSession(ctx, title, metadata)
+		return o.next.CreateSession(ctx, title, metadata, budget)
 	})
 }
 
@@ -65,6 +67,19 @@ func (o observed) AllSessions(ctx context.Context) ([]SessionInfo, error) {
 func (o observed) Archive(ctx context.Context, sessionID string) error {
 	_, err := telemetry.Observe(ctx, o.tel, opArchive, statusOf, func(ctx context.Context) (struct{}, error) {
 		return struct{}{}, o.next.Archive(ctx, sessionID)
+	})
+	return err
+}
+
+func (o observed) Spend(ctx context.Context, sessionID string) (Spend, error) {
+	return telemetry.Observe(ctx, o.tel, opGetSession, statusOf, func(ctx context.Context) (Spend, error) {
+		return o.next.Spend(ctx, sessionID)
+	})
+}
+
+func (o observed) SetBudget(ctx context.Context, sessionID string, budget *int64) error {
+	_, err := telemetry.Observe(ctx, o.tel, opUpdateSession, statusOf, func(ctx context.Context) (struct{}, error) {
+		return struct{}{}, o.next.SetBudget(ctx, sessionID, budget)
 	})
 	return err
 }

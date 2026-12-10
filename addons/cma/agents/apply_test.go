@@ -63,9 +63,25 @@ type fakeOwners struct {
 	gate     chan struct{}
 	entered  chan context.Context
 	purgeErr error
+	limits   map[string]TurnLimits // the limits each agent was last served with, by key
 }
 
-func (o *fakeOwners) Serve(a Agent) { o.j.add("serve %s %s", a.Key(), a.UID) }
+func (o *fakeOwners) Serve(a Agent) {
+	o.mu.Lock()
+	if o.limits == nil {
+		o.limits = map[string]TurnLimits{}
+	}
+	o.limits[a.Key()] = a.Limits
+	o.mu.Unlock()
+	o.j.add("serve %s %s", a.Key(), a.UID)
+}
+
+// servedLimits are the limits agent key was last served with.
+func (o *fakeOwners) servedLimits(key string) TurnLimits {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.limits[key]
+}
 
 func (o *fakeOwners) Restore(context.Context) error {
 	o.j.add("restore")
@@ -359,6 +375,31 @@ func (r *managerRig) editSpec(t *testing.T, ns, name string, change func(spec ma
 	u.SetGeneration(u.GetGeneration() + 1)
 	if err := r.dyn.Tracker().Update(GVR, u, ns); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A change of an agent's turn limits serves it again with them, as a change of its vaults does: its sessions are kept,
+// and the turns it starts from then on read the new limits. A removal of the limits serves it with none.
+func TestATurnLimitsChangeServesTheAgentAgain(t *testing.T) {
+	r := newManagerRig(t, object("team-a", "one", t0, spec("agent_a1", "env_a")))
+	r.waitFor(t, "routed", func() bool { return r.routed("team-a/one") })
+	const serve = "serve team-a/one uid-team-a-one"
+	r.editSpec(t, "team-a", "one", func(spec map[string]any) {
+		spec["turnLimits"] = map[string]any{"maxListCost": "20", "timeout": "60m"}
+	})
+	r.waitFor(t, "served again", func() bool { return r.j.count(serve) == 2 })
+	if got, want := r.owners.servedLimits("team-a/one"), (TurnLimits{MaxListCostCents: 2000, Timeout: time.Hour}); got != want {
+		t.Fatalf("served with limits %+v, want %+v", got, want)
+	}
+	r.editSpec(t, "team-a", "one", func(spec map[string]any) { delete(spec, "turnLimits") })
+	r.waitFor(t, "served a third time", func() bool { return r.j.count(serve) == 3 })
+	if got := r.owners.servedLimits("team-a/one"); got != (TurnLimits{}) {
+		t.Fatalf("served with limits %+v once they were removed, want none", got)
+	}
+	for _, e := range r.j.all() {
+		if strings.HasPrefix(e, "retire ") || strings.HasPrefix(e, "remove ") {
+			t.Fatalf("events %q: a limits change retired or removed the agent", r.j.all())
+		}
 	}
 }
 

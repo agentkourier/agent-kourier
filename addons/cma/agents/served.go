@@ -55,6 +55,17 @@ type Agent struct {
 	VaultIDs []string
 	// Digests are the caller token digests, sorted.
 	Digests []string
+	// Limits bound each turn of the agent's sessions (spec.turnLimits).
+	Limits TurnLimits
+}
+
+// TurnLimits bound each turn of an agent's sessions, as spec.turnLimits sets them: a zero field bounds nothing. It is
+// comparable, so that a change of either is seen.
+type TurnLimits struct {
+	// MaxListCostCents is the most one turn may spend, in US cents at list price.
+	MaxListCostCents int64
+	// Timeout is how long one turn may run.
+	Timeout time.Duration
 }
 
 // Key is the agent's namespace and name, "<namespace>/<name>".
@@ -155,11 +166,18 @@ func decide(obj *unstructured.Unstructured, allow config.Entries) verdict {
 	digests := slices.Clone(cma.Spec.CallerTokenDigests)
 	slices.Sort(digests)
 	v.agent = &Agent{Namespace: v.namespace, Name: v.name, UID: v.uid, Generation: v.generation, AgentID: cma.Spec.AgentID,
-		EnvironmentID: cma.Spec.EnvironmentID, VaultIDs: slices.Clone(cma.Spec.VaultIDs), Digests: digests}
+		EnvironmentID: cma.Spec.EnvironmentID, VaultIDs: slices.Clone(cma.Spec.VaultIDs), Digests: digests,
+		Limits: turnLimitsOf(cma.Spec.TurnLimits)}
 	if d := cma.Spec.Agent; d != nil {
 		v.agent.Definition = definitionOf(v.namespace, v.name, v.uid, d)
 	}
 	return v
+}
+
+// turnLimitsOf is a valid spec.turnLimits as the add-on applies it.
+func turnLimitsOf(l *v1alpha1.TurnLimits) TurnLimits {
+	cents, _ := l.MaxListCostCents()
+	return TurnLimits{MaxListCostCents: cents, Timeout: l.TimeoutDuration()}
 }
 
 // notAllowed names each field of a's spec that the allowlist does not let a's namespace name, or says that it does not

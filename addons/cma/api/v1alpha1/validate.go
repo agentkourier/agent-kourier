@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -146,6 +148,64 @@ var (
 	policyPattern     = regexp.MustCompile(`^(always_allow|always_ask|auto)$`)
 	domainPattern     = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?(\.[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)*$`)
 )
+
+// The bounds of spec.turnLimits, the add-on's own: the Anthropic Go SDK (v2.16.0) states no bound on a session's budget.
+// minListCostCents and maxListCostCents are 0.01 and 1000 US dollars in cents, the unit of a Managed Agents budget (the
+// SDK's BetaMonetaryAmount); maxListCostCents keeps one mistyped value from reaching far past what a turn costs. A
+// timeout of a minute or more leaves room for a model's silence between events; a day is the most a turn may run.
+const (
+	minListCostCents = 1
+	maxListCostCents = 100000
+	minTurnTimeout   = time.Minute
+	maxTurnTimeout   = 24 * time.Hour
+)
+
+// The shapes of spec.turnLimits; each literal equals the Pattern marker of its field. A list cost is US dollars with at
+// most two decimal places and no leading zero, so that it reads as an exact number of cents; at most 7 characters. A
+// timeout is the shape the root module's durations take, which metav1.Duration writes.
+var (
+	listCostPattern = regexp.MustCompile(`^(0|[1-9][0-9]{0,3})(\.[0-9]{1,2})?$`)
+	durationPattern = regexp.MustCompile(`^([-+]?0|[-+]?([0-9]*\.?[0-9]*(ns|us|µs|μs|ms|s|m|h))+)$`)
+)
+
+// maxListCostLength is the most characters of spec.turnLimits.maxListCost that listCostPattern takes: 9999.99.
+const maxListCostLength = 7
+
+// maxDurationLength is the most characters of spec.turnLimits.timeout, as the root module's durations have.
+const maxDurationLength = 64
+
+// MaxListCostCents is MaxListCost in US cents, and whether it is set and of the shape the spec takes. It does not check
+// the bounds: Validate does.
+func (l *TurnLimits) MaxListCostCents() (int64, bool) {
+	if l == nil || !listCostPattern.MatchString(l.MaxListCost) {
+		return 0, false
+	}
+	dollars, frac, _ := strings.Cut(l.MaxListCost, ".")
+	whole, err := strconv.ParseInt(dollars, 10, 64)
+	if err != nil {
+		return 0, false
+	}
+	cents := whole * 100
+	if frac != "" {
+		n, err := strconv.ParseInt(frac, 10, 64)
+		if err != nil {
+			return 0, false
+		}
+		if len(frac) == 1 {
+			n *= 10
+		}
+		cents += n
+	}
+	return cents, true
+}
+
+// TimeoutDuration is Timeout, or 0 when it is left out.
+func (l *TurnLimits) TimeoutDuration() time.Duration {
+	if l == nil || l.Timeout == nil {
+		return 0
+	}
+	return l.Timeout.Duration
+}
 
 // problems collects validation failures, each prefixed with the path of the field. A problem is fixed text that
 // names the field and what is wrong with it, and never quotes a value: a problem is meant for the object's status,
@@ -360,6 +420,25 @@ func (p *problems) configs(path string, t AgentTool) {
 	}
 }
 
+// turnLimits checks spec.turnLimits at path, as the CRD's schema and CEL rules do. An empty maxListCost is left out.
+func (p *problems) turnLimits(path string, l *TurnLimits) {
+	if l == nil {
+		return
+	}
+	if l.MaxListCost != "" {
+		cents, ok := l.MaxListCostCents()
+		switch {
+		case !ok:
+			p.add(path+".maxListCost", "must be US dollars with at most two decimal places, such as 20 or 0.50")
+		case cents < minListCostCents || cents > maxListCostCents:
+			p.add(path+".maxListCost", "must be between 0.01 and 1000")
+		}
+	}
+	if l.Timeout != nil && (l.Timeout.Duration < minTurnTimeout || l.Timeout.Duration > maxTurnTimeout) {
+		p.add(path+".timeout", "must be between 1m and 24h")
+	}
+}
+
 // Validate reports every rule of a single object that the agent breaks, joined, each naming the field path and never
 // a value. Call Default first. It does not read the allowlist or other objects.
 func (a *ClaudeManagedAgent) Validate() error {
@@ -396,5 +475,6 @@ func (a *ClaudeManagedAgent) Validate() error {
 	}
 	p.list("spec.vaultIds", s.VaultIDs, 0, maxVaultIDs, MaxIDLength, vaultIDPattern, "vlt_ and then letters and digits")
 	p.list("spec.callerTokenDigests", s.CallerTokenDigests, 1, maxDigests, 0, digestPattern, "sha256: and then 64 lower-case hex digits")
+	p.turnLimits("spec.turnLimits", s.TurnLimits)
 	return errors.Join(p...)
 }

@@ -11,7 +11,8 @@ import (
 
 // The adapter's metric families are the ones it has always served, with the same names, types and label names, beside
 // the families by agent and those of the agents it defines: the archive reasons gain removed and retired, the
-// operations gain the four calls to the workspace's agents, and nothing else changes. The registry is built
+// operations gain the four calls to the workspace's agents and the two to a session's budget, the turns gain
+// budget_reached, uncapped turns are counted by agent, and nothing else changes. The registry is built
 // as the adapter builds it, and every family it registers must count here.
 func TestMetricFamiliesAreUnchanged(t *testing.T) {
 	tel, err := telemetry.New(TelemetrySpec(), nil)
@@ -25,15 +26,16 @@ func TestMetricFamiliesAreUnchanged(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, o := range []telemetry.TurnOutcome{telemetry.TurnCompleted, telemetry.TurnInputRequired, telemetry.TurnFailed,
-		telemetry.TurnCanceled, turnTimeout} {
+		telemetry.TurnCanceled, turnTimeout, turnBudgetReached} {
 		_, turn := tel.StartTurn(t.Context(), "t", "c")
 		turn.End(o)
 		exec.Metrics.Turn(auth.Caller, o)
 	}
 	exec.Metrics.Turn(auth.Caller, telemetry.TurnInterrupted)
 	exec.Metrics.Busy(auth.Caller)
+	exec.Metrics.UncappedTurn(auth.Caller)
 	for _, op := range []telemetry.Operation{opCreateSession, opStream, opSend, opListSessions, opArchive, opCreateAgent,
-		opUpdateAgent, opListAgents, opArchiveAgent} {
+		opUpdateAgent, opListAgents, opArchiveAgent, opGetSession, opUpdateSession} {
 		_, call := tel.StartCall(t.Context(), op)
 		call.End("success")
 	}

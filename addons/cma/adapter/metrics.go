@@ -8,10 +8,14 @@ import (
 	"github.com/agentkourier/agent-kourier/addons/kit/telemetry"
 )
 
-// turnTimeout is a turn that waited ToolResultTimeout for a sandbox tool's result, or for the session to resume after
-// an ignored requires_action idle that came straight after that result: an outcome of
-// agentkourier_cma_turns_total that only this adapter has, which fails the turn's span.
-const turnTimeout telemetry.TurnOutcome = "timeout"
+// turnTimeout is a turn that ran past its agent's time limit, or waited ToolResultTimeout for a sandbox tool's result,
+// or for the session to resume after an ignored requires_action idle that came straight after that result; and
+// turnBudgetReached is a turn whose session reached its budget, its agent's spend limit. Both are outcomes of
+// agentkourier_cma_turns_total that only this adapter has, and fail the turn's span.
+const (
+	turnTimeout       telemetry.TurnOutcome = "timeout"
+	turnBudgetReached telemetry.TurnOutcome = "budget_reached"
+)
 
 // TelemetrySpec names the adapter's telemetry: metrics agentkourier_cma_*, spans agentkourier.cma.* (a call to the
 // Managed Agents API is agentkourier.cma.backend.<operation>), and the help of the metrics whose words are the
@@ -20,10 +24,10 @@ func TelemetrySpec() telemetry.Spec {
 	return telemetry.Spec{
 		Name:            "cma",
 		Calls:           "backend",
-		TurnsHelp:       "Turns of a CMA session the adapter ran, by how they ended: completed, input_required (paused on a tool approval), failed, canceled, timeout (no session event for TOOL_RESULT_TIMEOUT while the turn waited on a sandbox tool's result, or on the session to resume after a requires_action idle that came straight after one) or interrupted (failed by the leader after a restart or a takeover).",
-		OperationHelp:   "Duration of the adapter's calls to the Managed Agents API (create_session, stream (opening it), send, list_sessions, archive; and, for the agents it defines, create_agent, update_agent, list_agents, archive_agent), by outcome: success, cancelled, timeout, the HTTP status the API answered, or error.",
+		TurnsHelp:       "Turns of a CMA session the adapter ran, by how they ended: completed, input_required (paused on a tool approval), failed, canceled, timeout (past the agent's turn time limit, or no session event for TOOL_RESULT_TIMEOUT while the turn waited on a sandbox tool's result, or on the session to resume after a requires_action idle that came straight after one), budget_reached (the session reached its budget, the agent's turn spend limit) or interrupted (failed by the leader after a restart or a takeover).",
+		OperationHelp:   "Duration of the adapter's calls to the Managed Agents API (create_session, stream (opening it), send, list_sessions, archive; get_session and update_session, which read and set a session's budget for turn limits; and, for the agents it defines, create_agent, update_agent, list_agents, archive_agent), by outcome: success, cancelled, timeout, the HTTP status the API answered, or error.",
 		AuthRefusedHelp: "A2A requests the caller check refused (401), by reason: missing (no token in the header) or invalid (not an accepted token, or an Authorization header that is not Bearer).",
-		ErrorTurns:      []telemetry.TurnOutcome{turnTimeout},
+		ErrorTurns:      []telemetry.TurnOutcome{turnTimeout, turnBudgetReached},
 	}
 }
 
@@ -49,9 +53,9 @@ const (
 const archiveReasonsHelp = "idle (archived after SESSION_IDLE_TTL), superseded (a context's extra session, or one on an agent or environment its agent no longer runs, archived at reconciliation), gone (a stored session CMA no longer lists, forgotten at reconciliation), removed (a session of an agent the adapter stopped serving) or retired (a session of an agent whose agent or environment changed)."
 
 // Metrics are the adapter's own metrics, beside the kit's: the sessions it let go of, the contexts that have a session,
-// by agent (agentLabel) the turns, the sessions, the archives, the busy answers, the refused requests and the agents
-// served, and the writes to the workspace's agents and the agents other installs left there. A nil *Metrics records
-// nothing.
+// by agent (agentLabel) the turns, the uncapped turns, the sessions, the archives, the busy answers, the refused
+// requests and the agents served, and the writes to the workspace's agents and the agents other installs left there. A
+// nil *Metrics records nothing.
 type Metrics struct {
 	archived      *prometheus.CounterVec
 	agentArchived *prometheus.CounterVec
@@ -60,6 +64,7 @@ type Metrics struct {
 	agentRefused  *prometheus.CounterVec
 	agentWrites   *prometheus.CounterVec
 	foreignAgents *prometheus.GaugeVec
+	uncapped      *prometheus.CounterVec
 }
 
 // NewMetrics registers the adapter's own metrics in tel: agentkourier_cma_sessions_archived_total, and
@@ -69,7 +74,7 @@ type Metrics struct {
 // from exec's map when scraped) and agentkourier_cma_agents, by state, read from states when scraped (agents.Manager.States),
 // or, when states is nil, served alone, read from exec's owners, with every other state at zero; and
 // agentkourier_cma_agent_writes_total, by op and outcome, and agentkourier_cma_foreign_agents, whose one state is
-// orphaned.
+// orphaned; and agentkourier_cma_uncapped_turns_total, by agent.
 func NewMetrics(tel *telemetry.Telemetry, exec *Executor, states func() map[string]int) (*Metrics, error) {
 	m := &Metrics{
 		archived: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "agentkourier_cma_sessions_archived_total",
@@ -89,6 +94,9 @@ func NewMetrics(tel *telemetry.Telemetry, exec *Executor, states func() map[stri
 		agentWrites: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "agentkourier_cma_agent_writes_total",
 			Help: "Writes of the leader to the workspace's agents, for the ClaudeManagedAgents that define theirs (spec.agent), by op (create, update or archive) and outcome: ok, refused (the workspace refused it with a 4xx other than 408, 409 and 429), or error (any other failure, or a definition the add-on could not send)."},
 			[]string{"op", "outcome"}),
+		uncapped: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "agentkourier_cma_uncapped_turns_total",
+			Help: "Turns that ran with no spend ceiling although their agent has a turn spend limit (spec.turnLimits.maxListCost), because their session has no budget: one created before the limit was set, or whose budget was removed. Claude Managed Agents takes a budget only when a session is created. By agent (a ClaudeManagedAgent's namespace/name)."},
+			[]string{"agent"}),
 		foreignAgents: prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "agentkourier_cma_foreign_agents",
 			Help: "Agents of the workspace that carry the add-on's owner tag and another install's tag, as the leader's last listing found them, by state: orphaned (left by another cluster on the same workspace, or by this one before its ClaudeManagedAgent CRD was made again). The add-on never writes or archives them."},
 			[]string{"state"}),
@@ -98,7 +106,7 @@ func NewMetrics(tel *telemetry.Telemetry, exec *Executor, states func() map[stri
 		Help: "A2A contexts that have a CMA session in this replica's map: the leader's are every context the store holds; a standby's are none."},
 		func() float64 { return float64(exec.Contexts()) })
 	for _, c := range []prometheus.Collector{m.archived, gauge, m.agentArchived, m.agentTurns, m.agentBusy, m.agentRefused,
-		agentGauges{exec, states}, m.agentWrites, m.foreignAgents} {
+		agentGauges{exec, states}, m.agentWrites, m.foreignAgents, m.uncapped} {
 		if err := tel.Register(c); err != nil {
 			return nil, err
 		}
@@ -160,6 +168,13 @@ func (m *Metrics) Turn(owner string, outcome telemetry.TurnOutcome) {
 	}
 }
 
+// UncappedTurn counts a turn of owner that runs with no spend ceiling although owner has a spend limit.
+func (m *Metrics) UncappedTurn(owner string) {
+	if m != nil {
+		m.uncapped.WithLabelValues(agentLabel(owner)).Inc()
+	}
+}
+
 // Busy counts a message of owner answered busy.
 func (m *Metrics) Busy(owner string) {
 	if m != nil {
@@ -167,13 +182,13 @@ func (m *Metrics) Busy(owner string) {
 	}
 }
 
-// ForgetAgent drops owner's series by agent (its turns, busy answers, refused requests and archives), once it is
+// ForgetAgent drops owner's series by agent (its turns, uncapped turns, busy answers, refused requests and archives), once it is
 // removed, so that the agents that come and go do not grow the scrape for good. The totals not by agent keep their
 // counts. An archive counted after it, of a session a turn of the removed agent still held, starts the series anew.
 func (m *Metrics) ForgetAgent(owner string) {
 	if m != nil {
 		label := prometheus.Labels{"agent": agentLabel(owner)}
-		for _, vec := range []*prometheus.CounterVec{m.agentArchived, m.agentTurns, m.agentBusy, m.agentRefused} {
+		for _, vec := range []*prometheus.CounterVec{m.agentArchived, m.agentTurns, m.agentBusy, m.agentRefused, m.uncapped} {
 			vec.DeletePartialMatch(label)
 		}
 	}
