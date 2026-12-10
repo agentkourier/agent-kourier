@@ -56,8 +56,8 @@ const (
 const PrimaryThread = "sthr_fakeprimary"
 
 // DefaultResumeDelay is how long after a raise of its budget the fake resumes a session stopped at it, when no event is
-// sent to the session first (SetResumeDelay): the live API resumed one about 250 ms after the raise (2026-12-10).
-const DefaultResumeDelay = 250 * time.Millisecond
+// sent to the session first (SetResumeDelay): about 300-400 ms after the raise, live (2026-12-10).
+const DefaultResumeDelay = 350 * time.Millisecond
 
 // The session statuses the fake keeps.
 const (

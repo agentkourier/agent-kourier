@@ -115,6 +115,14 @@ func stopsFirst(stop []fakecma.Event, answer fakecma.Script) fakecma.Script {
 // budget all spent. It returns the failed task and the session.
 func stoppedTurn(t *testing.T, fake *fakecma.Server, h *a2aclient.Client) (*a2a.Task, string) {
 	t.Helper()
+	task, session := stopTurn(t, fake, h)
+	fake.SetListCost(session, 2000)
+	return task, session
+}
+
+// stopTurn is stoppedTurn without the spend: the API reports none for the session.
+func stopTurn(t *testing.T, fake *fakecma.Server, h *a2aclient.Client) (*a2a.Task, string) {
+	t.Helper()
 	task, _ := turn(t, h, userText("", "work"))
 	if task.Status.State != a2a.TaskStateFailed || task.Status.Message.Metadata["code"] != "budget" {
 		t.Fatalf("the first turn = %s (%q), want failed at the budget", task.Status.State, statusText(task))
@@ -123,7 +131,6 @@ func stoppedTurn(t *testing.T, fake *fakecma.Server, h *a2aclient.Client) (*a2a.
 	if len(sessions) != 1 || !sessions[0].AtBudget {
 		t.Fatalf("sessions = %+v, want one, at its budget", sessions)
 	}
-	fake.SetListCost(sessions[0].ID, 2000)
 	return task, sessions[0].ID
 }
 
@@ -176,6 +183,32 @@ func answeredAlone(t *testing.T, task *a2a.Task, events []a2a.Event, text string
 	}
 }
 
+// turnResult is how a turn ended: its task and the events its stream carried.
+type turnResult struct {
+	task   *a2a.Task
+	events []a2a.Event
+}
+
+// turnInBackground sends msg as turn does, on a goroutine of its own, and returns a function that waits for the turn
+// to end and fails the test if it does not within 10 seconds (turn's own bound is 5).
+func turnInBackground(t *testing.T, h *a2aclient.Client, msg *a2a.Message) func() turnResult {
+	done := make(chan turnResult, 1)
+	go func() {
+		task, events := turn(t, h, msg)
+		done <- turnResult{task, events}
+	}()
+	return func() turnResult {
+		t.Helper()
+		select {
+		case r := <-done:
+			return r
+		case <-time.After(10 * time.Second):
+			t.Fatal("the turn did not end within 10s")
+			return turnResult{}
+		}
+	}
+}
+
 // abandoned is the end of the writes of a turn that abandoned its session's work: the lift of the budget, the
 // interrupt once the work resumed, and the message.
 var abandoned = []string{"update", fakecma.TypeUserInterrupt, fakecma.TypeUserMessage}
@@ -185,7 +218,7 @@ var abandoned = []string{"update", fakecma.TypeUserInterrupt, fakecma.TypeUserMe
 // for the session to idle before it sends its message, so that its reply holds its own answer alone. The work here runs
 // until an interrupt stops it, and CMA drops an interrupt sent before the resumed running (fakecma), so a turn that
 // interrupted straight after the raise would wait out its bound and fail. The turn knows the session stopped at its
-// budget even when the consumed cost the API reports lags behind it.
+// budget even when the consumed cost the API reports lags behind it, or is not reported.
 func TestAMidWorkBudgetStopIsAbandonedByTheNextTurn(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
@@ -195,6 +228,7 @@ func TestAMidWorkBudgetStopIsAbandonedByTheNextTurn(t *testing.T) {
 		{"resumed as CMA resumes it", fakecma.DefaultResumeDelay, 2000},
 		{"resumed at once", 0, 2000},
 		{"its spend reported behind", fakecma.DefaultResumeDelay, 1900},
+		{"no spend reported", fakecma.DefaultResumeDelay, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fake := fakecma.New()
@@ -202,8 +236,10 @@ func TestAMidWorkBudgetStopIsAbandonedByTheNextTurn(t *testing.T) {
 			fake.SetResumeDelay(tc.delay)
 			exec, rec, h := overFake(t, fake, twenty)
 			exec.abandonBound = 2 * time.Second
-			first, session := stoppedTurn(t, fake, h)
-			fake.SetListCost(session, tc.listCost)
+			first, session := stopTurn(t, fake, h)
+			if tc.listCost > 0 {
+				fake.SetListCost(session, tc.listCost)
+			}
 
 			next, events := turn(t, h, userText(first.ContextID, "next"))
 			answeredAlone(t, next, events, "next")
@@ -288,15 +324,7 @@ func TestTheAbandonWaitsForTheIdleAfterTheInterrupt(t *testing.T) {
 	if err := exec.Restore(t.Context()); err != nil {
 		t.Fatalf("Restore: %v", err)
 	}
-	type result struct {
-		task   *a2a.Task
-		events []a2a.Event
-	}
-	done := make(chan result, 1)
-	go func() {
-		task, events := turn(t, h, userText("c1", "next"))
-		done <- result{task, events}
-	}()
+	next := turnInBackground(t, h, userText("c1", "next"))
 	waitUntil(t, "the raise", func() bool { return slices.Contains(rec.writes(), "update") })
 	fake.Publish(id, fakecma.Running(), fakecma.Say("old leftover"))
 	waitUntil(t, "the interrupt", func() bool { return slices.Contains(rec.writes(), fakecma.TypeUserInterrupt) })
@@ -305,7 +333,7 @@ func TestTheAbandonWaitsForTheIdleAfterTheInterrupt(t *testing.T) {
 		t.Fatalf("writes = %q: the message went before the session idled", writes)
 	}
 	fake.Publish(id, fakecma.ThreadIdle("end_turn"), fakecma.Idle("end_turn"))
-	r := <-done
+	r := next()
 	answeredAlone(t, r.task, r.events, "next")
 	if got := rec.writes(); !slices.Equal(got, abandoned) {
 		t.Fatalf("writes = %q, want %q", got, abandoned)
@@ -369,8 +397,8 @@ func TestRemovedLimitsAfterAMidWorkStopAbandonTheWork(t *testing.T) {
 // under a spend limit waits after the raise only when the spend the API reports shows the session at its cap, and
 // interrupts only work that resumes: a session stopped in the middle of its work answers the next message alone; one at
 // its cap with nothing left idles after the raise, and gets no interrupt (one sent to an idle session is echoed and
-// followed by nothing, live, so waiting on it would fail the turn); one below its cap, or with no budget, is not waited
-// on.
+// followed by nothing, live, so waiting on it would fail the turn); one below its cap, one whose spend the API does not
+// report (it has tracked none), and one with no budget are not waited on.
 func TestARestoredSessionTakesTheSafePath(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
@@ -386,6 +414,7 @@ func TestARestoredSessionTakesTheSafePath(t *testing.T) {
 		{"below its cap", func(*testing.T) fakecma.Session {
 			return fakecma.Session{Budget: cents(2000), ListCost: cents(100)}
 		}, 0},
+		{"no spend reported", func(*testing.T) fakecma.Session { return fakecma.Session{Budget: cents(2000)} }, 0},
 		{"no budget", func(*testing.T) fakecma.Session { return fakecma.Session{ListCost: cents(100)} }, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -489,6 +518,76 @@ func TestATurnThatEndsUnsettledLeavesTheSafePath(t *testing.T) {
 				t.Fatalf("writes = %q, want them to end with %q", writes, abandoned)
 			}
 		})
+	}
+}
+
+// A turn whose abandon fails after the lift (its interrupt is refused, or its stream ends) leaves the next turn to the
+// spend the API reports: the lift undid the stop at the budget, so with the session below its cap again the next turn
+// sends its message without a wait.
+func TestAFailedAbandonLeavesTheNextTurnToTheSpend(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// delay is when the session resumes its work unprompted.
+		delay time.Duration
+		// refuse refuses the turn's interrupt; endStream ends the session's stream once the turn lifted the budget.
+		refuse, endStream bool
+		text              string
+	}{
+		{"an unsent interrupt", fakecma.DefaultResumeDelay, true, false, interruptUnsentText},
+		{"a stream that ends", time.Hour, false, true, "The connection to the agent's session was lost."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := fakecma.New()
+			fake.SetScript(stopsFirst(fakecma.StopAtBudget(quickLeft()...), nil))
+			fake.SetResumeDelay(tc.delay)
+			exec, rec, h := overFake(t, fake, twenty)
+			exec.abandonBound = time.Second
+			first, session := stoppedTurn(t, fake, h)
+
+			rec.mu.Lock()
+			rec.refuse = func(_, types []string) bool {
+				return tc.refuse && slices.Equal(types, []string{fakecma.TypeUserInterrupt})
+			}
+			rec.mu.Unlock()
+			result := turnInBackground(t, h, userText(first.ContextID, "next"))
+			if tc.endStream {
+				waitUntil(t, "the raise", func() bool { return slices.Contains(rec.writes(), "update") })
+				fake.EndStreams(session)
+			}
+			if next := result().task; next.Status.State != a2a.TaskStateFailed || statusText(next) != tc.text {
+				t.Fatalf("the next turn = %s (%q), want failed with %q", next.Status.State, statusText(next), tc.text)
+			}
+			rec.mu.Lock()
+			rec.refuse = nil
+			rec.mu.Unlock()
+
+			fake.SetListCost(session, 2100) // below the raised budget of 4000
+			before := len(rec.writes())
+			again, events := turn(t, h, userText(first.ContextID, "again"))
+			answeredAlone(t, again, events, "again")
+			if got, want := rec.writes()[before:], []string{"update", fakecma.TypeUserMessage}; !slices.Equal(got, want) {
+				t.Fatalf("the turn after wrote %q, want %q: no wait, no interrupt", got, want)
+			}
+		})
+	}
+}
+
+// A budget_reached idle that was on its way when the turn lifted the budget does not end the wait: the work the
+// session resumes after it is still interrupted.
+func TestABudgetIdleFromBeforeTheLiftDoesNotSettleTheWait(t *testing.T) {
+	fake := fakecma.New()
+	fake.SetScript(stopsFirst(fakecma.StopAtBudget(heldLeft(t)...), nil))
+	exec, rec, h := overFake(t, fake, twenty)
+	exec.abandonBound = 2 * time.Second
+	first, session := stoppedTurn(t, fake, h)
+
+	result := turnInBackground(t, h, userText(first.ContextID, "next"))
+	waitUntil(t, "the raise", func() bool { return slices.Contains(rec.writes(), "update") })
+	fake.Publish(session, fakecma.Idle("budget_reached")) // before the resume, DefaultResumeDelay after the raise
+	r := result()
+	answeredAlone(t, r.task, r.events, "next")
+	if got, want := rec.writes(), append([]string{fakecma.TypeUserMessage}, abandoned...); !slices.Equal(got, want) {
+		t.Fatalf("writes = %q, want %q", got, want)
 	}
 }
 

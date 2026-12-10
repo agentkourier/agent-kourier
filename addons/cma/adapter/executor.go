@@ -516,9 +516,11 @@ func (e *Executor) abandonTimeout() time.Duration {
 // not the interrupt's echo came before it, because the work may end on its own before the interrupt reaches it, and an
 // interrupt that reaches no running work is dropped without an echo: waiting for the echo then would fail a turn that
 // has nothing left. No stop reason is read. The whole wait is bounded by abandonTimeout; past it the turn fails with
-// abandonTimeoutText. Once the wait ends, or the bound has passed, the mark is cleared, so that a session that never
-// settles fails one turn, not each; an interrupt that cannot be sent, or a stream that ends, leaves it for the next
-// turn. The wait is not part of the turn's time limit, which starts once the message is sent (follow).
+// abandonTimeoutText. An idle with budget_reached is not a settling: it was on its way before the lift. Once the wait
+// ends, or the bound has passed, the mark is cleared, so that a session that never settles fails one turn, not each.
+// Any other failure (an interrupt that cannot be sent, a stream that ends, a cancel) leaves the mark unknown: the
+// lift has undone the stop, and the next turn waits only if the spend the API reports shows the session at its cap
+// again. The wait is not part of the turn's time limit, which starts once the message is sent (follow).
 //
 // The task is submitted and working before the wait: the turn's A2A stream starts with its first event, Agent Kourier
 // fails a call whose answer has not started within 30 seconds, and a cancel during the wait finds the task. A cancel
@@ -547,6 +549,10 @@ func (e *Executor) abandon(ctx context.Context, ec *a2asrv.ExecutorContext, cs *
 	bound := e.abandonTimeout()
 	timer := time.NewTimer(bound)
 	defer timer.Stop()
+	// The budget is lifted: whatever the session had left may run now, so until the wait ends, the mark says unknown,
+	// and a turn that fails here leaves the next one to the spend the API reports (budgetTurn), not to a stop at the
+	// budget that the lift has undone.
+	e.setPending(cs, pendingUnknown)
 	resumed := false
 	for settled := false; !settled; {
 		select {
@@ -572,12 +578,12 @@ func (e *Executor) abandon(ctx context.Context, ec *a2asrv.ExecutorContext, cs *
 				resumed = true
 				log.Info("the session resumed work it had left at its budget; interrupting it before sending the message")
 				if err := e.Sessions.Send(ctx, cs.id, Outbound{Interrupt: true}); err != nil {
-					// The mark stays: the context's next turn tries again.
 					log.Warn("interrupt the work the session left at its budget; the turn fails", "error", err)
 					return end(interruptUnsentText)
 				}
 			case evStatusIdle:
-				settled = true
+				// A budget_reached idle was on its way before the lift: the session has not settled since.
+				settled = ev.StopReason == nil || ev.StopReason.Type != stopBudgetReached
 			case evStatusTerminated:
 				return end("The agent's session ended.")
 			}

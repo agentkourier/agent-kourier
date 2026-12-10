@@ -157,19 +157,21 @@ whole life, at list price whatever discount the workspace has. The add-on turns 
   (`session.status_idle`). An idle first means nothing was left, and the add-on sends the message. When the work
   resumes, the add-on sends the session `user.interrupt` and waits for the session's next idle, and only then sends the
   message. It sends no interrupt before the work resumes: Claude Managed Agents drops one that comes at the budget, or
-  after the raise but before the work runs again, and answers one sent to an idle session with its echo alone. A
-  session that does not settle (go idle, or resume and then stop) within `60s`<!--addon-limit:cma.abandon-wait--> fails
-  the task with
-  "The session did not settle within 1m0s after the adapter lifted its budget, so the adapter did not send the
+  after the raise but before the work runs again, and answers one sent to an idle session with its echo alone. A session
+  that does not settle (go idle, or resume and then stop) within `60s`<!--addon-limit:cma.abandon-wait--> fails the task
+  with "The session did not settle within 1m0s after the adapter lifted its budget, so the adapter did not send the
   message.", and the context's next message is sent without the wait. No setting changes the wait, and `timeout` does
-  not count it. An interrupt that cannot be sent, or an event stream that ends during the wait, fails the task too, and
-  the context's next message tries again. A turn that reached the budget as it ended left nothing, and the next
-  message is sent without the wait. The add-on tells the two apart by the thread's idle
-  (`session.thread_status_idle`), which says `budget_reached` for the first and `end_turn` for the second; with no
-  thread idle it treats the turn as the first. It keeps this in memory only, so after a restart or a takeover, and after
-  a turn that ended before its session went idle (one cut off, past its `timeout`, or whose event stream ended), the
-  next message waits as if work were left, but only when the spend the API reports shows the session at its budget. An
-  answer to a paused approval never waits.
+  not count it. An interrupt that cannot be sent, or an event stream that ends during the wait, fails the task too. The
+  budget is lifted by then, so the context's next message waits only if the spend the API reports shows the session at
+  its budget again; otherwise the add-on sends it at once, and work still running from before runs ahead of it in the
+  session but stays out of its reply. A `budget_reached` idle that comes during the wait was on its way before the
+  raise, and does not end it. A turn that reached the budget as it ended left nothing, and the next message is sent
+  without the wait. The add-on tells the two apart by the thread's idle (`session.thread_status_idle`), which says
+  `budget_reached` for the first and `end_turn` for the second; with no thread idle it treats the turn as the first. It
+  keeps this in memory only, so after a restart or a takeover, and after a turn that ended before its session went idle
+  (one cut off, past its `timeout`, or whose event stream ended), the next message waits as if work were left, but only
+  when the spend the API reports shows the session at its budget. A session whose spend the API does not report has
+  tracked none, and counts as below its budget. An answer to a paused approval never waits.
 
 The API takes a budget only when it creates a session. A session created without one cannot be given one, and a budget
 removed from a session cannot be set again. A session created before the agent had `maxListCost` therefore runs each turn
