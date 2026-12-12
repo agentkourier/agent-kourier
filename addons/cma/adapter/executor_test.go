@@ -3,6 +3,7 @@ package adapter
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -340,6 +341,58 @@ func TestIdleBeforeRunningIsIgnored(t *testing.T) {
 	if artifactText(task) != "real answer" {
 		t.Fatalf("text = %q", artifactText(task))
 	}
+}
+
+// A turn translates only from its message's echo on: an idle, or another turn's output, that the stream delivers
+// before it is not the turn's, even after a status_running.
+func TestEventsBeforeTheEchoAreNotTheTurns(t *testing.T) {
+	fake := newFake(func(_ string, out Outbound) []Event {
+		if out.Message == nil {
+			return nil
+		}
+		return []Event{running(), say("old work"), idle(stopEndTurn), running(), {Type: evUserMessage, ProcessedAt: processed()},
+			say("real answer"), idle(stopEndTurn)}
+	})
+	task, _ := turn(t, newHandler(t, fake, 0), userText("", "go"))
+	if task.Status.State != a2a.TaskStateCompleted || artifactText(task) != "real answer" {
+		t.Fatalf("turn = %s with %q, want completed with its own answer alone", task.Status.State, artifactText(task))
+	}
+}
+
+// The echo gate lets through what ends or troubles the session before the echo: a session that terminates fails the
+// turn, and a session.error is logged.
+func TestTheEchoGateLetsTheSessionsTroublesThrough(t *testing.T) {
+	t.Run("terminated", func(t *testing.T) {
+		fake := newFake(func(_ string, out Outbound) []Event {
+			if out.Message == nil {
+				return nil
+			}
+			return []Event{running(), {Type: evStatusTerminated}, {Type: evUserMessage, ProcessedAt: processed()}}
+		})
+		task, _ := turn(t, newHandler(t, fake, 0), userText("", "go"))
+		if task.Status.State != a2a.TaskStateFailed || statusText(task) != "The agent's session ended." {
+			t.Fatalf("turn = %s (%q), want failed: the session ended", task.Status.State, statusText(task))
+		}
+	})
+	t.Run("session error", func(t *testing.T) {
+		fake := newFake(func(_ string, out Outbound) []Event {
+			if out.Message == nil {
+				return nil
+			}
+			return []Event{{Type: evSessionError, Error: &EventError{Type: "model_overloaded", Message: "retrying"}},
+				{Type: evUserMessage, ProcessedAt: processed()}, running(), say("answer"), idle(stopEndTurn)}
+		})
+		st := newStore(t, nil)
+		log := &syncBuffer{}
+		h := serve(t, legacyExec(fake, &Executor{Store: st, Log: slog.New(slog.NewTextHandler(log, nil))}), st, nil)
+		task, _ := turn(t, h, userText("", "go"))
+		if task.Status.State != a2a.TaskStateCompleted || artifactText(task) != "answer" {
+			t.Fatalf("turn = %s with %q, want completed", task.Status.State, artifactText(task))
+		}
+		if !strings.Contains(log.String(), "type=model_overloaded") {
+			t.Fatalf("log = %q, want the session error", log.String())
+		}
+	})
 }
 
 func TestKeepaliveDuringSilence(t *testing.T) {

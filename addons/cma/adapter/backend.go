@@ -51,6 +51,13 @@ type Spend struct {
 	Consumed *int64
 }
 
+// reached reports whether the session may be at its budget: its consumed cost is at or above the budget. A session
+// with no budget has none to reach, and one whose consumed cost the API does not report has tracked no spend, so it
+// is below a budget of at least a cent.
+func (s Spend) reached() bool {
+	return s.Ceiling != nil && s.Consumed != nil && *s.Consumed >= *s.Ceiling
+}
+
 // ErrBudgetRefused is the API's refusal of a budget update, as SetBudget reports it: any 400 the update is answered
 // with. The SDK (v2.16.0) documents the reasons budget_not_raised, budget_create_only and model_not_budgetable, but the
 // refusal seen in a live run (2026-12-06) gave its reason only in the prose of its message. So the adapter does not
@@ -135,6 +142,7 @@ type EventError struct {
 // The event types the adapter acts on.
 const (
 	evUserMessage       = "user.message"
+	evUserInterrupt     = "user.interrupt"
 	evAgentMessage      = "agent.message"
 	evAgentToolUse      = "agent.tool_use"
 	evAgentToolResult   = "agent.tool_result"
@@ -146,6 +154,7 @@ const (
 	evStatusRunning     = "session.status_running"
 	evStatusIdle        = "session.status_idle"
 	evStatusTerminated  = "session.status_terminated"
+	evThreadStatusIdle  = "session.thread_status_idle" // a thread's idle: the primary's, or a child's cross-posted
 	stopEndTurn         = "end_turn"
 	stopRequiresAction  = "requires_action"
 	stopBudgetReached   = "budget_reached"
