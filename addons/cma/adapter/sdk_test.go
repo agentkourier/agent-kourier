@@ -1,6 +1,7 @@
 package adapter
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
@@ -304,4 +306,64 @@ func TestAllSessionsListsTheWorkspace(t *testing.T) {
 			t.Errorf("session %d = %+v, want %+v", i, g, w)
 		}
 	}
+}
+
+// transportFunc answers a client's requests without a network, so that a test can run them on synctest's clock.
+type transportFunc func(*http.Request) (*http.Response, error)
+
+func (f transportFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// quietBody is the body of an event stream that sends nothing for quiet, and then data. A read ends early with the
+// error of ctx, the request's, as a network connection's does.
+type quietBody struct {
+	ctx   context.Context
+	quiet time.Duration
+	data  io.Reader
+}
+
+func (b *quietBody) Read(p []byte) (int, error) {
+	if b.quiet > 0 {
+		select {
+		case <-time.After(b.quiet):
+			b.quiet = 0
+		case <-b.ctx.Done():
+			return 0, b.ctx.Err()
+		}
+	}
+	return b.data.Read(p)
+}
+
+func (b *quietBody) Close() error { return nil }
+
+// A session's stream stays open however long the session is silent. The SDK's own limit on a stream that receives no
+// data is 5 minutes, less than TOOL_RESULT_TIMEOUT's default.
+func TestStreamOutlivesASilentSession(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		transport := transportFunc(func(r *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": {"text/event-stream"}},
+				Request:    r,
+				Body: &quietBody{ctx: r.Context(), quiet: time.Hour,
+					data: strings.NewReader("event: message\ndata: {\"id\":\"sevt_1\",\"type\":\"session.status_idle\"}\n\n")},
+			}, nil
+		})
+		sdk := &SDK{Client: anthropic.NewClient(option.WithHTTPClient(&http.Client{Transport: transport}),
+			option.WithAPIKey("fake-api-key-for-tests"), option.WithMaxRetries(0))}
+		stream, err := sdk.Stream(t.Context(), "sesn_test")
+		if err != nil {
+			t.Fatalf("Stream: %v", err)
+		}
+		defer func() { _ = stream.Close() }()
+		start := time.Now()
+		if !stream.Next() {
+			t.Fatalf("the stream ended after %s with no event: %v", time.Since(start), stream.Err())
+		}
+		if got := stream.Current(); got.ID != "sevt_1" {
+			t.Errorf("event = %+v, want sevt_1", got)
+		}
+		if waited := time.Since(start); waited != time.Hour {
+			t.Errorf("waited %s for the event, want 1h", waited)
+		}
+	})
 }
