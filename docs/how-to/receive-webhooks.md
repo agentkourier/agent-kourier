@@ -342,11 +342,20 @@ handled, and if that record fails and the turn is tried again, the report of its
 What the Binding needs:
 
 - `chat.output: none`. A report on a Binding with `live` or `final` is refused at load and by the API server.
-- A Slack connection that this broker serves, in the Binding's namespace or one whose `allowedNamespaces` lists it. A connection
-  that is not there is refused with the reason `ConnectionNotFound`; one that does not list the namespace, with
-  `NamespaceNotAllowed`; one that is not a Slack connection, with `UnsupportedOnPlatform`. A connection of a Slack app that another
-  connection already uses is not served by this broker: the Binding's status says `ConnectionNotServed`, and its reports wait as
-  those of a connection that does not run.
+- A Slack connection that this broker reads, in the Binding's namespace or one whose `allowedNamespaces` lists it. Otherwise the
+  Binding is refused and not served, so its deliveries stop too:
+    - `ConnectionNotFound`: the connection is not there, or it is there and this broker does not read it, because its namespace is
+      not admitted or because it is past the [16 chat connections](../reference/limits.md) the broker serves. The message says
+      `not found` in each case.
+    - `NamespaceNotAllowed`: the connection does not list the Binding's namespace.
+    - `UnsupportedOnPlatform`: it is not a Slack connection.
+- A connection the broker reads and does not run, because an older connection uses the same Slack app, does not stop the Binding.
+  Its status says `ConnectionNotServed`, its deliveries still run, and its reports wait as those of a connection that does not run.
+- A channel that no Binding of another namespace holds on that connection. Otherwise the Binding is refused with `ChannelConflict`
+  and not served, whichever of the two is the older, and the other Binding keeps its channel. If one takes the channel later, the
+  Binding that reports stops being served at that reload. A turn that ends after it is not reported. A report already queued is
+  still posted. A channel that nobody holds, or that a Binding of the same namespace holds, takes the reports of any number of
+  Bindings.
 - The custom resources. A broker that reads its config from files serves one ChatConnection, the webhook connection or a Slack one,
   never both, so a Binding there cannot report.
 - The Slack app in the channel: send `/invite @<the app's name>` in it, as for any channel a Binding uses

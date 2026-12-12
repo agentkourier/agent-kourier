@@ -649,7 +649,7 @@ What a status tells a tenant, and what it does not. A Binding's `status` is read
 - It never quotes the text of an object of another namespace, so it does not tell a tenant what another team's AgentBackend or ChatConnection says. An object
   that exists but does not list the tenant's namespace answers `NamespaceNotAllowed`, whatever else is wrong with it. A tenant can still learn, by naming it, whether
   an object of a namespace exists (`BackendNotFound` or `ConnectionNotFound`, against `NamespaceNotAllowed`).
-- A `ChannelConflict` that was lost to a Binding of another namespace says only "a Binding in another namespace". The log has the name.
+- A `ChannelConflict` with a Binding of another namespace, over the Binding's channel or its report's, says only "a Binding in another namespace". The log has the name.
 - A probe's message is a fixed sentence that names no host, address or port. It still tells whether the backend answered, and with which
   status code (`AgentNotFound` for a 404, `CredentialsRejected` for a 401, and so on), whether it did not answer in time, and whether the request failed some
   other way (`Unreachable`). It does not tell a name that does not resolve from a refused connection or an untrusted certificate.

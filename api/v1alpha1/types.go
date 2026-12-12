@@ -511,10 +511,13 @@ type ChatBinding struct {
 	// did not complete or completed with no text, the sentence Agent Kourier writes in a thread for how it ended. Past 3000 characters
 	// (UTF-16 units) the text is cut at a line and ends in "…". It is posted as data: no mention or broadcast in it notifies anyone.
 	// Only a Binding with output none takes a report, which only a Binding whose triggers are all webhookEvent takes. The connection
-	// must be a Slack ChatConnection that this broker serves, and one in another namespace must list the Binding's in its
-	// allowedNamespaces: a Binding whose report names a connection that is not there is refused with the reason ConnectionNotFound, one
-	// that does not list its namespace with NamespaceNotAllowed, and one that is not a Slack connection with UnsupportedOnPlatform. A
-	// broker reading the config from files serves one connection, so a Binding there cannot report.
+	// must be a Slack ChatConnection that this broker reads, and one in another namespace must list the Binding's in its
+	// allowedNamespaces. A Binding whose report fails one of these is refused and not served, so its deliveries stop: with the reason
+	// ConnectionNotFound for a connection that is not there, or that this broker does not read (its namespace is not admitted, or the
+	// limit on chat connections left it out), NamespaceNotAllowed for one that does not list its namespace, and UnsupportedOnPlatform
+	// for one that is not a Slack connection. It is refused with ChannelConflict too, when a Binding of another namespace holds the
+	// report's channel on that connection, whichever is the older. A broker reading the config from files serves one connection, so a
+	// Binding there cannot report.
 	// +optional
 	Report *ChatReport `json:"report,omitempty"`
 	// Progress chooses what a live reply shows of the agent's work before its text arrives. steps shows a card for each
