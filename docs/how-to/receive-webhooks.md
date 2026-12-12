@@ -353,9 +353,10 @@ What the Binding needs:
   Its status says `ConnectionNotServed`, its deliveries still run, and its reports wait as those of a connection that does not run.
 - A channel that no Binding of another namespace holds on that connection. While one does, whichever is the older, the Binding that
   reports is still served and its deliveries run, its status says `ChannelConflict`, and nothing is posted in the channel for the turns
-  that end. Those turns are not reported later either. Reports start again with the turns that end once the channel is free. A report
-  queued before the other Binding took the channel is still posted. A channel that nobody holds, or that a Binding of the same
-  namespace holds, takes the reports of any number of Bindings.
+  that end. Those turns are not reported later either, unless a turn is tried again, because the broker could not record its ending, and
+  ends once the channel is free. Reports start again with the turns that end from then on. A report queued before the other Binding took
+  the channel is still posted. A channel that nobody holds, or that a Binding of the same namespace holds, takes the reports of any
+  number of Bindings.
 - The custom resources. A broker that reads its config from files serves one ChatConnection, the webhook connection or a Slack one,
   never both, so a Binding there cannot report.
 - The Slack app in the channel: send `/invite @<the app's name>` in it, as for any channel a Binding uses
