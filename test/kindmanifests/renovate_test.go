@@ -130,6 +130,9 @@ func ignoredByRenovate(t *testing.T, ignorePaths []string, path string) bool {
 	t.Helper()
 	return slices.ContainsFunc(ignorePaths, func(p string) bool {
 		dir, isDir := strings.CutSuffix(strings.TrimPrefix(p, "**/"), "/**")
+		if !isDir {
+			dir = p
+		}
 		if strings.ContainsAny(dir, "*?[{!") {
 			t.Fatalf("renovate.json: this test cannot read the ignorePaths glob %q", p)
 		}
