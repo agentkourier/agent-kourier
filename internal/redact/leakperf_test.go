@@ -7,22 +7,32 @@ import (
 	"time"
 )
 
-// The windows the entries are called with in production: an alert field is read up to 12000 bytes and a thread reply up to
-// 4000 (docs/reference/stored-data.md). A path that is quadratic in the text takes nine times as long at the one as at the other, and a linear
-// one three.
+// The windows a path is timed at. The large one is the widest the entries are called with in production: an alert field is read up
+// to 12000 bytes, a thread reply up to 4000 (docs/reference/stored-data.md). A path is timed on as many bytes at each: twelve runs at
+// the small window against one at the large. A linear path takes as long at both, and a quadratic one twelve times as long at the large.
 const (
-	smallWindow = 4000
+	smallWindow = 1000
 	largeWindow = 12000
 )
 
-// A run is quadratic if it takes more than quadraticRatio times as long at the large window as at the small one (a linear one
-// takes three and a quadratic nine, so six is between them: twice what a linear path takes, and two thirds of what a quadratic one
-// does, to leave room for a loaded machine), unless it took under quadraticFloor, and no run may take over slowLimit. A pair over
-// suspectRatio is not taken at one measure, in either direction: a loaded machine can push a linear path's ratio up to the
-// verdict's and a quadratic one's down to it (5.5 against 6, in RF-1a's audit), so it is measured again and the least of each counts.
+// A run is quadratic if it takes more than quadraticRatio times as long at the large window as at the small one, on as many bytes,
+// unless it took under quadraticFloor, and no run may take over slowLimit. The ratio leaves room on both sides: a linear path's 1 can
+// be read two and a half times too high, and a quadratic one's 12 almost five times too low. A loaded machine reads them off, because
+// CPU time is not a count of work: a thread that shares its core with a busy one, or runs on a slower or a lower-clocked core, uses
+// more CPU time for the same instructions, and the least of several runs at one window need not have had the speed of the least at the
+// other. One run at 4000 bytes against one at 12000, where a linear path takes 3 times as long and a quadratic one 9, passed a quadratic
+// loop in CI: its small runs took 1.8 times as long a step as its fastest large one, so it was read at 5.0, against a ratio of 6.
+//
+// As many bytes at each window also means about as long a time, for a linear path, and as much garbage: a short run can fall whole
+// into a moment when the machine is fast, or between two garbage collections (whose CPU time is the process's), and a long one seldom can.
+//
+// The ratio sees what 6 between 4000 and 12000 saw: a path that is part linear and part quadratic went over that when the quadratic
+// part was the larger at 4000 bytes, and goes over this when it is about two thirds of the linear one there.
+//
+// A pair over suspectRatio is measured again, extraRuns more times, and the least of each counts.
 const (
-	quadraticRatio = 6
-	suspectRatio   = 4
+	quadraticRatio = 2.5
+	suspectRatio   = 1.5
 	quadraticFloor = 20 * time.Millisecond
 	slowLimit      = 10 * time.Second
 	extraRuns      = 5
@@ -75,54 +85,54 @@ func perfInput(i, n int) string {
 
 // slowOrQuadratic says why the times at the small and the large window are not a linear path's, or returns "": the large is over
 // slowLimit, or over ratio times the small (and over quadraticFloor).
-func slowOrQuadratic(small, large time.Duration, ratio int) string {
+func slowOrQuadratic(small, large time.Duration, ratio float64) string {
 	switch {
 	case large > slowLimit:
 		return "over " + slowLimit.String()
-	case large > time.Duration(ratio)*small && large > quadraticFloor:
-		return fmt.Sprintf("more than %d times as long as at the small window, so a quadratic path", ratio)
+	case float64(large) > ratio*float64(small) && large > quadraticFloor:
+		return fmt.Sprintf("more than %g times as long as at the small window, on as many bytes, so a quadratic path", ratio)
 	}
 	return ""
 }
 
-// timeWindows times run at the two windows, in the CPU time the process uses (see cpuTime), the small and the large taken in turn,
-// runs times, and says whether the pair is linear. A pair over suspectRatio is timed again, extraRuns more times, and the least of
-// each counts: a loaded machine can slow a run, and not the least of several.
-func timeWindows(run func(window int), runs int) (small, large time.Duration, verdict string) {
-	measure := func(tries int) {
-		for range tries {
-			for _, w := range []int{smallWindow, largeWindow} {
-				start := cpuTime()
-				run(w)
-				d := cpuTime() - start
-				switch {
-				case w == smallWindow && (small == 0 || d < small):
-					small = d
-				case w == largeWindow && (large == 0 || d < large):
-					large = d
-				}
-			}
+// cpuTimeOf returns a measure for timeWindows: the CPU time the process uses (see cpuTime) while run works on largeWindow bytes, a
+// window at a time.
+func cpuTimeOf(run func(window int)) func(window int) time.Duration {
+	return func(window int) time.Duration {
+		start := cpuTime()
+		for range largeWindow / window {
+			run(window)
 		}
+		return cpuTime() - start
 	}
-	measure(runs)
+}
+
+// timeWindows measures the small and the large window, and says whether the pair is a linear path's. A pair over suspectRatio is
+// measured again, extraRuns more times, the two windows in turn, and the least of each counts: a loaded machine can slow a run, and
+// seldom the least of several.
+func timeWindows(measure func(window int) time.Duration) (small, large time.Duration, verdict string) {
+	small, large = measure(smallWindow), measure(largeWindow)
 	if slowOrQuadratic(small, large, suspectRatio) != "" {
-		measure(extraRuns)
+		for range extraRuns {
+			small = min(small, measure(smallWindow))
+			large = min(large, measure(largeWindow))
+		}
 	}
 	return small, large, slowOrQuadratic(small, large, quadraticRatio)
 }
 
-// TestEntriesAreLinearInTheirWindow holds the entries to their work on repeated units at the production windows: the time at 12000
-// bytes is under six times the time at 4000, and no run takes ten seconds. A quadratic path fails it: RF-1's table cell of
-// pairs took 0.3 s at 4000 and 3.4 s at 12000 where main takes 2 ms and 6 ms. Under -race it takes about 8 s (the entries are
-// about 20 times slower there), and it is skipped under -short.
+// TestEntriesAreLinearInTheirWindow holds the entries to their work on repeated units at the widest production window: the time at 12000
+// bytes is at most quadraticRatio times the time of as many bytes at 1000, and no run takes ten seconds. A quadratic path fails it:
+// RF-1's table cell of pairs took 0.3 s at 4000 and 3.4 s at 12000 where main takes 2 ms and 6 ms. Under -race it takes a few seconds
+// (the entries are about 20 times slower there), and it is skipped under -short.
 func TestEntriesAreLinearInTheirWindow(t *testing.T) {
 	if testing.Short() {
 		t.Skip("timing, several seconds under the race detector")
 	}
 	for i, sh := range perfShapes {
 		for _, e := range sh.via {
-			small, large, verdict := timeWindows(func(n int) { e.run(perfInput(i, n), n) }, 1)
-			t.Logf("%-24s %-16s %10v at %d, %10v at %d", sh.name, e.name, small.Round(time.Microsecond), smallWindow, large.Round(time.Microsecond), largeWindow)
+			small, large, verdict := timeWindows(cpuTimeOf(func(n int) { e.run(perfInput(i, n), n) }))
+			t.Logf("%-24s %-16s %10v at %d, %10v at %d, %.1f times", sh.name, e.name, small.Round(time.Microsecond), smallWindow, large.Round(time.Microsecond), largeWindow, float64(large)/float64(small))
 			if verdict != "" {
 				t.Errorf("%s through %s: %v at %d bytes and %v at %d: %s", sh.name, e.name, small, smallWindow, large, largeWindow, verdict)
 			}
@@ -130,42 +140,87 @@ func TestEntriesAreLinearInTheirWindow(t *testing.T) {
 	}
 }
 
-// selfTestRuns is how many times the self-test times each loop.
-const selfTestRuns = 5
+// TestWindowsVerdict holds the verdict to fixed times, so that no machine's speed has a part in it: which pairs are a linear path's and
+// which a quadratic one's, with each window slowed as a loaded machine slows it, and which pairs are measured again.
+func TestWindowsVerdict(t *testing.T) {
+	const (
+		ms   = time.Millisecond
+		once = 1
+		all  = 1 + extraRuns
+	)
+	// The times are the script's: the nth measure of a window returns its nth time, and the last one from there on.
+	tests := []struct {
+		name         string
+		small, large []time.Duration
+		quadratic    bool
+		slow         bool
+		measures     int
+	}{
+		{name: "linear", small: []time.Duration{120 * ms}, large: []time.Duration{120 * ms}, measures: once},
+		{name: "linear, the large window at half the speed", small: []time.Duration{120 * ms}, large: []time.Duration{240 * ms}, measures: all},
+		{name: "linear, one large run held up", small: []time.Duration{120 * ms}, large: []time.Duration{900 * ms, 130 * ms}, measures: all},
+		{name: "linear, the small window at half the speed", small: []time.Duration{240 * ms}, large: []time.Duration{120 * ms}, measures: once},
+		{name: "quadratic", small: []time.Duration{120 * ms}, large: []time.Duration{1440 * ms}, quadratic: true, measures: all},
+		// The speeds of the loop that passed in CI: 0.58 ns a step in every small run, and 0.32 in the fastest large one.
+		{name: "quadratic, the small window at half the speed", small: []time.Duration{220 * ms}, large: []time.Duration{2600 * ms, 1440 * ms}, quadratic: true, measures: all},
+		{name: "quadratic, the small window at a quarter of the speed", small: []time.Duration{480 * ms}, large: []time.Duration{1440 * ms}, quadratic: true, measures: all},
+		{name: "linear to 4000 bytes and quadratic above", small: []time.Duration{120 * ms}, large: []time.Duration{360 * ms}, quadratic: true, measures: all},
+		{name: "at the ratio", small: []time.Duration{100 * ms}, large: []time.Duration{quadraticRatio * 100 * ms}, measures: all},
+		{name: "over the ratio", small: []time.Duration{100 * ms}, large: []time.Duration{quadraticRatio*100*ms + 1}, quadratic: true, measures: all},
+		{name: "quadratic, at the floor", small: []time.Duration{quadraticFloor / 12}, large: []time.Duration{quadraticFloor}, measures: once},
+		{name: "quadratic, over the floor", small: []time.Duration{quadraticFloor / 12}, large: []time.Duration{quadraticFloor + 1}, quadratic: true, measures: all},
+		{name: "linear, over the limit", small: []time.Duration{slowLimit}, large: []time.Duration{slowLimit + 1}, slow: true, measures: all},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			calls := map[int]int{}
+			_, _, verdict := timeWindows(func(window int) time.Duration {
+				script := map[int][]time.Duration{smallWindow: tt.small, largeWindow: tt.large}[window]
+				n := calls[window]
+				calls[window]++
+				return script[min(n, len(script)-1)]
+			})
+			if got := strings.Contains(verdict, "quadratic"); got != tt.quadratic {
+				t.Errorf("quadratic = %v, want %v (verdict %q)", got, tt.quadratic, verdict)
+			}
+			if got := strings.HasPrefix(verdict, "over "); got != tt.slow {
+				t.Errorf("over the limit = %v, want %v (verdict %q)", got, tt.slow, verdict)
+			}
+			if calls[smallWindow] != tt.measures || calls[largeWindow] != tt.measures {
+				t.Errorf("measured the small window %d times and the large %d, want %d of each", calls[smallWindow], calls[largeWindow], tt.measures)
+			}
+		})
+	}
+}
 
-// The check sees a quadratic path and passes a linear one, with the work of a loop standing in for a rule: a linear loop and a
-// quadratic one, sized to take milliseconds at the small window. The loops are cheap, so each is timed selfTestRuns times and the least
-// of each counts, which keeps the ratios steady on a loaded machine: the quadratic loop's was seen at 5.5 against the verdict's 6 once.
+// The check sees a quadratic path and passes a linear one in the times it really takes, with the work of a loop standing in for a
+// rule: a linear loop and a quadratic one, timed as the entries are. Both take the same number of steps at the large window, enough
+// to go well over quadraticFloor there, so that the linear one passes by its ratio.
 func TestTimingSeesAQuadraticPath(t *testing.T) {
 	if testing.Short() {
 		t.Skip("timing")
 	}
 	var sink int
-	linear := func(n int) {
+	loop := func(steps int) {
 		sum := 0
-		for i := 0; i < 6000*n; i++ {
-			sum += i
+		for i := range steps {
+			sum += i ^ steps
 		}
 		sink += sum
 	}
-	quadratic := func(n int) {
-		sum := 0
-		for i := 0; i < n; i++ {
-			for j := 0; j < n; j++ {
-				sum += i ^ j
-			}
+	for _, tt := range []struct {
+		name      string
+		run       func(n int)
+		quadratic bool
+	}{
+		{"linear", func(n int) { loop(3 * largeWindow * n) }, false},
+		{"quadratic", func(n int) { loop(3 * n * n) }, true},
+	} {
+		small, large, verdict := timeWindows(cpuTimeOf(tt.run))
+		t.Logf("%s loop: %v at %d, %v at %d, %.1f times", tt.name, small, smallWindow, large, largeWindow, float64(large)/float64(small))
+		if got := verdict != ""; got != tt.quadratic {
+			t.Errorf("a %s loop: %v at %d, %v at %d: verdict %q", tt.name, small, smallWindow, large, largeWindow, verdict)
 		}
-		sink += sum
-	}
-	small, large, verdict := timeWindows(linear, selfTestRuns)
-	t.Logf("linear loop: %v at %d, %v at %d, %.1f times", small, smallWindow, large, largeWindow, float64(large)/float64(small))
-	if verdict != "" {
-		t.Errorf("a linear loop: %v at %d, %v at %d: %s", small, smallWindow, large, largeWindow, verdict)
-	}
-	small, large, verdict = timeWindows(quadratic, selfTestRuns)
-	t.Logf("quadratic loop: %v at %d, %v at %d, %.1f times", small, smallWindow, large, largeWindow, float64(large)/float64(small))
-	if verdict == "" {
-		t.Errorf("a quadratic loop passed: %v at %d, %v at %d", small, smallWindow, large, largeWindow)
 	}
 	_ = sink
 }
