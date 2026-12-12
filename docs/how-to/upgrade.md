@@ -1862,8 +1862,10 @@ An ordinary upgrade: no values key, metric or label is removed or renamed, and A
   `the schema hash of a CRD is not the one this broker was built with`, and `agentkourier_crd_schema_state` says the same.
 - **With managed agents on, the `ClaudeManagedAgent` CRD gains `turnLimits`** and other optional fields, and `environmentId`
   is no longer marked required on its own: each resource names exactly one of `environmentId` and `environmentRef`. Every
-  resource you have stays valid. If you apply this CRD yourself, apply `charts/agent-kourier/files/addons/cma/crds` again.
-- **The Claude Managed Agents add-on adds a table to its own database** at its first start, which nothing uses yet.
+  resource you have stays valid. The chart applies this CRD with the release, whatever `config.source` is, unless
+  `crds.install` is `false`. If you apply it yourself, apply `charts/agent-kourier/files/addons/cma/crds` again.
+- **The Claude Managed Agents add-on migrates its own database** at its first start: it adds `id_claims`, which nothing uses
+  yet, and `cma_schema_migrations`, which records the migration.
 - **An agent with declared people is told its mention cap** in the first prompt of each new session. Nothing to do.
 
 ### Roll back from the release with turn reports and turn limits
@@ -1872,7 +1874,9 @@ An ordinary upgrade: no values key, metric or label is removed or renamed, and A
   session's whole spend reaches it, each later turn of that session fails. With `maxListCost` removed while this release
   runs, the add-on removes a session's budget before that session's next turn. A session that gets no message before the
   rollback keeps its budget: archive it in Claude Managed Agents before you roll back, and its context's next message starts a
-  new session, without the old one's history.
+  new session, without the old one's history. Claude Managed Agents takes a budget only when a session is created, so after
+  a later upgrade a session whose budget was removed runs without a spend ceiling until it is archived.
+- **Turn limits stop.** 0.12.0 does not read `turnLimits`: it serves the agent without them, and no turn has a time limit.
 - **Take `agentReferences` and `environmentRefs` out of the allowlist**, if you set them. The values schema of 0.12.0 refuses
   them, so the chart does not render.
 - **Reports stop.** 0.12.0 does not read `chat.report`, and serves the Binding without it.
