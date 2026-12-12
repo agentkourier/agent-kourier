@@ -36,6 +36,7 @@ func TestLimitsPage(t *testing.T) {
 	limitsdoc.Duration(t, "probeGap", minRevisionGap)
 	limitsdoc.Count(t, "threadWindow", threadFetchLimit)
 	limitsdoc.Count(t, "statusMessage", maxStatusMessage)
+	limitsdoc.Count(t, "report.text", reportTextMax)
 	limitsdoc.Duration(t, "statusGap", statusGap)
 	limitsdoc.Duration(t, "statusTick", statusTick)
 	limitsdoc.Duration(t, "statusBackoffCap", statusBackoffCap)

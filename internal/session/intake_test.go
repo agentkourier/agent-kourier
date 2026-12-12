@@ -42,6 +42,7 @@ type spyStore struct {
 	onClearAck func()           // runs before ClearSessionAcknowledgment updates the active task turn
 	onNext     func()           // runs before NextReply reads the queue
 	onEnqueued func()           // runs after EnqueueReply wrote a row
+	onMark     func(id string)  // runs when MarkReplyDelivered is called, before it fails or writes
 	gate       chan struct{}    // when set, the first GetSession waits for a second, or 200 ms
 	reads      int
 }
@@ -118,6 +119,12 @@ func (s *spyStore) ResetSession(ctx context.Context, k Key) error {
 }
 
 func (s *spyStore) MarkReplyDelivered(ctx context.Context, id string, at time.Time) error {
+	s.mu.Lock()
+	hook := s.onMark
+	s.mu.Unlock()
+	if hook != nil {
+		hook(id)
+	}
 	if err := s.failOnce("mark"); err != nil {
 		return err
 	}

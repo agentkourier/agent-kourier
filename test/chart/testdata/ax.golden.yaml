@@ -253,7 +253,7 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    agentkourier.dev/schema-sha256: cb161194e8b8d873a626882ad1ef0a46344e958ef12173f9ac71a0dcb4467c12
+    agentkourier.dev/schema-sha256: c45b40529ece9486227510800eb8a6b98a23a891cad8c9b604b28322425e2413
     argocd.argoproj.io/sync-options: Prune=false,Delete=false
     controller-gen.kubebuilder.io/version: v0.23.0
     helm.sh/resource-policy: keep
@@ -509,6 +509,53 @@ spec:
                     - activity
                     - ""
                     type: string
+                  report:
+                    description: |-
+                      Report posts each turn's ending in a channel of a Slack connection: one message at the top level of the channel for each turn
+                      of the Binding that ends, with the Binding, the thread and how the turn ended, then the agent's final text and, for a turn that
+                      did not complete or completed with no text, the sentence Agent Kourier writes in a thread for how it ended. Past 3000 characters
+                      (UTF-16 units) the text is cut at a line and ends in "…". It is posted as data: no mention or broadcast in it notifies anyone.
+                      Only a Binding with output none takes a report, which only a Binding whose triggers are all webhookEvent takes. The connection
+                      must be a Slack ChatConnection that this broker reads, and one in another namespace must list the Binding's in its
+                      allowedNamespaces. A Binding whose report fails one of these is refused and not served, so its deliveries stop: with the reason
+                      ConnectionNotFound for a connection that is not there, or that this broker does not read (its namespace is not admitted, or the
+                      limit on chat connections left it out), NamespaceNotAllowed for one that does not list its namespace, and UnsupportedOnPlatform
+                      for one that is not a Slack connection. While a Binding of another namespace holds the report's channel on that connection,
+                      whichever is the older, the Binding is served and its reports are not posted, and its status says ChannelConflict. A broker
+                      reading the config from files serves one connection, so a Binding there cannot report.
+                    properties:
+                      channel:
+                        description: |-
+                          Channel is the Slack channel's ID, not its name: `C…` or `G…`, capitals and digits, at most 32 bytes. The connection's app
+                          must be in the channel to post there.
+                        maxLength: 32
+                        pattern: ^[CG][A-Z0-9]+$
+                        type: string
+                      connectionRef:
+                        description: ConnectionRef names the Slack ChatConnection
+                          whose app posts the reports. An empty namespace is the Binding's.
+                        properties:
+                          name:
+                            description: |-
+                              Name is a DNS-1123 subdomain: at most 253 lowercase letters, digits, '-' or '.', starting and ending with a
+                              letter or digit.
+                            maxLength: 253
+                            pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                            type: string
+                          namespace:
+                            description: |-
+                              Namespace is a DNS-1123 label: at most 63 lowercase letters, digits or '-', starting and ending with a letter or
+                              digit.
+                            maxLength: 63
+                            pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$
+                            type: string
+                        required:
+                        - name
+                        type: object
+                    required:
+                    - channel
+                    - connectionRef
+                    type: object
                   threadReplies:
                     default: all
                     description: |-
@@ -938,6 +985,11 @@ spec:
                     webhookEvent
                   rule: '!has(self.output) || self.output != ''none'' || (has(self.triggers)
                     && size(self.triggers) > 0 && self.triggers.all(t, t.type == ''webhookEvent''))'
+                - fieldPath: .report
+                  message: is taken only with output none, by a Binding whose triggers
+                    are all webhookEvent
+                  rule: '!has(self.report) || (has(self.output) && self.output ==
+                    ''none'')'
               feedback:
                 description: |-
                   Feedback configures the useful and not-useful buttons. The final message of an investigation that

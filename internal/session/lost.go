@@ -56,6 +56,7 @@ func (m *Manager) lost(t *tstate, err error) (outcome, error) {
 	if errors.Is(err, dialect.ErrCardTooLarge) { // no connection was made: nothing was refused, and nothing was read of the task
 		detail, id = cardTooLargeDetail, taskNoticeID(t.key, t.taskID, noticeCardTooLarge)
 	}
+	t.told(NoticeFailed, detail)
 	m.cfg.Sink.Notice(m.ctx, t.key, Notice{ID: id, Kind: NoticeFailed, MessageRef: t.r.MessageRef, Detail: detail, TaskID: t.taskID})
 	m.finish(t, TurnRefused)
 	return ended, fmt.Errorf("send turn %s: %w", t.r.ID, err)
@@ -101,7 +102,9 @@ func (m *Manager) tooLarge(t *tstate, err error) (outcome, error) {
 	if t.answer {
 		detail = tooLargeAnswerDetail
 	}
+	t.told(NoticeFailed, detail)
 	m.cfg.Sink.Notice(m.ctx, t.key, Notice{ID: tooLargeNoticeID(t), Kind: NoticeFailed, MessageRef: t.r.MessageRef, Detail: detail})
+	m.report(t, TurnResponseTooLarge) // before the mark, as fail does
 	if merr := m.cfg.Store.MarkReplyDelivered(context.WithoutCancel(m.ctx), t.r.ID, m.cfg.Now()); merr != nil && !errors.Is(merr, store.ErrNotFound) {
 		m.cfg.Logger.WarnContext(m.ctx, "session: could not mark the turn of a task whose reply was too large delivered", "key", t.key, "turn", t.r.ID, "error", merr)
 	}
@@ -155,6 +158,7 @@ func (m *Manager) gone(t *tstate) (outcome, error) {
 		t.c.tries++
 		return blocked, fmt.Errorf("reset session: %w", err)
 	}
+	t.told(NoticeSessionGone, "")
 	m.goneNotice(m.ctx, t.key, t.taskID, t.r.MessageRef) // named after the task, so a repeat, or a control's, is one
 	t.c.follow = nil
 	t.c.settle()

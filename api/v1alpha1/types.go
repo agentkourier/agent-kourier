@@ -478,12 +478,14 @@ type Identity struct {
 // The rules below copy Validate: a Binding whose triggers are all webhookEvent takes a webhook channel and output none, and any other
 // Binding takes a chat platform's channel (Slack's or Microsoft Teams') and live or final. The two literals are channelID, the union of
 // the chat platforms' channels, and webhookChannel; the field's maxLength, 140, is both maxChannelIDLen and MaxWebhookChannelLen
-// (TestCELLiteralsEqualTheBrokersConstants). (Not in the doc comment below, which the reference pages print.)
+// (TestCELLiteralsEqualTheBrokersConstants). A report is taken only with output none, as Validate holds it, and the API server fills in
+// the default output, live, before the rule runs. (Not in the doc comment below, which the reference pages print.)
 
 // ChatBinding places the Binding in a channel.
 //
 // +kubebuilder:validation:XValidation:rule=`self.channel.matches(r'^(?:[CG][A-Z0-9]+|19:[A-Za-z0-9._-]+@thread\.(?:tacv2|skype))$') || (has(self.triggers) && size(self.triggers) > 0 && self.triggers.all(t, t.type == 'webhookEvent') && self.channel.matches('^[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9._-]+)*$'))`,message="must be a channel ID such as C0123456789 (Slack) or 19:…@thread.tacv2 (Microsoft Teams), not a name; a Binding whose triggers are all webhookEvent takes a webhook channel: letters, digits, '.', '_' and '-', with '/' between parts",fieldPath=".channel"
 // +kubebuilder:validation:XValidation:rule="!has(self.output) || self.output != 'none' || (has(self.triggers) && size(self.triggers) > 0 && self.triggers.all(t, t.type == 'webhookEvent'))",message="none is taken only by a Binding whose triggers are all webhookEvent",fieldPath=".output"
+// +kubebuilder:validation:XValidation:rule="!has(self.report) || (has(self.output) && self.output == 'none')",message="is taken only with output none, by a Binding whose triggers are all webhookEvent",fieldPath=".report"
 type ChatBinding struct {
 	ConnectionRef ObjectRef `json:"connectionRef"`
 	// Channel is the platform's channel ID, not its name: on Slack `C…` or `G…`, capitals and digits, at most 32 bytes; on Microsoft
@@ -504,6 +506,20 @@ type ChatBinding struct {
 	// +kubebuilder:default=live
 	// +optional
 	Output OutputMode `json:"output"`
+	// Report posts each turn's ending in a channel of a Slack connection: one message at the top level of the channel for each turn
+	// of the Binding that ends, with the Binding, the thread and how the turn ended, then the agent's final text and, for a turn that
+	// did not complete or completed with no text, the sentence Agent Kourier writes in a thread for how it ended. Past 3000 characters
+	// (UTF-16 units) the text is cut at a line and ends in "…". It is posted as data: no mention or broadcast in it notifies anyone.
+	// Only a Binding with output none takes a report, which only a Binding whose triggers are all webhookEvent takes. The connection
+	// must be a Slack ChatConnection that this broker reads, and one in another namespace must list the Binding's in its
+	// allowedNamespaces. A Binding whose report fails one of these is refused and not served, so its deliveries stop: with the reason
+	// ConnectionNotFound for a connection that is not there, or that this broker does not read (its namespace is not admitted, or the
+	// limit on chat connections left it out), NamespaceNotAllowed for one that does not list its namespace, and UnsupportedOnPlatform
+	// for one that is not a Slack connection. While a Binding of another namespace holds the report's channel on that connection,
+	// whichever is the older, the Binding is served and its reports are not posted, and its status says ChannelConflict. A broker
+	// reading the config from files serves one connection, so a Binding there cannot report.
+	// +optional
+	Report *ChatReport `json:"report,omitempty"`
 	// Progress chooses what a live reply shows of the agent's work before its text arrives. steps shows a card for each
 	// tool call; an alert thread's first post, which cannot carry cards, shows a status line for the latest call instead,
 	// as every write does on a platform without cards. steps-and-activity shows those, and a Working… card (or line, in
@@ -556,6 +572,17 @@ type ChatBinding struct {
 	// +kubebuilder:default=2
 	// +optional
 	MaxMentionsPerTurn *int `json:"maxMentionsPerTurn,omitempty"`
+}
+
+// ChatReport names the Slack channel that a Binding's turn endings are posted in.
+type ChatReport struct {
+	// ConnectionRef names the Slack ChatConnection whose app posts the reports. An empty namespace is the Binding's.
+	ConnectionRef ObjectRef `json:"connectionRef"`
+	// Channel is the Slack channel's ID, not its name: `C…` or `G…`, capitals and digits, at most 32 bytes. The connection's app
+	// must be in the channel to post there.
+	// +kubebuilder:validation:MaxLength=32
+	// +kubebuilder:validation:Pattern=`^[CG][A-Z0-9]+$`
+	Channel string `json:"channel"`
 }
 
 // MentionCap is the most people one turn mentions: MaxMentionsPerTurn, or its default if it is not set.

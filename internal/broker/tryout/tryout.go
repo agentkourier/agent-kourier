@@ -87,6 +87,8 @@ const (
 const (
 	noteSignature = "signature not checked: try reads a file, not a signed request"
 	noteEdited    = "the message was edited: the Slack adapter drops an edit (message_changed), so the broker never saw this text"
+	// noteWithheld starts the note of a Binding that is served without its report; the broker's reason follows it.
+	noteWithheld = "the Binding's reports would not be posted: "
 )
 
 // Run tries the input of req against its Binding and reports what would happen. It makes no request: the agent check is
@@ -128,12 +130,12 @@ func Run(ctx context.Context, req RunRequest) (*Report, error) {
 	if req.Expect != nil {
 		expect, from = req.Expect, ExpectFromFlag
 	}
-	rb, _, err := resolveBinding(set, named)
+	rb, _, notes, err := resolveBinding(set, named)
 	if err != nil {
 		return nil, err
 	}
 	r := &Report{Schema: Schema, Binding: nameOf(rb.Binding.Namespace, rb.Binding.Name), Connection: nameOf(rb.Connection.Namespace, rb.Connection.Name),
-		Platform: rb.Connection.Spec.Platform, Problems: []Problem{}, Notes: []string{}}
+		Platform: rb.Connection.Spec.Platform, Problems: []Problem{}, Notes: append([]string{}, notes...)}
 	replay, err := trigger.NewReplay(rb.Binding)
 	if err != nil { // the loader compiles every trigger, so a config that loaded never gets here
 		return nil, fmt.Errorf("compile the triggers of Binding %s: %w", r.Binding, err)
@@ -254,13 +256,13 @@ func loadConfig(ctx context.Context, files []config.File) (*config.Set, []Proble
 
 // resolveBinding picks the Binding named "namespace/name", or the set's only one when named is empty, and resolves the set as the
 // broker does. A config with no resource, a Binding that is not there, a choice that cannot be made, and the broker's refusal of the
-// Binding are an InputError. set is the caller's no more.
-func resolveBinding(set *config.Set, named string) (config.ResolvedBinding, *config.Snapshot, error) {
-	fail := func(format string, args ...any) (config.ResolvedBinding, *config.Snapshot, error) {
-		return config.ResolvedBinding{}, nil, &InputError{Problems: []Problem{{Part: PartBinding, Message: fmt.Sprintf(format, args...)}}}
+// Binding are an InputError. The strings are the notes of a Binding that is served without its report. set is the caller's no more.
+func resolveBinding(set *config.Set, named string) (config.ResolvedBinding, *config.Snapshot, []string, error) {
+	fail := func(format string, args ...any) (config.ResolvedBinding, *config.Snapshot, []string, error) {
+		return config.ResolvedBinding{}, nil, nil, &InputError{Problems: []Problem{{Part: PartBinding, Message: fmt.Sprintf(format, args...)}}}
 	}
 	if len(set.Bindings)+len(set.ChatConnections)+len(set.AgentBackends) == 0 {
-		return config.ResolvedBinding{}, nil, &InputError{Problems: []Problem{{Part: PartConfig,
+		return config.ResolvedBinding{}, nil, nil, &InputError{Problems: []Problem{{Part: PartConfig,
 			Message: "it holds no resource: only the .yaml and .yml files directly in it are read, not those of its subdirectories"}}}
 	}
 	var names []string
@@ -283,21 +285,26 @@ func resolveBinding(set *config.Set, named string) (config.ResolvedBinding, *con
 	}
 	ns, name, _ := strings.Cut(named, "/")
 	snap, rejections := config.ResolvePartial(set)
+	rb, served := snap.Binding(ns, name)
 	var problems []Problem
+	var notes []string
 	for _, rej := range rejections {
-		if rej.Namespace == ns && rej.Name == name {
-			p := splitPath(Problem{Part: PartBinding, Reason: string(rej.Reason), Message: rej.Message})
-			problems = append(problems, p)
+		switch {
+		case rej.Namespace != ns || rej.Name != name:
+		case served: // a Binding that is served has a Rejection of its report alone
+			notes = append(notes, noteWithheld+rej.Message)
+		default:
+			problems = append(problems, splitPath(Problem{Part: PartBinding, Reason: string(rej.Reason), Message: rej.Message}))
 		}
 	}
+	if served {
+		return rb, snap, notes, nil
+	}
 	if len(problems) > 0 {
-		return config.ResolvedBinding{}, nil, &InputError{Binding: named, Problems: problems}
+		return config.ResolvedBinding{}, nil, nil, &InputError{Binding: named, Problems: problems}
 	}
-	rb, ok := snap.Binding(ns, name)
-	if !ok { // ResolvePartial gives a Rejection for each Binding it leaves out
-		return config.ResolvedBinding{}, nil, fmt.Errorf("resolve Binding %s: it is not served and has no rejection", named)
-	}
-	return rb, snap, nil
+	// ResolvePartial gives a Rejection for each Binding it leaves out.
+	return config.ResolvedBinding{}, nil, nil, fmt.Errorf("resolve Binding %s: it is not served and has no rejection", named)
 }
 
 func nameOf(namespace, name string) string { return v1alpha1.NamespacedName(namespace, name) }

@@ -49,6 +49,7 @@ func (m *Manager) notice(t *tstate, kind NoticeKind, detail string) {
 }
 
 func (m *Manager) noticeWithTask(t *tstate, kind NoticeKind, detail string, taskID a2a.TaskID) {
+	t.told(kind, detail)
 	switch kind {
 	case NoticeWedged, NoticeDuplicateRun, NoticeRetrying:
 		telemetry.Count(m.ctx, "agentkourier_session_recovery_total", string(kind))
