@@ -335,8 +335,8 @@ func (b *quietBody) Read(p []byte) (int, error) {
 
 func (b *quietBody) Close() error { return nil }
 
-// A session's stream stays open however long the session is silent. The SDK's own limit is 5 minutes, less than the
-// adapter waits for a silent tool; the turn's timers (TOOL_RESULT_TIMEOUT and the turn limit) decide instead.
+// A session's stream stays open however long the session is silent. The SDK's own limit on a stream that receives no
+// data is 5 minutes, less than TOOL_RESULT_TIMEOUT's default.
 func TestStreamOutlivesASilentSession(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		transport := transportFunc(func(r *http.Request) (*http.Response, error) {
