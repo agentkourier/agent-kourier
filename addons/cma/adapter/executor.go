@@ -515,11 +515,12 @@ func (e *Executor) abandonTimeout() time.Duration {
 // abandon sends user.interrupt then, and waits for the session's next status_idle. That idle ends the wait whether or
 // not the interrupt's echo came before it, because the work may end on its own before the interrupt reaches it, and an
 // interrupt that reaches no running work is dropped without an echo: waiting for the echo then would fail a turn that
-// has nothing left. No stop reason is read. The whole wait is bounded by abandonTimeout; past it the turn fails with
-// abandonTimeoutText. An idle with budget_reached is not a settling: it was on its way before the lift. Nor is a
-// requires_action idle after the work resumed: the work paused on a tool call before the interrupt reached it, and
-// abandon interrupts it again when it runs again. Once the wait
-// ends, or the bound has passed, the mark is cleared, so that a session that never settles fails one turn, not each.
+// has nothing left. Two stop reasons are not that idle. budget_reached, before the running, was on its way before the
+// lift, and is ignored; after it, the resumed work has used up the raised budget, and the turn fails at once with
+// abandonBudgetText and the budget's code, the mark saying work is left. requires_action, after the running, is the work
+// pausing on a tool call before the interrupt reached it, and abandon interrupts it again when it runs again. The whole
+// wait is bounded by abandonTimeout; past it the turn fails with abandonTimeoutText. Once the wait ends with the session
+// settled, or the bound has passed, the mark is cleared, so that a session that never settles fails one turn, not each.
 // Any other failure (an interrupt that cannot be sent, a stream that ends, a cancel) leaves the mark unknown: the
 // lift has undone the stop, and the next turn waits only if the spend the API reports shows the session at its cap
 // again. The wait is not part of the turn's time limit, which starts once the message is sent (follow).
@@ -536,17 +537,19 @@ func (e *Executor) abandon(ctx context.Context, ec *a2asrv.ExecutorContext, cs *
 	if !yield(a2a.NewStatusUpdateEvent(ec, a2a.TaskStateWorking, nil), nil) {
 		return false
 	}
-	// end yields the turn's end, failed with text, before its message is sent. After a cancel, which interrupted the
+	// endWith yields the turn's end, failed with text and metadata, before its message is sent. After a cancel, which interrupted the
 	// session and answered the task canceled, the turn ends canceled.
-	end := func(text string) bool {
+	endWith := func(text string, metadata map[string]any) bool {
 		if turn.canceled.Load() {
 			yield(a2a.NewStatusUpdateEvent(ec, a2a.TaskStateCanceled, nil), nil)
 			return false
 		}
-		yield(a2a.NewStatusUpdateEvent(ec, a2a.TaskStateFailed,
-			a2a.NewMessageForTask(a2a.MessageRoleAgent, ec, a2a.NewTextPart(text))), nil)
+		msg := a2a.NewMessageForTask(a2a.MessageRoleAgent, ec, a2a.NewTextPart(text))
+		msg.Metadata = metadata
+		yield(a2a.NewStatusUpdateEvent(ec, a2a.TaskStateFailed, msg), nil)
 		return false
 	}
+	end := func(text string) bool { return endWith(text, nil) }
 	log := e.logger().With("agent", agentLabel(turn.owner), "session", cs.id, "task", ec.TaskID)
 	bound := e.abandonTimeout()
 	timer := time.NewTimer(bound)
@@ -587,7 +590,15 @@ func (e *Executor) abandon(ctx context.Context, ec *a2asrv.ExecutorContext, cs *
 			case evStatusIdle:
 				switch {
 				case ev.StopReason != nil && ev.StopReason.Type == stopBudgetReached:
-					// On its way before the lift: the session has not settled since.
+					if !resumed {
+						continue // on its way before the lift: the session has not settled since
+					}
+					// The stream is ordered, so after the running this is the resumed work reaching the raised budget
+					// before the interrupt stopped it. A session at its budget takes no message and no interrupt, so no
+					// other idle comes. The work may have stopped in the middle again: the next turn abandons it.
+					log.Warn("the resumed work reached the raised budget before the interrupt stopped it; the turn fails")
+					e.setPending(cs, pendingWork)
+					return endWith(abandonBudgetText, map[string]any{"code": "budget"})
 				case resumed && ev.StopReason != nil && ev.StopReason.Type == stopRequiresAction:
 					// The resumed work paused on a tool call before the interrupt reached it: a sandbox call, on a
 					// self-hosted environment, or an approval. An interrupt that reaches no running work is dropped, so
@@ -614,6 +625,8 @@ func (e *Executor) abandon(ctx context.Context, ec *a2asrv.ExecutorContext, cs *
 const (
 	interruptUnsentText = "The adapter could not interrupt the work the session had left when it reached its budget, " +
 		"so it did not send the message."
+	abandonBudgetText = "The work the session had left when it reached its budget resumed, and used up the new budget " +
+		"before the adapter could stop it, so the adapter did not send the message."
 	unsentText = "The adapter could not send the message to the agent's session."
 )
 
@@ -634,8 +647,9 @@ const (
 // owner's spend limit in US cents (0 for none):
 //
 //   - With a limit, it sets the session's budget to the list cost the session has consumed plus perTurn, so that each
-//     turn may spend perTurn, whatever the turns before it spent; while the API does not report the consumed cost, to
-//     the session's budget plus perTurn. If the API refuses that, it does not read the reason from the error but
+//     turn may spend perTurn, whatever the turns before it spent; while the API does not report the consumed cost, or
+//     reports less than the budget after the last turn here stopped at it (pendingWork), to the session's budget plus
+//     perTurn. If the API refuses that, it does not read the reason from the error but
 //     reads the session again: a session that has no budget now is the case below; otherwise (the consumed cost it
 //     reported may have been behind) it tries once more, with the larger of the budget and the consumed cost that read
 //     reports, plus perTurn, and a second refusal or failure fails the turn.
@@ -688,7 +702,9 @@ func (e *Executor) budgetTurn(ctx context.Context, owner string, cs *contextSess
 	}
 	e.knowBudget(cs, budgetSet)
 	base := *spend.Ceiling
-	if spend.Consumed != nil {
+	// A session whose last turn here stopped at its budget has consumed at least that, whatever a late report says: from
+	// less, the raise might not lift the cap.
+	if spend.Consumed != nil && (pending != pendingWork || *spend.Consumed > base) {
 		base = *spend.Consumed
 	}
 	ceiling := base + perTurn

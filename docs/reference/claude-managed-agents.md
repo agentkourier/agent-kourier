@@ -148,7 +148,8 @@ whole life, at list price whatever discount the workspace has. The add-on turns 
 - A session that reaches its budget stops with `budget_reached`. The task fails with "The agent stopped:
   budget_reached." and the status metadata `code: budget`, and the thread shows Agent Kourier's failure notice, which
   names no cause. The session is kept: before the context's next turn the add-on sets the budget again, to what the
-  session has consumed plus `maxListCost`.
+  session has consumed plus `maxListCost`. After a turn that stopped in the middle of its work, it counts at least the
+  old budget as consumed, because the cost the API reports can lag behind.
 - A session can reach its budget in the middle of a turn's work, between two model requests, after a tool result for
   instance. Claude Managed Agents keeps that work, and resumes it by itself, with no message, once the budget is raised
   or removed. The add-on abandons it when the context's next message arrives: the task already failed, so the thread was
@@ -164,12 +165,17 @@ whole life, at list price whatever discount the workspace has. The add-on turns 
   not count it. An interrupt that cannot be sent, or an event stream that ends during the wait, fails the task too. The
   budget is lifted by then, so the context's next message waits only if the spend the API reports shows the session at
   its budget again; otherwise the add-on sends it at once, and work still running from before runs ahead of it in the
-  session but stays out of its reply. A `budget_reached` idle that comes during the wait was on its way before the
-  raise, and does not end it. Nor does a `requires_action` idle after the work resumed: the work paused on a tool call
-  before the interrupt reached it, and the add-on interrupts it again when it runs again. Work that waits on a person's
-  approval does not run again, and the wait ends at its bound. A turn that reached the budget as it ended left nothing, and the next message is sent
-  without the wait. The add-on tells the two apart by the thread's idle (`session.thread_status_idle`), which says
-  `budget_reached` for the first and `end_turn` for the second; with no thread idle it treats the turn as the first. It
+  session but stays out of its reply. A `budget_reached` idle before the work resumes was on its way before the raise,
+  and does not end the wait. One after the work resumes means that the work used up the new budget before the interrupt
+  stopped it: the task fails at once with "The work the session had left when it reached its budget resumed, and used up
+  the new budget before the adapter could stop it, so the adapter did not send the message." and `code: budget`, and the
+  context's next message waits again. This can happen when `maxListCost` is less than one model request costs. A
+  `requires_action` idle after the work resumed does not end the wait either: the work paused on a tool call before the
+  interrupt reached it, and the add-on interrupts it again when it runs again. Work that waits on a person's approval
+  does not run again, and the wait ends at its bound. A turn that reached the budget as it ended left nothing, and the
+  next message is sent without the wait. The add-on tells the two apart by the thread's idle
+  (`session.thread_status_idle`), which says `budget_reached` for the first and `end_turn` for the second; with no
+  thread idle it treats the turn as the first. It
   keeps this in memory only, so after a restart or a takeover, and after a turn that ended before its session went idle
   (one cut off, past its `timeout`, or whose event stream ended), the next message waits as if work were left, but only
   when the spend the API reports shows the session at its budget. A session whose spend the API does not report has

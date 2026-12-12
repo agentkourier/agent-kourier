@@ -386,6 +386,61 @@ func TestAToolPauseAfterTheResumeDoesNotSettleTheWait(t *testing.T) {
 	}
 }
 
+// Resumed work that reaches the raised budget before the interrupt stops it has settled, at its cap: the turn ends at
+// once with the budget's code, not at the wait's bound, and its message is not sent. The work may have stopped in the
+// middle again, so the next turn abandons what is left before it sends its message.
+func TestResumedWorkThatStopsAtTheNewBudgetEndsTheTurn(t *testing.T) {
+	fake := fakecma.New()
+	fake.SetScript(func(ctx context.Context, s fakecma.Session, in fakecma.Received) []fakecma.Event {
+		if in.Type == fakecma.TypeUserInterrupt {
+			return nil // a session at its budget ignores it
+		}
+		return fakecma.Echo(ctx, s, in)
+	})
+	id := fake.Seed(fakecma.Session{AgentID: fakeAgentID, EnvironmentID: fakeEnvironmentID, Budget: cents(2000),
+		ListCost: cents(2000), Metadata: map[string]string{contextMetadataKey: "c1"}})
+	exec, rec, h := overFake(t, fake, twenty)
+	exec.abandonBound = 20 * time.Second // far past the test's own wait: the idle ends the turn, not the bound
+	if err := exec.Restore(t.Context()); err != nil {
+		t.Fatalf("Restore: %v", err)
+	}
+	count := func(write string) (n int) {
+		for _, w := range rec.writes() {
+			if w == write {
+				n++
+			}
+		}
+		return n
+	}
+	stopped := turnInBackground(t, h, userText("c1", "next"))
+	waitUntil(t, "the raise", func() bool { return count("update") == 1 })
+	fake.Publish(id, fakecma.Running())
+	waitUntil(t, "the interrupt", func() bool { return count(fakecma.TypeUserInterrupt) == 1 })
+	start := time.Now()
+	fake.Publish(id, fakecma.ThreadIdle("budget_reached"), fakecma.Idle("budget_reached"))
+	r := stopped()
+	if took := time.Since(start); took > 5*time.Second {
+		t.Fatalf("the turn ended %s after the work stopped at the budget, want at once", took)
+	}
+	if r.task.Status.State != a2a.TaskStateFailed || r.task.Status.Message.Metadata["code"] != "budget" ||
+		statusText(r.task) != abandonBudgetText {
+		t.Fatalf("the turn ended %s with %q (%v), want failed with %q and code budget", r.task.Status.State,
+			statusText(r.task), r.task.Status.Message.Metadata, abandonBudgetText)
+	}
+	if n := count(fakecma.TypeUserMessage); n != 0 {
+		t.Fatalf("writes = %q: the message went to a session at its budget", rec.writes())
+	}
+
+	// The spend the API reports is below the new budget here, as a late report would be: the next turn waits all the same.
+	again := turnInBackground(t, h, userText("c1", "again"))
+	waitUntil(t, "the second raise", func() bool { return count("update") == 2 })
+	fake.Publish(id, fakecma.Running())
+	waitUntil(t, "the second interrupt", func() bool { return count(fakecma.TypeUserInterrupt) == 2 })
+	fake.Publish(id, fakecma.ThreadIdle("end_turn"), fakecma.Idle("end_turn"))
+	r = again()
+	answeredAlone(t, r.task, r.events, "again")
+}
+
 // A message that cannot be sent once the turn abandoned the work fails the turn; the work is gone all the same, so the
 // mark is cleared, and the context's next turn does not wait.
 func TestAMessageUnsentAfterAnAbandonClearsTheMark(t *testing.T) {
