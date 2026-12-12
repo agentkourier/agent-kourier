@@ -12,7 +12,9 @@
     "**/__tests__/**",
     "**/test/**",
     "**/tests/**",
-    "**/__fixtures__/**"
+    "**/__fixtures__/**",
+    "**/.mise/locks/**",
+    "**/.config/mise/locks/**"
   ],
   "enabledManagers": [
     "gomod",
@@ -136,6 +138,16 @@
       "matchFileNames": [
         "hack/docs/**"
       ]
+    },
+    {
+      "description": "mkdocs-redirects from 1.2.3 requires properdocs, a fork of MkDocs; 1.2.2 needs only mkdocs (hack/docs/requirements.in)",
+      "matchManagers": [
+        "pip-compile"
+      ],
+      "matchPackageNames": [
+        "mkdocs-redirects"
+      ],
+      "enabled": false
     },
     {
       "matchManagers": [

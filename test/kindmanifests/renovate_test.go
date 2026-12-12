@@ -124,10 +124,23 @@ func TestRenovateTracksEveryKindImagePin(t *testing.T) {
 	}
 }
 
-// TestRenovateReadsEveryPythonLockFile: every requirements file uv compiled is one Renovate updates. Renovate takes the
-// files pip-compile's patterns name and ignorePaths leaves in, and reads the command in each one's header, where it
-// accepts an option's value only after an equals sign and knows --output-file but not -o; it skips a file whose command
-// it cannot read, with no more than a warning on its dashboard.
+// ignoredByRenovate reports whether one of ignorePaths leaves the file at path out, for the two forms renovate.json
+// writes: a part of the path, and that part between **/ and /**. A glob of any other form fails the test.
+func ignoredByRenovate(t *testing.T, ignorePaths []string, path string) bool {
+	t.Helper()
+	return slices.ContainsFunc(ignorePaths, func(p string) bool {
+		dir, isDir := strings.CutSuffix(strings.TrimPrefix(p, "**/"), "/**")
+		if strings.ContainsAny(dir, "*?[{!") {
+			t.Fatalf("renovate.json: this test cannot read the ignorePaths glob %q", p)
+		}
+		return strings.Contains(path, p) || isDir && strings.Contains("/"+path, "/"+dir+"/")
+	})
+}
+
+// TestRenovateReadsEveryPythonLockFile: every requirements*.txt under hack/ and examples/ is one Renovate updates. It
+// takes the files that pip-compile's patterns name and ignorePaths leaves in, and reads the uv command in each one's
+// header. It skips a file whose command has an option it does not know, or an option's value without an equals sign
+// (its lib/modules/manager/pip-compile/common.ts), with no more than a warning on its dashboard.
 func TestRenovateReadsEveryPythonLockFile(t *testing.T) {
 	raw, err := os.ReadFile("../../renovate.json")
 	if err != nil {
@@ -142,19 +155,30 @@ func TestRenovateReadsEveryPythonLockFile(t *testing.T) {
 	if err := json.Unmarshal(raw, &cfg); err != nil {
 		t.Fatalf("renovate.json: %v", err)
 	}
-	// Unset, ignorePaths is config:recommended's, which has examples/.
-	if len(cfg.IgnorePaths) == 0 || slices.Contains(cfg.IgnorePaths, "**/examples/**") {
-		t.Errorf("renovate.json's ignorePaths %q leave out examples/, whose recipes pin dependencies", cfg.IgnorePaths)
+	if len(cfg.IgnorePaths) == 0 {
+		t.Error("renovate.json sets no ignorePaths, so config:recommended's apply, which leave out examples/")
 	}
 	header := regexp.MustCompile(`(?m)^# {4}uv pip compile (.*)$`)
 	found := 0
 	for _, dir := range []string{"hack", "examples"} {
 		err := filepath.WalkDir(filepath.Join("../..", dir), func(path string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() || !strings.HasPrefix(d.Name(), "requirements") || filepath.Ext(path) != ".txt" {
+			if err != nil {
 				return err
+			}
+			if d.IsDir() {
+				if strings.HasPrefix(d.Name(), ".") { // a virtualenv, or a tool's cache
+					return fs.SkipDir
+				}
+				return nil
+			}
+			if !strings.HasPrefix(d.Name(), "requirements") || filepath.Ext(path) != ".txt" {
+				return nil
 			}
 			found++
 			name := strings.TrimPrefix(filepath.ToSlash(path), "../../")
+			if ignoredByRenovate(t, cfg.IgnorePaths, name) {
+				t.Errorf("%s: renovate.json's ignorePaths %q leave it out", name, cfg.IgnorePaths)
+			}
 			if !slices.ContainsFunc(cfg.PipCompile.ManagerFilePatterns, func(p string) bool {
 				return regexp.MustCompile(strings.Trim(p, "/")).MatchString(name)
 			}) {
@@ -169,9 +193,23 @@ func TestRenovateReadsEveryPythonLockFile(t *testing.T) {
 				t.Errorf("%s has no uv pip compile command in its header", name)
 				return nil
 			}
-			for _, arg := range strings.Fields(string(command[1])) {
-				if !strings.HasPrefix(arg, "--") && filepath.Ext(arg) != ".in" {
-					t.Errorf("%s: Renovate cannot read %q in the header's command: write --option=value, and --output-file for -o", name, arg)
+			args := strings.Fields(string(command[1]))
+			// Renovate finds the directory to run the command in from the output file's path.
+			if !slices.Contains(args, "--output-file="+name) {
+				t.Errorf("%s: its header's command has no --output-file=%s", name, name)
+			}
+			for _, arg := range args {
+				option, _, hasValue := strings.Cut(arg, "=")
+				switch option { // those of Renovate's options that these files use
+				case "--generate-hashes", "--universal":
+				case "--python-version", "--output-file":
+					if !hasValue {
+						t.Errorf("%s: its header's command gives %s no value after an equals sign", name, option)
+					}
+				default:
+					if filepath.Ext(arg) != ".in" {
+						t.Errorf("%s: Renovate may not read %q in its header's command; add an option here once common.ts allows it", name, arg)
+					}
 				}
 			}
 			return nil
