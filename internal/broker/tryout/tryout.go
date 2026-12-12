@@ -283,6 +283,9 @@ func resolveBinding(set *config.Set, named string) (config.ResolvedBinding, *con
 	}
 	ns, name, _ := strings.Cut(named, "/")
 	snap, rejections := config.ResolvePartial(set)
+	if rb, ok := snap.Binding(ns, name); ok { // it may have a Rejection, of its report alone, which try does not post
+		return rb, snap, nil
+	}
 	var problems []Problem
 	for _, rej := range rejections {
 		if rej.Namespace == ns && rej.Name == name {
@@ -293,11 +296,8 @@ func resolveBinding(set *config.Set, named string) (config.ResolvedBinding, *con
 	if len(problems) > 0 {
 		return config.ResolvedBinding{}, nil, &InputError{Binding: named, Problems: problems}
 	}
-	rb, ok := snap.Binding(ns, name)
-	if !ok { // ResolvePartial gives a Rejection for each Binding it leaves out
-		return config.ResolvedBinding{}, nil, fmt.Errorf("resolve Binding %s: it is not served and has no rejection", named)
-	}
-	return rb, snap, nil
+	// ResolvePartial gives a Rejection for each Binding it leaves out.
+	return config.ResolvedBinding{}, nil, fmt.Errorf("resolve Binding %s: it is not served and has no rejection", named)
 }
 
 func nameOf(namespace, name string) string { return v1alpha1.NamespacedName(namespace, name) }

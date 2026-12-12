@@ -363,8 +363,10 @@ func (w *statusWriter) reconcile(ctx context.Context) {
 	for _, rb := range rep.Snapshot.Bindings() {
 		served[rb.Binding.Namespace+"/"+rb.Binding.Name] = rb.Binding
 	}
-	for key, rs := range rejections { // a Binding the broker holds and does not run (a second connection of a Slack app) is not served here
-		if slices.ContainsFunc(rs, func(r config.Rejection) bool { return r.Reason == config.ReasonConnectionNotServed }) {
+	// A Binding the broker holds and does not run (on a second connection of a Slack app) is not served here. One whose report alone
+	// names such a connection is.
+	for key, rs := range rejections {
+		if slices.ContainsFunc(rs, func(r config.Rejection) bool { return r.Reason == config.ReasonConnectionNotServed && !r.OfReport() }) {
 			delete(served, key)
 		}
 	}
@@ -729,10 +731,9 @@ func ownNamespaceText(r config.Rejection) string {
 	}
 	m := boundBy.FindStringSubmatchIndex(r.Message)
 	if m == nil { // the wording of resolution moved: say nothing of the winner, rather than say what may be another namespace's
-		const report = "spec.chat.report.channel"
 		path := "spec.chat.channel"
-		if strings.HasPrefix(r.Message, report+": ") {
-			path = report
+		if r.OfReport() {
+			path = "spec.chat.report.channel"
 		}
 		return path + ": the channel is already bound by another Binding"
 	}

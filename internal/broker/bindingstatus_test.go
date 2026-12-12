@@ -2085,18 +2085,69 @@ func TestAChannelConflictFailsClosedWhenItsWordsMove(t *testing.T) {
 	}
 }
 
-// What a Binding is told whose report goes to a channel that a Binding of another namespace holds: which channel it is, and not whose,
-// in the sentence that resolution really writes. The log and the report keep the name.
-func TestAReportsChannelConflictDoesNotNameTheHolder(t *testing.T) {
-	set := reportSet(reportHolder("team-b", "secret-project-payroll"))
-	_, rejected := config.ResolvePartial(set)
-	if len(rejected) != 1 || rejected[0].Name != "pr-review" || !strings.Contains(rejected[0].Message, "team-b/secret-project-payroll") {
-		t.Fatalf("rejections = %+v; want sre/pr-review's alone, naming the holder for the log", rejected)
-	}
-	got := acceptedCondition(rejected, 3)
-	want := "spec.chat.report.channel: C0RUNS on ChatConnection team-a/slack is already bound by a Binding in another namespace"
-	if got.Status != metav1.ConditionFalse || got.Reason != string(config.ReasonChannelConflict) || got.Message != want {
-		t.Errorf("Accepted = %s/%s %q; want False/ChannelConflict %q", got.Status, got.Reason, got.Message, want)
+// oneSet is a config source that gives one Set, once: the Reloader that reads it takes the Set.
+type oneSet struct{ set *config.Set }
+
+func (s oneSet) Set(context.Context) (*config.Set, string, error) { return s.set, "1", nil }
+func (s oneSet) Fingerprint(context.Context) string               { return "1" }
+
+// A Binding that is served and whose reports are not posted says both, whichever of the two causes it is: its report's channel is held by
+// a Binding of another namespace, or its report's connection is one the broker does not run. Accepted is False with the reason and the
+// field, and Ready follows it, and the probes' conditions are there, as only a served Binding's are. No condition names the holder of the
+// channel, in the sentence that resolution really writes; the log and the report keep the name.
+func TestABindingWhoseReportsAreNotPostedIsToldSoAndStaysServed(t *testing.T) {
+	const prReview = "sre/pr-review"
+	for _, tc := range []struct {
+		name    string
+		report  func(t *testing.T) config.Report
+		reason  config.RejectionReason
+		message string
+	}{
+		{"its channel is held", func(t *testing.T) config.Report {
+			rl := config.NewReloader(config.ReloaderConfig{Source: oneSet{reportSet(reportHolder("team-b", "secret-project-payroll"))}, PerObject: true,
+				Secrets: config.PresentSecrets(reportSet()), Logger: slog.New(slog.DiscardHandler)})
+			ctx, stop := context.WithCancel(t.Context())
+			t.Cleanup(func() { stop(); rl.Wait() })
+			if err := rl.Start(ctx); err != nil {
+				t.Fatal(err)
+			}
+			rep := rl.Report()
+			if len(rep.Rejections) != 1 || rep.Rejections[0].Name != "pr-review" || !strings.Contains(rep.Rejections[0].Message, "team-b/secret-project-payroll") {
+				t.Fatalf("rejections = %+v; want sre/pr-review's alone, naming the holder for the log", rep.Rejections)
+			}
+			return rep
+		}, config.ReasonChannelConflict, "spec.chat.report.channel: C0RUNS on ChatConnection team-a/slack is already bound by a Binding in another namespace" +
+			" (this Binding is served, and its reports are not posted)"},
+		{"its connection is not run", func(t *testing.T) config.Report {
+			refused := &refusals{}
+			refused.set(map[string]string{reportConn: refusedMessage(v1alpha1.PlatformSlack)})
+			return refused.overlay(config.Report{Snapshot: reportSnapshot(t)})
+		}, config.ReasonConnectionNotServed, "spec.chat.report.connectionRef: ChatConnection team-a/slack is not served by this broker: " + refusedMessage(v1alpha1.PlatformSlack)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newStatusCluster(t, storedBinding(prReview, 1))
+			r := newStatusRig(t, c, nil)
+			r.report = tc.report(t)
+			r.set(prReview, probe(1)...)
+			r.reconcile()
+			got := c.stored(t, prReview)
+			if a := got["Accepted"]; a.Status != metav1.ConditionFalse || a.Reason != string(tc.reason) || a.Message != tc.message || a.ObservedGeneration != 1 {
+				t.Errorf("Accepted = %+v; want False, %s, %q", a, tc.reason, tc.message)
+			}
+			if rd := got["Ready"]; rd.Status != metav1.ConditionFalse || rd.Reason != "Accepted:"+string(tc.reason) || rd.Message != tc.message {
+				t.Errorf("Ready = %+v; want False with the reason and message of Accepted", rd)
+			}
+			for _, probed := range []string{"BackendReachable", "ChannelJoined"} {
+				if p := got[probed]; p.Status != metav1.ConditionTrue {
+					t.Errorf("%s = %+v; want True, as the Binding is served and probed", probed, p)
+				}
+			}
+			for _, cond := range got {
+				if strings.Contains(cond.Message+cond.Reason, "team-b") || strings.Contains(cond.Message, "payroll") {
+					t.Errorf("%s names the holder: %+v", cond.Type, cond)
+				}
+			}
+		})
 	}
 }
 

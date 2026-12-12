@@ -83,7 +83,7 @@ func Run(t *testing.T, f Factory, opts Options) {
 	for _, c := range reportCases {
 		t.Run("a report to "+c.name, func(t *testing.T) { reportChannel(t, f, c) })
 	}
-	t.Run("a report being served stops when another namespace's Binding takes its channel", func(t *testing.T) { reportChannelTaken(t, opts) })
+	t.Run("a report stops while another namespace's Binding holds its channel, and its Binding does not", func(t *testing.T) { reportChannelTaken(t, opts) })
 	for _, c := range chatIDCases {
 		t.Run(c.name+" is refused as the route refuses a bad object", func(t *testing.T) { refusedChatID(t, f, opts, c) })
 		t.Run("an edit to "+c.name+" leaves the Binding as it was", func(t *testing.T) { refusedEdit(t, opts, c) })
@@ -612,28 +612,29 @@ const reportHeld = "spec.chat.report.channel: G0123456789 on ChatConnection agen
 type reportCase struct {
 	name, channel string
 	edit          func(docs []string) []string // a further change to the documents of reportCorpus; nil for none
-	served        []string                     // the Bindings that resolving object by object serves
-	rejected      []string                     // "namespace/name reason" of those it leaves out
+	served        []string                     // the Bindings that resolving object by object serves; "+ report" after one served with its report
+	rejected      []string                     // "namespace/name reason" of each rejection it makes
 	problem       string                       // what strict resolution refuses the config with; empty if it takes it
 }
 
 var reportCases = []reportCase{
-	{"a channel that no Binding holds", "C0RUNS", nil, []string{"payments/chat-only", "sre/pr-review", "sre/sre-alerts"}, nil, ""},
-	{"a channel that a Binding of its own namespace holds", "C0123456789", nil, []string{"payments/chat-only", "sre/pr-review", "sre/sre-alerts"}, nil, ""},
-	{"a channel that a Binding of another namespace holds", "G0123456789", nil, []string{"payments/chat-only", "sre/sre-alerts"},
+	{"a channel that no Binding holds", "C0RUNS", nil, []string{"payments/chat-only", "sre/pr-review + report", "sre/sre-alerts"}, nil, ""},
+	{"a channel that a Binding of its own namespace holds", "C0123456789", nil, []string{"payments/chat-only", "sre/pr-review + report", "sre/sre-alerts"}, nil, ""},
+	{"a channel that a Binding of another namespace holds", "G0123456789", nil, []string{"payments/chat-only", "sre/pr-review", "sre/sre-alerts"},
 		[]string{"sre/pr-review ChannelConflict"}, reportHeld},
 	{"a channel that another Binding reports to", "C0RUNS", func(docs []string) []string {
 		return append(docs, strings.Replace(strings.Replace(docs[5], "name: pr-review,", "name: second,", 1), "channel: acme/widgets", "channel: acme/gadgets", 1))
-	}, []string{"payments/chat-only", "sre/pr-review", "sre/second", "sre/sre-alerts"}, nil, ""},
+	}, []string{"payments/chat-only", "sre/pr-review + report", "sre/second + report", "sre/sre-alerts"}, nil, ""},
 	{"a channel whose Binding in another namespace is itself refused", "G0123456789", func(docs []string) []string {
 		docs[3] = strings.Replace(docs[3], "name: kagent-pilot", "name: nope", 1)
 		return docs
-	}, []string{"sre/pr-review", "sre/sre-alerts"}, []string{"payments/chat-only BackendNotFound"},
+	}, []string{"sre/pr-review + report", "sre/sre-alerts"}, []string{"payments/chat-only BackendNotFound"},
 		"spec.agent.backendRef: AgentBackend agent-kourier-system/nope not found"},
 }
 
-// reportChannel: a report goes to a channel that no Binding of another namespace holds, and the Binding is refused otherwise, in the same
-// words on either route. The files refuse the whole config for it. The holder keeps its channel in every case.
+// reportChannel: a report goes to a channel that no Binding of another namespace holds. Otherwise the custom resources serve the Binding
+// without its report, and the files refuse the whole config, as they do for any rejection, in the same words. The holder keeps its
+// channel in every case.
 func reportChannel(t *testing.T, f Factory, c reportCase) {
 	corpus := reportCorpus(t, c.channel, "G0123456789")
 	if c.edit != nil {
@@ -658,7 +659,11 @@ func reportChannel(t *testing.T, f Factory, c reportCase) {
 	snap, rejections := config.ResolvePartial(partial)
 	var served, rejected []string
 	for _, rb := range snap.Bindings() {
-		served = append(served, rb.Binding.Namespace+"/"+rb.Binding.Name)
+		name := rb.Binding.Namespace + "/" + rb.Binding.Name
+		if rb.Report != nil {
+			name += " + report"
+		}
+		served = append(served, name)
 	}
 	for _, r := range rejections {
 		rejected = append(rejected, fmt.Sprintf("%s/%s %s", r.Namespace, r.Name, r.Reason))
@@ -674,9 +679,10 @@ func reportChannel(t *testing.T, f Factory, c reportCase) {
 	}
 }
 
-// reportChannelTaken: a Binding reports to a channel that nobody holds, and an edit then puts another namespace's Binding on it. The
-// custom resources serve the new holder and stop serving the Binding that reports, with the reason, though it has not changed and was
-// served before. The files refuse the edit and serve the config before it, in which the channel has no holder.
+// reportChannelTaken: a Binding reports to a channel that nobody holds, an edit then puts another namespace's Binding on it, and a second
+// one takes that Binding off it. The custom resources serve the new holder and the Binding that reports, which has lost its report alone,
+// with the reason, though it has not changed; and give it back its report when the holder goes. The files refuse the first edit and serve
+// the config before it, in which the channel has no holder.
 func reportChannelTaken(t *testing.T, opts Options) {
 	before, after := reportCorpus(t, "C0RUNS", "G0123456789"), reportCorpus(t, "C0RUNS", "C0RUNS")
 	src, change := opts.Edit(t, before)
@@ -696,7 +702,17 @@ func reportChannelTaken(t *testing.T, opts Options) {
 	if err := rl.Start(ctx); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
-	reports := func() bool { _, ok := rl.Current().Binding("sre", "pr-review"); return ok }
+	// state is "reporting", "withheld" or "not served", of sre/pr-review as its webhook channel is routed.
+	state := func() string {
+		rb, ok := rl.Current().BindingForChannel(ConnectionNamespace, WebhookConnectionName, "acme/widgets")
+		switch {
+		case !ok || rb.Binding.Name != "pr-review":
+			return "not served"
+		case rb.Report == nil:
+			return "withheld"
+		}
+		return "reporting"
+	}
 	holder := func() string {
 		rb, ok := rl.Current().BindingForChannel(ConnectionNamespace, ConnectionName, "C0RUNS")
 		if !ok {
@@ -704,8 +720,8 @@ func reportChannelTaken(t *testing.T, opts Options) {
 		}
 		return rb.Binding.Namespace + "/" + rb.Binding.Name
 	}
-	if !reports() || holder() != "" {
-		t.Fatalf("before the edit: sre/pr-review served = %v, C0RUNS held by %q; want it served and the channel held by nobody", reports(), holder())
+	if state() != "reporting" || holder() != "" {
+		t.Fatalf("before the edit: sre/pr-review is %s, C0RUNS held by %q; want it reporting and the channel held by nobody", state(), holder())
 	}
 
 	const problem = "spec.chat.report.channel: C0RUNS on ChatConnection agent-kourier-system/slack-main is already bound by Binding payments/chat-only"
@@ -719,20 +735,27 @@ func reportChannelTaken(t *testing.T, opts Options) {
 		case <-time.After(5 * time.Second):
 			t.Fatal("the reload did not fail within 5s")
 		}
-		if !reports() || holder() != "" {
-			t.Errorf("after the edit: sre/pr-review served = %v, C0RUNS held by %q; want the config before it", reports(), holder())
+		if state() != "reporting" || holder() != "" {
+			t.Errorf("after the edit: sre/pr-review is %s, C0RUNS held by %q; want the config before it", state(), holder())
 		}
 		return
 	}
 	testutil.Eventually(t, "payments/chat-only holds C0RUNS", func() bool { return holder() == "payments/chat-only" },
 		testutil.Within(5*time.Second), testutil.Every(10*time.Millisecond))
-	if reports() {
-		t.Error("sre/pr-review is still served; want it refused once another namespace's Binding holds the channel it reports to")
+	if got := state(); got != "withheld" {
+		t.Errorf("sre/pr-review is %s once another namespace's Binding holds the channel it reports to; want it served with its report withheld", got)
 	}
 	rejections := rl.Report().Rejections
 	if len(rejections) != 1 || rejections[0].Name != "pr-review" || rejections[0].Reason != config.ReasonChannelConflict ||
-		rejections[0].Served != 0 || rejections[0].Message != problem {
-		t.Errorf("rejections = %+v; want sre/pr-review alone, not served, with %q", rejections, problem)
+		rejections[0].Served != 1 || rejections[0].Generation != 1 || !strings.HasPrefix(rejections[0].Message, problem) {
+		t.Errorf("rejections = %+v; want sre/pr-review's alone, served at generation 1, with %q", rejections, problem)
+	}
+
+	change(before.Docs)
+	testutil.Eventually(t, "sre/pr-review reports again once the holder is gone", func() bool { return state() == "reporting" && holder() == "" },
+		testutil.Within(5*time.Second), testutil.Every(10*time.Millisecond))
+	if rejections := rl.Report().Rejections; len(rejections) != 0 {
+		t.Errorf("rejections = %+v; want none", rejections)
 	}
 }
 

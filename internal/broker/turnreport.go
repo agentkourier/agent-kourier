@@ -59,7 +59,8 @@ func newTurnReporter(cfg turnReporterConfig) (*turnReporter, error) {
 }
 
 // Report queues the report of the turn r, if its Binding has a report in the config served now: session.Config.OnTurnReport. A turn of a
-// Binding with none, or that the config no longer has, is not reported. A report that cannot be queued is logged at WARN, with the
+// Binding with none, or that the config no longer has, or whose report's channel a Binding of another namespace holds, is not reported,
+// then or later. A report that cannot be queued is logged at WARN, with the
 // Binding and the turn and nothing the agent said, and is not tried again; the turn is not affected.
 func (p *turnReporter) Report(ctx context.Context, r session.TurnReport) {
 	snap := p.cfg.Snapshot()

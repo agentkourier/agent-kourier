@@ -46,7 +46,7 @@ func Inspect(ctx context.Context, files []config.File) (*Inspection, error) {
 	if err := inputError(problems); err != nil {
 		return nil, err
 	}
-	_, rejections := config.ResolvePartial(set)
+	snap, rejections := config.ResolvePartial(set)
 	out := &Inspection{Bindings: make([]BindingInfo, 0, len(set.Bindings))}
 	for _, b := range set.Bindings {
 		ref := b.Spec.Chat.ConnectionRef
@@ -64,7 +64,8 @@ func Inspect(ctx context.Context, files []config.File) (*Inspection, error) {
 				}
 			}
 		}
-		if i := slices.IndexFunc(rejections, func(r config.Rejection) bool { return r.Namespace == b.Namespace && r.Name == b.Name }); i >= 0 {
+		_, served := snap.Binding(b.Namespace, b.Name) // one that is served may have a Rejection, of its report alone
+		if i := slices.IndexFunc(rejections, func(r config.Rejection) bool { return r.Namespace == b.Namespace && r.Name == b.Name }); i >= 0 && !served {
 			p := splitPath(Problem{Part: PartBinding, Reason: string(rejections[i].Reason), Message: rejections[i].Message})
 			info.Rejected = &p
 		}

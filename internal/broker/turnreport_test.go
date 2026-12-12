@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 
@@ -38,7 +39,7 @@ func reportSet(more ...v1alpha1.Binding) *config.Set {
 		},
 	}
 	for _, name := range []string{"pr-review", "quiet"} {
-		b := v1alpha1.Binding{ObjectMeta: metav1.ObjectMeta{Namespace: "sre", Name: name}}
+		b := v1alpha1.Binding{ObjectMeta: metav1.ObjectMeta{Namespace: "sre", Name: name, Generation: 1}}
 		b.Spec.Agent.BackendRef = v1alpha1.ObjectRef{Name: "agent"}
 		b.Spec.Chat.ConnectionRef, b.Spec.Chat.Channel = v1alpha1.ObjectRef{Name: "github"}, "acme/"+name
 		if name == "pr-review" {
@@ -156,26 +157,38 @@ func TestNoReportForABindingWithout(t *testing.T) {
 	}
 }
 
-// A turn that began while its Binding's report was served is not reported once a reload has given the report's channel to a Binding of
-// another namespace: the reporter looks the report up in the config served when the turn ends, and the new holder's keeps that Binding out.
-func TestAReportStopsWhenAnotherNamespaceTakesItsChannel(t *testing.T) {
+// The turns that end while a Binding of another namespace holds the report's channel are not reported: nothing is queued for them, so
+// nothing is posted when the holder goes. A turn that ends after it has gone is reported. The reporter looks the report up in the config
+// served when the turn ends.
+func TestNoTurnIsReportedWhileAnotherNamespaceHoldsTheChannel(t *testing.T) {
 	rig := newReportRig(t)
 	snap := reportSnapshot(t)
 	r, err := newTurnReporter(turnReporterConfig{Queue: rig.q, Snapshot: func() *config.Snapshot { return snap }})
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.Report(t.Context(), ended(session.TurnCompleted, "before"))
-	rig.onePost(t)
+	end := func(turn string) {
+		tr := ended(session.TurnCompleted, turn)
+		tr.TurnID = turn
+		r.Report(t.Context(), tr)
+	}
+	end("before")
 
 	snap, _ = config.ResolvePartial(reportSet(reportHolder("team-b", "runs")))
 	if rb, ok := snap.BindingForChannel("team-a", "slack", reportChannel); !ok || rb.Binding.Namespace != "team-b" {
 		t.Fatalf("%s is held by %+v, %v; want team-b/runs", reportChannel, rb.Binding, ok)
 	}
-	after := ended(session.TurnCompleted, "after")
-	after.TurnID += "-2"
-	r.Report(t.Context(), after)
-	rig.onePost(t) // the one from before
+	end("during")
+
+	snap = reportSnapshot(t)
+	end("after")
+	var sources []string
+	for _, p := range rig.q.got() {
+		sources = append(sources, p.Source)
+	}
+	if want := []string{"turn-report/before", "turn-report/after"}; !slices.Equal(sources, want) {
+		t.Errorf("queued %v; want %v", sources, want)
+	}
 }
 
 // A final text past reportTextMax is cut at its last line that fits, and ends in a line of its own that says it was cut.

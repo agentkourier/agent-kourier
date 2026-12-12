@@ -125,12 +125,17 @@ func onWebhook(t *testing.T, name, channel string, minute int, report *v1alpha1.
 	return b
 }
 
-// heldByAnother is what sre/pr-review is told when its report's channel is payments/runs' channel.
-const heldByAnother = "spec.chat.report.channel: C0RUNS on ChatConnection agent-kourier-system/slack-main is already bound by Binding payments/runs"
+// heldByAnother is what sre/pr-review is told when its report's channel is payments/runs' channel, and withheldText what is added for a
+// Binding of a source that fails one object at a time.
+const (
+	heldByAnother = "spec.chat.report.channel: C0RUNS on ChatConnection agent-kourier-system/slack-main is already bound by Binding payments/runs"
+	withheldText  = " (this Binding is served, and its reports are not posted)"
+)
 
 // A report may not go to a channel that a Binding of another namespace holds on the report's connection, whichever of the two is the
-// older and whichever comes first in the Set: the Binding that reports is refused, and the one that holds the channel keeps it.
-func TestAReportIntoAChannelOfAnotherNamespaceIsRefused(t *testing.T) {
+// older and whichever comes first in the Set: the one that holds the channel keeps it, and the Binding that reports is served without its
+// report, on the webhook channel that it holds itself. Another namespace can so stop the reports, and never the deliveries.
+func TestAReportIntoAChannelOfAnotherNamespaceIsWithheld(t *testing.T) {
 	for _, tc := range []struct {
 		name             string
 		reporter, holder int // minutes after the base instant
@@ -164,11 +169,11 @@ func TestAReportIntoAChannelOfAnotherNamespaceIsRefused(t *testing.T) {
 			if want := []Rejection{rejected("pr-review", ReasonChannelConflict, heldByAnother)}; !slices.Equal(got, want) {
 				t.Errorf("rejections = %+v; want %+v", got, want)
 			}
-			if _, ok := snap.Binding("sre", "pr-review"); ok {
-				t.Error("sre/pr-review is served; want it refused")
+			if rb, ok := snap.Binding("sre", "pr-review"); !ok || rb.Report != nil {
+				t.Errorf("sre/pr-review = %+v, %v; want it served with no report", rb, ok)
 			}
-			if _, ok := snap.BindingForChannel("agent-kourier-system", "github", "acme/widgets"); ok {
-				t.Error("acme/widgets on the webhook connection is still routed to the refused Binding")
+			if rb, ok := snap.BindingForChannel("agent-kourier-system", "github", "acme/widgets"); !ok || rb.Binding.Name != "pr-review" || rb.Report != nil {
+				t.Errorf("acme/widgets is held by %+v, %v; want sre/pr-review, with no report", rb, ok)
 			}
 			if rb, ok := snap.BindingForChannel("agent-kourier-system", "slack-main", "C0RUNS"); !ok || rb.Binding.Name != "runs" {
 				t.Errorf("C0RUNS is held by %+v, %v; want payments/runs", rb.Binding, ok)
@@ -218,16 +223,17 @@ func TestAReportIntoAChannelThatNoOtherNamespaceHoldsIsServed(t *testing.T) {
 	}
 }
 
-// A Binding that is refused for its report's channel claims no channel of its own, so a younger one on that channel of the webhook
-// connection is served: the rule is the one for any Binding that does not resolve.
-func TestABindingRefusedForItsReportHoldsNoChannel(t *testing.T) {
-	set := heldSet(t, onWebhook(t, "younger", "acme/widgets", 5, nil))
+// A Binding whose report is withheld keeps its own channel against a younger one, as any Binding that resolves does. One that lost its
+// own channel is told so and nothing of its report, since it is not served.
+func TestABindingWhoseReportIsWithheldKeepsItsOwnChannel(t *testing.T) {
+	const lost = "spec.chat.channel: acme/widgets on ChatConnection agent-kourier-system/github is already bound by Binding sre/pr-review"
+	set := heldSet(t, onWebhook(t, "younger", "acme/widgets", 5, reportTo("agent-kourier-system", "slack-main")))
 	snap, got := ResolvePartial(set)
-	if want := []Rejection{rejected("pr-review", ReasonChannelConflict, heldByAnother)}; !slices.Equal(got, want) {
+	if want := []Rejection{rejected("pr-review", ReasonChannelConflict, heldByAnother), rejected("younger", ReasonChannelConflict, lost)}; !slices.Equal(got, want) {
 		t.Errorf("rejections = %+v; want %+v", got, want)
 	}
-	if rb, ok := snap.BindingForChannel("agent-kourier-system", "github", "acme/widgets"); !ok || rb.Binding.Name != "younger" {
-		t.Errorf("acme/widgets is held by %+v, %v; want sre/younger", rb.Binding, ok)
+	if rb, ok := snap.BindingForChannel("agent-kourier-system", "github", "acme/widgets"); !ok || rb.Binding.Name != "pr-review" {
+		t.Errorf("acme/widgets is held by %+v, %v; want sre/pr-review", rb.Binding, ok)
 	}
 }
 
@@ -249,12 +255,19 @@ func TestResolvePerObjectSaysWhatIsWrongWithAReport(t *testing.T) {
 		want   []Rejection // of sre/pr-review
 		served bool
 	}{
+		{"another namespace holds the report's channel", func(*Set) {}, []Rejection{{Reason: ReasonChannelConflict, Served: 3, Message: heldByAnother + withheldText}}, true},
 		{"the holder of the channel is deleted and held", func(s *Set) {
 			s.Invalid = []Invalid{{Kind: KindBinding, Namespace: "payments", Name: "runs", Served: 2, Deleted: true}}
-		}, []Rejection{{Reason: ReasonChannelConflict, Message: heldByAnother + " (that Binding is deleted, and held until its connection is back)"}}, false},
-		{"the holder of the Binding's own channel is not the one of the report's", func(s *Set) {
-			s.Invalid = []Invalid{{Kind: KindBinding, Namespace: "sre", Name: "younger", Served: 2, Deleted: true}}
-		}, []Rejection{{Reason: ReasonChannelConflict, Message: heldByAnother}}, false},
+		}, []Rejection{{Reason: ReasonChannelConflict, Served: 3, Message: heldByAnother + " (that Binding is deleted, and held until its connection is back)" + withheldText}}, true},
+		{"the Binding itself is deleted and held", func(s *Set) {
+			s.Invalid = []Invalid{{Kind: KindBinding, Namespace: "sre", Name: "pr-review", Served: 3, Deleted: true}}
+		}, nil, true},
+		{"the Binding is served from its last good generation", func(s *Set) {
+			s.Invalid = []Invalid{{Kind: KindBinding, Namespace: "sre", Name: "pr-review", Generation: 4, Served: 3, Message: "spec.chat.channel: required"}}
+		}, []Rejection{
+			{Reason: ReasonChannelConflict, Served: 3, Message: heldByAnother + withheldText},
+			{Reason: ReasonInvalidSpec, Generation: 4, Served: 3, Message: "spec: Binding sre/pr-review generation 4 is invalid, serving generation 3: spec.chat.channel: required"},
+		}, true},
 		{"the report's connection is refused and has no good generation", func(s *Set) {
 			without(s, "slack-main")
 			s.Invalid = []Invalid{bad("slack-main", 0)}
@@ -280,7 +293,7 @@ func TestResolvePerObjectSaysWhatIsWrongWithAReport(t *testing.T) {
 			tc.edit(set)
 			snap, all := resolvePerObject(set)
 			for i := range tc.want {
-				tc.want[i].Namespace, tc.want[i].Name, tc.want[i].Generation = "sre", "pr-review", 3
+				tc.want[i].Namespace, tc.want[i].Name, tc.want[i].Generation = "sre", "pr-review", max(3, tc.want[i].Generation)
 			}
 			if got := slices.DeleteFunc(all, prReview); !slices.Equal(got, tc.want) {
 				t.Errorf("rejections of sre/pr-review:\n%+v\nwant:\n%+v", got, tc.want)

@@ -185,6 +185,9 @@ func CapMessage(s string) string {
 // generation of each Binding, the Bindings whose own spec, backend or connection is refused, and the Bindings that are
 // left out because an object they name has no good generation (ResolvePartial sees that as not found).
 //
+// A Binding whose report is withheld, since a Binding of another namespace holds its channel, is served all the same, and its Rejection
+// has the generation as Served and the sentence "(this Binding is served, and its reports are not posted)" added to its message.
+//
 // A Binding that is served from the last good generation of a refused object has a Rejection with its Served generation,
 // naming the reason: its own spec (InvalidSpec, or the Invalid's Reason when its platform refused it), its backend
 // (BackendRejected) or its connection or its report's (ConnectionRejected). A
@@ -225,7 +228,7 @@ func resolvePerObject(set *Set) (*Snapshot, []Rejection) {
 		rej.Generation = refs.generation
 		if rej.Reason == ReasonChannelConflict {
 			lost := refs.chat
-			if rej.at(reportChannelPath) {
+			if rej.OfReport() {
 				lost = refs.report
 			}
 			if w, ok := snap.byChannel[lost]; ok {
@@ -233,6 +236,12 @@ func resolvePerObject(set *Set) (*Snapshot, []Rejection) {
 					rej.Message += " (that Binding is deleted, and held until its connection is back)"
 				}
 			}
+		}
+		if rej.Reason == ReasonChannelConflict && rej.OfReport() { // it is in the Snapshot, and what else is wrong with it is said below
+			rej.Served = refs.generation
+			rej.Message += " (this Binding is served, and its reports are not posted)"
+			out = append(out, rej)
+			continue
 		}
 		// A Binding at its last good generation that resolution then drops still has a refused spec, which comes first, and
 		// the generation that the status says was observed is the new one.
@@ -258,7 +267,7 @@ func resolvePerObject(set *Set) (*Snapshot, []Rejection) {
 			}
 		case ReasonConnectionNotFound:
 			conn, path := refs.chat.connection, "spec.chat.connectionRef"
-			if rej.at(reportConnectionPath) {
+			if rej.OfReport() {
 				conn, path = refs.report.connection, reportConnectionPath
 			}
 			if inv, ok := invalid[conn]; ok {
