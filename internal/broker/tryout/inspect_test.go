@@ -54,7 +54,7 @@ func TestInspect(t *testing.T) {
 }
 
 // A Binding that the broker serves without its report, since a Binding of another namespace holds the report's channel, is one that try
-// runs and does not call refused.
+// runs and does not call refused. The report's notes say that its reports would not be posted.
 func TestABindingWhoseReportIsWithheldCanBeTried(t *testing.T) {
 	files := append(prefixed("github-", configFiles(t, githubRecipe)), prefixed("sre-", configFiles(t, sreRecipe))...)
 	edit := func(name, from, to string) {
@@ -78,7 +78,11 @@ func TestABindingWhoseReportIsWithheldCanBeTried(t *testing.T) {
 	}
 	r, err := tryout.Run(t.Context(), tryout.RunRequest{Config: files, Binding: "acme-webhooks/github-reviews", Input: body(t, "pr.json", eventHeader...)})
 	if err != nil || r.Outcome.Word != "matched" {
-		t.Errorf("Run = %+v, %v; want the event matched", r, err)
+		t.Fatalf("Run = %+v, %v; want the event matched", r, err)
+	}
+	const note = "the Binding's reports would not be posted: spec.chat.report.channel: CREPLACESRE on ChatConnection agent-kourier/slack is already bound by Binding agent-kourier/sre-triage"
+	if !slices.Contains(r.Notes, note) {
+		t.Errorf("notes = %q; want one that says %q", r.Notes, note)
 	}
 }
 
