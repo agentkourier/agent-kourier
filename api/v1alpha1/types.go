@@ -515,9 +515,9 @@ type ChatBinding struct {
 	// allowedNamespaces. A Binding whose report fails one of these is refused and not served, so its deliveries stop: with the reason
 	// ConnectionNotFound for a connection that is not there, or that this broker does not read (its namespace is not admitted, or the
 	// limit on chat connections left it out), NamespaceNotAllowed for one that does not list its namespace, and UnsupportedOnPlatform
-	// for one that is not a Slack connection. It is refused with ChannelConflict too, when a Binding of another namespace holds the
-	// report's channel on that connection, whichever is the older. A broker reading the config from files serves one connection, so a
-	// Binding there cannot report.
+	// for one that is not a Slack connection. While a Binding of another namespace holds the report's channel on that connection,
+	// whichever is the older, the Binding is served and its reports are not posted, and its status says ChannelConflict. A broker
+	// reading the config from files serves one connection, so a Binding there cannot report.
 	// +optional
 	Report *ChatReport `json:"report,omitempty"`
 	// Progress chooses what a live reply shows of the agent's work before its text arrives. steps shows a card for each

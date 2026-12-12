@@ -3,7 +3,7 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    agentkourier.dev/schema-sha256: ec4589c7df94da3b6d6067bd0d650ece51b4b6d9f49ca439328f0f9eaeb9a98f
+    agentkourier.dev/schema-sha256: c45b40529ece9486227510800eb8a6b98a23a891cad8c9b604b28322425e2413
     controller-gen.kubebuilder.io/version: v0.23.0
   name: bindings.agentkourier.dev
 spec:
@@ -262,9 +262,9 @@ spec:
                       allowedNamespaces. A Binding whose report fails one of these is refused and not served, so its deliveries stop: with the reason
                       ConnectionNotFound for a connection that is not there, or that this broker does not read (its namespace is not admitted, or the
                       limit on chat connections left it out), NamespaceNotAllowed for one that does not list its namespace, and UnsupportedOnPlatform
-                      for one that is not a Slack connection. It is refused with ChannelConflict too, when a Binding of another namespace holds the
-                      report's channel on that connection, whichever is the older. A broker reading the config from files serves one connection, so a
-                      Binding there cannot report.
+                      for one that is not a Slack connection. While a Binding of another namespace holds the report's channel on that connection,
+                      whichever is the older, the Binding is served and its reports are not posted, and its status says ChannelConflict. A broker
+                      reading the config from files serves one connection, so a Binding there cannot report.
                     properties:
                       channel:
                         description: |-

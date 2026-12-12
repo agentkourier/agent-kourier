@@ -351,20 +351,11 @@ What the Binding needs:
     - `UnsupportedOnPlatform`: it is not a Slack connection.
 - A connection the broker reads and does not run, because an older connection uses the same Slack app, does not stop the Binding.
   Its status says `ConnectionNotServed`, its deliveries still run, and its reports wait as those of a connection that does not run.
-- A channel that no Binding of another namespace holds on that connection. Otherwise the Binding is refused with `ChannelConflict`
-  and not served, whichever of the two is the older, and the other Binding keeps its channel. If one takes the channel later, the
-  Binding that reports stops being served at that reload. A turn that ends after it is not reported. A report already queued is
-  still posted. A channel that nobody holds, or that a Binding of the same namespace holds, takes the reports of any number of
-  Bindings.
-
-    So on a Slack connection that several namespaces may use, a Binding of any of them that takes your report's channel stops your
-    Binding, its deliveries included. To prevent that, hold the channel first: make a Binding on it, on the same Slack connection, in
-    the namespace of the Binding that reports. While it is served, a younger Binding cannot take the channel from it, and your reports
-    go on. One that is older than it and is edited onto the channel still can
-    ([Who holds a channel](../explanation/config-routes.md#who-holds-a-channel)). It answers mentions in the channel as any Binding
-    does, unless its `triggers` leave out `mention`.
-
-    With files no single Binding is stopped. A reload with a channel conflict is refused whole, and the broker keeps the config it had.
+- A channel that no Binding of another namespace holds on that connection. While one does, whichever is the older, the Binding that
+  reports is still served and its deliveries run, its status says `ChannelConflict`, and nothing is posted in the channel for the turns
+  that end. Those turns are not reported later either. Reports start again with the turns that end once the channel is free. A report
+  queued before the other Binding took the channel is still posted. A channel that nobody holds, or that a Binding of the same
+  namespace holds, takes the reports of any number of Bindings.
 - The custom resources. A broker that reads its config from files serves one ChatConnection, the webhook connection or a Slack one,
   never both, so a Binding there cannot report.
 - The Slack app in the channel: send `/invite @<the app's name>` in it, as for any channel a Binding uses
