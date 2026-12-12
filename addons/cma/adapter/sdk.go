@@ -9,6 +9,7 @@ import (
 	"strconv"
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
+	"github.com/anthropics/anthropic-sdk-go/v2/option"
 	"github.com/anthropics/anthropic-sdk-go/v2/packages/param"
 	"github.com/anthropics/anthropic-sdk-go/v2/packages/ssestream"
 )
@@ -133,9 +134,12 @@ func (s *SDK) Archive(ctx context.Context, sessionID string) error {
 	return err
 }
 
-// Stream implements Sessions.
+// Stream implements Sessions. It turns off the SDK's limit on a stream that receives no data (5 minutes), which may be
+// less than a turn waits in silence: TOOL_RESULT_TIMEOUT bounds the wait for a tool the sandbox runs, the turn limit, if
+// there is one, bounds the turn, and an MCP tool is otherwise not timed.
 func (s *SDK) Stream(ctx context.Context, sessionID string) (EventStream, error) {
-	stream := s.Client.Beta.Sessions.Events.StreamEvents(ctx, sessionID, anthropic.BetaSessionEventStreamParams{})
+	stream := s.Client.Beta.Sessions.Events.StreamEvents(ctx, sessionID, anthropic.BetaSessionEventStreamParams{},
+		option.WithStreamIdleTimeout(0))
 	if err := stream.Err(); err != nil {
 		_ = stream.Close()
 		return nil, err
