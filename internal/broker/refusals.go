@@ -89,8 +89,10 @@ func (r *refusals) names() []string {
 	return slices.Sorted(maps.Keys(r.refused))
 }
 
-// overlay returns rep with a ConnectionNotServed rejection added for each Binding that the Snapshot serves and that names a refused connection.
-// The rejection carries the generation served, since the Binding is in the Snapshot and is not run. rep is not changed; with nothing refused it is returned as it is.
+// overlay returns rep with a ConnectionNotServed rejection added for each Binding that the Snapshot serves and that names a refused connection:
+// one for its connectionRef, and one for the connectionRef of its report (spec.chat.report), whose app would post the report. The rejection
+// carries the generation served, since the Binding is in the Snapshot and is not run, or, for a report alone, runs with its reports left
+// unposted. rep is not changed; with nothing refused it is returned as it is.
 func (r *refusals) overlay(rep config.Report) config.Report {
 	r.mu.Lock()
 	refused := maps.Clone(r.refused)
@@ -100,16 +102,25 @@ func (r *refusals) overlay(rep config.Report) config.Report {
 	}
 	rejections := slices.Clone(rep.Rejections)
 	for _, rb := range rep.Snapshot.Bindings() {
-		conn := v1alpha1.NamespacedName(rb.Connection.Namespace, rb.Connection.Name)
-		why, ok := refused[conn]
-		if !ok {
-			continue
+		refs := []struct {
+			path string
+			conn *v1alpha1.ChatConnection
+		}{{"spec.chat.connectionRef", rb.Connection}, {"spec.chat.report.connectionRef", rb.Report}}
+		for _, ref := range refs {
+			if ref.conn == nil {
+				continue
+			}
+			conn := v1alpha1.NamespacedName(ref.conn.Namespace, ref.conn.Name)
+			why, ok := refused[conn]
+			if !ok {
+				continue
+			}
+			rejections = append(rejections, config.Rejection{
+				Namespace: rb.Binding.Namespace, Name: rb.Binding.Name, Reason: config.ReasonConnectionNotServed,
+				Message:    fmt.Sprintf("%s: ChatConnection %s is not served by this broker: %s", ref.path, conn, why),
+				Generation: rb.Binding.Generation, Served: rb.Binding.Generation,
+			})
 		}
-		rejections = append(rejections, config.Rejection{
-			Namespace: rb.Binding.Namespace, Name: rb.Binding.Name, Reason: config.ReasonConnectionNotServed,
-			Message:    fmt.Sprintf("spec.chat.connectionRef: ChatConnection %s is not served by this broker: %s", conn, why),
-			Generation: rb.Binding.Generation, Served: rb.Binding.Generation,
-		})
 	}
 	rep.Rejections = rejections
 	return rep

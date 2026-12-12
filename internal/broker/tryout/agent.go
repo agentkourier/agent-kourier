@@ -67,7 +67,7 @@ func CheckAgent(ctx context.Context, req AgentRequest) (*AgentReport, error) {
 	if err != nil {
 		return nil, err
 	}
-	rb, snap, err := resolveBinding(set, req.Binding)
+	rb, snap, _, err := resolveBinding(set, req.Binding)
 	if err != nil {
 		return nil, err
 	}

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/agentkourier/agent-kourier/internal/telemetry"
@@ -554,19 +555,23 @@ func (l *life) tool(key string) bool {
 
 // tstate is the turn being run: its queue row, the session it runs in, and its Binding.
 type tstate struct {
-	follow    bool            // the attempt follows a task instead of sending
-	answer    bool            // the attempt answers the paused task
-	nid       string          // what a notice of this attempt is named after, if not the turn
-	taskID    a2a.TaskID      // the task the agent named, or the one followed or answered
-	question  string          // while the task is paused: the interaction it waits on (Backend.questionOf), the one answer it takes
-	op        audit.Op        // the call audit rows name, when not a send
-	traceCtx  context.Context // current attempt, for correlated lifecycle logs
-	system    bool            // Agent Kourier made the call itself: no person, no turn
-	recovered bool            // the task was found again after a restart
-	began     store.TaskTurn  // the turn the session recorded for the recovered task, whose output the renderer continues; zero if none was
-	texted    bool            // the turn said something to read: kept across a stream lost and followed, for the renderer keeps the message
-	handed    bool            // the last drive ended with the task followed again, or the turn tried again after an unknown outcome: what it showed waits for the next attempt's sink turn
-	takes     bool            // the attempt continues what an earlier attempt of the turn may have shown: a resend, or what convo.left handed on
+	follow    bool              // the attempt follows a task instead of sending
+	answer    bool              // the attempt answers the paused task
+	nid       string            // what a notice of this attempt is named after, if not the turn
+	taskID    a2a.TaskID        // the task the agent named, or the one followed or answered
+	question  string            // while the task is paused: the interaction it waits on (Backend.questionOf), the one answer it takes
+	op        audit.Op          // the call audit rows name, when not a send
+	traceCtx  context.Context   // current attempt, for correlated lifecycle logs
+	system    bool              // Agent Kourier made the call itself: no person, no turn
+	recovered bool              // the task was found again after a restart
+	began     store.TaskTurn    // the turn the session recorded for the recovered task, whose output the renderer continues; zero if none was
+	texted    bool              // the turn said something to read: kept across a stream lost and followed, for the renderer keeps the message
+	text      []agent.TextEvent // the latest text of each artifact, in the order of first appearance, for the turn's report; kept as texted is
+	endKind   NoticeKind        // the last notice of the turn's ending that the thread was told, and its detail, for the turn's report (told)
+	endDetail string
+	reported  bool // the turn's ending was handed to Config.OnTurnReport (Manager.report): finish reports no more
+	handed    bool // the last drive ended with the task followed again, or the turn tried again after an unknown outcome: what it showed waits for the next attempt's sink turn
+	takes     bool // the attempt continues what an earlier attempt of the turn may have shown: a resend, or what convo.left handed on
 	key       Key
 	c         *convo
 	r         store.Reply
@@ -574,6 +579,27 @@ type tstate struct {
 	ackID     string      // the original source ID when r is a synthetic recovered task row
 	sess      store.Session
 	b         Backend
+}
+
+// keepText keeps the artifact's latest text for the turn's report: a TextEvent holds all the artifact has so far, so it replaces the
+// artifact's text in its place, and an artifact not seen before is added last.
+func (t *tstate) keepText(ev agent.TextEvent) {
+	if i := slices.IndexFunc(t.text, func(e agent.TextEvent) bool { return e.ArtifactID == ev.ArtifactID }); i >= 0 {
+		t.text[i] = ev
+		return
+	}
+	t.text = append(t.text, ev)
+}
+
+// told keeps a notice of kind that the thread is told of the turn, with its detail, for the turn's report, when it may say how the turn
+// ended: the last one kept is the report's. A notice that the turn waits, is retried, was run twice or was acknowledged says nothing of
+// an ending, and is not kept.
+func (t *tstate) told(kind NoticeKind, detail string) {
+	switch kind {
+	case NoticeQueued, NoticeDequeued, NoticeAcknowledged, NoticeUnacknowledged, NoticeRetrying, NoticeStillBusy, NoticeNotReady, NoticeDuplicateRun:
+		return
+	}
+	t.endKind, t.endDetail = kind, detail
 }
 
 // outputTurn is the turn the output of this attempt belongs to, which the task is recorded with and the renderer is told: an
@@ -748,6 +774,7 @@ func (m *Manager) drive(t *tstate, send func(context.Context, agent.Handler) err
 			}
 		case agent.TextEvent:
 			t.texted = t.texted || visible(ev.Text)
+			t.keepText(ev)
 		case agent.FinalEvent:
 			final = ev.Task
 			if !final.Status.State.Terminal() {

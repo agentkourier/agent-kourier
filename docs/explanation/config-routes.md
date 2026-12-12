@@ -80,6 +80,7 @@ same way ([Which ChatConnections a broker serves](#which-chatconnections-a-broke
 | A Binding names a ChatConnection that exists and that this broker does not serve | If the broker served the connection before and does not now (its namespace is no longer admitted: it was taken off the list, it lost the label the selector matches, the selector changed, or a broker that admitted every namespace was narrowed to a list, a selector or its own connection alone; or it was the broker's own and the setting now names another or none, and its namespace is not admitted), or the connection is past the 16, or it is a second connection of a Slack or Microsoft Teams app, and in all three cases the connection admits the Binding's namespace, the leader writes `Accepted=False` with `ConnectionNotServed`, once, and does not put it back, so that a broker that serves the connection has the last word. Otherwise (a connection in a namespace that was never admitted, or a Binding the connection does not admit) nothing reads the Binding and nothing writes its status: `READY` stays empty. Point `connectionRef` at a connection that a broker serves. |
 | A Binding's Secret is missing, unreadable or lacks the key | Keeps the Binding served. `BackendReachable` says `CredentialsUnreadable`. |
 | Two Bindings on one channel | The older holds it. The other has `ChannelConflict`. |
+| A Binding's `chat.report` names a channel that a Binding of another namespace holds | Serves the Binding, whichever is the older, and does not post its reports. It says `ChannelConflict`. |
 | An object is edited again and again | Serves each read as it was when the read began, and reads again at the next check, so an edit is served within one check (10 seconds) plus up to two reads: the one that is running when it lands, then its own. One team editing its Binding in a loop does not hold back another's. But each read that finds a change moves the config's revision, so the Binding verification pass, which probes every Binding of the connection, runs at most every 30 seconds for as long as the loop lasts, where it would run every 5 minutes (see [Binding verification](../reference/metrics.md#binding-verification)). Measured only in a test against a fake API server in the test process, not against a real API server: a Binding of about 0.4 MiB, edited with a 10 ms pause between edits (50 to 85 edits a second in the runs), took 35 to 50 ms to read, or about 0.5 s under the race detector, and a Binding that another team added during the loop was served 50 to 150 ms later with the test's 100 ms check (1.1 to 1.2 s under the race detector). |
 | The caches have not synced, or the API server is out | Publishes nothing new. An empty or failed cache never reads as "everything was removed". |
 | The CRDs are not installed at start | The broker exits with code 2. |
@@ -100,6 +101,10 @@ namespace and name, holds the channel, and the other is not served and says `Cha
 
 **Age alone decides.** An older Binding that is edited onto a younger one's channel displaces it, and so does an older
 Binding whose broken reference heals.
+
+**A report holds no channel.** A webhook Binding's [`chat.report`](../how-to/receive-webhooks.md#report-each-turns-ending-to-slack)
+posts in a channel without holding it, so it never takes one from a Binding. While a Binding of another namespace holds the channel,
+whichever is the older, the reports are not posted and the Binding that reports is served as before.
 
 A reply in a thread that the displaced Binding started, or one already queued, gets "This thread's agent is no longer set up, so I can't pass your messages on." A new mention in the channel is answered by the Binding that holds it now.
 
