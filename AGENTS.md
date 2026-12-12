@@ -89,7 +89,7 @@ golangci-lint runs as `go tool golangci-lint`, never a global install.
   as an in-cluster Job (`hack/kind/e2e-run.sh`). `make e2e-cma` brings up the CMA tier, a cluster of its own (`agent-kourier-cma`), or
   reuses it, and runs its scenario (`hack/kind/cma/run.sh`: one CMA add-on serving two teams' `ClaudeManagedAgent`s on a fake Managed
   Agents API, then the API types' validation table and corpus on the API server); CI does not run it. `e2e-cma-down` deletes it, and
-  `e2e-down` now deletes it too.
+  `e2e-down` deletes it too.
 - `E2E_CONFIG_SOURCE=crds make e2e-fast-up` (or `e2e-full-up`) runs the tier on custom resources: the CRDs first, then the same config as CRs and the
   release upgraded with `hack/kind/crds-values.yaml`, as the chart README says to move. The default, `files`, is the ConfigMap route, which each tier's values name (`config.source: files`) because the chart's own default is `crds`. The bring-up moves a tier
   between the two in place; `e2e-run.sh` reads the source from the Deployment, and the `CR_` tests skip on files. On custom resources the fast tier also serves the four webhook recipes of `examples/recipes` in their namespace (`hack/kind/webhook-values.yaml`), which the `WH_` tests drive through the fake vendors (`test/fakevendors`); they skip on files and with `E2E_TWO_APPS=1` or `E2E_TEAMS=1`. Run `make e2e-fast` on each source before
@@ -129,10 +129,12 @@ golangci-lint runs as `go tool golangci-lint`, never a global install.
 
 ## Work-package workflow
 
-1. The orchestrator dispatches one WP from the plan to `agent-kourier-implementer` on branch
-   `wp/<id>-<slug>` in its own worktree.
-2. Implementer works test-first, runs `make fmt lint test` (plus `make e2e-fast` when the
-   WP says so), commits, and reports.
+1. The orchestrator dispatches a WP to `agent-kourier-implementer` on branch `wp/<id>-<slug>` in
+   its own worktree when it runs beside other WPs or is big enough to repay the implementer's
+   start-up reading. A small WP the orchestrator may implement itself, on the same kind of branch
+   and worktree; steps 2 to 4 apply unchanged.
+2. Implementer works test-first, runs `make fmt lint` and the tests of the packages it touched
+   (plus `make e2e-fast` when the WP says so), commits, and reports. CI runs the full suite.
 3. `agent-kourier-reviewer` gates the diff. Fixes go back to the same implementer, at most two rounds.
 4. The orchestrator squash-merges approved branches onto `main`.
 
