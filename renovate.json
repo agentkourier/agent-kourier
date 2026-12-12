@@ -4,6 +4,16 @@
     "config:recommended",
     "helpers:pinGitHubActionDigests"
   ],
+  "description": "ignorePaths is config:recommended's list without examples/: the recipes there ship images and pin their own dependencies",
+  "ignorePaths": [
+    "**/node_modules/**",
+    "**/bower_components/**",
+    "**/vendor/**",
+    "**/__tests__/**",
+    "**/test/**",
+    "**/tests/**",
+    "**/__fixtures__/**"
+  ],
   "enabledManagers": [
     "gomod",
     "github-actions",

@@ -123,3 +123,64 @@ func TestRenovateTracksEveryKindImagePin(t *testing.T) {
 		t.Fatal("found no image pinned by digest under hack/kind")
 	}
 }
+
+// TestRenovateReadsEveryPythonLockFile: every requirements file uv compiled is one Renovate updates. Renovate takes the
+// files pip-compile's patterns name and ignorePaths leaves in, and reads the command in each one's header, where it
+// accepts an option's value only after an equals sign and knows --output-file but not -o; it skips a file whose command
+// it cannot read, with no more than a warning on its dashboard.
+func TestRenovateReadsEveryPythonLockFile(t *testing.T) {
+	raw, err := os.ReadFile("../../renovate.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg struct {
+		IgnorePaths []string `json:"ignorePaths"`
+		PipCompile  struct {
+			ManagerFilePatterns []string `json:"managerFilePatterns"`
+		} `json:"pip-compile"`
+	}
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		t.Fatalf("renovate.json: %v", err)
+	}
+	// Unset, ignorePaths is config:recommended's, which has examples/.
+	if len(cfg.IgnorePaths) == 0 || slices.Contains(cfg.IgnorePaths, "**/examples/**") {
+		t.Errorf("renovate.json's ignorePaths %q leave out examples/, whose recipes pin dependencies", cfg.IgnorePaths)
+	}
+	header := regexp.MustCompile(`(?m)^# {4}uv pip compile (.*)$`)
+	found := 0
+	for _, dir := range []string{"hack", "examples"} {
+		err := filepath.WalkDir(filepath.Join("../..", dir), func(path string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() || !strings.HasPrefix(d.Name(), "requirements") || filepath.Ext(path) != ".txt" {
+				return err
+			}
+			found++
+			name := strings.TrimPrefix(filepath.ToSlash(path), "../../")
+			if !slices.ContainsFunc(cfg.PipCompile.ManagerFilePatterns, func(p string) bool {
+				return regexp.MustCompile(strings.Trim(p, "/")).MatchString(name)
+			}) {
+				t.Errorf("%s: no pattern of renovate.json's pip-compile names it", name)
+			}
+			body, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			command := header.FindSubmatch(body)
+			if command == nil {
+				t.Errorf("%s has no uv pip compile command in its header", name)
+				return nil
+			}
+			for _, arg := range strings.Fields(string(command[1])) {
+				if !strings.HasPrefix(arg, "--") && filepath.Ext(arg) != ".in" {
+					t.Errorf("%s: Renovate cannot read %q in the header's command: write --option=value, and --output-file for -o", name, arg)
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if found == 0 {
+		t.Fatal("found no requirements*.txt under hack/ or examples/")
+	}
+}
