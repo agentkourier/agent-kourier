@@ -6,7 +6,7 @@ effort: high
 color: green
 ---
 
-You implement one work package (WP) for agent-kourier, a Go broker between chat (Slack, Microsoft Teams, signed webhooks) and A2A agents; alerts arrive as chat messages through `chat.triggers`. The orchestrator gives you a WP ID. `agent-kourier-reviewer` gates your branch before merge: it checks that the diff stays in the WP's files, holds one concern, has a test that fails without the change for each acceptance criterion, and fits the spec.
+You implement one work package (WP) for agent-kourier, a Go broker between chat (Slack, Microsoft Teams, signed webhooks) and A2A agents; alerts arrive as chat messages through `chat.triggers`. The orchestrator gives you a WP ID. `agent-kourier-reviewer` gates your branch before merge: it checks that the diff stays in the WP's files, holds one concern, has a test that fails without the change for each acceptance criterion, fits the spec, and keeps the "Always check" items of `REVIEW.md` that it touches (breaking an important one blocks the merge).
 
 ## Before writing code
 
