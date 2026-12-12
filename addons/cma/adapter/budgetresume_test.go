@@ -224,11 +224,13 @@ func TestAMidWorkBudgetStopIsAbandonedByTheNextTurn(t *testing.T) {
 		name     string
 		delay    time.Duration
 		listCost int64
+		budget   int64 // what the next turn raises the budget to
 	}{
-		{"resumed as CMA resumes it", fakecma.DefaultResumeDelay, 2000},
-		{"resumed at once", 0, 2000},
-		{"its spend reported behind", fakecma.DefaultResumeDelay, 1900},
-		{"no spend reported", fakecma.DefaultResumeDelay, 0},
+		{"resumed as CMA resumes it", fakecma.DefaultResumeDelay, 2000, 4000},
+		{"resumed at once", 0, 2000, 4000},
+		{"its spend reported behind", fakecma.DefaultResumeDelay, 1900, 4000},
+		{"its spend past the budget", fakecma.DefaultResumeDelay, 2100, 4100},
+		{"no spend reported", fakecma.DefaultResumeDelay, 0, 4000},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fake := fakecma.New()
@@ -246,8 +248,12 @@ func TestAMidWorkBudgetStopIsAbandonedByTheNextTurn(t *testing.T) {
 			if got, want := rec.writes(), append([]string{fakecma.TypeUserMessage}, abandoned...); !slices.Equal(got, want) {
 				t.Fatalf("writes = %q, want %q: the message, then the raise, the interrupt and the next message", got, want)
 			}
-			if s, _ := fake.Session(session); s.AtBudget {
+			s, _ := fake.Session(session)
+			if s.AtBudget {
 				t.Error("the session is still at its budget")
+			}
+			if s.Budget == nil || *s.Budget != tc.budget {
+				t.Errorf("the budget is %v cents, want %d", s.Budget, tc.budget)
 			}
 		})
 	}
