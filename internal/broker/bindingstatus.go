@@ -363,8 +363,10 @@ func (w *statusWriter) reconcile(ctx context.Context) {
 	for _, rb := range rep.Snapshot.Bindings() {
 		served[rb.Binding.Namespace+"/"+rb.Binding.Name] = rb.Binding
 	}
-	for key, rs := range rejections { // a Binding the broker holds and does not run (a second connection of a Slack app) is not served here
-		if slices.ContainsFunc(rs, func(r config.Rejection) bool { return r.Reason == config.ReasonConnectionNotServed }) {
+	// A Binding the broker holds and does not run (on a second connection of a Slack app) is not served here. One whose report alone
+	// names such a connection is.
+	for key, rs := range rejections {
+		if slices.ContainsFunc(rs, func(r config.Rejection) bool { return r.Reason == config.ReasonConnectionNotServed && !r.OfReport() }) {
 			delete(served, key)
 		}
 	}
@@ -722,14 +724,18 @@ func acceptedCondition(rejections []config.Rejection, generation int64) metav1.C
 }
 
 // ownNamespaceText is the message of a Rejection as the Binding's own namespace may read it: where it names the Binding that holds
-// the channel, and that Binding is in another namespace, it says "a Binding in another namespace".
+// the channel, or that of the Binding's report, and that Binding is in another namespace, it says "a Binding in another namespace".
 func ownNamespaceText(r config.Rejection) string {
 	if r.Reason != config.ReasonChannelConflict {
 		return r.Message
 	}
 	m := boundBy.FindStringSubmatchIndex(r.Message)
 	if m == nil { // the wording of resolution moved: say nothing of the winner, rather than say what may be another namespace's
-		return "spec.chat.channel: the channel is already bound by another Binding"
+		path := "spec.chat.channel"
+		if r.OfReport() {
+			path = "spec.chat.report.channel"
+		}
+		return path + ": the channel is already bound by another Binding"
 	}
 	if r.Message[m[2]:m[3]] == r.Namespace {
 		return r.Message

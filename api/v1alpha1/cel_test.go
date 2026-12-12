@@ -289,6 +289,10 @@ func TestCELLiteralsEqualTheBrokersConstants(t *testing.T) {
 		if rule := ruleWith(t, chat, "self.output != 'none'"); !strings.Contains(rule, webhookOnly) {
 			t.Errorf("the output rule does not take none on a Binding whose triggers are all webhookEvent alone: %s", rule)
 		}
+		// A report is taken with output none alone, as Validate holds it (Binding.Validate, problems.report).
+		if rule := ruleWith(t, chat, "has(self.report)"); rule != "!has(self.report) || (has(self.output) && self.output == '"+string(OutputNone)+"')" {
+			t.Errorf("the report rule = %s; want it to take a report with output none alone", rule)
+		}
 	})
 
 	t.Run("byte and character limits", func(t *testing.T) {

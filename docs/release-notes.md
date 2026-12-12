@@ -3,6 +3,20 @@
 What changed in each release, newest first, and what you must do about it. The steps for an upgrade are in
 [Upgrade](how-to/upgrade.md), which has a section for each change that needs one; this page says what changed and points to it.
 
+## Version 0.13.0 (unreleased)
+
+Agent Kourier and the add-ons move to Go 1.27.5, which fixes six vulnerabilities in Go's standard library that Go 1.27.4 has.
+
+### Dependencies
+
+- **Go moves from 1.27.4 to 1.27.5**, in the builder image, `golang:1.27.5`, and in every module's `go.mod`. The six
+  vulnerabilities it fixes are in `net/http`, its HTTP/2 code and `net/http/httputil`, in `mime/multipart` and in
+  `encoding/json`: CVE-2026-97044, CVE-2026-97047, CVE-2026-97048, CVE-2026-97049, CVE-2026-97050 and CVE-2026-97053
+  ([Go release history](https://go.dev/doc/devel/release#go1.27.minor)). The images of 0.12.0, Agent Kourier's and the
+  add-ons', are built with Go 1.27.4.
+- **The `docs-agent` recipe's agent** moves `golang.org/x/net` from v0.61.0 to v0.64.0, which has that module's fixes for
+  CVE-2026-97044 and CVE-2026-97047, and its Dockerfile builds with `golang:1.27.5`. You build this image yourself, so build
+  it again to take both.
 
 ## Version 0.12.0
 
