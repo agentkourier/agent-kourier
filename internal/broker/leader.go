@@ -208,7 +208,13 @@ func (h *leaderHalf) start(ctx, runCtx context.Context, chosen Connections) (<-c
 	}
 	// A turn's acknowledgment removal is queued and its reply settled at once, so that retention does not queue it again.
 	unack := unacknowledge(sink.QueueNotice, st.SettleAcknowledgmentReplies)
-	mgr, err := session.New(session.Config{Context: runCtx, ConnectionRunning: table.runs, Store: st, Questions: st, Bindings: bindings, Users: users{platforms}, Sink: ix.tap, TextReply: ix.replies.Decide, Logger: log, Audit: auditor, OnTurnEnd: metrics.TurnOutcome, ThreadContext: threads.Section, AnswerWatcher: ix.reopened, Unacknowledge: unack})
+	// The ending of each turn of a Binding with a report (spec.chat.report) is queued on the outbox itself, not through the quiet sink or
+	// the quiet outbox: the report goes to a Slack connection, and such a Binding's own connection (a webhook one) has no replies.
+	reports, err := newTurnReporter(turnReporterConfig{Queue: ob, Snapshot: boot.Reloader.Current, Logger: log})
+	if err != nil {
+		return nil, err
+	}
+	mgr, err := session.New(session.Config{Context: runCtx, ConnectionRunning: table.runs, Store: st, Questions: st, Bindings: bindings, Users: users{platforms}, Sink: ix.tap, TextReply: ix.replies.Decide, Logger: log, Audit: auditor, OnTurnEnd: metrics.TurnOutcome, OnTurnReport: reports.Report, ThreadContext: threads.Section, AnswerWatcher: ix.reopened, Unacknowledge: unack})
 	if err != nil {
 		return nil, fmt.Errorf("session manager: %w", err)
 	}

@@ -12,7 +12,7 @@ NODE_IMAGE=kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e
 # shellcheck disable=SC2034
 NODE_IMAGE_MIN=kindest/node:v1.33.12@sha256:3f5c8443c620245e4d355cfe09e96a91ead32ceaa569d3f1ca9edf0cb2fe2ff4
 RUNTIME_IMAGE=gcr.io/distroless/static-debian12@sha256:d75cdd72874d4790092fcb1b058493ecf6bb5bf2b2b897045b00ff01d91843f2
-# The Go image Agent Kourier is built in (the Dockerfile's builder stage); go.mod's go version is 1.27.4.
+# The Go image Agent Kourier is built in (the Dockerfile's builder stage); go.mod's go version is 1.27.5.
 GO_IMAGE=golang:1.27.5@sha256:6db9523eb7ed8157357b9730693b4f860d7b087b22b3beda68c31f222a90f3c4
 # One full tier per Docker host: the cluster name is fixed, so two checkouts share it. The fast
 # tier is a separate cluster; use_tier fast points CLUSTER and OWNER_LABEL at it.
@@ -554,7 +554,8 @@ webhook_binding() {
 # deploy_webhook: the tier's webhook connections on custom resources: the namespace WEBHOOK_NAMESPACE, which hack/kind/webhook-values.yaml admits,
 # the Secret of each connection (FAKE_WEBHOOK_SECRETS) and of the agent token, hack/kind/fast/webhook/webhook.yaml (the Role that grants them to the
 # broker, and the AgentBackends of the stub agent's webhook agents), and each recipe of examples/recipes/webhook-<vendor>: its ChatConnection as it
-# is, and its Binding through webhook_binding. It returns once the broker says the four connections are up (agentkourier_chat_connected, read from
+# is, and its Binding through webhook_binding; then hack/kind/fast/webhook/report.yaml, the Bindings whose turns end in a report on the tier's
+# Slack connection, and their AgentBackends. It returns once the broker says the four connections are up (agentkourier_chat_connected, read from
 # its metrics Service by a probe pod), and dies if they are not in three minutes. The Secrets are made with apply from a pipe, as
 # deploy_agentkourier makes the tier's. Needs HERE, ROOT, K, CURL_IMAGE, jq, and the CRDs served (deploy_agentkourier with crds).
 deploy_webhook() {
@@ -576,6 +577,8 @@ deploy_webhook() {
     "${K[@]}" create --dry-run=client -o json -f "${recipe}/binding.yaml" | webhook_binding | "${K[@]}" apply -f - >/dev/null
     conns+=("${WEBHOOK_NAMESPACE}/${vendor}")
   done
+  "${K[@]}" apply --dry-run=server -f "${HERE}/fast/webhook/report.yaml" >/dev/null
+  "${K[@]}" apply -f "${HERE}/fast/webhook/report.yaml" >/dev/null
   # shellcheck disable=SC2016 # the script runs in the pod
   "${K[@]}" -n e2e run "${pod}" --rm -i --quiet --restart=Never --image="${CURL_IMAGE}" --command -- sh -c '
     metrics=$1

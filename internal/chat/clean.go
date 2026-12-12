@@ -2,6 +2,7 @@ package chat
 
 import (
 	"strings"
+	"unicode/utf8"
 
 	"github.com/agentkourier/agent-kourier/internal/redact"
 )
@@ -67,6 +68,45 @@ func Truncate(s string, limit int) string {
 		used += u
 	}
 	return b.String() + Truncated
+}
+
+// LineCut ends text that CutAtLine cut.
+const LineCut = "…"
+
+// CutAtLine returns s if it is at most limit UTF-16 units long. Otherwise it cuts s at the last line break that leaves room for LineCut,
+// keeping the break, so that LineCut stands on a line of its own; a line break with nothing but white space before it is no line to keep.
+// A text with no such line break is cut where LineCut fits instead. LineCut follows the cut, and counts. It never splits a rune, and a
+// limit too small for LineCut gets LineCut alone, or nothing for a limit of nothing. Unlike Truncate, it keeps whole lines of a reply that
+// is read as a whole, such as the final text of a turn.
+func CutAtLine(s string, limit int) string {
+	if Units(s) <= limit {
+		return s
+	}
+	if limit <= 0 {
+		return ""
+	}
+	room := limit - Units(LineCut)
+	used, end, line := 0, 0, 0
+	for i := 0; i < len(s); {
+		r, size := utf8.DecodeRuneInString(s[i:]) // an invalid byte is one of size 1, which Units counts as one
+		u := 1
+		if r > 0xFFFF {
+			u = 2
+		}
+		if used+u > room {
+			break
+		}
+		used += u
+		if r == '\n' && strings.TrimSpace(s[:i]) != "" {
+			line = i + size
+		}
+		i += size
+		end = i
+	}
+	if line > 0 {
+		end = line
+	}
+	return s[:end] + LineCut
 }
 
 // Literal returns s as the text a person sees for a literal field at place w: cleaned (on one line for a
