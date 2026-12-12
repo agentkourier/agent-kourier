@@ -172,7 +172,8 @@ func streamSeen(ctx context.Context, h *a2aclient.Client, msg *a2a.Message, seen
 // holdAsync starts a turn kitScript holds, and returns once the turn has said something, with how its stream ends. By
 // then the executor's map has the turn's session and the session has taken the message. The store having the session
 // says neither: the executor stores a new session before it maps it, and the fake drops what a test publishes before
-// the turn's stream is open.
+// the turn's stream is open. Nor does the fake having the message: it records one before it publishes the echo, and
+// the turn ignores an idle that comes before that.
 func holdAsync(ctx context.Context, t *testing.T, h *a2aclient.Client, contextID string) <-chan streamed {
 	t.Helper()
 	said := make(chan struct{})
@@ -420,8 +421,7 @@ func TestAnOwnerAtItsBoundIsBusyWhileAnotherIsAdmitted(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 4*waitLimit)
 	defer cancel()
 	a := o.client(t, ownerA)
-	held := streamAsync(ctx, a, userText("a1", "hold"))
-	waitUntil(t, "ownerA's turn to start", func() bool { return len(fake.sentEvents()) == 1 })
+	held := holdAsync(ctx, t, a, "a1")
 
 	var busy error
 	for _, err := range a.SendStreamingMessage(ctx, &a2a.SendMessageRequest{Message: userText("a2", "hello")}) {
@@ -1631,11 +1631,7 @@ func TestAPausedTaskOfAHeldSessionIsForgottenAtOnce(t *testing.T) {
 				t.Fatalf("the first turn = %s, want input-required", paused.Status.State)
 			}
 			session := o.sessionOf(t, ownerA, "c1")
-			held := streamAsync(ctx, a, userText("c1", "hold"))
-			waitUntil(t, "the held turn to start", func() bool { return o.turnsOf(ownerA) == 1 })
-			waitUntil(t, "the held turn to reach its session", func() bool {
-				return slices.ContainsFunc(fake.sentEvents(), func(ev sentEvent) bool { return ev.out.Message != nil && *ev.out.Message == "hold" })
-			})
+			held := holdAsync(ctx, t, a, "c1")
 			tc.letGo(t, o, fake)
 			if _, err := o.st.Get(as(t.Context(), ownerA), paused.ID); !errors.Is(err, a2a.ErrTaskNotFound) {
 				t.Fatalf("the paused task while the session's turn runs: %v, want task not found", err)
