@@ -35,7 +35,7 @@ translates. Claude Managed Agents owns the agent: the model loop, its tools and 
 | A2A (what Agent Kourier sees) | Claude Managed Agents (what the add-on does) |
 |---|---|
 | A context (one thread) | One session of the agent whose path the request reached, created on the context's first message, with the context ID in its `a2a_context_id` metadata and the title `A2A context <id>`. A `ClaudeManagedAgent`'s session also carries its owner in `a2a_owner` ([Caller check](#caller-check)). Sessions run the agent's latest version in its environment, with its [vaults](#vaults). Two agents' contexts with the same ID are two sessions. |
-| A task | One turn of that session. |
+| A task | One turn of that session. A turn that sends a message translates only what the session sends after it takes that message (the message's `user.message` echo on the event stream): an idle, or the output of earlier work, that comes before it is not the turn's. |
 | A message's text and data parts | One `user.message`. Data parts are sent as JSON text, and the parts are joined with newlines. A message with any other part, or with no text, is refused as invalid. |
 | Artifact text | `agent.message` text. Content blocks that are not text are not shown. |
 | ADK `function_call` and `function_response` data parts, which Agent Kourier renders as tool calls | `agent.tool_use` and `agent.mcp_tool_use`, and their results (`agent.tool_result`, `user.tool_result`, `agent.mcp_tool_result`). A result's text is cut to 4000 characters and marked with `…`. |
@@ -167,7 +167,38 @@ whole life, at list price whatever discount the workspace has. The add-on turns 
 - A session that reaches its budget stops with `budget_reached`. The task fails with "The agent stopped:
   budget_reached." and the status metadata `code: budget`, and the thread shows Agent Kourier's failure notice, which
   names no cause. The session is kept: before the context's next turn the add-on sets the budget again, to what the
-  session has consumed plus `maxListCost`.
+  session has consumed plus `maxListCost`. After a turn that stopped in the middle of its work, it counts at least the
+  old budget as consumed, because the cost the API reports can lag behind.
+- A session can reach its budget in the middle of a turn's work, between two model requests, after a tool result for
+  instance. Claude Managed Agents keeps that work, and resumes it by itself, with no message, once the budget is raised
+  or removed. The add-on abandons it when the context's next message arrives: the task already failed, so the thread was
+  told the turn stopped. The add-on opens the session's event stream, raises the budget (or removes it, with
+  `maxListCost` removed), and waits for the session to resume the work (`session.status_running`) or to go idle
+  (`session.status_idle`). An idle first means nothing was left, and the add-on sends the message. When the work
+  resumes, the add-on sends the session `user.interrupt` and waits for the session's next idle, and only then sends the
+  message. It sends no interrupt before the work resumes: Claude Managed Agents drops one that comes at the budget, or
+  after the raise but before the work runs again, and answers one sent to an idle session with its echo alone. A session
+  that does not settle (go idle, or resume and then stop) within `60s`<!--addon-limit:cma.abandon-wait--> fails the task
+  with "The session did not settle within 1m0s after the adapter lifted its budget, so the adapter did not send the
+  message.", and the context's next message is sent without the wait. No setting changes the wait, and `timeout` does
+  not count it. An interrupt that cannot be sent, or an event stream that ends during the wait, fails the task too. The
+  budget is lifted by then, so the context's next message waits only if the spend the API reports shows the session at
+  its budget again; otherwise the add-on sends it at once, and work still running from before runs ahead of it in the
+  session but stays out of its reply. A `budget_reached` idle before the work resumes was on its way before the raise,
+  and does not end the wait. One after the work resumes means that the work used up the new budget before the interrupt
+  stopped it: the task fails at once with "The work the session had left when it reached its budget resumed, and used up
+  the new budget before the adapter could stop it, so the adapter did not send the message." and `code: budget`, and the
+  context's next message waits again. This can happen when `maxListCost` is less than one model request costs. A
+  `requires_action` idle after the work resumed does not end the wait either: the work paused on a tool call before the
+  interrupt reached it, and the add-on interrupts it again when it runs again. Work that waits on a person's approval
+  does not run again, and the wait ends at its bound. A turn that reached the budget as it ended left nothing, and the
+  next message is sent without the wait. The add-on tells the two apart by the thread's idle
+  (`session.thread_status_idle`), which says `budget_reached` for the first and `end_turn` for the second; with no
+  thread idle it treats the turn as the first. It
+  keeps this in memory only, so after a restart or a takeover, and after a turn that ended before its session went idle
+  (one cut off, past its `timeout`, or whose event stream ended), the next message waits as if work were left, but only
+  when the spend the API reports shows the session at its budget. A session whose spend the API does not report has
+  tracked none, and counts as below its budget. An answer to a paused approval never waits.
 
 The API takes a budget only when it creates a session. A session created without one cannot be given one, and a budget
 removed from a session cannot be set again. A session created before the agent had `maxListCost` therefore runs each turn
@@ -178,7 +209,9 @@ instance; a context's next session is created with the budget.
 
 With `maxListCost` removed, the add-on removes the budget of each of the agent's budgeted sessions before that session's
 next turn, so that a limit the agent no longer has does not stop it. A removal that fails is logged at WARN, and the
-turn runs on the budget the session has; the next turn tries again. Without `maxListCost`, the add-on reads a session's
+turn runs on the budget the session has; the next turn tries again. A removal resumes work that a session had left at
+its budget, as a raise does, and the add-on abandons that work the same way. Without `maxListCost`, the add-on reads a
+session's
 budget only when it does not know that the session has none: once for a session it created with a budget, or restored
 after a restart or a takeover.
 
@@ -938,7 +971,8 @@ attribute `agentkourier.cma.agent` (the `agent` label's value), and each call to
 - **A restart fails the turns in flight**, and keeps paused approvals.
 - **A spend limit is a session budget.** Claude Managed Agents caps a session, not a turn: the add-on sets the budget
   before each turn from the cost the API reports, and a session created before the agent had `maxListCost` runs with no
-  ceiling ([Turn limits](#turn-limits)). `maxListCost` is from `0.01`<!--addon-limit:cma.turn-list-cost-min--> to
+  ceiling ([Turn limits](#turn-limits)). Work a session had left when it reached its budget is abandoned when the next
+  message arrives, after a wait of up to `60s`<!--addon-limit:cma.abandon-wait--> for the session to settle. `maxListCost` is from `0.01`<!--addon-limit:cma.turn-list-cost-min--> to
   `1000`<!--addon-limit:cma.turn-list-cost-max--> US dollars, and `timeout` from `1m`<!--addon-limit:cma.turn-timeout-min-->
   to `24h`<!--addon-limit:cma.turn-timeout-max-->.
 - **A bounded number of agents and turns.** At most `CMA_MAX_AGENTS` agents, and `CMA_MAX_RUNNING_TURNS_PER_AGENT`
