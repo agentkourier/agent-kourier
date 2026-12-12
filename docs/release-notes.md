@@ -3,9 +3,72 @@
 What changed in each release, newest first, and what you must do about it. The steps for an upgrade are in
 [Upgrade](how-to/upgrade.md), which has a section for each change that needs one; this page says what changed and points to it.
 
-## Version 0.13.0 (unreleased)
+## Version 0.13.0
 
-Agent Kourier and the add-ons move to Go 1.27.5, which fixes six vulnerabilities in Go's standard library that Go 1.27.4 has.
+A webhook Binding can report how each of its turns ended to a Slack channel. On the experimental Claude Managed Agents
+add-on, a `ClaudeManagedAgent` can limit what each turn spends and how long it runs. Agent Kourier and the add-ons move to
+Go 1.27.5, which fixes six vulnerabilities in Go's standard library that Go 1.27.4 has. The Binding CRD gains a field;
+Agent Kourier's database schema and its metrics are 0.12.0's. The AX add-on still builds on AX v0.4.0-rc.2.
+[Upgrade to the release with turn reports and turn limits](how-to/upgrade.md#upgrade-to-the-release-with-turn-reports-and-turn-limits)
+has the upgrade and the way back.
+
+### Breaking changes
+
+- **None.** No value, metric, label or CRD field is removed or renamed. The Binding CRD, and with managed agents on the
+  `ClaudeManagedAgent` CRD, gain optional fields: if you apply the CRDs yourself, apply them again.
+
+### Report each webhook turn's ending to Slack
+
+- **What it does.** A webhook Binding posts nothing itself, so a turn that failed left no trace where people look. With
+  `chat.report`, Agent Kourier posts one message in a Slack channel for each turn of the Binding that ends: the Binding, the
+  thread and the outcome, then the agent's final text, cut past 3000 characters. A turn that did not complete, or completed
+  with no text, also gets the sentence a thread would get for that ending, when there is one
+  ([Report each turn's ending to Slack](how-to/receive-webhooks.md#report-each-turns-ending-to-slack)).
+- **What it needs.** `chat.output: none`, custom resources, and a Slack ChatConnection that the same broker reads, in the
+  Binding's namespace or one whose `allowedNamespaces` lists it, with its app in the channel. A Binding whose report names
+  no such connection is refused, so its deliveries stop too. A broker that reads its config from files serves one
+  connection, so a Binding there cannot report.
+- **The text is data.** A mention, a broadcast such as `<!channel>` or a link in it is escaped and notifies nobody, and an
+  agent's own error message is not shown.
+- **A channel another namespace holds is not posted in.** While a Binding of another namespace holds the report's channel on
+  that connection, the Binding is still served and its deliveries run, its reports are not posted, and its status says
+  `ChannelConflict`.
+- **`agent-kourier try`** adds a note to its report when the Binding's reports would not be posted for that reason.
+
+### Claude Managed Agents: limits on each turn (experimental)
+
+- **Spend.** `spec.turnLimits.maxListCost` of a `ClaudeManagedAgent`, from `"0.01"` to `"1000"` US dollars at list price, is
+  what each turn may spend. The add-on creates each session with it as the session's budget, and before each later turn
+  sets the budget to what the session has consumed plus it. A turn that reaches it fails with `code: budget`, and the session
+  is kept. The model request in flight when the budget is reached completes, so a turn can spend a little more
+  ([Turn limits](reference/claude-managed-agents.md#turn-limits)).
+- **Time.** `spec.turnLimits.timeout`, from `1m` to `24h`, is how long each turn may run. Past it the add-on interrupts the
+  session and fails the turn with `code: timeout` and `limit: timeout`. No session event resets it, unlike
+  `TOOL_RESULT_TIMEOUT`.
+- **The agent is told.** The first message of each session the add-on creates for an agent with turn limits ends with one
+  line that names them and asks the agent to reply with what it has found before one is reached. A session that already runs
+  is not told of a later change, though its next turn runs under it.
+- **Work left at the budget is abandoned.** A budget can stop a turn in the middle of its work, which Claude Managed Agents
+  resumes by itself once the budget is raised. The add-on interrupts that work before it sends the context's next message, so
+  the next reply does not begin with it. It waits at most `60s` for the session to settle, and then fails the turn.
+- **Sessions made before the limit have no ceiling.** Claude Managed Agents takes a budget only when a session is created. A
+  turn of a session with none runs without a spend ceiling, with a warning in the log, and is counted in the new metric
+  `agentkourier_cma_uncapped_turns_total`. The time limit applies to it.
+- **Two new outcomes** of `agentkourier_cma_turns_total`: `budget_reached` and `time_limit_reached`. `timeout` still means a
+  sandbox command that did not return.
+- **Not for the single agent.** The deprecated agent of `addons.cma.agentId` has no turn limits.
+
+### Other changes
+
+- **The agent is told how many people a turn may mention.** The prompt that gives an agent the names in `chat.mentions` now
+  also gives the Binding's `chat.maxMentionsPerTurn`, 2 by default, and says that names after it notify nobody. The cap itself
+  does not change.
+- **The Claude Managed Agents add-on ignores what a session says before it takes a turn's message**, apart from an error or
+  the session's end, so a late event of an earlier turn neither ends the next one nor leads its reply.
+- **A `ClaudeManagedAgent` reports its environment** in `status.environmentId`.
+- **Fields for agents and environments declared elsewhere are accepted and do nothing yet.** The `ClaudeManagedAgent` CRD takes
+  `spec.agentRef` and `spec.environmentRef`, and the allowlist the keys `agentReferences` and `environmentRefs`. The add-on
+  does not serve a resource that uses one: it refuses it with `IDNotAllowed`. Keep `environmentId`, and `agentId` or `agent`.
 
 ### Dependencies
 
@@ -17,6 +80,8 @@ Agent Kourier and the add-ons move to Go 1.27.5, which fixes six vulnerabilities
 - **The `docs-agent` recipe's agent** moves `golang.org/x/net` from v0.61.0 to v0.64.0, which has that module's fixes for
   CVE-2026-97044 and CVE-2026-97047, and its Dockerfile builds with `golang:1.27.5`. You build this image yourself, so build
   it again to take both.
+- **Other Go modules.** Agent Kourier: OpenTelemetry v1.48.0, gRPC v1.86.0, the Kubernetes libraries v0.37.4 and `modernc.org/sqlite`
+  v1.64.0. The Claude Managed Agents add-on: the Anthropic Go SDK, from v2.16.0 to v2.21.0.
 
 ## Version 0.12.0
 

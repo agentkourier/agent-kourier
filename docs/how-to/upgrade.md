@@ -4,7 +4,7 @@ For an operator running the Helm chart: at the end, Agent Kourier runs a newer r
 audit log intact, and you know how to roll back.
 
 Each release publishes a signed multi-arch image and a chart whose default image is that image by digest, as
-[Install with Helm](install-with-helm.md#the-release) describes. The current release is `0.12.0`. To run a build that is not
+[Install with Helm](install-with-helm.md#the-release) describes. The current release is `0.13.0`. To run a build that is not
 released, see [Build from source](install-with-helm.md#build-from-source).
 
 The [release notes](../release-notes.md) say what each release changed and what is breaking. 0.2.0 makes custom resources the chart's default, so a
@@ -1850,3 +1850,30 @@ schema are 0.10.1's ([release notes](../release-notes.md#version-0110)).
   `archived an agent the add-on made that no object defines` for each, and counts it in
   `agentkourier_cma_agent_writes_total{op="archive",outcome="ok"}` ([Archiving: sweeps](../reference/claude-managed-agents.md#archiving-sweeps)).
   Or archive the agents in the Claude console afterwards.
+
+## Upgrade to the release with turn reports and turn limits
+
+An ordinary upgrade: no values key, metric or label is removed or renamed, and Agent Kourier runs no migration
+([release notes](../release-notes.md#version-0130)).
+
+- **The Binding CRD gains `chat.report`**, and its schema hash changes. The chart applies it with the release when
+  `crds.install` is true, or unset on `config.source: crds`. If you apply the CRDs yourself, apply
+  `charts/agent-kourier/files/crds` again. Until you do, the API server does not know the field, the broker logs a warning,
+  `the schema hash of a CRD is not the one this broker was built with`, and `agentkourier_crd_schema_state` says the same.
+- **With managed agents on, the `ClaudeManagedAgent` CRD gains `turnLimits`** and other optional fields, and `environmentId`
+  is no longer marked required on its own: each resource names exactly one of `environmentId` and `environmentRef`. Every
+  resource you have stays valid. If you apply this CRD yourself, apply `charts/agent-kourier/files/addons/cma/crds` again.
+- **The Claude Managed Agents add-on adds a table to its own database** at its first start, which nothing uses yet.
+- **An agent with declared people is told its mention cap** in the first prompt of each new session. Nothing to do.
+
+### Roll back from the release with turn reports and turn limits
+
+- **Take `maxListCost` away first, if you set it.** A session keeps the budget it has, and 0.12.0 never raises one: once the
+  session's whole spend reaches it, each later turn of that session fails. With `maxListCost` removed while this release
+  runs, the add-on removes a session's budget before that session's next turn. A session that gets no message before the
+  rollback keeps its budget: archive it in Claude Managed Agents before you roll back, and its context's next message starts a
+  new session, without the old one's history.
+- **Take `agentReferences` and `environmentRefs` out of the allowlist**, if you set them. The values schema of 0.12.0 refuses
+  them, so the chart does not render.
+- **Reports stop.** 0.12.0 does not read `chat.report`, and serves the Binding without it.
+- **The databases need nothing.** The add-on of 0.12.0 opens the database this release has written.
