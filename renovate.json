@@ -4,6 +4,18 @@
     "config:recommended",
     "helpers:pinGitHubActionDigests"
   ],
+  "description": "ignorePaths is config:recommended's list without examples/: the recipes there ship images and pin their own dependencies",
+  "ignorePaths": [
+    "**/node_modules/**",
+    "**/bower_components/**",
+    "**/vendor/**",
+    "**/__tests__/**",
+    "**/test/**",
+    "**/tests/**",
+    "**/__fixtures__/**",
+    "**/.mise/locks/**",
+    "**/.config/mise/locks/**"
+  ],
   "enabledManagers": [
     "gomod",
     "github-actions",
@@ -126,6 +138,16 @@
       "matchFileNames": [
         "hack/docs/**"
       ]
+    },
+    {
+      "description": "mkdocs-redirects from 1.2.3 requires properdocs, a fork of MkDocs; 1.2.2 needs only mkdocs (hack/docs/requirements.in)",
+      "matchManagers": [
+        "pip-compile"
+      ],
+      "matchPackageNames": [
+        "mkdocs-redirects"
+      ],
+      "enabled": false
     },
     {
       "matchManagers": [
