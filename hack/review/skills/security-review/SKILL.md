@@ -53,8 +53,9 @@ files from `get_file_contents` with `ref` set to `<head_sha>` or `<base_sha>`, w
 
 ## 3. Read the change as an attacker
 
-Read the diff of the surface paths, `git diff "<since>...<head_sha>" -- <paths>` (without git, those files of `get_diff`), and for each changed function what calls
-it and what it calls, at the head. For each kind of path, ask:
+Read the diff of the surface paths, `git diff "<since>...<head_sha>" -- <paths>` (without git, those files of `get_diff`), and,
+at the head, the code an attack path through each change would cross: its callers, the guards on the way in, and what it
+calls. For each kind of path, ask:
 
 - **Inbound edges** (Slack events and Socket Mode, the Slack request signature, Microsoft Teams tokens, the webhook
   platform's HMAC, the chat listener, health and metrics endpoints): can a request skip, weaken or outrun the check, or
