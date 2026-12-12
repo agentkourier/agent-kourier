@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1.19.0@sha256:b6afd42430b15f2d2a4c5a02b919e98a525b785b1aaff16747d2f623364e39b6
+# syntax=docker/dockerfile:1.29.0@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
 # The prompt agent's image: agent.py, the example agent.yaml, and the packages pinned, with hashes, in requirements.txt
 # (Pydantic AI with the OpenAI, Anthropic and Bedrock model clients and the MCP client), on CPython 3.14, run as the same
 # non-root user as Agent Kourier. The Deployment in manifests/ mounts your own agent.yaml from a ConfigMap and points
@@ -11,7 +11,7 @@
 # image: no high or critical vulnerability, fixed or not. Hence Wolfi rather than a Debian-based Python image, and no pip
 # in the final image. The base is pinned by digest; Wolfi's python-3.14 and py3.14-pip packages take their current
 # releases when the image is built.
-FROM cgr.dev/chainguard/wolfi-base:latest@sha256:37b0731176b66bf79b928f00b7f0c650d18c633a862ac6b131eef58d2072e709 AS python
+FROM cgr.dev/chainguard/wolfi-base:latest@sha256:bfabb3bc945076de490603cd5bd0592c5cc1ae32b5f98450816754a08bd0ab3b AS python
 # python-3.14 (python-3.14-base too) depends on py3-pip-wheel, pip as a wheel for ensurepip. Its files are deleted in
 # the same layer, so no layer of the final image holds pip; apk still lists the package, so the SBOM and Trivy name it,
 # and a high or critical advisory against it fails the release scan until a rebuild takes Wolfi's fix.
