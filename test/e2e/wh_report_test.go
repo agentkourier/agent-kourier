@@ -66,10 +66,12 @@ func TestWH_ATurnsEndingIsReportedInSlack(t *testing.T) {
 			if !strings.Contains(body, want) {
 				t.Errorf("the report says %q; want it to hold %q", body, want)
 			}
-			// The failed task's status message has a key's last characters in it (scenario-fails): the report shows no part of it. The
-			// troubleshooting reference is random hex, which can hold "401" by chance; it is not the agent's text.
-			if text := troubleshootingRef.ReplaceAllString(body, "AK-…"); strings.Contains(text, "wxyz") || strings.Contains(text, "401") {
-				t.Errorf("the report says %q: the agent's status message reached it", body)
+			// The failed task's status message is "Incorrect API key provided: sk-proj-...wxyz. HTTP 401" (scenario-fails): the report shows no
+			// part of it. A bare "401" is not looked for: the pull request's number and the prompt's block marker are random, and can hold it.
+			for _, part := range []string{"Incorrect API key", "sk-proj", "wxyz", "HTTP 401"} {
+				if strings.Contains(body, part) {
+					t.Errorf("the report says %q: the agent's status message reached it (%q)", body, part)
+				}
 			}
 			err = Consistently(w.ctx, whQuiet, "one report of the turn", func(ctx context.Context) (bool, error) {
 				got, err := reports(ctx)
