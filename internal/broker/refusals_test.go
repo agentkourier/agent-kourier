@@ -95,3 +95,37 @@ func TestTheOverlayLeavesTheReportAsItIs(t *testing.T) {
 		t.Error("overlay changed the report it was given")
 	}
 }
+
+// A Binding whose report names a connection that the broker holds and does not run is told so in the words of a connectionRef: Accepted
+// False, ConnectionNotServed, naming the report's reference. Its own connection runs, so it is served, and its reports wait in the outbox.
+func TestTheOverlayRefusesABindingWhoseReportConnectionIsNotServed(t *testing.T) {
+	set := &config.Set{
+		AgentBackends: []v1alpha1.AgentBackend{{ObjectMeta: metav1.ObjectMeta{Namespace: "sre", Name: "agent"}, Spec: v1alpha1.AgentBackendSpec{Dialect: v1alpha1.DialectA2A}}},
+		ChatConnections: []v1alpha1.ChatConnection{
+			{ObjectMeta: metav1.ObjectMeta{Namespace: "sre", Name: "github"}},
+			{ObjectMeta: metav1.ObjectMeta{Namespace: "team-a", Name: "slack"}, Spec: v1alpha1.ChatConnectionSpec{Platform: v1alpha1.PlatformSlack, AllowedNamespaces: []string{"sre"}}},
+		},
+	}
+	b := v1alpha1.Binding{ObjectMeta: metav1.ObjectMeta{Namespace: "sre", Name: "pr-review", Generation: 3}}
+	b.Spec.Agent.BackendRef = v1alpha1.ObjectRef{Name: "agent"}
+	b.Spec.Chat.ConnectionRef, b.Spec.Chat.Channel = v1alpha1.ObjectRef{Name: "github"}, "acme/widgets"
+	b.Spec.Chat.Report = &v1alpha1.ChatReport{ConnectionRef: v1alpha1.ObjectRef{Namespace: "team-a", Name: "slack"}, Channel: "C0RUNS"}
+	set.Bindings = []v1alpha1.Binding{b}
+	snap, rejected := config.ResolvePartial(set)
+	if len(rejected) != 0 {
+		t.Fatalf("the fixture's Binding was rejected: %+v", rejected)
+	}
+	refused := &refusals{}
+	refused.set(map[string]string{"team-a/slack": refusedMessage(v1alpha1.PlatformSlack)})
+	got := refused.overlay(config.Report{Snapshot: snap}).Rejections
+	want := config.Rejection{Namespace: "sre", Name: "pr-review", Reason: config.ReasonConnectionNotServed,
+		Message:    "spec.chat.report.connectionRef: ChatConnection team-a/slack is not served by this broker: " + refusedMessage(v1alpha1.PlatformSlack),
+		Generation: 3, Served: 3}
+	if len(got) != 1 || got[0] != want {
+		t.Errorf("overlay = %+v; want %+v", got, want)
+	}
+	refused.set(map[string]string{"sre/github": refusedMessage(v1alpha1.PlatformSlack)})
+	if got := refused.overlay(config.Report{Snapshot: snap}).Rejections; len(got) != 1 || !strings.HasPrefix(got[0].Message, "spec.chat.connectionRef: ChatConnection sre/github is not served") {
+		t.Errorf("overlay with the Binding's own connection refused = %+v; want the one rejection of its connectionRef", got)
+	}
+}

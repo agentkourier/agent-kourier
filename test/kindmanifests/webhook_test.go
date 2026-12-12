@@ -346,7 +346,7 @@ func TestTheFakeVendorsSignWithTheConnectionsSecrets(t *testing.T) {
 
 // TestDeployWebhookAppliesTheRecipes: against stubs, deploy_webhook makes the namespace, each connection's Secret with its fake secret and the
 // agent token's Secret, applies webhook.yaml after a dry run by the API server, then each recipe's ChatConnection and its Binding through
-// webhook_binding, and asks the broker's metrics whether the four connections are up.
+// webhook_binding, then report.yaml after its dry run, and asks the broker's metrics whether the four connections are up.
 func TestDeployWebhookAppliesTheRecipes(t *testing.T) {
 	bin, logs := t.TempDir(), t.TempDir()
 	for _, tool := range []string{"kubectl", "helm"} {
@@ -383,6 +383,8 @@ func TestDeployWebhookAppliesTheRecipes(t *testing.T) {
 		order = append(order, index(calls, "kubectl ", "apply -f "+filepath.Join(recipe, "chatconnection.yaml")),
 			index(calls, "kubectl ", "create --dry-run=client -o json -f "+filepath.Join(recipe, "binding.yaml")))
 	}
+	order = append(order, index(calls, "kubectl ", "apply --dry-run=server -f "+filepath.Join(hack, "fast/webhook/report.yaml")),
+		index(calls, "kubectl ", "apply -f "+filepath.Join(hack, "fast/webhook/report.yaml")))
 	order = append(order, index(calls, "kubectl --context c -n e2e run probe-webhook-"))
 	if slices.Contains(order, -1) || !slices.IsSorted(order) {
 		t.Errorf("deploy_webhook's calls are out of order or missing (%v):\n%s", order, strings.Join(calls, "\n"))

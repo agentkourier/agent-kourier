@@ -8,6 +8,7 @@ import (
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
 
+	"github.com/agentkourier/agent-kourier/internal/agent"
 	"github.com/agentkourier/agent-kourier/internal/redact"
 	"github.com/agentkourier/agent-kourier/internal/store"
 )
@@ -65,6 +66,25 @@ func TurnOutcomes() []TurnOutcome {
 
 // Valid reports whether o is one of TurnOutcomes.
 func (o TurnOutcome) Valid() bool { return slices.Contains(TurnOutcomes(), o) }
+
+// TurnReport is how one turn ended, for Config.OnTurnReport. It holds what the agent said: it is never logged.
+type TurnReport struct {
+	// Binding is the name of the turn's Binding, namespace/name, and Key the thread it ran in.
+	Binding string
+	Key     Key
+	// TurnID names the turn whose output this is, the same across a restart that finds the turn again (TurnRef.MessageID): an
+	// answer's continuation is a turn of its own.
+	TurnID  string
+	Outcome TurnOutcome
+	// Text is the latest text of each artifact of the turn, in the order the artifacts first appeared, as the agent sent it: what a
+	// renderer cleans and shows. Empty when the agent said nothing.
+	Text []agent.TextEvent
+	// NoticeKind and NoticeDetail are the last notice the turn told its thread of how it ended (that the task failed, was cancelled,
+	// lost its session, or was given up on), in Agent Kourier's own words and never the agent's; empty when it told none, as a turn
+	// that completed with something to show does not. A notice that a turn waits, is retried or was acknowledged is not one of them.
+	NoticeKind   NoticeKind
+	NoticeDetail string
+}
 
 // stateOutcome is the outcome of a task that reached the terminal state s.
 func stateOutcome(s a2a.TaskState) TurnOutcome {
@@ -128,7 +148,22 @@ func (m *Manager) finish(t *tstate, outcome TurnOutcome, extra ...any) {
 		attrs = append(attrs, "duration_ms", m.cfg.Now().Sub(start).Milliseconds())
 	}
 	m.cfg.OnTurnEnd(t.sess.Binding, outcome)
+	m.report(t, outcome)
 	m.cfg.Logger.InfoContext(m.turnContext(t), "session turn ended", append(attrs, extra...)...) // after the report: whoever sees the line finds it counted
+}
+
+// report hands the ending of the turn t to Config.OnTurnReport, once for t: a path that marks the turn delivered before finish
+// (fail, tooLarge) reports first, so that a mark that fails, or a crash between the two, does not lose the report, and finish then
+// reports nothing more. A turn that a failed mark leaves queued is a new attempt, whose report is of the same turn: the hook's
+// queue takes the two as one post. The context is not the shutdown's, as for the other writes of a turn's end: a turn that ends
+// while the manager closes is still reported.
+func (m *Manager) report(t *tstate, outcome TurnOutcome) {
+	if m.cfg.OnTurnReport == nil || t.reported {
+		return
+	}
+	t.reported = true
+	m.cfg.OnTurnReport(context.WithoutCancel(m.ctx), TurnReport{Binding: t.sess.Binding, Key: t.key, TurnID: t.outputTurn().ID, Outcome: outcome,
+		Text: slices.Clone(t.text), NoticeKind: t.endKind, NoticeDetail: t.endDetail})
 }
 
 // unacknowledge removes every durable acknowledgment source held by the turn. An answer keeps the
@@ -220,6 +255,7 @@ func (m *Manager) taskEnded(t *tstate, task *a2a.Task) {
 	case state == a2a.TaskStateCanceled:
 		kind = NoticeTaskCanceled
 	}
+	t.told(kind, detail)
 	switch {
 	case kind == "":
 	case task.ID == "": // the agent replied with a Message: no task to name the notice after, so it is the turn's

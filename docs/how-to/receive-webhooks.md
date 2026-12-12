@@ -154,9 +154,10 @@ none: each has an AgentBackend of the `a2a` dialect whose `url` is a placeholder
 
 **What it must do.**
 
-- **Act on the service with its own tools and credential.** Agent Kourier never sees or passes that credential, and posts nothing:
-  the Binding's `chat.output` is `none`, so the text of the agent's reply goes nowhere. A review, a comment or a plan exists only if
-  the agent's tools post it.
+- **Act on the service with its own tools and credential.** Agent Kourier never sees or passes that credential, and posts nothing on
+  the service: the Binding's `chat.output` is `none`, so the text of the agent's reply goes nowhere, unless the Binding reports each
+  turn's ending in a Slack channel ([Report each turn's ending to Slack](#report-each-turns-ending-to-slack)). A review, a comment or
+  a plan exists on the service only if the agent's tools post it.
 - **Work without asking.** A webhook connection serves no questions and no tool approvals: `interactions.askUser` and
   `interactions.toolApprovals` are refused on it (`UnsupportedOnPlatform`), and are off by default. A question the agent asks anyway
   makes Agent Kourier cancel its task, and a tool approval it asks for is denied. Tell the agent, in its instructions, never to ask.
@@ -307,6 +308,59 @@ If it is not, `kubectl -n acme-webhooks get akbinding tickets-triage -o yaml` na
 Before you send a delivery, `agent-kourier try --body` runs a body and its headers through the connection and the
 Binding on your machine, with no signature, and shows the fields, the trigger that takes it or the rule that turns it
 away, and the first turn: [Try a sample before you go live](try-a-sample.md).
+
+## Report each turn's ending to Slack
+
+A webhook Binding posts nothing, so a turn that failed, or whose agent posted nothing on the service, leaves no trace where people
+look. `chat.report` names a channel of a Slack ChatConnection in which Agent Kourier posts one message for each turn of the Binding
+that ends:
+
+```yaml
+  chat:
+    connectionRef: {name: tickets}
+    channel: ops
+    output: none                                            # required: only output none takes a report
+    report:
+      connectionRef: {name: slack-main, namespace: agent-kourier}
+      channel: C0123456789                                  # the channel's ID, not its name
+```
+
+Each report is a message at the top level of the channel. Its header names the Binding, the thread and how the turn ended, such as
+`acme-webhooks/tickets-triage · ticket-T-42 · completed`. Under it is the agent's final text, cut at the last line break that fits
+in 3000 characters (UTF-16 units), with `…` on a line of its own after the cut. A turn that ended any other way than completed, or
+completed with no text, also gets the sentence Agent Kourier writes in a thread for that ending, when it writes one. For a failed
+task that is `The agent's task failed.`, then the cause when Agent Kourier recognizes it, what to do next, and a troubleshooting
+reference (`AK-…`), which the broker's log line of the turn carries as `failure_ref`; the agent's own status message is never
+shown. The text is posted as data: Agent Kourier escapes `<`, `>` and `&`, so a mention or `<!channel>` in it notifies no one.
+
+The report goes through the same outbox as every post: it is queued when the turn ends, posted once even if the turn's ending is
+handled twice, and tried again when Slack fails it for that try only. A report whose Slack connection does not run waits until it
+does, for at most the `7d` of a post that was never posted ([Limits](../reference/limits.md#what-the-broker-keeps-and-logs)).
+A turn has one report, and it shows the turn's first ending: a turn that failed is reported before Agent Kourier records it as
+handled, and if that record fails and the turn is tried again, the report of its later ending is not posted.
+
+What the Binding needs:
+
+- `chat.output: none`. A report on a Binding with `live` or `final` is refused at load and by the API server.
+- A Slack connection that this broker reads, in the Binding's namespace or one whose `allowedNamespaces` lists it. Otherwise the
+  Binding is refused and not served, so its deliveries stop too:
+    - `ConnectionNotFound`: the connection is not there, or it is there and this broker does not read it, because its namespace is
+      not admitted or because it is past the [16 chat connections](../reference/limits.md) the broker serves. The message says
+      `not found` in each case.
+    - `NamespaceNotAllowed`: the connection does not list the Binding's namespace.
+    - `UnsupportedOnPlatform`: it is not a Slack connection.
+- A connection the broker reads and does not run, because an older connection uses the same Slack app, does not stop the Binding.
+  Its status says `ConnectionNotServed`, its deliveries still run, and its reports wait as those of a connection that does not run.
+- A channel that no Binding of another namespace holds on that connection. While one does, whichever is the older, the Binding that
+  reports is still served and its deliveries run, its status says `ChannelConflict`, and nothing is posted in the channel for the turns
+  that end. Those turns are not reported later either, unless a turn is tried again, because the broker could not record its ending, and
+  ends once the channel is free. Reports start again with the turns that end from then on. A report queued before the other Binding took
+  the channel is still posted. A channel that nobody holds, or that a Binding of the same namespace holds, takes the reports of any
+  number of Bindings.
+- The custom resources. A broker that reads its config from files serves one ChatConnection, the webhook connection or a Slack one,
+  never both, so a Binding there cannot report.
+- The Slack app in the channel: send `/invite @<the app's name>` in it, as for any channel a Binding uses
+  ([Configure Slack](configure-slack.md)).
 
 ## Test the route
 

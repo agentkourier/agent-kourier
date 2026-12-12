@@ -14,11 +14,14 @@ import (
 // ResolvedBinding is a Binding with the backend and connection its references name. Treat it as read-only. The Binding and
 // the backend are copies of the structs of the Set that Resolve or ResolvePartial took over, which share with the Set what
 // those hold (strings, slices, maps), so that a Snapshot keeps alive only the objects it serves and not the slices of the Set
-// they came from. The connection points into the Set.
+// they came from. The connections point into the Set.
 type ResolvedBinding struct {
 	Binding    *v1alpha1.Binding
 	Backend    *v1alpha1.AgentBackend
 	Connection *v1alpha1.ChatConnection
+	// Report is the Slack connection that spec.chat.report names, whose app posts the ending of each turn of the Binding in the
+	// report's channel; nil for a Binding with no report, and for one whose report's channel a Binding of another namespace holds.
+	Report *v1alpha1.ChatConnection
 }
 
 // channelKey identifies a chat channel on one connection.
@@ -79,8 +82,8 @@ func (s *Snapshot) ChatConnections() []*v1alpha1.ChatConnection {
 // namespaces in references mean the referrer's. A reference into another namespace needs the
 // target to list the referrer's namespace in allowedNamespaces, and a backend that sets agents must allow the Binding's
 // agent.namespace. One connection channel belongs to at most one Binding,
-// the first of them in set. Through secrets it also
-// requires every referenced Secret to exist with the keys it needs, without reading values.
+// the first of them in set, and a report may not go to a channel that a Binding of another namespace holds. Through
+// secrets it also requires every referenced Secret to exist with the keys it needs, without reading values.
 //
 // Resolve takes ownership of set: the caller must not use or change it afterwards. On any problem it
 // returns every one, joined and grouped by object, and a nil Snapshot. A problem with an object of a Set from Load
@@ -115,8 +118,8 @@ func resolve(ctx context.Context, set *Set, secrets SecretResolver, platforms Pl
 	return r.snap, nil
 }
 
-// RejectionReason says why a Binding is not in the Snapshot that ResolvePartial returns. It is one of the Reason
-// constants.
+// RejectionReason says why a Binding is not in the Snapshot that ResolvePartial returns, or is in it without its report. It is one
+// of the Reason constants.
 type RejectionReason string
 
 // The reasons ResolvePartial rejects a Binding. Each is one rule of Resolve. The names are the ones a Binding's Accepted
@@ -124,10 +127,11 @@ type RejectionReason string
 const (
 	// ReasonBackendNotFound: the backendRef names no AgentBackend.
 	ReasonBackendNotFound RejectionReason = "BackendNotFound"
-	// ReasonConnectionNotFound: the connectionRef names no ChatConnection.
+	// ReasonConnectionNotFound: the connectionRef, or that of the report, names no ChatConnection of the Set. A source that serves
+	// some of the connections of a cluster leaves the others out of the Set, so a report's connection may exist and be one of those.
 	ReasonConnectionNotFound RejectionReason = "ConnectionNotFound"
-	// ReasonNamespaceNotAllowed: the AgentBackend or ChatConnection is in another namespace and does not list the
-	// Binding's in allowedNamespaces.
+	// ReasonNamespaceNotAllowed: the AgentBackend or ChatConnection, that of the report included, is in another namespace and does
+	// not list the Binding's in allowedNamespaces.
 	ReasonNamespaceNotAllowed RejectionReason = "NamespaceNotAllowed"
 	// ReasonBackendRejected: the AgentBackend is itself invalid. Today that is a dialect the broker has no adapter for.
 	ReasonBackendRejected RejectionReason = "BackendRejected"
@@ -141,21 +145,23 @@ const (
 	// Slack's IDs on a Slack connection never is.
 	ReasonInvalidPlatformID RejectionReason = "InvalidPlatformID"
 	// ReasonUnsupportedOnPlatform: the Binding asks for a feature that the platform of its ChatConnection does not serve, such as
-	// tool approvals on a platform that cannot ask for them.
+	// tool approvals on a platform that cannot ask for them, or its report names a connection that is not a Slack one.
 	ReasonUnsupportedOnPlatform RejectionReason = "UnsupportedOnPlatform"
-	// ReasonChannelConflict: another Binding owns the channel on the connection.
+	// ReasonChannelConflict: another Binding owns the channel on the connection, or a Binding of another namespace owns the
+	// channel of the report on the report's connection. For the second the Binding is in the Snapshot, without its report.
 	ReasonChannelConflict RejectionReason = "ChannelConflict"
 	// ReasonInvalidSpec: the Binding does not pass Default and Validate. ResolvePartial never gives it, since a Set holds
 	// only objects that passed; a source that fails one object at a time does (see Report).
 	ReasonInvalidSpec RejectionReason = "InvalidSpec"
-	// ReasonConnectionRejected: the ChatConnection is itself invalid, and has no good generation to serve in its place or
-	// is served from an older one. Like ReasonInvalidSpec it comes from a source that fails one object at a time, where
+	// ReasonConnectionRejected: the ChatConnection, or that of the report, is itself invalid, and has no good generation to serve in
+	// its place or is served from an older one. Like ReasonInvalidSpec it comes from a source that fails one object at a time, where
 	// ResolvePartial sees an object left out and says it is not found.
 	ReasonConnectionRejected RejectionReason = "ConnectionRejected"
 )
 
-// Rejection says why one Binding is not in the Snapshot that ResolvePartial returned. A Binding has one for each of its
-// references that fails, and one if it loses its channel. A Rejection holds no Secret value.
+// Rejection says why one Binding is not in the Snapshot that ResolvePartial returned, or is in it without its report. A Binding has
+// one for each of its references that fails, one if it loses its channel, and, if it is in the Snapshot, one if its report is withheld
+// for its channel. A Rejection holds no Secret value.
 type Rejection struct {
 	// Namespace and Name identify the rejected Binding.
 	Namespace, Name string
@@ -167,15 +173,24 @@ type Rejection struct {
 	// Generation is the metadata.generation of the rejected Binding, and Served the generation of it that the Snapshot
 	// serves, zero when it is left out. ResolvePartial leaves both zero, since it knows no generation: a Reloader of a source
 	// that fails one object at a time fills them in (Report). A Rejection with Served set means the Binding runs, from an
-	// older generation of itself or with an older generation of an object it names, and says why that is not the whole truth.
+	// older generation of itself, with an older generation of an object it names or with its reports not posted, and says why that is
+	// not the whole truth.
 	Generation, Served int64
 }
+
+// OfReport reports whether the Rejection is of the Binding's report (spec.chat.report): of its connection or its channel, which is the
+// field that Message starts with.
+func (r Rejection) OfReport() bool { return strings.HasPrefix(r.Message, "spec.chat.report.") }
 
 // ResolvePartial checks the references between the objects of set as Resolve does, and builds a Snapshot of what is
 // sound. A Binding whose backendRef or connectionRef cannot be followed, whose backend is on a dialect that is not
 // built, whose agent.namespace the backend's agents field does not allow, that names a chat ID or asks for a feature that the
 // platform of its connection does not take, or that lost its channel to another Binding is left out of the Snapshot and has a
-// Rejection. The Rejections are sorted by Namespace and Name, and a Binding's own are in the order of its fields.
+// Rejection. So is one whose report's connection cannot be followed or is not a Slack one. The Rejections are sorted by Namespace and
+// Name, and a Binding's own are in the order of its fields.
+//
+// A Binding whose report goes to a channel that a Binding of another namespace holds is in the Snapshot, without its report
+// (ResolvedBinding.Report is nil), and has a Rejection too. Age does not decide this one, since a report holds no channel.
 //
 // Where two Bindings claim a channel of a connection the oldest creationTimestamp wins, then the smaller namespace and
 // name; a Binding without a timestamp, as one read from a file has none, counts as the oldest. Only a Binding whose
@@ -258,10 +273,14 @@ func newResolver(set *Set, platforms PlatformRules) *resolver {
 	return r
 }
 
-// resolveReferences follows the references of each Binding of set, in order. The first to claim a channel keeps it.
+// resolveReferences follows the references of each Binding of set, in order. The first to claim a channel keeps it. It looks at the
+// reports' channels once every Binding has its channel, so that the order of set does not decide whether a report is withheld.
 func (r *resolver) resolveReferences(set *Set) {
 	for i := range set.Bindings {
 		r.binding(&set.Bindings[i])
+	}
+	for i := range set.Bindings {
+		r.reportChannel(&set.Bindings[i])
 	}
 }
 
@@ -281,7 +300,7 @@ func (r *resolver) fail(from identity, path string, err error) {
 	r.record(from, path, invalid{err})
 }
 
-// reject is fail for a problem that leaves the Binding from out of a partial Snapshot, for the reason given.
+// reject is fail for a problem that leaves the Binding from, or its report, out of a partial Snapshot, for the reason given.
 func (r *resolver) reject(from identity, reason RejectionReason, path string, err error) {
 	if err == nil {
 		return
@@ -324,7 +343,8 @@ func (r *resolver) binding(b *v1alpha1.Binding) {
 	if conn != nil && !r.fitsPlatform(from, b, conn) {
 		conn = nil
 	}
-	if backend == nil || conn == nil {
+	report, reportOK := r.reportConnection(from, b)
+	if backend == nil || conn == nil || !reportOK {
 		return
 	}
 
@@ -335,15 +355,66 @@ func (r *resolver) binding(b *v1alpha1.Binding) {
 		r.served[backend] = &be
 	}
 	nb := *b
-	rb := ResolvedBinding{&nb, r.served[backend], conn}
+	rb := ResolvedBinding{Binding: &nb, Backend: r.served[backend], Connection: conn, Report: report}
 	key := channelKey{identity{"ChatConnection", conn.Namespace, conn.Name}, b.Spec.Chat.Channel}
 	if first, taken := r.snap.byChannel[key]; taken {
-		r.reject(from, ReasonChannelConflict, "spec.chat.channel", fmt.Errorf("%s on %s is already bound by %s",
-			key.channel, key.connection, identity{"Binding", first.Binding.Namespace, first.Binding.Name}))
+		r.reject(from, ReasonChannelConflict, "spec.chat.channel", boundBy(key, first))
 		return
 	}
 	r.snap.bindings[from] = rb
 	r.snap.byChannel[key] = rb
+}
+
+// reportChannel takes the report from b, if b is in the Snapshot and a Binding of another namespace holds the report's channel on its
+// connection, and rejects b for it. b stays in the Snapshot, on its own channel: the report would be posted, by an app that the
+// connection's namespaces share, in a channel that is another's, and whoever holds that channel must not be able to stop more than that.
+// A report holds no channel, so one to a channel that nobody holds, or that b's own namespace does, is taken from nobody.
+func (r *resolver) reportChannel(b *v1alpha1.Binding) {
+	from := identity{KindBinding, b.Namespace, b.Name}
+	rb, ok := r.snap.bindings[from]
+	if !ok || rb.Report == nil {
+		return
+	}
+	key := channelKey{identity{KindChatConnection, rb.Report.Namespace, rb.Report.Name}, b.Spec.Chat.Report.Channel}
+	holder, held := r.snap.byChannel[key]
+	if !held || holder.Binding.Namespace == b.Namespace {
+		return
+	}
+	r.reject(from, ReasonChannelConflict, "spec.chat.report.channel", boundBy(key, holder))
+	rb.Report = nil
+	r.snap.bindings[from] = rb
+	r.snap.byChannel[channelKey{identity{KindChatConnection, rb.Connection.Namespace, rb.Connection.Name}, b.Spec.Chat.Channel}] = rb
+}
+
+// boundBy is the problem of a ChannelConflict over key, which holder holds. The broker finds the holder in these words, so as not to
+// name one of another namespace to a tenant (ownNamespaceText in internal/broker).
+func boundBy(key channelKey, holder ResolvedBinding) error {
+	return fmt.Errorf("%s on %s is already bound by %s", key.channel, key.connection, identity{KindBinding, holder.Binding.Namespace, holder.Binding.Name})
+}
+
+// reportConnectionPath is the field that names the connection of a Binding's report.
+const reportConnectionPath = "spec.chat.report.connectionRef"
+
+// reportConnection follows the reference of b's report, if b has one, as a connectionRef is followed, and rejects b when it cannot be
+// followed or names a connection that is not a Slack one: a report is posted by a Slack app. It returns the connection, nil for a
+// Binding with no report, and whether b may be served. The rejections are those of a connectionRef, so the set of reasons is the same.
+func (r *resolver) reportConnection(from identity, b *v1alpha1.Binding) (*v1alpha1.ChatConnection, bool) {
+	rep := b.Spec.Chat.Report
+	if rep == nil {
+		return nil, true
+	}
+	conn, reason, err := find(r.conns, KindChatConnection, ReasonConnectionNotFound, from, rep.ConnectionRef,
+		func(c *v1alpha1.ChatConnection) []string { return c.Spec.AllowedNamespaces })
+	if err != nil {
+		r.reject(from, reason, reportConnectionPath, err)
+		return nil, false
+	}
+	if conn.Spec.Platform != v1alpha1.PlatformSlack {
+		r.reject(from, ReasonUnsupportedOnPlatform, reportConnectionPath, fmt.Errorf("%s is on the %q platform: a report is posted by a Slack connection (see %s)",
+			identity{KindChatConnection, conn.Namespace, conn.Name}, conn.Spec.Platform, PlatformsPage))
+		return nil, false
+	}
+	return conn, true
 }
 
 // fitsPlatform rejects b for each chat ID it names and each feature it asks for that the platform of conn does not take, and
