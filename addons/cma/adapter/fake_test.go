@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -132,7 +133,8 @@ func corrupt(t *testing.T, s *store.Store, id string) {
 }
 
 // fakeBackend is a Managed Agents workspace in memory. A stream receives only the events published after it opened,
-// as the real one does. respond scripts the agents: it returns the events that follow an outbound event. As a Creator
+// as the real one does. respond scripts the agents: it returns the events that follow an outbound event, which the fake
+// publishes after the event's echo for a user.message or a user.interrupt, unless they hold that echo already. As a Creator
 // it creates the legacy agent's sessions (fakeAgentID, in fakeEnvironmentID); agent is the Agent of another.
 type fakeBackend struct {
 	mu         sync.Mutex
@@ -385,13 +387,34 @@ func (f *fakeBackend) Send(_ context.Context, session string, events ...Outbound
 	var follow []Event
 	for _, ev := range events {
 		f.sent = append(f.sent, sentEvent{session: session, out: ev})
+		var answer []Event
 		if f.respond != nil {
-			follow = append(follow, f.respond(session, ev)...)
+			answer = f.respond(session, ev)
 		}
+		follow = append(follow, echoed(ev, answer)...)
 	}
 	f.mu.Unlock()
 	f.publish(session, follow...)
 	return nil
+}
+
+// echoed is answer, the events that follow out, with out's echo first when out is a user.message or a user.interrupt
+// and answer holds none: the API publishes each as the session takes it. A script that places the echo itself, after
+// a stale idle for one, keeps its order.
+func echoed(out Outbound, answer []Event) []Event {
+	var echo Event
+	switch {
+	case out.Message != nil:
+		echo = Event{Type: evUserMessage, Content: []ContentBlock{{Type: "text", Text: *out.Message}}}
+	case out.Interrupt:
+		echo = Event{Type: evUserInterrupt}
+	default:
+		return answer
+	}
+	if slices.ContainsFunc(answer, func(ev Event) bool { return ev.Type == echo.Type }) {
+		return answer
+	}
+	return append([]Event{echo}, answer...)
 }
 
 // publish delivers events to every open stream of the session, giving each an ID if it has none.
