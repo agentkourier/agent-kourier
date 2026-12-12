@@ -26,15 +26,15 @@ const (
 	reportTurn    = "webhook:sre/github:delivery-1"
 )
 
-// reportSnapshot is a config of two Bindings on the webhook connection sre/github: sre/pr-review, which reports to reportChannel on the
-// Slack connection team-a/slack, and sre/quiet, which reports nowhere.
-func reportSnapshot(t *testing.T) *config.Snapshot {
-	t.Helper()
+// reportSet is a config of two Bindings on the webhook connection sre/github: sre/pr-review, which reports to reportChannel on the
+// Slack connection team-a/slack, and sre/quiet, which reports nowhere; and of the Bindings that more adds.
+func reportSet(more ...v1alpha1.Binding) *config.Set {
 	set := &config.Set{
-		AgentBackends: []v1alpha1.AgentBackend{{ObjectMeta: metav1.ObjectMeta{Namespace: "sre", Name: "agent"}, Spec: v1alpha1.AgentBackendSpec{Dialect: v1alpha1.DialectA2A}}},
+		AgentBackends: []v1alpha1.AgentBackend{{ObjectMeta: metav1.ObjectMeta{Namespace: "sre", Name: "agent"},
+			Spec: v1alpha1.AgentBackendSpec{Dialect: v1alpha1.DialectA2A, AllowedNamespaces: []string{"team-b"}}}},
 		ChatConnections: []v1alpha1.ChatConnection{
 			{ObjectMeta: metav1.ObjectMeta{Namespace: "sre", Name: "github"}},
-			{ObjectMeta: metav1.ObjectMeta{Namespace: "team-a", Name: "slack"}, Spec: v1alpha1.ChatConnectionSpec{Platform: v1alpha1.PlatformSlack, AllowedNamespaces: []string{"sre"}}},
+			{ObjectMeta: metav1.ObjectMeta{Namespace: "team-a", Name: "slack"}, Spec: v1alpha1.ChatConnectionSpec{Platform: v1alpha1.PlatformSlack, AllowedNamespaces: []string{"sre", "team-b"}}},
 		},
 	}
 	for _, name := range []string{"pr-review", "quiet"} {
@@ -46,7 +46,22 @@ func reportSnapshot(t *testing.T) *config.Snapshot {
 		}
 		set.Bindings = append(set.Bindings, b)
 	}
-	snap, rejected := config.ResolvePartial(set)
+	set.Bindings = append(set.Bindings, more...)
+	return set
+}
+
+// reportHolder is a Binding ns/name that holds reportChannel on team-a/slack.
+func reportHolder(ns, name string) v1alpha1.Binding {
+	b := v1alpha1.Binding{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: name}}
+	b.Spec.Agent.BackendRef = v1alpha1.ObjectRef{Namespace: "sre", Name: "agent"}
+	b.Spec.Chat.ConnectionRef, b.Spec.Chat.Channel = v1alpha1.ObjectRef{Namespace: "team-a", Name: "slack"}, reportChannel
+	return b
+}
+
+// reportSnapshot is reportSet, resolved.
+func reportSnapshot(t *testing.T) *config.Snapshot {
+	t.Helper()
+	snap, rejected := config.ResolvePartial(reportSet())
 	if len(rejected) != 0 {
 		t.Fatalf("the fixture's Bindings were rejected: %+v", rejected)
 	}
@@ -139,6 +154,28 @@ func TestNoReportForABindingWithout(t *testing.T) {
 	if posts := rig.q.got(); len(posts) != 0 {
 		t.Errorf("posts = %+v; want none", posts)
 	}
+}
+
+// A turn that began while its Binding's report was served is not reported once a reload has given the report's channel to a Binding of
+// another namespace: the reporter looks the report up in the config served when the turn ends, and the new holder's keeps that Binding out.
+func TestAReportStopsWhenAnotherNamespaceTakesItsChannel(t *testing.T) {
+	rig := newReportRig(t)
+	snap := reportSnapshot(t)
+	r, err := newTurnReporter(turnReporterConfig{Queue: rig.q, Snapshot: func() *config.Snapshot { return snap }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Report(t.Context(), ended(session.TurnCompleted, "before"))
+	rig.onePost(t)
+
+	snap, _ = config.ResolvePartial(reportSet(reportHolder("team-b", "runs")))
+	if rb, ok := snap.BindingForChannel("team-a", "slack", reportChannel); !ok || rb.Binding.Namespace != "team-b" {
+		t.Fatalf("%s is held by %+v, %v; want team-b/runs", reportChannel, rb.Binding, ok)
+	}
+	after := ended(session.TurnCompleted, "after")
+	after.TurnID += "-2"
+	r.Report(t.Context(), after)
+	rig.onePost(t) // the one from before
 }
 
 // A final text past reportTextMax is cut at its last line that fits, and ends in a line of its own that says it was cut.

@@ -187,7 +187,7 @@ func CapMessage(s string) string {
 //
 // A Binding that is served from the last good generation of a refused object has a Rejection with its Served generation,
 // naming the reason: its own spec (InvalidSpec, or the Invalid's Reason when its platform refused it), its backend
-// (BackendRejected) or its connection (ConnectionRejected). A
+// (BackendRejected) or its connection or its report's (ConnectionRejected). A
 // Binding that is left out for a reference that is not found, where the target exists but is refused, has the Rejection
 // with that reason instead of NotFound. A Binding that is refused and has no last good generation is left out, and is
 // rejected as InvalidSpec (or with the Invalid's Reason). A Binding left out by the agents limit of a backend whose newest generation is refused, or that was
@@ -202,12 +202,15 @@ func resolvePerObject(set *Set) (*Snapshot, []Rejection) {
 	bindings := make(map[identity]*bindingRefs, len(set.Bindings))
 	for i := range set.Bindings {
 		b := &set.Bindings[i]
-		bindings[identity{KindBinding, b.Namespace, b.Name}] = &bindingRefs{
+		refs := &bindingRefs{
 			generation: b.Generation,
-			channel:    b.Spec.Chat.Channel,
 			backend:    identity{KindAgentBackend, b.Spec.Agent.BackendRef.NamespaceOr(b.Namespace), b.Spec.Agent.BackendRef.Name},
-			conn:       identity{KindChatConnection, b.Spec.Chat.ConnectionRef.NamespaceOr(b.Namespace), b.Spec.Chat.ConnectionRef.Name},
+			chat:       channelKey{identity{KindChatConnection, b.Spec.Chat.ConnectionRef.NamespaceOr(b.Namespace), b.Spec.Chat.ConnectionRef.Name}, b.Spec.Chat.Channel},
 		}
+		if rep := b.Spec.Chat.Report; rep != nil {
+			refs.report = channelKey{identity{KindChatConnection, rep.ConnectionRef.NamespaceOr(b.Namespace), rep.ConnectionRef.Name}, rep.Channel}
+		}
+		bindings[identity{KindBinding, b.Namespace, b.Name}] = refs
 	}
 
 	snap, partial := ResolvePartial(set)
@@ -221,7 +224,11 @@ func resolvePerObject(set *Set) (*Snapshot, []Rejection) {
 		refs := bindings[id]
 		rej.Generation = refs.generation
 		if rej.Reason == ReasonChannelConflict {
-			if w, ok := snap.BindingForChannel(refs.conn.namespace, refs.conn.name, refs.channel); ok {
+			lost := refs.chat
+			if rej.at(reportChannelPath) {
+				lost = refs.report
+			}
+			if w, ok := snap.byChannel[lost]; ok {
 				if inv, held := invalid[identity{KindBinding, w.Binding.Namespace, w.Binding.Name}]; held && inv.Deleted {
 					rej.Message += " (that Binding is deleted, and held until its connection is back)"
 				}
@@ -250,8 +257,12 @@ func resolvePerObject(set *Set) (*Snapshot, []Rejection) {
 				rej.Message += " (the limit is that of the generation being served: " + inv.describedTo(rej.Namespace) + ")"
 			}
 		case ReasonConnectionNotFound:
-			if inv, ok := invalid[refs.conn]; ok {
-				rej.Reason, rej.Message = inv.rejectionFor(rej.Namespace, "spec.chat.connectionRef", ReasonConnectionRejected)
+			conn, path := refs.chat.connection, "spec.chat.connectionRef"
+			if rej.at(reportConnectionPath) {
+				conn, path = refs.report.connection, reportConnectionPath
+			}
+			if inv, ok := invalid[conn]; ok {
+				rej.Reason, rej.Message = inv.rejectionFor(rej.Namespace, path, ReasonConnectionRejected)
 			}
 		}
 		out = append(out, rej)
@@ -274,8 +285,11 @@ func resolvePerObject(set *Set) (*Snapshot, []Rejection) {
 		if inv, ok := invalid[refs.backend]; ok {
 			flag(ReasonBackendRejected, "spec.agent.backendRef", inv)
 		}
-		if inv, ok := invalid[refs.conn]; ok {
+		if inv, ok := invalid[refs.chat.connection]; ok {
 			flag(ReasonConnectionRejected, "spec.chat.connectionRef", inv)
+		}
+		if inv, ok := invalid[refs.report.connection]; ok { // no object has the zero identity of a Binding with no report
+			flag(ReasonConnectionRejected, reportConnectionPath, inv)
 		}
 	}
 	// A refused Binding that has no good generation is not in the Set at all, and so is nowhere above.
@@ -290,11 +304,12 @@ func resolvePerObject(set *Set) (*Snapshot, []Rejection) {
 	return snap, out
 }
 
-// bindingRefs is what resolvePerObject keeps of a Binding of the Set: its generation and the two objects it names.
+// bindingRefs is what resolvePerObject keeps of a Binding of the Set: its generation, the backend it names, and its channel and that
+// of its report, each on the connection it names (the report's is zero for a Binding with none).
 type bindingRefs struct {
-	generation    int64
-	channel       string
-	backend, conn identity
+	generation   int64
+	backend      identity
+	chat, report channelKey
 }
 
 // servedSet returns the objects that snap serves: its Bindings, the backend of each, and its ChatConnections. The Secrets

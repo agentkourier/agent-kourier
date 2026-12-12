@@ -103,3 +103,191 @@ func TestResolveRejectsABadReport(t *testing.T) {
 		})
 	}
 }
+
+// heldSet is reportSet with a Binding of payments, payments/runs, on channel C0RUNS of slack-main, which sre/pr-review reports to, and with
+// the Bindings that more adds.
+func heldSet(t *testing.T, more ...v1alpha1.Binding) *Set {
+	t.Helper()
+	set := reportSet(t, reportTo("agent-kourier-system", "slack-main"))
+	set.Bindings = append(set.Bindings, bindingLike(set, "payments", "runs", "C0RUNS", func(b *v1alpha1.Binding) {
+		b.Spec.Identity = v1alpha1.Identity{UserID: "runs"} // the one it is a copy of reads a token from a Secret of sre
+	}))
+	set.Bindings = append(set.Bindings, more...)
+	return set
+}
+
+// onWebhook is a copy of sre/pr-review of heldSet, named name, on channel of the webhook connection, made at minute, whose report is report.
+func onWebhook(t *testing.T, name, channel string, minute int, report *v1alpha1.ChatReport) v1alpha1.Binding {
+	t.Helper()
+	set := reportSet(t, report)
+	b := set.Bindings[len(set.Bindings)-1]
+	b.Name, b.Spec.Chat.Channel, b.CreationTimestamp = name, channel, at(minute)
+	return b
+}
+
+// heldByAnother is what sre/pr-review is told when its report's channel is payments/runs' channel.
+const heldByAnother = "spec.chat.report.channel: C0RUNS on ChatConnection agent-kourier-system/slack-main is already bound by Binding payments/runs"
+
+// A report may not go to a channel that a Binding of another namespace holds on the report's connection, whichever of the two is the
+// older and whichever comes first in the Set: the Binding that reports is refused, and the one that holds the channel keeps it.
+func TestAReportIntoAChannelOfAnotherNamespaceIsRefused(t *testing.T) {
+	for _, tc := range []struct {
+		name             string
+		reporter, holder int // minutes after the base instant
+		first            string
+	}{
+		{"the holder is older", 2, 1, "pr-review"},
+		{"the holder is made after the Binding that reports", 1, 2, "pr-review"},
+		{"the holder is made after it and comes first in the Set", 1, 2, "runs"},
+		{"both are of one age", 1, 1, "runs"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			build := func() *Set {
+				set := heldSet(t)
+				for i := range set.Bindings {
+					switch set.Bindings[i].Name {
+					case "pr-review":
+						set.Bindings[i].CreationTimestamp = at(tc.reporter)
+					case "runs":
+						set.Bindings[i].CreationTimestamp = at(tc.holder)
+					}
+				}
+				slices.SortStableFunc(set.Bindings, func(a, _ v1alpha1.Binding) int {
+					if a.Name == tc.first {
+						return -1
+					}
+					return 0
+				})
+				return set
+			}
+			snap, got := ResolvePartial(build())
+			if want := []Rejection{rejected("pr-review", ReasonChannelConflict, heldByAnother)}; !slices.Equal(got, want) {
+				t.Errorf("rejections = %+v; want %+v", got, want)
+			}
+			if _, ok := snap.Binding("sre", "pr-review"); ok {
+				t.Error("sre/pr-review is served; want it refused")
+			}
+			if _, ok := snap.BindingForChannel("agent-kourier-system", "github", "acme/widgets"); ok {
+				t.Error("acme/widgets on the webhook connection is still routed to the refused Binding")
+			}
+			if rb, ok := snap.BindingForChannel("agent-kourier-system", "slack-main", "C0RUNS"); !ok || rb.Binding.Name != "runs" {
+				t.Errorf("C0RUNS is held by %+v, %v; want payments/runs", rb.Binding, ok)
+			}
+			wantProblems(t, build(), reportSecrets(), "Binding sre/pr-review: "+heldByAnother)
+		})
+	}
+}
+
+// A report may go to a channel that no Binding holds, or that one of the Binding's own namespace holds, and any number of Bindings may
+// report to one channel: a report holds nothing. A Binding that is itself refused holds no channel, so it keeps no report out of it.
+func TestAReportIntoAChannelThatNoOtherNamespaceHoldsIsServed(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		edit func(*Set)
+		want []Rejection
+	}{
+		{"nobody holds it", func(s *Set) { s.Bindings = drop(s.Bindings, func(b v1alpha1.Binding) bool { return b.Name != "runs" }) }, nil},
+		{"a Binding of the same namespace holds it", func(s *Set) { s.Bindings[3].Namespace = "sre" }, nil},
+		{"another namespace holds the channel of that ID on another connection", func(s *Set) {
+			other := s.ChatConnections[0]
+			other.Name = "slack-two"
+			s.ChatConnections = append(s.ChatConnections, other)
+			s.Bindings[3].Spec.Chat.ConnectionRef.Name = "slack-two"
+		}, nil},
+		{"two Bindings of two namespaces report to it", func(s *Set) {
+			s.ChatConnections[1].Spec.AllowedNamespaces = []string{"sre", "payments"}
+			second := s.Bindings[2]
+			second.Namespace, second.Spec.Chat.Channel = "payments", "acme/gadgets"
+			s.Bindings[3] = second
+		}, nil},
+		{"the Binding that names it is itself refused", func(s *Set) { s.Bindings[3].Spec.Agent.BackendRef.Name = "nope" },
+			[]Rejection{{Namespace: "payments", Name: "runs", Reason: ReasonBackendNotFound,
+				Message: "spec.agent.backendRef: AgentBackend agent-kourier-system/nope not found"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			set := heldSet(t)
+			tc.edit(set)
+			snap, got := ResolvePartial(set)
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("rejections = %+v; want %+v", got, tc.want)
+			}
+			if rb, ok := snap.Binding("sre", "pr-review"); !ok || rb.Report == nil {
+				t.Errorf("sre/pr-review = %+v, %v; want it served, with its report", rb, ok)
+			}
+		})
+	}
+}
+
+// A Binding that is refused for its report's channel claims no channel of its own, so a younger one on that channel of the webhook
+// connection is served: the rule is the one for any Binding that does not resolve.
+func TestABindingRefusedForItsReportHoldsNoChannel(t *testing.T) {
+	set := heldSet(t, onWebhook(t, "younger", "acme/widgets", 5, nil))
+	snap, got := ResolvePartial(set)
+	if want := []Rejection{rejected("pr-review", ReasonChannelConflict, heldByAnother)}; !slices.Equal(got, want) {
+		t.Errorf("rejections = %+v; want %+v", got, want)
+	}
+	if rb, ok := snap.BindingForChannel("agent-kourier-system", "github", "acme/widgets"); !ok || rb.Binding.Name != "younger" {
+		t.Errorf("acme/widgets is held by %+v, %v; want sre/younger", rb.Binding, ok)
+	}
+}
+
+// What a source that fails one object at a time says of a report: of the holder of its channel when that Binding is deleted and held,
+// and of its connection when that is refused, which is never what is wrong with the Binding's own connection.
+func TestResolvePerObjectSaysWhatIsWrongWithAReport(t *testing.T) {
+	const path = "spec.chat.report.connectionRef: ChatConnection agent-kourier-system/"
+	prReview := func(r Rejection) bool { return r.Name != "pr-review" }
+	bad := func(name string, served int64) Invalid {
+		return Invalid{Kind: KindChatConnection, Namespace: "agent-kourier-system", Name: name, Generation: 7, Served: served,
+			AllowedNamespaces: []string{"sre", "payments"}, Message: "spec.platform: required"}
+	}
+	without := func(s *Set, name string) {
+		s.ChatConnections = drop(s.ChatConnections, func(c v1alpha1.ChatConnection) bool { return c.Name != name })
+	}
+	for _, tc := range []struct {
+		name   string
+		edit   func(*Set)
+		want   []Rejection // of sre/pr-review
+		served bool
+	}{
+		{"the holder of the channel is deleted and held", func(s *Set) {
+			s.Invalid = []Invalid{{Kind: KindBinding, Namespace: "payments", Name: "runs", Served: 2, Deleted: true}}
+		}, []Rejection{{Reason: ReasonChannelConflict, Message: heldByAnother + " (that Binding is deleted, and held until its connection is back)"}}, false},
+		{"the holder of the Binding's own channel is not the one of the report's", func(s *Set) {
+			s.Invalid = []Invalid{{Kind: KindBinding, Namespace: "sre", Name: "younger", Served: 2, Deleted: true}}
+		}, []Rejection{{Reason: ReasonChannelConflict, Message: heldByAnother}}, false},
+		{"the report's connection is refused and has no good generation", func(s *Set) {
+			without(s, "slack-main")
+			s.Invalid = []Invalid{bad("slack-main", 0)}
+		}, []Rejection{{Reason: ReasonConnectionRejected, Message: path + "slack-main generation 7 is invalid, with no earlier generation to serve"}}, false},
+		{"the report's connection is not there and the Binding's own is refused", func(s *Set) {
+			s.Bindings[2].Spec.Chat.Report = reportTo("agent-kourier-system", "nope")
+			without(s, "github")
+			s.Invalid = []Invalid{bad("github", 0)}
+		}, []Rejection{
+			{Reason: ReasonConnectionRejected, Message: "spec.chat.connectionRef: ChatConnection agent-kourier-system/github generation 7 is invalid, with no earlier generation to serve"},
+			{Reason: ReasonConnectionNotFound, Message: path + "nope not found"},
+		}, false},
+		{"the report's connection is served from its last good generation", func(s *Set) {
+			s.Bindings = drop(s.Bindings, func(b v1alpha1.Binding) bool { return b.Name != "runs" })
+			s.Invalid = []Invalid{bad("slack-main", 6)}
+		}, []Rejection{{Reason: ReasonConnectionRejected, Served: 3, Message: path + "slack-main generation 7 is invalid, serving generation 6"}}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			set := heldSet(t, onWebhook(t, "younger", "acme/widgets", 5, nil))
+			for i := range set.Bindings {
+				set.Bindings[i].Generation = 3
+			}
+			tc.edit(set)
+			snap, all := resolvePerObject(set)
+			for i := range tc.want {
+				tc.want[i].Namespace, tc.want[i].Name, tc.want[i].Generation = "sre", "pr-review", 3
+			}
+			if got := slices.DeleteFunc(all, prReview); !slices.Equal(got, tc.want) {
+				t.Errorf("rejections of sre/pr-review:\n%+v\nwant:\n%+v", got, tc.want)
+			}
+			if _, ok := snap.Binding("sre", "pr-review"); ok != tc.served {
+				t.Errorf("sre/pr-review served = %v; want %v", ok, tc.served)
+			}
+		})
+	}
+}

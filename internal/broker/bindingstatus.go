@@ -722,14 +722,19 @@ func acceptedCondition(rejections []config.Rejection, generation int64) metav1.C
 }
 
 // ownNamespaceText is the message of a Rejection as the Binding's own namespace may read it: where it names the Binding that holds
-// the channel, and that Binding is in another namespace, it says "a Binding in another namespace".
+// the channel, or that of the Binding's report, and that Binding is in another namespace, it says "a Binding in another namespace".
 func ownNamespaceText(r config.Rejection) string {
 	if r.Reason != config.ReasonChannelConflict {
 		return r.Message
 	}
 	m := boundBy.FindStringSubmatchIndex(r.Message)
 	if m == nil { // the wording of resolution moved: say nothing of the winner, rather than say what may be another namespace's
-		return "spec.chat.channel: the channel is already bound by another Binding"
+		const report = "spec.chat.report.channel"
+		path := "spec.chat.channel"
+		if strings.HasPrefix(r.Message, report+": ") {
+			path = report
+		}
+		return path + ": the channel is already bound by another Binding"
 	}
 	if r.Message[m[2]:m[3]] == r.Namespace {
 		return r.Message

@@ -42,6 +42,8 @@ type Corpus struct {
 	Docs []string
 	// Connection is the ChatConnection of the corpus, which a source that serves one connection is told to serve.
 	Connection v1alpha1.ObjectRef
+	// Namespaces are those whose ChatConnections a source that serves some of them serves besides Connection; nil for none.
+	Namespaces []string
 }
 
 // Factory builds a Source over the corpus. It registers its own cleanup with t. The source is ready to read.
@@ -78,6 +80,10 @@ func Run(t *testing.T, f Factory, opts Options) {
 	t.Run("each Set is the caller's own", func(t *testing.T) { setsAreIndependent(t, f, spec) })
 	t.Run("an invalid object is refused with the problem the validator names", func(t *testing.T) { invalidObjects(t, f, spec, opts) })
 	t.Run("a rule across objects says the same of the objects of either source", func(t *testing.T) { crossObject(t, f, spec) })
+	for _, c := range reportCases {
+		t.Run("a report to "+c.name, func(t *testing.T) { reportChannel(t, f, c) })
+	}
+	t.Run("a report being served stops when another namespace's Binding takes its channel", func(t *testing.T) { reportChannelTaken(t, opts) })
 	for _, c := range chatIDCases {
 		t.Run(c.name+" is refused as the route refuses a bad object", func(t *testing.T) { refusedChatID(t, f, opts, c) })
 		t.Run("an edit to "+c.name+" leaves the Binding as it was", func(t *testing.T) { refusedEdit(t, opts, c) })
@@ -147,12 +153,12 @@ func Valid(t *testing.T) []string {
 	return docs
 }
 
-// webhookConnectionName is the name of the connection of the webhook fixture, in ConnectionNamespace.
-const webhookConnectionName = "github"
+// WebhookConnectionName is the name of the connection of the webhook fixture, in ConnectionNamespace.
+const WebhookConnectionName = "github"
 
-// webhookDocs returns the webhook fixture of the API types, a connection and a Binding of it (api/v1alpha1/testdata/webhook), which refer to
+// Webhook returns the webhook fixture of the API types, a connection and a Binding of it (api/v1alpha1/testdata/webhook), which refer to
 // the backend of the valid corpus.
-func webhookDocs(t *testing.T) []string {
+func Webhook(t *testing.T) []string {
 	t.Helper()
 	dir := filepath.Join(repoRoot(), "api", "v1alpha1", "testdata", "webhook")
 	var docs []string
@@ -411,7 +417,7 @@ var crossCases = []crossCase{
 		config.ReasonAgentNamespaceNotAllowed, "spec.agent.namespace: AgentBackend agent-kourier-system/kagent-pilot does not allow agents in namespace kagent"},
 	{"a channel that two Bindings claim", "binding-minimal.yaml", "channel: G0123456789", "channel: C0123456789", config.ReasonChannelConflict,
 		"is already bound by Binding sre/"},
-	// The cases of a file under webhook/ add the webhook fixture to the corpus (webhookDocs): its connection, which is not a Slack one, and
+	// The cases of a file under webhook/ add the webhook fixture to the corpus (Webhook): its connection, which is not a Slack one, and
 	// its Binding, sre/pr-review, whose report a case points at a connection.
 	{"a report to a connection that is not found", "webhook/binding.yaml", "    triggers:\n",
 		"    report: {connectionRef: {namespace: agent-kourier-system, name: nope}, channel: C0123456789}\n    triggers:\n",
@@ -580,13 +586,163 @@ func refusedEdit(t *testing.T, opts Options, c chatIDCase) {
 	}
 }
 
+// reportCorpus is the valid corpus and the webhook fixture, whose Binding, sre/pr-review, reports to channel on slack-main, with the
+// valid corpus' second Binding in another namespace: payments/chat-only, which names holderChannel. The source serves both connections.
+func reportCorpus(t *testing.T, channel, holderChannel string) Corpus {
+	t.Helper()
+	docs := append(Valid(t), Webhook(t)...)
+	edit := func(i int, from, to string) {
+		if !strings.Contains(docs[i], from) {
+			t.Fatalf("the corpus is stale: document %d has no %q", i, from)
+		}
+		docs[i] = strings.Replace(docs[i], from, to, 1)
+	}
+	edit(3, "namespace: sre }", "namespace: payments }")
+	edit(3, "channel: G0123456789", "channel: "+holderChannel)
+	edit(5, "    triggers:\n", "    report: {connectionRef: {namespace: agent-kourier-system, name: slack-main}, channel: "+channel+"}\n    triggers:\n")
+	return Corpus{Name: "report", Docs: docs, Namespaces: []string{ConnectionNamespace},
+		Connection: v1alpha1.ObjectRef{Namespace: ConnectionNamespace, Name: WebhookConnectionName}}
+}
+
+// reportHeld is the problem of sre/pr-review when payments/chat-only holds the channel G0123456789 that it reports to.
+const reportHeld = "spec.chat.report.channel: G0123456789 on ChatConnection agent-kourier-system/slack-main is already bound by Binding payments/chat-only"
+
+// A reportCase is a channel that a webhook Binding, sre/pr-review, reports to, with who else names it. sre/sre-alerts holds C0123456789,
+// and payments/chat-only holds G0123456789.
+type reportCase struct {
+	name, channel string
+	edit          func(docs []string) []string // a further change to the documents of reportCorpus; nil for none
+	served        []string                     // the Bindings that resolving object by object serves
+	rejected      []string                     // "namespace/name reason" of those it leaves out
+	problem       string                       // what strict resolution refuses the config with; empty if it takes it
+}
+
+var reportCases = []reportCase{
+	{"a channel that no Binding holds", "C0RUNS", nil, []string{"payments/chat-only", "sre/pr-review", "sre/sre-alerts"}, nil, ""},
+	{"a channel that a Binding of its own namespace holds", "C0123456789", nil, []string{"payments/chat-only", "sre/pr-review", "sre/sre-alerts"}, nil, ""},
+	{"a channel that a Binding of another namespace holds", "G0123456789", nil, []string{"payments/chat-only", "sre/sre-alerts"},
+		[]string{"sre/pr-review ChannelConflict"}, reportHeld},
+	{"a channel that another Binding reports to", "C0RUNS", func(docs []string) []string {
+		return append(docs, strings.Replace(strings.Replace(docs[5], "name: pr-review,", "name: second,", 1), "channel: acme/widgets", "channel: acme/gadgets", 1))
+	}, []string{"payments/chat-only", "sre/pr-review", "sre/second", "sre/sre-alerts"}, nil, ""},
+	{"a channel whose Binding in another namespace is itself refused", "G0123456789", func(docs []string) []string {
+		docs[3] = strings.Replace(docs[3], "name: kagent-pilot", "name: nope", 1)
+		return docs
+	}, []string{"sre/pr-review", "sre/sre-alerts"}, []string{"payments/chat-only BackendNotFound"},
+		"spec.agent.backendRef: AgentBackend agent-kourier-system/nope not found"},
+}
+
+// reportChannel: a report goes to a channel that no Binding of another namespace holds, and the Binding is refused otherwise, in the same
+// words on either route. The files refuse the whole config for it. The holder keeps its channel in every case.
+func reportChannel(t *testing.T, f Factory, c reportCase) {
+	corpus := reportCorpus(t, c.channel, "G0123456789")
+	if c.edit != nil {
+		corpus.Docs = c.edit(corpus.Docs)
+	}
+	src := f(t, corpus)
+
+	strict, _ := read(t, src)
+	got := routingStrict(t, strict)
+	switch {
+	case c.problem == "":
+		if n := strings.Count(got, "\n"); n != len(c.served) || strings.HasPrefix(got, "error:") {
+			t.Errorf("strict resolution = %q; want it to serve %v", got, c.served)
+		}
+	case !strings.HasPrefix(got, "error:") || !strings.Contains(got, c.problem):
+		t.Errorf("strict resolution = %q; want the problem %q", got, c.problem)
+	case c.problem != reportHeld && strings.Contains(got, "spec.chat.report"):
+		t.Errorf("strict resolution = %q; want no problem with the report", got)
+	}
+
+	partial, _ := read(t, src)
+	snap, rejections := config.ResolvePartial(partial)
+	var served, rejected []string
+	for _, rb := range snap.Bindings() {
+		served = append(served, rb.Binding.Namespace+"/"+rb.Binding.Name)
+	}
+	for _, r := range rejections {
+		rejected = append(rejected, fmt.Sprintf("%s/%s %s", r.Namespace, r.Name, r.Reason))
+		if !strings.Contains(r.Message, c.problem) {
+			t.Errorf("the rejection of %s/%s says %q; want %q", r.Namespace, r.Name, r.Message, c.problem)
+		}
+	}
+	if !slices.Equal(served, c.served) || !slices.Equal(rejected, c.rejected) {
+		t.Errorf("served %v, rejected %v; want %v and %v", served, rejected, c.served, c.rejected)
+	}
+	if rb, ok := snap.BindingForChannel(ConnectionNamespace, ConnectionName, "C0123456789"); !ok || rb.Binding.Name != "sre-alerts" {
+		t.Errorf("C0123456789 is held by %+v, %v; want sre/sre-alerts", rb.Binding, ok)
+	}
+}
+
+// reportChannelTaken: a Binding reports to a channel that nobody holds, and an edit then puts another namespace's Binding on it. The
+// custom resources serve the new holder and stop serving the Binding that reports, with the reason, though it has not changed and was
+// served before. The files refuse the edit and serve the config before it, in which the channel has no holder.
+func reportChannelTaken(t *testing.T, opts Options) {
+	before, after := reportCorpus(t, "C0RUNS", "G0123456789"), reportCorpus(t, "C0RUNS", "C0RUNS")
+	src, change := opts.Edit(t, before)
+	first, _ := read(t, src)
+	errs := make(chan error, 16)
+	rl := config.NewReloader(config.ReloaderConfig{
+		Source: src, Secrets: config.PresentSecrets(first), PollInterval: 10 * time.Millisecond, PerObject: opts.PerObject,
+		Logger: slog.New(slog.DiscardHandler), OnError: func(err error) {
+			select {
+			case errs <- err:
+			default:
+			}
+		},
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(func() { cancel(); rl.Wait() })
+	if err := rl.Start(ctx); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	reports := func() bool { _, ok := rl.Current().Binding("sre", "pr-review"); return ok }
+	holder := func() string {
+		rb, ok := rl.Current().BindingForChannel(ConnectionNamespace, ConnectionName, "C0RUNS")
+		if !ok {
+			return ""
+		}
+		return rb.Binding.Namespace + "/" + rb.Binding.Name
+	}
+	if !reports() || holder() != "" {
+		t.Fatalf("before the edit: sre/pr-review served = %v, C0RUNS held by %q; want it served and the channel held by nobody", reports(), holder())
+	}
+
+	const problem = "spec.chat.report.channel: C0RUNS on ChatConnection agent-kourier-system/slack-main is already bound by Binding payments/chat-only"
+	change(after.Docs)
+	if !opts.PerObject {
+		select {
+		case err := <-errs:
+			if !strings.Contains(err.Error(), problem) {
+				t.Errorf("the reload failed with %v; want the problem %q", err, problem)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("the reload did not fail within 5s")
+		}
+		if !reports() || holder() != "" {
+			t.Errorf("after the edit: sre/pr-review served = %v, C0RUNS held by %q; want the config before it", reports(), holder())
+		}
+		return
+	}
+	testutil.Eventually(t, "payments/chat-only holds C0RUNS", func() bool { return holder() == "payments/chat-only" },
+		testutil.Within(5*time.Second), testutil.Every(10*time.Millisecond))
+	if reports() {
+		t.Error("sre/pr-review is still served; want it refused once another namespace's Binding holds the channel it reports to")
+	}
+	rejections := rl.Report().Rejections
+	if len(rejections) != 1 || rejections[0].Name != "pr-review" || rejections[0].Reason != config.ReasonChannelConflict ||
+		rejections[0].Served != 0 || rejections[0].Message != problem {
+		t.Errorf("rejections = %+v; want sre/pr-review alone, not served, with %q", rejections, problem)
+	}
+}
+
 func crossObject(t *testing.T, f Factory, base Corpus) {
 	for _, c := range crossCases {
 		t.Run(c.name, func(t *testing.T) {
 			docs, conn := Valid(t), base.Connection
 			if strings.HasPrefix(c.file, "webhook/") {
 				// The webhook connection is the one a source that serves one connection serves, so that it reads the webhook Binding.
-				docs, conn = append(docs, webhookDocs(t)...), v1alpha1.ObjectRef{Namespace: ConnectionNamespace, Name: webhookConnectionName}
+				docs, conn = append(docs, Webhook(t)...), v1alpha1.ObjectRef{Namespace: ConnectionNamespace, Name: WebhookConnectionName}
 			}
 			i := map[string]int{"agentbackend.yaml": 0, "chatconnection.yaml": 1, "binding.yaml": 2, "binding-minimal.yaml": 3, "webhook/connection.yaml": 4, "webhook/binding.yaml": 5}[c.file]
 			if !strings.Contains(docs[i], c.from) {

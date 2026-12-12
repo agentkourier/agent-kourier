@@ -2074,12 +2074,29 @@ func TestADateTheWriterGaveIsKeptWhileTheCacheIsBehind(t *testing.T) {
 }
 
 // A ChannelConflict whose message no longer has the words that name the winner is not shown whole: the writer cannot tell which
-// namespace the winner is in, so it names none.
+// namespace the winner is in, so it names none. It still says which of the Binding's two channels it is of.
 func TestAChannelConflictFailsClosedWhenItsWordsMove(t *testing.T) {
-	got := ownNamespaceText(config.Rejection{Namespace: "team-a", Name: "alerts", Reason: config.ReasonChannelConflict,
-		Message: "spec.chat.channel: C1 is held by team-b/secret-project-payroll"})
-	if strings.Contains(got, "team-b") || strings.Contains(got, "payroll") || !strings.Contains(got, "already bound by another Binding") {
-		t.Errorf("message = %q, want one that names no Binding", got)
+	for _, path := range []string{"spec.chat.channel", "spec.chat.report.channel"} {
+		got := ownNamespaceText(config.Rejection{Namespace: "team-a", Name: "alerts", Reason: config.ReasonChannelConflict,
+			Message: path + ": C1 is held by team-b/secret-project-payroll"})
+		if want := path + ": the channel is already bound by another Binding"; got != want {
+			t.Errorf("message = %q, want %q, which names no Binding", got, want)
+		}
+	}
+}
+
+// What a Binding is told whose report goes to a channel that a Binding of another namespace holds: which channel it is, and not whose,
+// in the sentence that resolution really writes. The log and the report keep the name.
+func TestAReportsChannelConflictDoesNotNameTheHolder(t *testing.T) {
+	set := reportSet(reportHolder("team-b", "secret-project-payroll"))
+	_, rejected := config.ResolvePartial(set)
+	if len(rejected) != 1 || rejected[0].Name != "pr-review" || !strings.Contains(rejected[0].Message, "team-b/secret-project-payroll") {
+		t.Fatalf("rejections = %+v; want sre/pr-review's alone, naming the holder for the log", rejected)
+	}
+	got := acceptedCondition(rejected, 3)
+	want := "spec.chat.report.channel: C0RUNS on ChatConnection team-a/slack is already bound by a Binding in another namespace"
+	if got.Status != metav1.ConditionFalse || got.Reason != string(config.ReasonChannelConflict) || got.Message != want {
+		t.Errorf("Accepted = %s/%s %q; want False/ChannelConflict %q", got.Status, got.Reason, got.Message, want)
 	}
 }
 
