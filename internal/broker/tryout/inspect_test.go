@@ -3,6 +3,8 @@ package tryout_test
 import (
 	"errors"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/agentkourier/agent-kourier/internal/broker/tryout"
@@ -48,6 +50,39 @@ func TestInspect(t *testing.T) {
 	var ie *tryout.InputError
 	if !errors.As(err, &ie) || len(ie.Problems) != 1 || ie.Problems[0].File != "z.yaml" {
 		t.Errorf("Inspect of a config that does not load = %v; want its problem", err)
+	}
+}
+
+// A Binding that the broker serves without its report, since a Binding of another namespace holds the report's channel, is one that try
+// runs and does not call refused. The report's notes say that its reports would not be posted.
+func TestABindingWhoseReportIsWithheldCanBeTried(t *testing.T) {
+	files := append(prefixed("github-", configFiles(t, githubRecipe)), prefixed("sre-", configFiles(t, sreRecipe))...)
+	edit := func(name, from, to string) {
+		i := slices.IndexFunc(files, func(f config.File) bool { return f.Name == name })
+		if i < 0 || !strings.Contains(string(files[i].Data), from) {
+			t.Fatalf("%s is not there, or has no %q", name, from)
+		}
+		files[i].Data = []byte(strings.Replace(string(files[i].Data), from, to, 1))
+	}
+	edit("github-binding.yaml", "    output: none\n", "    output: none\n    report: {connectionRef: {namespace: agent-kourier, name: slack}, channel: CREPLACESRE}\n")
+	edit("sre-chatconnection.yaml", "  platform: slack\n", "  platform: slack\n  allowedNamespaces: [acme-webhooks]\n")
+
+	got, err := tryout.Inspect(t.Context(), files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range got.Bindings {
+		if b.Rejected != nil {
+			t.Errorf("Inspect calls %s refused: %+v", b.Name, b.Rejected)
+		}
+	}
+	r, err := tryout.Run(t.Context(), tryout.RunRequest{Config: files, Binding: "acme-webhooks/github-reviews", Input: body(t, "pr.json", eventHeader...)})
+	if err != nil || r.Outcome.Word != "matched" {
+		t.Fatalf("Run = %+v, %v; want the event matched", r, err)
+	}
+	const note = "the Binding's reports would not be posted: spec.chat.report.channel: CREPLACESRE on ChatConnection agent-kourier/slack is already bound by Binding agent-kourier/sre-triage"
+	if !slices.Contains(r.Notes, note) {
+		t.Errorf("notes = %q; want one that says %q", r.Notes, note)
 	}
 }
 

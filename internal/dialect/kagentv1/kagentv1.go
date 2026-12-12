@@ -51,7 +51,7 @@ func (*Dialect) Endpoint(backend *v1alpha1.AgentBackend, agent v1alpha1.AgentRef
 	case len(validation.IsDNS1123Label(agent.Namespace)) > 0 || len(validation.IsDNS1123Subdomain(agent.Name)) > 0:
 		return "", fmt.Errorf("agent %q in namespace %q is not a valid resource name", agent.Name, agent.Namespace)
 	}
-	return u.JoinPath("agents", agent.Namespace, agent.Name).String(), nil
+	return u.JoinPath("agents", agent.Namespace, agent.Name).String(), nil //nolint:gosec // G125: the case above refuses a namespace or name that is not a DNS-1123 label or subdomain, so neither holds a slash or ..
 }
 
 // Authenticate sets Authorization: Bearer when creds has a token, and otherwise X-User-Id,

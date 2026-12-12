@@ -1664,3 +1664,89 @@ spec:
     connectionRef: {name: slack}
     channel: C0123456789
     output: none
+---
+# rule: binding/spec.chat.report: with output live
+# want: spec.chat.report: is taken only with output none
+# schema: refuses
+apiVersion: agentkourier.dev/v1alpha1
+kind: Binding
+metadata: {name: alerts, namespace: sre}
+spec:
+  agent: {backendRef: {name: kagent}, name: k8s-agent, namespace: kagent}
+  identity: {userId: agent-kourier-sre}
+  chat:
+    connectionRef: {name: slack}
+    channel: C0123456789
+    output: live
+    report: {connectionRef: {name: slack}, channel: C0123456789}
+---
+# rule: binding/spec.chat.report: with no output, which defaults to live
+# want: spec.chat.report: is taken only with output none
+# schema: refuses
+apiVersion: agentkourier.dev/v1alpha1
+kind: Binding
+metadata: {name: alerts, namespace: sre}
+spec:
+  agent: {backendRef: {name: kagent}, name: k8s-agent, namespace: kagent}
+  identity: {userId: agent-kourier-sre}
+  chat:
+    connectionRef: {name: slack}
+    channel: C0123456789
+    report: {connectionRef: {name: slack}, channel: C0123456789}
+---
+# rule: binding/spec.chat.report.channel: a channel's name
+# want: spec.chat.report.channel: invalid channel "run-endings"
+# schema: refuses
+apiVersion: agentkourier.dev/v1alpha1
+kind: Binding
+metadata: {name: pr-review, namespace: sre}
+spec:
+  agent: {backendRef: {name: kagent}, name: pr-reviewer, namespace: kagent}
+  identity: {userId: agent-kourier-pr-review}
+  chat:
+    connectionRef: {name: github}
+    channel: acme/widgets
+    output: none
+    report: {connectionRef: {name: slack}, channel: run-endings}
+    triggers:
+      - type: webhookEvent
+        limits: {rateLimit: {maxRuns: 20, per: 1h, maxConcurrent: 2}, maxRunsPerDay: 100}
+        promptTemplate: "Review {{ .Channel }}."
+---
+# rule: binding/spec.chat.report.channel: longer than a Slack ID
+# want: spec.chat.report.channel: is 33 bytes, longer than the 32 byte limit
+# schema: refuses
+apiVersion: agentkourier.dev/v1alpha1
+kind: Binding
+metadata: {name: pr-review, namespace: sre}
+spec:
+  agent: {backendRef: {name: kagent}, name: pr-reviewer, namespace: kagent}
+  identity: {userId: agent-kourier-pr-review}
+  chat:
+    connectionRef: {name: github}
+    channel: acme/widgets
+    output: none
+    report: {connectionRef: {name: slack}, channel: C00000000000000000000000000000000}
+    triggers:
+      - type: webhookEvent
+        limits: {rateLimit: {maxRuns: 20, per: 1h, maxConcurrent: 2}, maxRunsPerDay: 100}
+        promptTemplate: "Review {{ .Channel }}."
+---
+# rule: binding/spec.chat.report.connectionRef.name: required
+# want: spec.chat.report.connectionRef.name: required
+# schema: refuses
+apiVersion: agentkourier.dev/v1alpha1
+kind: Binding
+metadata: {name: pr-review, namespace: sre}
+spec:
+  agent: {backendRef: {name: kagent}, name: pr-reviewer, namespace: kagent}
+  identity: {userId: agent-kourier-pr-review}
+  chat:
+    connectionRef: {name: github}
+    channel: acme/widgets
+    output: none
+    report: {connectionRef: {namespace: sre}, channel: C0123456789}
+    triggers:
+      - type: webhookEvent
+        limits: {rateLimit: {maxRuns: 20, per: 1h, maxConcurrent: 2}, maxRunsPerDay: 100}
+        promptTemplate: "Review {{ .Channel }}."

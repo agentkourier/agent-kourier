@@ -1631,3 +1631,29 @@ spec:
   chat:
     connectionRef: {name: edges-teams}
     channel: "19:a1b2c3d4e5f6@thread.skype"
+---
+# A webhook Binding that reports each turn's ending to a Slack channel: output none, a connection in another namespace, a private
+# channel's G ID at the 32-byte cap.
+apiVersion: agentkourier.dev/v1alpha1
+kind: Binding
+metadata:
+  name: edges-webhook-report
+  namespace: sre
+spec:
+  agent:
+    backendRef: {name: kagent}
+    name: pr-reviewer
+    namespace: kagent
+  identity:
+    userId: agent-kourier-pr-review
+  chat:
+    connectionRef: {name: github}
+    channel: acme/widgets
+    output: none
+    report:
+      connectionRef: {namespace: agent-kourier-system, name: slack-main}
+      channel: G0000000000000000000000000000000
+    triggers:
+      - type: webhookEvent
+        limits: {rateLimit: {maxRuns: 20, per: 1h, maxConcurrent: 2}, maxRunsPerDay: 100}
+        promptTemplate: "Review {{ .Channel }}."

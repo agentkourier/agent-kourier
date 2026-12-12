@@ -187,7 +187,7 @@ func (s *Sink) QueueNotice(ctx context.Context, key session.Key, n session.Notic
 			_, err = s.queue.EnqueueReaction(ctx, r)
 		}
 	} else {
-		text, ok := noticeText(n.Kind)
+		text, ok := NoticeText(n.Kind)
 		if !ok { // a kind nobody wrote wording for
 			s.log.WarnContext(ctx, "live: a notice of a kind with no wording was dropped", "kind", n.Kind, "channel", key.Channel)
 			return nil
@@ -208,9 +208,10 @@ func (s *Sink) QueueNotice(ctx context.Context, key session.Key, n session.Notic
 	return err
 }
 
-// noticeText is what a notice of the kind says, which Agent Kourier wrote; a notice's Detail is added after
-// it. There is none for a kind that is not a message.
-func noticeText(kind session.NoticeKind) (string, bool) {
+// NoticeText is what a notice of the kind says, which Agent Kourier wrote; a notice's Detail is added after
+// it (render.Notice). There is none for a kind that is not a message. A turn's report says the same of a turn that
+// ended with no text.
+func NoticeText(kind session.NoticeKind) (string, bool) {
 	switch kind {
 	case session.NoticeRetrying:
 		return "I can't reach the agent right now, and I'm trying again.", true
