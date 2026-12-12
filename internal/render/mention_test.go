@@ -278,20 +278,45 @@ func TestMentionsIn(t *testing.T) {
 	}
 }
 
+// The prompt names the declared people and the cap: the agent learns which names notify, and that names past the cap
+// in one turn notify nobody. A Binding with no people, or a cap that notifies nobody, adds nothing.
 func TestMentionPrompt(t *testing.T) {
-	if got := render.MentionPrompt(nil); got != "" {
-		t.Errorf("MentionPrompt(nil) = %q, want nothing: a Binding with no mentions adds nothing to a prompt", got)
-	}
-	got := render.MentionPrompt(declared)
-	for _, want := range []string{"@name", "payments-owner, sam, lee", "No other name notifies anyone"} {
-		if !strings.Contains(got, want) {
-			t.Errorf("MentionPrompt = %q, want it to say %q", got, want)
-		}
-	}
-	for _, leak := range []string{"U0SAM", "U0PAYMENTS"} { // the agent has no use for an ID, and never supplies one
-		if strings.Contains(got, leak) {
-			t.Errorf("MentionPrompt = %q, which holds the user ID %s", got, leak)
-		}
+	for _, tc := range []struct {
+		name     string
+		declared []v1alpha1.ChatMention
+		limit    int
+		want     []string // each in the prompt; none means the prompt is empty
+	}{
+		{"no people", nil, 2, nil},
+		{"the default cap", declared, 2, []string{"@name", "payments-owner, sam, lee", "No other name notifies anyone",
+			"Each turn notifies at most 2 people; names after them notify nobody."}},
+		{"a cap of one", declared, 1, []string{"Each turn notifies at most 1 person; names after that one notify nobody."}},
+		{"the highest cap", declared, 10, []string{"Each turn notifies at most 10 people; names after them notify nobody."}},
+		// Validation refuses 0, and Mentions with a cap of 0 notifies nobody: naming people would tell the agent wrong.
+		{"a cap of none", declared, 0, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := render.MentionPrompt(tc.declared, tc.limit)
+			if len(tc.want) == 0 {
+				if got != "" {
+					t.Errorf("MentionPrompt = %q, want nothing", got)
+				}
+				return
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(got, want) {
+					t.Errorf("MentionPrompt = %q, want it to say %q", got, want)
+				}
+			}
+			if !strings.HasSuffix(got, tc.want[len(tc.want)-1]) {
+				t.Errorf("MentionPrompt = %q, want it to end with the cap", got)
+			}
+			for _, leak := range []string{"U0SAM", "U0PAYMENTS"} { // the agent has no use for an ID, and never supplies one
+				if strings.Contains(got, leak) {
+					t.Errorf("MentionPrompt = %q, which holds the user ID %s", got, leak)
+				}
+			}
+		})
 	}
 }
 

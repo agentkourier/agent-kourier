@@ -426,7 +426,8 @@ func TestBackendCarriesThreadReplies(t *testing.T) {
 	}
 }
 
-// The people a Binding declares reach the session, with the line that tells the agent their names. A Binding with none adds nothing to the prompt.
+// The people a Binding declares reach the session, with the line that tells the agent their names and the Binding's cap. A Binding with
+// none adds nothing to the prompt.
 func TestBackendCarriesTheBindingsMentions(t *testing.T) {
 	f := newFixture(t)
 	snap := snapshot(t, f.url, v1alpha1.DialectKagentV1, time.Hour)
@@ -449,8 +450,8 @@ func TestBackendCarriesTheBindingsMentions(t *testing.T) {
 	if !slices.Equal(be.Mentions, people) || be.MaxMentions != 3 {
 		t.Errorf("Backend = %v, at most %d; want the Binding's %v, at most 3", be.Mentions, be.MaxMentions, people)
 	}
-	if be.MentionPrompt != render.MentionPrompt(people) {
-		t.Errorf("MentionPrompt = %q, want what render.MentionPrompt makes of the Binding's people", be.MentionPrompt)
+	if be.MentionPrompt != render.MentionPrompt(people, 3) || !strings.Contains(be.MentionPrompt, "at most 3 people") {
+		t.Errorf("MentionPrompt = %q, want what render.MentionPrompt makes of the Binding's people and its cap of 3", be.MentionPrompt)
 	}
 	ib, err := f.b.Binding("sre/oncall")
 	if err != nil {

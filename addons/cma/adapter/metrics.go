@@ -8,13 +8,14 @@ import (
 	"github.com/agentkourier/agent-kourier/addons/kit/telemetry"
 )
 
-// turnTimeout is a turn that ran past its agent's time limit, or waited ToolResultTimeout for a sandbox tool's result,
-// or for the session to resume after an ignored requires_action idle that came straight after that result; and
-// turnBudgetReached is a turn whose session reached its budget, its agent's spend limit. Both are outcomes of
-// agentkourier_cma_turns_total that only this adapter has, and fail the turn's span.
+// turnTimeout is a turn that waited ToolResultTimeout for a sandbox tool's result, or for the session to resume after an
+// ignored requires_action idle that came straight after that result; turnTimeLimitReached is a turn that ran past its
+// agent's time limit; and turnBudgetReached is a turn whose session reached its budget, its agent's spend limit. All
+// three are outcomes of agentkourier_cma_turns_total that only this adapter has, and fail the turn's span.
 const (
-	turnTimeout       telemetry.TurnOutcome = "timeout"
-	turnBudgetReached telemetry.TurnOutcome = "budget_reached"
+	turnTimeout          telemetry.TurnOutcome = "timeout"
+	turnTimeLimitReached telemetry.TurnOutcome = "time_limit_reached"
+	turnBudgetReached    telemetry.TurnOutcome = "budget_reached"
 )
 
 // TelemetrySpec names the adapter's telemetry: metrics agentkourier_cma_*, spans agentkourier.cma.* (a call to the
@@ -24,10 +25,10 @@ func TelemetrySpec() telemetry.Spec {
 	return telemetry.Spec{
 		Name:            "cma",
 		Calls:           "backend",
-		TurnsHelp:       "Turns of a CMA session the adapter ran, by how they ended: completed, input_required (paused on a tool approval), failed, canceled, timeout (past the agent's turn time limit, or no session event for TOOL_RESULT_TIMEOUT while the turn waited on a sandbox tool's result, or on the session to resume after a requires_action idle that came straight after one), budget_reached (the session reached its budget, the agent's turn spend limit) or interrupted (failed by the leader after a restart or a takeover).",
+		TurnsHelp:       "Turns of a CMA session the adapter ran, by how they ended: completed, input_required (paused on a tool approval), failed, canceled, timeout (no session event for TOOL_RESULT_TIMEOUT while the turn waited on a sandbox tool's result, or on the session to resume after a requires_action idle that came straight after one), time_limit_reached (past the agent's turn time limit), budget_reached (the session reached its budget, the agent's turn spend limit) or interrupted (failed by the leader after a restart or a takeover).",
 		OperationHelp:   "Duration of the adapter's calls to the Managed Agents API (create_session, stream (opening it), send, list_sessions, archive; get_session and update_session, which read and set a session's budget for turn limits; and, for the agents it defines, create_agent, update_agent, list_agents, archive_agent), by outcome: success, cancelled, timeout, the HTTP status the API answered, or error.",
 		AuthRefusedHelp: "A2A requests the caller check refused (401), by reason: missing (no token in the header) or invalid (not an accepted token, or an Authorization header that is not Bearer).",
-		ErrorTurns:      []telemetry.TurnOutcome{turnTimeout, turnBudgetReached},
+		ErrorTurns:      []telemetry.TurnOutcome{turnTimeout, turnTimeLimitReached, turnBudgetReached},
 	}
 }
 

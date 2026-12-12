@@ -703,7 +703,8 @@ Hostile text can still steer a model, so two things are worth knowing about what
 
     The set of people
     is fixed in config, and `chat.maxMentionsPerTurn` caps how many one turn notifies across its reply and any delivered
-    question prompts. That cap is per turn and nothing here limits mentions across
+    question prompts. The agent is told the names and the cap in its session's first prompt, and hostile text can still
+    spend the cap on the wrong people. That cap is per turn and nothing here limits mentions across
     turns, so an alert that keeps firing can notify the same person once for each turn its trigger's limits allow. A Binding with no
     `chat.mentions` has none of this.
 

@@ -565,8 +565,8 @@ type ChatBinding struct {
 	// +listMapKey=name
 	// +optional
 	Mentions []ChatMention `json:"mentions,omitempty"`
-	// MaxMentionsPerTurn is the most people one turn mentions, at most 10; the people after them are not mentioned. It defaults to 2.
-	// 0 is refused: to notify nobody, leave mentions empty.
+	// MaxMentionsPerTurn is the most people one turn mentions, at most 10; the people after them are not mentioned. The line that
+	// tells the agent the names it may use tells it this cap too. It defaults to 2. 0 is refused: to notify nobody, leave mentions empty.
 	// +kubebuilder:validation:Minimum=1
 	// +kubebuilder:validation:Maximum=10
 	// +kubebuilder:default=2

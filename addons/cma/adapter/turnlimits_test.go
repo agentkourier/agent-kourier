@@ -414,15 +414,16 @@ func TestNoLimitsChangeNothing(t *testing.T) {
 	}
 }
 
-// A turn that runs past its time limit is interrupted and fails with the code timeout, even while the session sends
-// events: no event resets the limit. The session stays, and its next turn starts as usual.
+// A turn that runs past its time limit is interrupted and fails with the code timeout, which selects Agent Kourier's
+// timeout notice, and the limit timeout, which counts the turn time_limit_reached rather than as a stall, even while
+// the session sends events: no event resets the limit. The session stays, and its next turn starts as usual.
 func TestTurnPastItsLimitIsInterrupted(t *testing.T) {
 	fake := newFake(nil)
 	stop := make(chan struct{})
 	t.Cleanup(func() { close(stop) })
 	fake.respond = func(session string, out Outbound) []Event {
 		switch {
-		case out.Message != nil && *out.Message == "busy":
+		case out.Message != nil && strings.HasPrefix(*out.Message, "busy"): // a fresh session's first message ends with its limits
 			go func() {
 				for {
 					select {
@@ -450,16 +451,22 @@ func TestTurnPastItsLimitIsInterrupted(t *testing.T) {
 	if msg := statusText(task); msg != "The agent ran past its turn limit of 200ms, so the adapter interrupted it." {
 		t.Errorf("status message = %q, want it to name the limit", msg)
 	}
-	if code := task.Status.Message.Metadata["code"]; code != "timeout" {
-		t.Errorf("status metadata code = %v, want timeout", code)
+	if md := task.Status.Message.Metadata; md["code"] != "timeout" || md["limit"] != "timeout" {
+		t.Errorf("status metadata = %v, want the code timeout and the limit timeout", md)
 	}
 	if !interrupted(fake) {
 		t.Error("the session was not interrupted")
 	}
-	if got := exec.FailedOutcome(task.Status); got != turnTimeout {
-		t.Errorf("outcome = %q, want %q", got, turnTimeout)
+	if got := exec.FailedOutcome(task.Status); got != turnTimeLimitReached {
+		t.Errorf("outcome = %q, want %q", got, turnTimeLimitReached)
 	}
-	wantSeries(t, tel, map[string]string{`agentkourier_cma_agent_turns_total{agent="legacy",outcome="timeout"}`: "1"})
+	wantSeries(t, tel, map[string]string{
+		`agentkourier_cma_turns_total{outcome="time_limit_reached"}`:                      "1",
+		`agentkourier_cma_agent_turns_total{agent="legacy",outcome="time_limit_reached"}`: "1",
+	})
+	if got := series(t, tel, `agentkourier_cma_turns_total{outcome="timeout"}`); got != "" {
+		t.Errorf("turns counted timeout = %s, want none: that outcome is a stall's", got)
+	}
 	if next, _ := turn(t, h, userText(task.ContextID, "again")); next.Status.State != a2a.TaskStateCompleted {
 		t.Fatalf("the next turn = %s (%q), want completed", next.Status.State, statusText(next))
 	}
