@@ -104,8 +104,12 @@ Binding whose broken reference heals.
 
 **A report holds no channel.** A webhook Binding's [`chat.report`](../how-to/receive-webhooks.md#report-each-turns-ending-to-slack)
 posts in a channel without holding it, so it never takes one from a Binding. If a Binding of another namespace holds the channel, or
-takes it later, the Binding that reports is refused with `ChannelConflict`, and age does not count. A Binding that is itself refused
-holds no channel and keeps no report out. Once it is fixed it holds the channel again, and the report is refused.
+takes it later, the Binding that reports is refused with `ChannelConflict`, and age does not count.
+
+A Binding that is dropped from routing holds no channel and keeps no report out. Once it is fixed it holds the channel again, and the
+report is refused. These still hold theirs: a Binding whose new generation is refused while its last good one is served, a deleted
+Binding that is held with the broker's own ChatConnection, and a Binding on a connection that the broker does not run because an
+older one uses the same app.
 
 A reply in a thread that the displaced Binding started, or one already queued, gets "This thread's agent is no longer set up, so I can't pass your messages on." A new mention in the channel is answered by the Binding that holds it now.
 

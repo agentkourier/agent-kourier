@@ -55,6 +55,18 @@ They filter noise and control no access, and a zero-width character inside a wor
 Bindings are namespaced, and shared resources list the namespaces allowed to refer to them in `allowedNamespaces`. A
 team's identity token Secret lives in its own namespace.
 
+**A shared Slack connection lets one namespace stop another's webhook Binding.** A Binding's
+[`chat.report`](../how-to/receive-webhooks.md#report-each-turns-ending-to-slack) may not post in a channel that a Binding of another
+namespace holds on that connection, and the Binding that reports is always the one refused, whichever is the older. So on custom
+resources, whoever may write a Binding in any namespace the connection's `allowedNamespaces` lists can take the channel your Binding
+reports to, and your Binding is no longer served, its deliveries included. Its status says `ChannelConflict`.
+
+To prevent it, hold the channel first with a Binding of your own namespace on the same connection. While that one is served, a
+younger Binding cannot take the channel. An older one that is edited onto it can, since
+[age decides who holds a channel](config-routes.md#who-holds-a-channel), so list in `allowedNamespaces` only namespaces you trust
+with this, or report through a Slack connection of your own. With files a reload with a channel conflict is refused whole, and the
+broker keeps the config it had.
+
 ## Why kagent needs a front door
 
 kagent's controller port (8083) trusts identity without verifying it:

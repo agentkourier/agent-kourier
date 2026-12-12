@@ -356,6 +356,15 @@ What the Binding needs:
   Binding that reports stops being served at that reload. A turn that ends after it is not reported. A report already queued is
   still posted. A channel that nobody holds, or that a Binding of the same namespace holds, takes the reports of any number of
   Bindings.
+
+    So on a Slack connection that several namespaces may use, a Binding of any of them that takes your report's channel stops your
+    Binding, its deliveries included. To prevent that, hold the channel first: make a Binding on it, on the same Slack connection, in
+    the namespace of the Binding that reports. While it is served, a younger Binding cannot take the channel from it, and your reports
+    go on. One that is older than it and is edited onto the channel still can
+    ([Who holds a channel](../explanation/config-routes.md#who-holds-a-channel)). It answers mentions in the channel as any Binding
+    does, unless its `triggers` leave out `mention`.
+
+    With files no single Binding is stopped. A reload with a channel conflict is refused whole, and the broker keeps the config it had.
 - The custom resources. A broker that reads its config from files serves one ChatConnection, the webhook connection or a Slack one,
   never both, so a Binding there cannot report.
 - The Slack app in the channel: send `/invite @<the app's name>` in it, as for any channel a Binding uses
