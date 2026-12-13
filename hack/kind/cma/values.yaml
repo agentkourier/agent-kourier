@@ -42,3 +42,5 @@ addons:
             mcpServerHosts: [mcp.kind.example]
           agentReferences:
             models: [claude-kind-model]
+          # Its referenced agents run in an Environment of its own namespace (run.sh steps 11 and 15).
+          ownEnvironmentRefs: true

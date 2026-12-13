@@ -58,7 +58,7 @@ egress:
 {{- range $ns, $entry := $cma.managedAgents.allowlist -}}
 {{- range $i, $ref := ($entry | default dict).environmentRefs -}}
 {{- if eq (toString $ref.namespace) $ns -}}
-{{- fail (printf "addons.cma.managedAgents.allowlist.%s.environmentRefs entry %d names %s, the entry's own namespace: a namespace writes the external names of its own Environments, so the add-on refuses to grant one by name. Remove the entry" $ns (add1 $i) $ns) -}}
+{{- fail (printf "addons.cma.managedAgents.allowlist.%s.environmentRefs entry %d names %s, the entry's own namespace: a namespace writes the external names of its own Environments, so the add-on refuses to grant one by name. Remove the entry, and set ownEnvironmentRefs: true to let the namespace reference its own Environments" $ns (add1 $i) $ns) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

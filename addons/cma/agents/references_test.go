@@ -19,6 +19,12 @@ const referencesAllowlist = `{"team-a": {"agentIds": ["agent_a1", "agent_listed"
 	"team-b": {"agentIds": ["agent_b"], "environmentIds": ["env_b"], "agentReferences": {"models": ["claude-opus-5-5"]}},
 	"team-c": {"agentIds": ["agent_c"], "environmentIds": ["env_c"]}}`
 
+// ownEnvironments is allow, an allowlist that names team-a, with team-a let reference the Environments of its own namespace.
+// A test whose agent references one says so with it.
+func ownEnvironments(allow string) string {
+	return strings.Replace(allow, `"team-a": {`, `"team-a": {"ownEnvironmentRefs": true, `, 1)
+}
+
 // refSpec is a valid spec that references the Agent agent, and the Environment environment: "<name>", or
 // "<namespace>/<name>". One that starts with agent_ or env_ is named by its ID instead.
 func refSpec(agent, environment string) map[string]any {
@@ -54,7 +60,8 @@ func readView(kind *providerKind, objs ...managedObject) kindView {
 // refused with a reason, and a message that names the field and the object and never an ID or who holds it. held tells
 // the refusals that only a want of reading makes.
 func TestReferencesResolve(t *testing.T) {
-	allow := allowlist(t, referencesAllowlist).Current()
+	allow, allowOwn := allowlist(t, referencesAllowlist).Current(), allowlist(t, ownEnvironments(referencesAllowlist)).Current()
+	const ownRefused = "does not let this namespace reference its own Environments (spec.environmentRef)."
 	kinds := newProvider(nil, nil, nil)
 	claim := func(kind store.ClaimKind, id, ns string) store.Claim {
 		return store.Claim{Kind: kind, ID: id, Namespace: ns}
@@ -92,16 +99,28 @@ func TestReferencesResolve(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name, ns, agent, environment string
+		own                          bool // team-a may reference its own Environments
 		change                       func(*references)
 		wantAgent, wantEnv           string
 		reason, text                 string
 		held                         bool
 	}{
-		{name: "claimed by the namespace", agent: "mine", environment: "mine", wantAgent: "agent_mine", wantEnv: "env_mine"},
+		{name: "claimed by the namespace", agent: "mine", environment: "mine", own: true, wantAgent: "agent_mine", wantEnv: "env_mine"},
 		{name: "claimed, and not Ready now", agent: "out", environment: "env_a", wantAgent: "agent_out", wantEnv: "env_a"},
-		{name: "its own namespace spelled out", agent: "agent_a1", environment: "team-a/mine", wantAgent: "agent_a1", wantEnv: "env_mine"},
+		{name: "its own namespace spelled out", agent: "agent_a1", environment: "team-a/mine", own: true, wantAgent: "agent_a1", wantEnv: "env_mine"},
+		{name: "an Environment of its own, with no right to", agent: "agent_a1", environment: "mine", reason: ReasonIDNotAllowed, text: ownRefused},
+		{name: "one of its own namespace spelled out, with no right to", agent: "agent_a1", environment: "team-a/mine", reason: ReasonIDNotAllowed, text: ownRefused},
+		{name: "one of its own whose ID the operator lists, with no right to", agent: "agent_a1", environment: "listed", reason: ReasonIDNotAllowed, text: ownRefused},
+		{name: "one of its own spelled out whose ID the operator lists, with no right to", agent: "agent_a1", environment: "team-a/listed", reason: ReasonIDNotAllowed, text: ownRefused},
+		{name: "one of its own with no right to says nothing of whether it exists", agent: "agent_a1", environment: "gone", reason: ReasonIDNotAllowed, text: ownRefused},
+		{name: "neither references nor its own Environments", ns: "team-c", agent: "mine", environment: "mine", reason: ReasonIDNotAllowed,
+			text: "does not let this namespace use agent references (spec.agentRef); reference its own Environments (spec.environmentRef)."},
+		{name: "the right to its own Environments gives no ID it does not hold", agent: "agent_a1", environment: "adopted", own: true,
+			reason: ReasonIDClaimed, text: "does not hold the ID of the object named by spec.environmentRef:"},
+		{name: "the right to its own Environments gives none of another namespace", agent: "agent_a1", environment: "platform/private", own: true,
+			reason: ReasonIDNotAllowed, text: "does not let this namespace reference the object named by spec.environmentRef."},
 		{name: "an Environment the operator grants needs no claim", agent: "agent_a1", environment: "platform/shared", wantAgent: "agent_a1", wantEnv: "env_platform"},
-		{name: "IDs the operator lists need no claim", agent: "listed", environment: "listed", wantAgent: "agent_listed", wantEnv: "env_a"},
+		{name: "IDs the operator lists need no claim", agent: "listed", environment: "listed", own: true, wantAgent: "agent_listed", wantEnv: "env_a"},
 		{name: "an ID the operator lists for another alone, though claimed", agent: "console", environment: "env_a",
 			reason: ReasonIDClaimed, text: "does not hold the ID of the object named by spec.agentRef:"},
 		{name: "no agentReferences", ns: "team-c", agent: "mine", environment: "env_c",
@@ -112,7 +131,7 @@ func TestReferencesResolve(t *testing.T) {
 			reason: ReasonIDNotAllowed, text: "does not let this namespace reference the object named by spec.environmentRef."},
 		{name: "adopted from another namespace", agent: "adopted", environment: "env_a",
 			reason: ReasonIDClaimed, text: "does not hold the ID of the object named by spec.agentRef:"},
-		{name: "both adopted", agent: "adopted", environment: "adopted",
+		{name: "both adopted", agent: "adopted", environment: "adopted", own: true,
 			reason: ReasonIDClaimed, text: "named by spec.agentRef, spec.environmentRef:"},
 		{name: "a tie", agent: "tied", environment: "env_a", reason: ReasonIDClaimed, text: "or several carry it and the add-on cannot tell which was the first."},
 		{name: "never Ready", agent: "fresh", environment: "env_a", reason: ReasonReferenceNotReady,
@@ -123,9 +142,9 @@ func TestReferencesResolve(t *testing.T) {
 		{name: "not there", agent: "no-such", environment: "env_a", reason: ReasonReferenceNotReady, text: "the Agent no-such, which does not exist."},
 		{name: "another namespace's of the same name is not there", agent: "theirs", environment: "env_a", reason: ReasonReferenceNotReady,
 			text: "the Agent theirs, which does not exist."},
-		{name: "neither there", agent: "no-such", environment: "gone", reason: ReasonReferenceNotReady,
+		{name: "neither there", agent: "no-such", environment: "gone", own: true, reason: ReasonReferenceNotReady,
 			text: "the Agent no-such, which does not exist. spec.environmentRef names the Environment gone, which does not exist."},
-		{name: "a claim before an object that is not ready", agent: "adopted", environment: "gone", reason: ReasonIDClaimed, text: "named by spec.agentRef:"},
+		{name: "a claim before an object that is not ready", agent: "adopted", environment: "gone", own: true, reason: ReasonIDClaimed, text: "named by spec.agentRef:"},
 		{name: "a kind not installed", agent: "mine", environment: "env_a", change: state(kindAbsent), reason: ReasonReferenceNotReady,
 			text: "the provider's kinds are not installed: the cluster has no CustomResourceDefinition agents.managedagents.anthropic.m.agentkourier.dev."},
 		{name: "a kind denied", agent: "mine", environment: "env_a", change: state(kindDenied), reason: ReasonReferenceNotReady,
@@ -134,7 +153,7 @@ func TestReferencesResolve(t *testing.T) {
 			text: "at the version the add-on reads, v1alpha1", held: true},
 		{name: "a kind not read yet", agent: "mine", environment: "env_a", change: state(kindSyncing), reason: ReasonReferenceNotReady,
 			text: "has not read yet", held: true},
-		{name: "a kind not read yet beside an object that is gone", agent: "mine", environment: "gone", change: state(kindUnanswered),
+		{name: "a kind not read yet beside an object that is gone", agent: "mine", environment: "gone", own: true, change: state(kindUnanswered),
 			reason: ReasonReferenceNotReady, text: "has not read yet"},
 		{name: "claims that cannot be read", agent: "fresh", environment: "env_a", change: func(r *references) { r.current = false },
 			reason: ReasonReferenceNotReady, text: "cannot read which namespace holds its ID", held: true},
@@ -151,6 +170,10 @@ func TestReferencesResolve(t *testing.T) {
 			ns := tc.ns
 			if ns == "" {
 				ns = "team-a"
+			}
+			allow := allow
+			if tc.own {
+				allow = allowOwn
 			}
 			sp := refSpec(tc.agent, tc.environment)
 			sp["turnLimits"] = map[string]any{"maxListCost": "20", "timeout": "60m"}
@@ -233,8 +256,9 @@ func TestAnAgentHeldBackKeepsItsPlace(t *testing.T) {
 	}
 }
 
-// What an agent was last served on may be kept while the allowlist lists its IDs, or the namespace claims them, or the
-// operator grants the Environment, and, for a defined agent, while it may be defined.
+// What an agent was last served on may be kept while the allowlist lists its IDs, or the namespace claims them and may
+// reference its own objects of the kind, or the operator grants the Environment, and, for a defined agent, while it may be
+// defined.
 func TestWhatAnAgentMayKeep(t *testing.T) {
 	kinds := newProvider(nil, nil, nil)
 	refs := references{
@@ -264,15 +288,17 @@ func TestWhatAnAgentMayKeep(t *testing.T) {
 		{"an agent not listed", referencesAllowlist, Agent{AgentID: "agent_x", EnvironmentID: "env_a"}, false},
 		{"an environment not listed", referencesAllowlist, Agent{AgentID: "agent_a1", EnvironmentID: "env_x"}, false},
 		{"a vault not listed", referencesAllowlist, Agent{AgentID: "agent_a1", EnvironmentID: "env_a", VaultIDs: []string{"vlt_a1", "vlt_x"}}, false},
-		{"IDs claimed", referencesAllowlist, Agent{AgentID: "agent_mine", EnvironmentID: "env_mine"}, true},
-		{"a referenced agent not read", referencesAllowlist, Agent{AgentID: "agent_mine", Referenced: true, EnvironmentID: "env_mine"}, true},
+		{"IDs claimed", ownEnvironments(referencesAllowlist), Agent{AgentID: "agent_mine", EnvironmentID: "env_mine", EnvironmentRef: env("team-a", "mine")}, true},
+		{"an environment claimed, and no more ownEnvironmentRefs", referencesAllowlist, Agent{AgentID: "agent_a1", EnvironmentID: "env_mine", EnvironmentRef: env("team-a", "mine")}, false},
+		{"an environment of its own that is listed, and no more ownEnvironmentRefs", referencesAllowlist, Agent{AgentID: "agent_a1", EnvironmentID: "env_a", EnvironmentRef: env("team-a", "listed")}, true},
+		{"a referenced agent not read", ownEnvironments(referencesAllowlist), Agent{AgentID: "agent_mine", Referenced: true, EnvironmentID: "env_mine"}, true},
 		{"an agent claimed, and no more agentReferences", noReferences, Agent{AgentID: "agent_mine", EnvironmentID: "env_a"}, false},
 		{"an agent another claims", referencesAllowlist, Agent{AgentID: "agent_theirs", EnvironmentID: "env_a"}, false},
 		{"an agent claimed, and listed for another alone", referencesAllowlist, Agent{AgentID: "agent_b", EnvironmentID: "env_a"}, false},
 		{"an Environment granted", referencesAllowlist, Agent{AgentID: "agent_a1", EnvironmentID: "env_new", EnvironmentRef: env("platform", "shared")}, true},
 		{"an Environment granted, whose ID is another now", referencesAllowlist, Agent{AgentID: "agent_a1", EnvironmentID: "env_old", EnvironmentRef: env("platform", "shared")}, true},
 		{"an Environment not granted", referencesAllowlist, Agent{AgentID: "agent_a1", EnvironmentID: "env_private", EnvironmentRef: env("platform", "private")}, false},
-		{"an Environment of its own, whose ID is not claimed", referencesAllowlist, Agent{AgentID: "agent_a1", EnvironmentID: "env_x", EnvironmentRef: env("team-a", "mine")}, false},
+		{"an Environment of its own, whose ID is not claimed", ownEnvironments(referencesAllowlist), Agent{AgentID: "agent_a1", EnvironmentID: "env_x", EnvironmentRef: env("team-a", "mine")}, false},
 		{"a defined agent", teamAAllowlist, Agent{EnvironmentID: "env_a", Definition: defined("claude-opus-5-5", "https://mcp.example.com/x")}, true},
 		{"a model not listed", teamAAllowlist, Agent{EnvironmentID: "env_a", Definition: defined("claude-haiku-4-5", "https://mcp.example.com/x")}, false},
 		{"a host not listed", teamAAllowlist, Agent{EnvironmentID: "env_a", Definition: defined("claude-opus-5-5", "https://mcp.example.org/x")}, false},

@@ -278,6 +278,11 @@ var (
 // provided are the options of a rig whose cluster has the provider's CRDs.
 func provided() rigOptions { return rigOptions{provider: true, allowlist: referencesAllowlist} }
 
+// providedOwn is provided with team-a let reference its own Environments.
+func providedOwn() rigOptions {
+	return rigOptions{provider: true, allowlist: ownEnvironments(referencesAllowlist)}
+}
+
 // unwanted fails the test when an event of the journal is one of events, or starts with one that ends in a space.
 func (r *managerRig) unwanted(t *testing.T, events ...string) {
 	t.Helper()
@@ -293,7 +298,7 @@ func (r *managerRig) unwanted(t *testing.T, events ...string) {
 // A reference is served on the ID its managed resource carries, claimed for the namespace, and its sessions are retired
 // when that ID changes, as they are when an agentId does.
 func TestAReferenceIsServedAndFollowsItsID(t *testing.T) {
-	r := newManagerRigWith(t, provided(), object("team-a", "one", t0, refSpec("supervisor", "sandbox")),
+	r := newManagerRigWith(t, providedOwn(), object("team-a", "one", t0, refSpec("supervisor", "sandbox")),
 		managed("Agent", "team-a", "supervisor", "agent_x1", true), managed("Environment", "team-a", "sandbox", "env_x1", true))
 	r.waitFor(t, "one routed", func() bool { return r.routed("team-a/one") })
 	r.settled(t) // the status is published just after the route
@@ -315,6 +320,39 @@ func TestAReferenceIsServedAndFollowsItsID(t *testing.T) {
 	r.apply(t, environmentsGVR, managed("Environment", "team-a", "sandbox", "env_x2", true))
 	r.waitFor(t, "a second retirement", func() bool { return r.j.count(retire) == 2 })
 	r.unwanted(t, "remove ", "purge ")
+}
+
+// A namespace references its own Environments only while the operator lets it: one refused is served once it may, with no
+// edit of the resource, and one served is removed, as any agent refused is, once it may no longer. The right says nothing
+// of which namespace holds the ID: an Environment's namespace claims it all the same.
+func TestAnEnvironmentOfItsOwnIsTheOperatorsToAllow(t *testing.T) {
+	const uid, refused = "team-a/one uid-team-a-one", "The operator's allowlist does not let this namespace reference its own Environments (spec.environmentRef)."
+	r := newManagerRigWith(t, provided(), object("team-a", "one", t0, refSpec("supervisor", "sandbox")),
+		managed("Agent", "team-a", "supervisor", "agent_x1", true), managed("Environment", "team-a", "sandbox", "env_x1", true))
+	refusedNow := func(when string) {
+		t.Helper()
+		r.waitReason(t, "team-a/one", ReasonIDNotAllowed)
+		if got := r.m.snap.Load().verdicts["team-a/one"].message; got != refused || r.routed("team-a/one") {
+			t.Fatalf("%s: the message is %q, and the agent routed %v; want %q, and not routed", when, got, r.routed("team-a/one"), refused)
+		}
+		r.waitFor(t, "the claim", func() bool { return r.claims.holder(t, "env_x1") == "team-a" })
+	}
+	refusedNow("never allowed")
+	r.unwanted(t, "serve "+uid)
+
+	for round := 1; round <= 2; round++ {
+		r.relist(t, ownEnvironments(referencesAllowlist))
+		r.waitFor(t, "one routed", func() bool { return r.routed("team-a/one") })
+		r.settled(t) // the status is published just after the route
+		if got := r.servedOn("team-a/one"); got != "agent_x1 env_x1" {
+			t.Fatalf("served on %q, want agent_x1 env_x1", got)
+		}
+		r.relist(t, referencesAllowlist)
+		if got := r.j.count("remove " + uid); got != round {
+			t.Fatalf("%d removals, want %d; events %q", got, round, r.j.all())
+		}
+		refusedNow("allowed no longer")
+	}
 }
 
 // An ID that the operator lists needs no claim, so its change alone, in an object that is not Ready, moves the agent.
@@ -905,7 +943,7 @@ func TestAFailedProbeKeepsWhatIsServed(t *testing.T) {
 		{"the CRD is denied", apierrors.NewForbidden(crdGVR.GroupResource(), agentsCRD, errors.New("RBAC: access denied"))},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r := newManagerRigWith(t, provided(), object("team-a", "one", t0, refSpec("supervisor", "sandbox")),
+			r := newManagerRigWith(t, providedOwn(), object("team-a", "one", t0, refSpec("supervisor", "sandbox")),
 				managed("Agent", "team-a", "supervisor", "agent_x1", true), managed("Environment", "team-a", "sandbox", "env_x1", true))
 			r.waitFor(t, "one routed", func() bool { return r.routed("team-a/one") })
 			r.reads.set(crdGVR, tc.err)
@@ -1006,7 +1044,7 @@ func (r *managerRig) relist(t *testing.T, content string) {
 func TestAnAgentKeptForAReferenceIsRemovedOnceItsIDsAreNotAllowed(t *testing.T) {
 	const uid = "team-a/one uid-team-a-one"
 	entry := func(agent, env, vault string) string {
-		return fmt.Sprintf(`{"team-a": {"agentIds": [%q], "environmentIds": [%q], "vaultIds": [%q], "agentReferences": {"models": ["claude-opus-5-5"]}}}`, agent, env, vault)
+		return ownEnvironments(fmt.Sprintf(`{"team-a": {"agentIds": [%q], "environmentIds": [%q], "vaultIds": [%q], "agentReferences": {"models": ["claude-opus-5-5"]}}}`, agent, env, vault))
 	}
 	for _, tc := range []struct {
 		name, allowlist string
@@ -1018,7 +1056,7 @@ func TestAnAgentKeptForAReferenceIsRemovedOnceItsIDsAreNotAllowed(t *testing.T) 
 		{"nothing it uses", entry("agent_a1", "env_a", "vlt_a1"), 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r := newManagerRigWith(t, rigOptions{allowlist: referencesAllowlist}, object("team-a", "one", t0, spec("agent_a1", "env_a", "vlt_a1")))
+			r := newManagerRigWith(t, rigOptions{allowlist: ownEnvironments(referencesAllowlist)}, object("team-a", "one", t0, spec("agent_a1", "env_a", "vlt_a1")))
 			r.waitFor(t, "one routed", func() bool { return r.routed("team-a/one") })
 			for gvr, name := range map[schema.GroupVersionResource]string{agentsGVR: agentsCRD, environmentsGVR: environmentsCRD} {
 				r.reads.set(gvr, errDenied)

@@ -1,7 +1,7 @@
 # The Claude Managed Agents add-on serving ClaudeManagedAgent resources alone, with no single agent, beside the minimal install, on
-# SQLite at one replica: the allowlist of two namespaces, one with agentReferences and environmentRefs, and both integer settings,
-# an AgentBackend at one agent's path, a Binding whose token that agent's digests accept, and the NetworkPolicies, so that the
-# add-on's egress to the Kubernetes API server is rendered.
+# SQLite at one replica: the allowlist of two namespaces, one with agentReferences, environmentRefs and ownEnvironmentRefs, and both
+# integer settings, an AgentBackend at one agent's path, a Binding whose token that agent's digests accept, and the NetworkPolicies,
+# so that the add-on's egress to the Kubernetes API server is rendered.
 # crds.install is left unset, which renders the ClaudeManagedAgent CRD.
 image:
   repository: registry.example.test/agent-kourier
@@ -67,5 +67,6 @@ addons:
             mcpServerHosts: [mcp.example.com]
           environmentRefs:
             - {namespace: platform, name: shared}
+          ownEnvironmentRefs: true
       maxAgents: 20
       maxRunningTurnsPerAgent: 4
