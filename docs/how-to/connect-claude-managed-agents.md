@@ -33,23 +33,34 @@ in your cluster runs only after a person approves it.
 ## Who does what
 
 - **The platform team** runs one add-on for the cluster, with an allowlist that says which agent, environment and vault
-  IDs each namespace may name, and which namespaces may define their agents, with which models and MCP server hosts.
+  IDs each namespace may name, and which namespaces may define their agents, or reference agents that Crossplane
+  declares, with which models and MCP server hosts.
 - **A team** makes a caller token, declares its agent as a `ClaudeManagedAgent` with the token's digest, and points an
   AgentBackend and a Binding at the URL the add-on writes to the resource's status. It needs no change to the release.
 
-A `ClaudeManagedAgent` either references an agent made in the Claude console, by its ID (`spec.agentId`), or defines
-the agent itself (`spec.agent`): its model, system prompt, tools and MCP servers. The add-on makes a defined agent in the
-workspace, writes the resource's definition to it on every change, and archives it once the resource is gone, so the
-agent's prompt and tools live in Git and go through review like the rest of the team's resources.
-
 Every team's agent runs on the add-on's one Anthropic API key, so the teams share that workspace's billing and rate
 limits. With that key the add-on creates sessions, and for the teams that define their agents it also creates, updates
-and archives agents in the workspace: only the agents it made, which carry its tags.
+and archives agents in the workspace: only the agents it made, which carry its tags. It reads the agents that teams
+reference, and never writes them.
+
+### Which to pick: agentId, agent or agentRef
+
+A `ClaudeManagedAgent` gets its agent in one of three ways:
+
+| Field | The agent | Pick it when |
+|---|---|---|
+| `spec.agentId` | Was made in the workspace, such as in the Claude console. The resource and the allowlist name its ID, and the add-on does not check what the agent may do. | The agent is there already, and nothing in your cluster declares it. |
+| `spec.agent` | Is defined in the resource: its model, system prompt, tools and MCP servers. The add-on makes it, writes the definition to it on every change, and archives it once the resource is gone ([Define your agent](#define-your-agent)). | You want the prompt and tools in Git, reviewed like the team's other resources, with nothing to install beside the add-on. |
+| `spec.agentRef` | Is declared as an `Agent` of Crossplane's provider-claude-managed-agents in the same namespace. The add-on takes the ID from that object and holds the agent's model and MCP server hosts to the allowlist ([Reference agents that Crossplane declares](#reference-agents-that-crossplane-declares)). | You run Crossplane, or the agent needs a setting that `spec.agent` has no field for, such as skills or multiagent. |
+
+The environment is its ID, `spec.environmentId`, or a reference to the provider's `Environment`, `spec.environmentRef`,
+with any of the three.
 
 ## Before you start
 
-- **An agent in Claude Managed Agents** for each team that references one, and its ID. Give each tool that a person
-  should approve first the `always_ask` permission policy. A team that defines its agent needs none.
+- **An agent in Claude Managed Agents** for each team that names one by its ID, and that ID. Give each tool that a person
+  should approve first the `always_ask` permission policy. A team that defines its agent, or references one that
+  Crossplane declares, needs none.
 - **A self-hosted environment whose worker runs in your cluster**, and its ID. Cloud environments have not been tested
   with the add-on and are not supported. The add-on does not refuse one.
 - **An Anthropic API key** for the organization that holds the agents.
@@ -112,13 +123,14 @@ addons:
    it up: about a minute on the repository's kind tier ([The allowlist](../reference/claude-managed-agents.md#the-allowlist)
    has the measurement). An edit that drops an agent's namespace or ID stops serving it: its running turns fail and its
    sessions are archived.
-3. Lets `team-a` define its agents in the resource; `team-b`, without the key, may only reference. `models` lists the model IDs such an agent may run on, 1 to 64 of
-   them. `mcpServerHosts` lists the hosts its MCP server URLs may name, up to 64; a host matches exactly, ignoring
-   letter case, its port is ignored, and a subdomain of a listed host does not match. Without `mcpServerHosts` a
-   defined agent may name no MCP server. A defined agent needs no `agentIds`, and its environment and vaults are checked
-   as any other's. A namespace without `agentDefinitions` may only reference agents. Taking the key, a model or a host
-   away stops serving the agents that need it, as any allowlist refusal does, and keeps their agents in the workspace:
-   allowed again, a resource is served on the agent it had.
+3. Lets `team-a` define its agents in the resource; `team-b`, without the key, may only name them by ID. `models` lists
+   the model IDs such an agent may run on, 1 to 64 of them. `mcpServerHosts` lists the hosts its MCP server URLs may
+   name, up to 64; a host matches exactly, ignoring letter case, its port is ignored, and a subdomain of a listed host
+   does not match. Without `mcpServerHosts` a defined agent may name no MCP server. A defined agent needs no `agentIds`,
+   and its environment and vaults are checked as any other's. References have keys of their own ([Let the team
+   reference](#2-let-the-team-reference)). Taking the key, a model or a host away stops serving the agents that need it,
+   as any allowlist refusal does, and keeps their agents in the workspace: allowed again, a resource is served on the
+   agent it had.
 4. The most agents the add-on serves. An agent already served keeps its place, and a free place goes to the oldest
    waiting one ([Places at the cap](../reference/claude-managed-agents.md#places-at-the-cap)).
 5. The most turns each agent runs at once. A message past it is answered busy; one agent at its bound holds back no
@@ -237,8 +249,9 @@ On macOS, use `shasum -a 256` in place of `sha256sum`.
 
 ### 3. Apply the ClaudeManagedAgent
 
-This step references an agent made in the Claude console. To define the agent in the resource instead, follow
-[Define your agent](#define-your-agent) in place of this step and the next, then come back to step 5.
+This step names an agent made in the Claude console. To define the agent in the resource instead, follow
+[Define your agent](#define-your-agent) in place of this step and the next, then come back to step 5. For an agent that
+Crossplane declares, follow [Reference agents that Crossplane declares](#reference-agents-that-crossplane-declares).
 
 ```yaml
 apiVersion: cma.agentkourier.dev/v1alpha1
@@ -280,7 +293,8 @@ The add-on's leader writes the status, at most every 10 seconds per resource:
   `http://agent-kourier-cma.agent-kourier.svc:8090/a2a/agents/team-a/pr-reviewer`.
 - `Accepted=False`: the reason says why, and the message names the fields. `IDNotAllowed` means the allowlist does not
   name your namespace or one of your IDs: ask the platform team. `AgentLimitReached` means every place is taken; the
-  agent is served once one is free. `InvalidSpec` names the fields that are wrong.
+  agent is served once one is free. `InvalidSpec` names the fields that are wrong. `ReferenceNotReady` and `IDClaimed`
+  are for [references](#6-mend-a-refused-reference).
 - `Ready=False` with the reason `Pending`: accepted, and the add-on is still restoring the agent's sessions.
 
 [Conditions](../reference/claude-managed-agents.md#conditions) has every reason.
@@ -380,7 +394,7 @@ time.
 
 The add-on's leader makes the agent in the workspace, serves the resource on it, writes the resource's definition to it
 again on every change and every 5 minutes, and archives it once the resource is gone. Serving, sessions, the caller
-check and the cap are the same as for an agent you reference.
+check and the cap are the same as for an agent you name by its ID.
 
 Do steps 1 and 2 of [A team: connect its agent](#a-team-connect-its-agent) first: the caller token, its Secret, the
 broker's Role and the token's digest are the same for a defined agent. Then:
@@ -469,7 +483,7 @@ spec:
     timeout: 1h # (18)!
 ```
 
-1. In place of `agentId`: set exactly one of the two.
+1. In place of `agentId` or `agentRef`: set exactly one of the three.
 2. Optional: the agent's name in the workspace, at most 256 characters. Left out, the add-on names it after the
    resource, `<namespace>/<name>`: here `team-a/pr-reviewer`.
 3. Optional: at most 2,048 characters.
@@ -496,7 +510,7 @@ spec:
     `mcp_toolset`, and its `configs` name at most 64 of the server's tools.
 14. The environment of step 3, listed in your namespace's `environmentIds`.
 15. Optional: the vaults of step 2, in order, each listed in your namespace's `vaultIds`.
-16. One to four digests, as for an agent you reference.
+16. One to four digests, as for an agent you name by its ID.
 17. Optional: the US dollars of list cost each turn may spend, as a string, from 0.01 to 1000 with at most two decimal
     places. Each session is created with it as its budget, and before each later turn its budget is set to what the
     session has spent plus it. A session created before you set it has no budget and runs with no ceiling
@@ -504,7 +518,8 @@ spec:
 18. Optional: how long each turn may run, from `1m` to `24h`. Past it, the add-on interrupts the session and fails the
     task, and the thread shows Agent Kourier's timeout notice.
 
-The CRD's schema refuses a resource that breaks one of these rules, or that sets both `agentId` and `agent`, or neither.
+The CRD's schema refuses a resource that breaks one of these rules, or that does not set exactly one of `agentId`,
+`agent` and `agentRef`.
 It has no field for the API's other settings (`skills`, `multiagent`, `executionIdentity`, `metadata`, the model's
 `inferenceGeo`, the web tools' other settings), nor for a `custom` tool: `kubectl apply` refuses an unknown field with its
 default [strict field validation](https://kubernetes.io/docs/reference/using-api/api-concepts/#setting-the-field-validation-level). [Limits](../reference/limits.md#claude-managed-agents-add-on) has every bound of the
@@ -520,8 +535,8 @@ kubectl -n team-a get claudemanagedagent pr-reviewer -o jsonpath='{.status.agent
 ```
 
 The leader makes the agent only once the resource is accepted: valid, allowed and within the cap. A resource refused
-gets no agent, and [`Accepted=False` says why](#4-read-its-status), as for an agent you reference. `IDNotAllowed` names
-the fields the allowlist does not let you use: `define agents (spec.agent)` when your namespace has no
+gets no agent, and [`Accepted=False` says why](#4-read-its-status), as for an agent you name by its ID. `IDNotAllowed`
+names the fields the allowlist does not let you use: `define agents (spec.agent)` when your namespace has no
 `agentDefinitions`, `spec.agent.model.id`, `spec.agent.mcpServers[<i>].url`, `spec.environmentId` or
 `spec.vaultIds[<i>]`. Change the field, or ask the platform team.
 
@@ -586,9 +601,9 @@ agent's new version, and `Synced` comes back to `True` with the new `observedGen
   second write of the same definition kept its version.
 - **A refused edit** keeps the agent served on the version it has, with `Synced=False` and the reason `AgentRefused`.
   Fix the resource and apply.
-- **Moving between `agentId` and `agent`**, either way, changes the agent the resource is served on, and so archives its
-  sessions, each once its running turns end, as a new agent ID does. A defined agent left behind is archived as a
-  deleted resource's is.
+- **Moving from `agent` to `agentId` or `agentRef`, or back**, changes the agent the resource is served on, and so
+  archives its sessions, each once its running turns end, as a new agent ID does. A defined agent left behind is
+  archived as a deleted resource's is.
 
 ### 7. Delete it
 
@@ -603,6 +618,247 @@ resource applied again under the same name is a new resource, with a new agent.
 
 An allowlist edit that no longer allows the resource, or a resource held out by the cap, stops serving it and keeps the
 agent: allowed again, the resource is served on the same agent.
+
+## Reference agents that Crossplane declares
+
+[provider-claude-managed-agents](https://github.com/agentkourier/provider-claude-managed-agents), a Crossplane provider,
+makes agents and environments in a Claude Managed Agents workspace from Kubernetes objects, `Agent` and `Environment`,
+and keeps each one's ID in its object's annotation `crossplane.io/external-name`. A `ClaudeManagedAgent` can name these
+objects in place of the IDs, and follows the ID when the provider changes it. The add-on reads the objects and never
+writes them.
+
+References have been tested against a fake Managed Agents API, and not yet with a running provider or a live workspace.
+
+### 1. Check what must be there
+
+- **The provider, installed in the cluster.** Its README says how. The order does not matter: the add-on starts without
+  the provider, and looks for its two kinds every minute.
+- **One workspace.** The provider's API key and the add-on's `anthropicApiKeySecret` must be of the same workspace. The
+  add-on reads the agent and creates its sessions with its own key.
+- **A self-hosted environment whose worker runs in your cluster**, as for any agent of the add-on. An `Environment` you
+  declare makes a new one, which needs a worker of its own. To declare the one you run already, adopt it, as the
+  provider's README says.
+- **Your caller token, its Secret, the broker's Role and the token's digest**: steps 1 and 2 of
+  [A team: connect its agent](#a-team-connect-its-agent).
+
+The chart's ClusterRole already lets the add-on read the two kinds. With `rbac.create: false`, grant it
+([RBAC](../reference/claude-managed-agents.md#kubernetes-api-and-rbac)).
+
+### 2. Let the team reference
+
+The platform team adds two keys to the namespace's entry in the allowlist, and upgrades the release:
+
+```yaml
+addons:
+  cma:
+    managedAgents:
+      allowlist:
+        team-a:
+          agentReferences: # (1)!
+            models: [claude-sonnet-5-5]
+            mcpServerHosts: [mcp.github.example.com]
+          environmentRefs: # (2)!
+            - {namespace: platform, name: shared}
+```
+
+1. Lets `team-a` reference an `Agent` of its own namespace. `models`, required, lists the model IDs the agent may run
+   on, 1 to 64 of them. `mcpServerHosts` lists the hosts of its MCP servers, up to 64, matched as those of
+   `agentDefinitions` are: left out, an agent with an MCP server is refused. The agent needs no entry in `agentIds`,
+   unless it is [multiagent](#7-a-multiagent-agent).
+2. Only for an `Environment` of another namespace, up to 64 of them. One in the team's own namespace needs no entry, and
+   the chart refuses an entry that names it.
+
+The allowlist does not bound everything the agent can do, and an edit made in the workspace is found only at the next
+check: read [The check of a referenced agent](../reference/claude-managed-agents.md#the-check-of-a-referenced-agent)
+before you let a team reference. Read also
+[who decides which IDs a namespace holds](../reference/claude-managed-agents.md#references) before you let it write
+`Agent` objects.
+
+### 3. Declare the environment and the agent
+
+The platform team declares one environment for several teams, in its own namespace:
+
+```yaml
+apiVersion: managedagents.anthropic.m.agentkourier.dev/v1alpha1
+kind: Environment
+metadata:
+  name: shared
+  namespace: platform
+spec:
+  providerConfigRef: {kind: ClusterProviderConfig, name: default} # (1)!
+  forProvider:
+    name: shared
+    config:
+      selfHosted: {}
+```
+
+1. The provider's credentials: here one configuration for every namespace. A `ProviderConfig` is one of the object's own
+   namespace.
+
+The team's agent is in the team's namespace, the only one `agentRef` reaches:
+
+```yaml
+apiVersion: managedagents.anthropic.m.agentkourier.dev/v1alpha1
+kind: Agent
+metadata:
+  name: pr-reviewer
+  namespace: team-a
+spec:
+  providerConfigRef: {kind: ClusterProviderConfig, name: default}
+  forProvider:
+    name: team-a PR reviewer
+    model:
+      id: claude-sonnet-5-5 # (1)!
+    system: |
+      You review pull requests for team-a. Read the diff, run the tests with bash,
+      and reply with a short verdict and the findings that block a merge.
+    tools:
+      - agentToolset20260401:
+          defaultConfig:
+            permissionPolicy: always_allow
+          configs:
+            - bash:
+                permissionPolicy: always_ask # (2)!
+```
+
+1. Listed in your namespace's `agentReferences.models`.
+2. Each call of `bash` waits for Approve or Deny in the thread.
+
+Wait until both are `Ready`:
+
+```sh
+kubectl -n platform wait --for=condition=Ready environments.managedagents.anthropic.m.agentkourier.dev/shared --timeout=300s
+kubectl -n team-a wait --for=condition=Ready agents.managedagents.anthropic.m.agentkourier.dev/pr-reviewer --timeout=300s
+```
+
+### 4. Write the ClaudeManagedAgent
+
+```yaml
+apiVersion: cma.agentkourier.dev/v1alpha1
+kind: ClaudeManagedAgent
+metadata:
+  name: pr-reviewer
+  namespace: team-a
+spec:
+  agentRef:
+    name: pr-reviewer # (1)!
+  environmentRef: # (2)!
+    namespace: platform
+    name: shared
+  callerTokenDigests:
+    - sha256:<the 64 hex digits from step 2>
+```
+
+1. The name of the `Agent`. It takes no `namespace`.
+2. Without `namespace`, an `Environment` of the resource's own namespace. `environmentId` works with `agentRef` too, and
+   `environmentRef` with `agentId` or `agent`.
+
+`vaultIds` and `turnLimits` are as for any other agent.
+
+### 5. See it served
+
+```sh
+kubectl apply -f pr-reviewer.yaml
+kubectl -n team-a wait --for=condition=Ready claudemanagedagent/pr-reviewer --timeout=120s
+kubectl -n team-a get claudemanagedagent pr-reviewer -o yaml
+```
+
+The status names the IDs the references gave:
+
+```yaml
+status:
+  url: http://agent-kourier-cma.agent-kourier.svc:8090/a2a/agents/team-a/pr-reviewer
+  agentId: agent_01HXYZ
+  environmentId: env_01HXYZ
+  conditions:
+    - {type: Accepted, status: "True", reason: Accepted, observedGeneration: 1}
+    - {type: Ready, status: "True", reason: Served, observedGeneration: 1}
+```
+
+With `Ready=True`, declare the AgentBackend and the Binding: [step 5](#5-declare-the-agentbackend-and-the-binding) of A
+team: connect its agent, unchanged.
+
+### 6. Mend a refused reference
+
+`Accepted=False` says why, and a refused resource is served once the cause is gone, with no edit of it. Its path answers
+404 until then.
+
+**`ReferenceNotReady`**: the reference gives no agent or environment to serve yet. The message names the object and the
+cause:
+
+| The message says | What to do |
+|---|---|
+| the provider's kinds are not installed | Install the provider. The add-on finds it within about a minute. |
+| the API server denies the add-on the right to read the provider's kinds | Grant the rules of the chart's ClusterRole. |
+| which does not exist, or which is being deleted | Check the name. `agentRef` looks in the resource's own namespace only, and `environmentRef` there too when it has no `namespace`. |
+| whose external name is not an agent ID (or an environment ID) yet, or which has not been Ready with the ID it has now | Wait for the provider. If it lasts, read the object's own conditions. |
+| whose agent does not exist in the workspace | Check that the provider and the add-on use the same workspace. |
+| whose agent is archived in the workspace | Have the provider make it again, or reference another `Agent`. |
+| it keeps trying | Nothing: the add-on has not been able to read something yet. If it lasts, read its log. |
+
+**`IDClaimed`**: your namespace does not hold the ID. Another namespace was the first to carry it on a `Ready` object, or
+several carry it and the add-on cannot tell which was the first. The message does not name the other namespace. The
+platform team finds it:
+
+```sh
+kubectl get agents.managedagents.anthropic.m.agentkourier.dev -A # EXTERNAL-NAME is the ID
+kubectl get environments.managedagents.anthropic.m.agentkourier.dev -A
+```
+
+It then lists the ID in the `agentIds` or `environmentIds` of the namespace the ID belongs to. For an environment that
+teams share, declare one `Environment`, list it in each team's `environmentRefs`, and reference it from each.
+[References](../reference/claude-managed-agents.md#references) has the other way, and when an ID is free again.
+
+**`IDNotAllowed`**: the allowlist does not let your namespace do this. Change the agent, or ask the platform team:
+
+| The message says | What is missing |
+|---|---|
+| use agent references (spec.agentRef) | `agentReferences` in your namespace's entry |
+| reference the object named by spec.environmentRef | The `Environment` in `environmentRefs` |
+| its model is not in agentReferences.models | The agent's model in that list |
+| the host of one of its MCP servers is not in agentReferences.mcpServerHosts | The host in that list |
+| one of its MCP servers is of a type, or has a URL, that the add-on does not recognize | Nothing the platform team can list: change the agent |
+| it is multiagent, the add-on made it for another namespace, or it is the add-on's single agent | The agent's ID in `agentIds`, beside `agentReferences` |
+
+### 7. A multiagent agent
+
+An agent with a `multiagent` setting is served only when the platform team lists its ID in `agentIds`, beside the
+`agentReferences` that bound its model and MCP server hosts:
+
+```yaml
+addons:
+  cma:
+    managedAgents:
+      allowlist:
+        team-a:
+          agentIds: [agent_0123456789]
+          agentReferences:
+            models: [claude-sonnet-5-5]
+          environmentRefs:
+            - {namespace: platform, name: shared}
+```
+
+When the provider makes the agent again, it has a new ID, and the resource is refused with `IDNotAllowed` until that ID
+is listed.
+
+### 8. When the provider replaces the agent
+
+The external name of the `Agent` then changes, for instance when the agent was archived in the workspace and the
+provider makes another. The resource moves to the new ID with no edit, once the add-on has checked the new agent. Its
+threads go on in new sessions, without the old history. What happens to the old sessions depends on what the add-on sees first:
+
+- **The object is `Ready` with the new ID.** The path answers 404 until the check has ended. Running turns finish, and
+  then the old sessions are archived.
+- **The object has the new ID and is not `Ready` with it.** The resource is refused with `ReferenceNotReady` until it is:
+  the path answers 404, the running turns fail and the sessions are archived. The resource keeps its place under
+  `maxAgents`.
+
+!!! warning "Do not point an `Agent` at an agent that the add-on defines"
+
+    Two writers would then keep one agent. The add-on writes an agent of `spec.agent` again every 5 minutes, whatever it
+    finds there, and archives it once its resource is gone; the provider writes and archives it too. The add-on does not
+    refuse this within one namespace. To move an agent from `spec.agent` to an `Agent` of the provider, declare a new
+    one.
 
 ## Match the session lifetimes
 
@@ -660,7 +916,9 @@ Each change applies without a restart of the add-on, and none cuts another agent
 ([Changes while it is served](../reference/claude-managed-agents.md#changes-while-it-is-served)).
 
 - **A new agent or environment ID** archives the agent's sessions, each once its running turns end. A thread's next turn
-  runs in a new session under the same thread, without the old history and with no notice in the thread.
+  runs in a new session under the same thread, without the old history and with no notice in the thread. The ID behind a
+  reference can change with no edit of the resource
+  ([When the provider replaces the agent](#8-when-the-provider-replaces-the-agent)).
 - **New vaults** reach the sessions created from then on.
 - **Deleting the resource**, or an allowlist edit that no longer allows it, stops serving it at once: its running turns
   fail with "The agent was removed from the adapter, so the adapter ended this turn.", and its sessions are archived. A
