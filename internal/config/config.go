@@ -250,20 +250,50 @@ func (l *loader) fail(loc Located, errs ...error) {
 
 // file decodes the documents of the file name, whose content is data.
 func (l *loader) file(name string, data []byte) {
+	for _, d := range Documents(data) {
+		if d.Err != nil {
+			l.fail(Located{File: name, Document: d.N, Line: d.Line}, atLine(d.Line, d.Err))
+			return
+		}
+		l.document(name, d.N, d.Line, d.Data)
+	}
+}
+
+// Document is one document of a config file that is not blank, as Load splits and numbers them.
+type Document struct {
+	// N is the document's number in the file, from 1, counting only the documents that are not blank: the n of
+	// "<file>#<n>" in Load's problems, and their Located.Document.
+	N int
+	// Line is the line of the file the document starts on, from 1: their Located.Line, and the line they name in
+	// "document starting at line".
+	Line int
+	// Data is the document's text as the reader returns it, each line ending in "\n" (a "\r\n" becomes "\n"). It leaves
+	// out the separator that ends the document but keeps one it starts with (at the start of the file, or right after
+	// another separator). Its first line is the file's line Line. It is nil when Err is set.
+	Data []byte
+	// Err is the reader's error, as on a separator it refuses ("--- foo"). It is set only on the last Document, which is
+	// the one the reader was in: the rest of the file is not read, and Load reports Err at N and Line.
+	Err error
+}
+
+// Documents splits data, the content of a config file, into its documents as Load does: on "---" lines, leaving out the
+// documents that hold nothing but whitespace, comments and separators. Load names each problem by the number and the line
+// that Documents gives the document.
+func Documents(data []byte) []Document {
 	r := utilyaml.NewYAMLReader(bufio.NewReader(bytes.NewReader(data)))
+	var docs []Document
 	// The reader drops the separator that ends each document, so each starts one line
 	// after the previous one's last.
 	for n, line := 1, 1; ; {
 		doc, err := r.Read()
 		if errors.Is(err, io.EOF) {
-			return
+			return docs
 		}
 		if err != nil {
-			l.fail(Located{File: name, Document: n, Line: line}, atLine(line, err))
-			return
+			return append(docs, Document{N: n, Line: line, Err: err})
 		}
 		if !blank(doc) {
-			l.document(name, n, line, doc)
+			docs = append(docs, Document{N: n, Line: line, Data: doc})
 			n++
 		}
 		line += bytes.Count(doc, []byte("\n")) + 1
