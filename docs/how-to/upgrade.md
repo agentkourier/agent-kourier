@@ -1863,13 +1863,21 @@ An ordinary upgrade: no values key, metric or label is removed or renamed, and A
 - **With managed agents on, the `ClaudeManagedAgent` CRD gains `turnLimits`, `agentRef` and `environmentRef`**, and
   `environmentId` is no longer required on its own: each resource names exactly one of it and `environmentRef`. Every
   resource you have stays valid. The chart applies this CRD with the release, whatever `config.source` is, unless
-  `crds.install` is `false`. If you apply it yourself, apply `charts/agent-kourier/files/addons/cma/crds` again.
+  `crds.install` is `false`. If you apply it yourself, apply `charts/agent-kourier/files/addons/cma/crds` **before** you upgrade the
+  release. With the old CRD the add-on still serves your resources, but the API server refuses its writes of their status,
+  which now has `environmentId`: a new resource gets no `url` and no `Ready` condition, and the add-on logs
+  `a ClaudeManagedAgent status write failed`.
 - **The Claude Managed Agents add-on migrates its own database** at its first start: it adds `id_claims`, which says
   which namespace holds an ID that a reference gives, and `cma_schema_migrations`, which records the migration.
 - **With managed agents on, the add-on's ClusterRole gains rights**: `list` and `watch` on `agents` and `environments` of
   `managedagents.anthropic.m.agentkourier.dev`, and `get` on those two CRDs by name. The chart grants them. With
   `rbac.create: false`, grant them yourself before a resource uses `agentRef` or `environmentRef`: without them the add-on
-  serves every other resource, and refuses those with `ReferenceNotReady`.
+  serves every other resource, and refuses those with `ReferenceNotReady`. It also logs a warning for each of the two kinds,
+  whether or not the provider is installed. It finds the rights within a minute once they are granted, with no restart.
+- **If Crossplane's provider-claude-managed-agents is installed**, a namespace in the allowlist that may write its own
+  `Environment` objects can now run its agents in any environment of the workspace whose ID no namespace holds and the
+  allowlist does not list. No key turns this off. Before you upgrade, list each environment's ID in the `environmentIds` of
+  the namespaces it belongs to ([Let the team reference](connect-claude-managed-agents.md#2-let-the-team-reference)).
 - **An agent with declared people is told its mention cap** in the first prompt of each new session. Nothing to do.
 
 ### Roll back from the release with turn reports and turn limits
@@ -1882,9 +1890,18 @@ An ordinary upgrade: no values key, metric or label is removed or renamed, and A
   a later upgrade a session whose budget was removed runs without a spend ceiling until it is archived.
 - **Turn limits stop.** 0.12.0 does not read `turnLimits`: it serves the agent without them, and no turn has a time limit.
 - **Name the IDs again**, if a `ClaudeManagedAgent` uses `agentRef` or `environmentRef`. 0.12.0 does not know them: it refuses
-  the resource with `InvalidSpec`, and archives its sessions. While this release still runs, list the IDs in the
-  namespace's `agentIds` and `environmentIds`, and set `agentId` and `environmentId` in place of the references, to the IDs
-  that the resource's status shows. A move to the same IDs ends no session.
+  the resource with `InvalidSpec`, and archives its sessions. Do this while this release still runs, in this order:
+
+    1. Note the `agentId` and `environmentId` in each such resource's status. In one upgrade of the release, list them in
+       the `agentIds` and `environmentIds` of every namespace that uses them: an ID listed for one namespace is refused to
+       another that reaches it through its own `Agent` or `Environment`.
+    2. Wait until every replica of the add-on logs `reloaded the allowlist`, which takes about a minute. A resource edited
+       before that is refused with `IDNotAllowed`: its running turns fail, and its sessions are archived.
+    3. In each resource, set `agentId` in place of `agentRef`, and `environmentId` in place of `environmentRef`, in one edit.
+       A move to the same IDs ends no session and no running turn.
+
+    Keep the IDs in the values you roll back with. `helm rollback` takes the old revision's values, whose allowlist does not
+    list them: use `helm upgrade` with the chart of 0.12.0 instead.
 - **Then take `agentReferences` and `environmentRefs` out of the allowlist**, if you set them. The values schema of 0.12.0
   refuses them, so the chart does not render.
 - **Reports stop.** 0.12.0 does not read `chat.report`, and serves the Binding without it.

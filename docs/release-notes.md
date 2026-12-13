@@ -18,8 +18,8 @@ has the upgrade and the way back.
 
 - **None.** No value, metric, label or CRD field is removed or renamed. The Binding CRD gains an optional field, and the
   `ClaudeManagedAgent` CRD, which the chart renders with managed agents on, gains several: if you apply the CRDs yourself,
-  apply them again. With `rbac.create: false`, the Claude Managed Agents add-on needs more rights before it can serve a
-  reference.
+  apply them again, the `ClaudeManagedAgent` CRD before the upgrade. With `rbac.create: false`, the Claude Managed Agents
+  add-on needs more rights before it can serve a reference.
 
 ### Report each webhook turn's ending to Slack
 
@@ -70,17 +70,22 @@ has the upgrade and the way back.
 - **What it does.** `spec.agentRef` of a `ClaudeManagedAgent` names an `Agent`, and `spec.environmentRef` an `Environment`, of
   the Crossplane provider
   [provider-claude-managed-agents](https://github.com/agentkourier/provider-claude-managed-agents). The add-on serves the
-  resource on the ID in that object's external name, and follows the ID when it changes, so nobody copies IDs. A resource
+  resource on the ID in that object's external name, and follows the ID when it changes, so an ID need not be copied, except a
+  multiagent agent's. A resource
   names exactly one of `agentId`, `agent` and `agentRef`, and exactly one of `environmentId` and `environmentRef`
   ([Reference agents that Crossplane declares](how-to/connect-claude-managed-agents.md#reference-agents-that-crossplane-declares)).
+  References have been tested against a fake Managed Agents API, and not yet with a running provider or a live workspace.
 - **The provider is optional.** The add-on starts without it, looks for its two CRDs every minute, and needs no restart once
   they appear.
 - **The operator allows it.** `agentReferences` in a namespace's allowlist entry lets it use `agentRef`, and lists the models
   and the MCP server hosts that such an agent may use. The add-on reads the agent in the workspace before it serves it, and
   again every 5 minutes. An agent with a `multiagent` setting also needs its ID in `agentIds`. `environmentRefs` lets a
   namespace use an `Environment` of another namespace; one of its own needs no key.
-- **One namespace holds an ID.** The first in which the add-on sees an ID on a `Ready` object holds it, and a reference from
-  another is refused with `IDClaimed`. One that gives no ID the add-on can serve yet is refused with `ReferenceNotReady`.
+- **One namespace holds an ID.** The first in which the add-on sees an ID on a `Ready` object holds it, and when the add-on
+  cannot tell which was the first, none does. A reference that gives an ID its namespace does not hold is refused with
+  `IDClaimed`, unless `environmentRefs` allows it or the allowlist lists the ID for that namespace. An ID that the allowlist
+  lists only for other namespaces is refused too. A reference that gives no ID the add-on can serve yet is refused with
+  `ReferenceNotReady`.
 - **What it does not protect.** Whoever may create the provider's objects with a `ClusterProviderConfig` can change any agent
   in that workspace, the provider's README says. The add-on decides only what it serves
   ([Let the team reference](how-to/connect-claude-managed-agents.md#2-let-the-team-reference)).
