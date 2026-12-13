@@ -296,6 +296,7 @@ func TestAReferenceIsServedAndFollowsItsID(t *testing.T) {
 	r := newManagerRigWith(t, provided(), object("team-a", "one", t0, refSpec("supervisor", "sandbox")),
 		managed("Agent", "team-a", "supervisor", "agent_x1", true), managed("Environment", "team-a", "sandbox", "env_x1", true))
 	r.waitFor(t, "one routed", func() bool { return r.routed("team-a/one") })
+	r.settled(t) // the status is published just after the route
 	if got := r.servedOn("team-a/one"); got != "agent_x1 env_x1" {
 		t.Fatalf("served on %q, want agent_x1 env_x1", got)
 	}
@@ -655,6 +656,7 @@ func TestATieRefusesBoth(t *testing.T) {
 	r.refusesBoth(t, "with one not Ready")
 	r.apply(t, agentsGVR, managed("Agent", "team-b", "mine", "agent_x2", true))
 	r.waitFor(t, "both routed", func() bool { return r.routed("team-a/one") && r.routed("team-b/two") })
+	r.settled(t) // the status is published just after the route
 	if a, b := r.servedOn("team-a/one"), r.servedOn("team-b/two"); a != "agent_x1 env_a" || b != "agent_x2 env_b" {
 		t.Fatalf("served on %q and %q, want each on its own", a, b)
 	}
@@ -1099,6 +1101,7 @@ func TestAReplacedIDKeepsThePlaceAtTheCap(t *testing.T) {
 	}
 	r.apply(t, agentsGVR, managed("Agent", "team-a", "supervisor", "agent_x2", true))
 	r.waitFor(t, "one routed again", func() bool { return r.routed("team-a/one") })
+	r.settled(t) // the status is published just after the route
 	if got := r.servedOn("team-a/one"); got != "agent_x2 env_a" || r.reason("team-a/older") != ReasonAgentLimitReached {
 		t.Fatalf("served on %q, and the older agent's reason is %q; want agent_x2 env_a, and %s", got, r.reason("team-a/older"), ReasonAgentLimitReached)
 	}

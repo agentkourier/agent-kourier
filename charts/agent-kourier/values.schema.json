@@ -285,7 +285,7 @@
                         "type": "object",
                         "additionalProperties": false,
                         "required": ["models"],
-                        "description": "models and mcpServerHosts, with the rules of agentDefinitions' lists; present, the namespace's ClaudeManagedAgents may reference an Agent of their namespace (spec.agentRef); the add-on does not hold a referenced agent to the two lists yet",
+                        "description": "models and mcpServerHosts, with the rules of agentDefinitions' lists; present, the namespace's ClaudeManagedAgents may reference an Agent of their namespace (spec.agentRef), whose model and MCP server hosts, as the workspace holds them, must be in the two lists",
                         "properties": {
                           "models": {"type": "array", "uniqueItems": true, "minItems": 1, "maxItems": 64, "items": {"type": "string", "maxLength": 128, "pattern": "^[a-z0-9][a-z0-9.-]*$"}},
                           "mcpServerHosts": {"type": "array", "uniqueItems": true, "maxItems": 64, "items": {"type": "string", "maxLength": 253, "pattern": "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)*$"}}

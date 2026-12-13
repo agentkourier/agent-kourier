@@ -146,8 +146,8 @@ func startAgents(ctx context.Context, env runtime.Env[*store.Store], cfg config.
 	if err != nil {
 		return nil, fmt.Errorf("CMA_ALLOWLIST_FILE is set, and the Kubernetes client cannot be made: %w", err)
 	}
-	m, err := agents.New(agents.Options{Client: client, Allowlist: cfg.Allowlist, Claims: env.Store, Legacy: cfg.Legacy(), MaxAgents: cfg.MaxAgents,
-		PublicBase: publicBase, Card: card, Owners: managedOwners{exec: exec, api: api, tel: env.Telemetry}, OwnerOf: owner,
+	m, err := agents.New(agents.Options{Client: client, Allowlist: cfg.Allowlist, Claims: env.Store, Legacy: cfg.Legacy(),
+		LegacyAgent: cfg.AgentID, MaxAgents: cfg.MaxAgents, PublicBase: publicBase, Card: card, Owners: managedOwners{exec: exec, api: api, tel: env.Telemetry}, OwnerOf: owner,
 		Workspace: ObserveWorkspace(api.NewWorkspace(), env.Telemetry),
 		Refused:   func(owner string, reason auth.Reason) { exec.Metrics.AuthRefused(owner, reason) },
 		Wrote:     func(op, outcome string) { exec.Metrics.AgentWrite(op, outcome) },

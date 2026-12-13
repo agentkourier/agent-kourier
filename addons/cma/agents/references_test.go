@@ -188,24 +188,29 @@ func TestAGrantedReferenceIsNamedWithItsNamespace(t *testing.T) {
 }
 
 // An agent that holds a place, and whose references cannot be read now, or give an ID that is not Ready yet, keeps it: an
-// agent that waits for one is not served in it. One that holds none, or whose reference is gone or a tie, takes none.
+// agent that waits for one is not served in it. So does one that the last leader left waiting for a reference, for as
+// long as the reference cannot be read. One that holds none, or whose reference is gone or a tie, takes none.
 func TestAnAgentHeldBackKeepsItsPlace(t *testing.T) {
 	allow := allowlist(t, referencesAllowlist).Current()
 	kinds := newProvider(nil, nil, nil)
 	referencing := object("team-a", "referencing", t0.Add(time.Hour), refSpec("mine", "env_a"))
 	waiting := object("team-a", "waiting", t0, spec("agent_a1", "env_a"))
 	objs := []*unstructured.Unstructured{referencing, waiting}
-	holding := map[string]types.UID{"team-a/referencing": referencing.GetUID()}
+	holding := map[string]seat{"team-a/referencing": {uid: referencing.GetUID()}}
+	waited := map[string]seat{"team-a/referencing": {uid: referencing.GetUID(), waiting: true}}
 	for _, tc := range []struct {
 		name    string
 		state   kindState
-		holding map[string]types.UID
+		holding map[string]seat
 		want    string // the waiting agent's reason
 		held    bool   // the referencing agent's
 		tied    bool
 	}{
 		{"held back in its place", kindSyncing, holding, ReasonAgentLimitReached, true, false},
 		{"held back with no place", kindSyncing, nil, "", true, false},
+		{"left waiting by the last leader", kindSyncing, waited, ReasonAgentLimitReached, true, false},
+		{"left waiting by the last leader, and gone", kindAbsent, waited, "", false, false},
+		{"left waiting by the last leader, and an ID not Ready yet", kindRead, waited, "", false, false},
 		{"gone", kindAbsent, holding, "", false, false},
 		{"an ID not Ready yet, in its place", kindRead, holding, ReasonAgentLimitReached, false, false},
 		{"an ID not Ready yet, with no place", kindRead, nil, "", false, false},
@@ -233,18 +238,21 @@ func TestAnAgentHeldBackKeepsItsPlace(t *testing.T) {
 func TestWhatAnAgentMayKeep(t *testing.T) {
 	kinds := newProvider(nil, nil, nil)
 	refs := references{
-		agents: readView(kinds.agents),
-		environments: readView(kinds.environments, managedObject{namespace: "platform", name: "shared", id: "env_platform"},
-			managedObject{namespace: "platform", name: "private", id: "env_private"}),
+		agents:       readView(kinds.agents),
+		environments: readView(kinds.environments, managedObject{namespace: "platform", name: "shared", id: "env_new"}),
 		held: map[claimKey]store.Claim{
 			{store.ClaimAgent, "agent_mine"}:     {Namespace: "team-a"},
 			{store.ClaimAgent, "agent_theirs"}:   {Namespace: "team-b"},
 			{store.ClaimAgent, "agent_b"}:        {Namespace: "team-a"},
 			{store.ClaimEnvironment, "env_mine"}: {Namespace: "team-a"},
 		},
+		checks: true,
 	}
 	defined := func(model, server string) *Definition {
 		return &Definition{Model: Model{ID: model}, MCPServers: []MCPServer{{Name: "x", URL: server}}}
+	}
+	env := func(namespace, name string) types.NamespacedName {
+		return types.NamespacedName{Namespace: namespace, Name: name}
 	}
 	noReferences := strings.Replace(referencesAllowlist, `"agentReferences"`, `"agentDefinitions"`, 1)
 	for _, tc := range []struct {
@@ -257,11 +265,14 @@ func TestWhatAnAgentMayKeep(t *testing.T) {
 		{"an environment not listed", referencesAllowlist, Agent{AgentID: "agent_a1", EnvironmentID: "env_x"}, false},
 		{"a vault not listed", referencesAllowlist, Agent{AgentID: "agent_a1", EnvironmentID: "env_a", VaultIDs: []string{"vlt_a1", "vlt_x"}}, false},
 		{"IDs claimed", referencesAllowlist, Agent{AgentID: "agent_mine", EnvironmentID: "env_mine"}, true},
+		{"a referenced agent not read", referencesAllowlist, Agent{AgentID: "agent_mine", Referenced: true, EnvironmentID: "env_mine"}, true},
 		{"an agent claimed, and no more agentReferences", noReferences, Agent{AgentID: "agent_mine", EnvironmentID: "env_a"}, false},
 		{"an agent another claims", referencesAllowlist, Agent{AgentID: "agent_theirs", EnvironmentID: "env_a"}, false},
 		{"an agent claimed, and listed for another alone", referencesAllowlist, Agent{AgentID: "agent_b", EnvironmentID: "env_a"}, false},
-		{"an Environment granted", referencesAllowlist, Agent{AgentID: "agent_a1", EnvironmentID: "env_platform"}, true},
-		{"an Environment not granted", referencesAllowlist, Agent{AgentID: "agent_a1", EnvironmentID: "env_private"}, false},
+		{"an Environment granted", referencesAllowlist, Agent{AgentID: "agent_a1", EnvironmentID: "env_new", EnvironmentRef: env("platform", "shared")}, true},
+		{"an Environment granted, whose ID is another now", referencesAllowlist, Agent{AgentID: "agent_a1", EnvironmentID: "env_old", EnvironmentRef: env("platform", "shared")}, true},
+		{"an Environment not granted", referencesAllowlist, Agent{AgentID: "agent_a1", EnvironmentID: "env_private", EnvironmentRef: env("platform", "private")}, false},
+		{"an Environment of its own, whose ID is not claimed", referencesAllowlist, Agent{AgentID: "agent_a1", EnvironmentID: "env_x", EnvironmentRef: env("team-a", "mine")}, false},
 		{"a defined agent", teamAAllowlist, Agent{EnvironmentID: "env_a", Definition: defined("claude-opus-5-5", "https://mcp.example.com/x")}, true},
 		{"a model not listed", teamAAllowlist, Agent{EnvironmentID: "env_a", Definition: defined("claude-haiku-4-5", "https://mcp.example.com/x")}, false},
 		{"a host not listed", teamAAllowlist, Agent{EnvironmentID: "env_a", Definition: defined("claude-opus-5-5", "https://mcp.example.org/x")}, false},

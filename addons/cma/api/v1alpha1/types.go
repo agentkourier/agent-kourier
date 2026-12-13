@@ -58,8 +58,9 @@ type ClaudeManagedAgentSpec struct {
 	// AgentRef names an Agent of managedagents.anthropic.m.agentkourier.dev in this resource's namespace. Each new
 	// session runs the agent whose ID is in the Agent's crossplane.io/external-name annotation, and follows it when it
 	// changes. The namespace must hold the ID: the add-on gives it to the first namespace in which an Agent that is Ready
-	// carries it, and to none while several carry it and it cannot tell which was the first. Set exactly one of agentId,
-	// agent and agentRef.
+	// carries it, and to none while several carry it and it cannot tell which was the first. The operator's allowlist must
+	// allow the agent too: the add-on reads it in the workspace before it serves it, and every 5 minutes after. Set exactly
+	// one of agentId, agent and agentRef.
 	// +optional
 	AgentRef *LocalRef `json:"agentRef,omitempty"`
 	// EnvironmentID is the Managed Agents environment that each new session runs in: env_ and then letters and digits,

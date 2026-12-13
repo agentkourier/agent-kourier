@@ -14,7 +14,8 @@ It serves two kinds of agent:
   callers, its own sessions and its own bound on running turns. The add-on watches the resource and writes its status; it
   has no right to read Secrets through the Kubernetes API. A resource names an agent made in the Claude console
   (`agentId`), references an `Agent` of Crossplane's provider-claude-managed-agents (`agentRef`, resolved in
-  `agents/references.go` to an ID that the namespace claims, `agents/claims.go`), or defines one (`agent`): the leader
+  `agents/references.go` to an ID that the namespace claims, `agents/claims.go`, whose agent the leader reads in the
+  workspace and holds to the allowlist's `agentReferences`, `agents/check.go`), or defines one (`agent`): the leader
   then creates the agent in the workspace, tagged with the resource and the UID of the cluster's CRD, writes the
   definition to it on each change and every 5 minutes, and archives it once two sweeps at least 60 seconds apart find no
   resource that defines it (`agents/define.go`, over the workspace client in `adapter/agents_sdk.go`). The allowlist's

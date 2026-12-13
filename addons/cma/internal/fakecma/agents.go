@@ -159,6 +159,12 @@ func (s *Server) Agent(id string) (Agent, bool) {
 // one more if the prompt changed. It reports false, and changes nothing, for an agent the fake does not hold or one
 // that is archived.
 func (s *Server) EditAgent(id, system string) (int64, bool) {
+	return s.ChangeAgent(id, func(a *Agent) { a.System = system })
+}
+
+// ChangeAgent is EditAgent for any field of the definition and the metadata: change sets them on a copy of agent id. It
+// runs with the fake locked, so it must not call the fake.
+func (s *Server) ChangeAgent(id string, change func(*Agent)) (int64, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	agent, ok := s.agents[id]
@@ -166,7 +172,7 @@ func (s *Server) EditAgent(id, system string) (int64, bool) {
 		return 0, false
 	}
 	next := agent.clone()
-	next.System = system
+	change(&next)
 	s.commit(agent, next)
 	return agent.Version, true
 }

@@ -101,9 +101,10 @@ func (m *Manager) claimsDue() bool {
 	return m.provider.reads() && !m.opts.Timings.Now().Before(m.claims.next)
 }
 
-// observe reads the provider's kinds and the claims of their IDs, for one pass, and, on the leader, brings the claims up
-// to date with the kinds. With neither kind read there is nothing to claim, and the store is not called.
-func (m *Manager) observe() references {
+// observe reads the provider's kinds, the claims of their IDs and what check, which is nil on a standby, has read of the
+// agents, for one pass, and, on the leader, brings the claims up to date with the kinds. With neither kind read there is
+// nothing to claim, and the store is not called.
+func (m *Manager) observe(check *checker) references {
 	r, allow, now := &m.claims, m.opts.Allowlist.Current(), m.opts.Timings.Now()
 	refs := references{agents: m.provider.agents.view(), environments: m.provider.environments.view()}
 	for _, v := range refs.views() {
@@ -132,7 +133,10 @@ func (m *Manager) observe() references {
 		}
 		r.failing = r.failing && !r.current
 	}
-	refs.held, refs.ties, refs.current = r.held, r.ties, r.current
+	refs.held, refs.ties, refs.current, refs.single = r.held, r.ties, r.current, m.opts.LegacyAgent
+	if check != nil {
+		refs.checks, refs.findings = true, check.findings()
+	}
 	return refs
 }
 

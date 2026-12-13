@@ -23,6 +23,7 @@ const (
 	opCreateAgent   telemetry.Operation = "create_agent"
 	opUpdateAgent   telemetry.Operation = "update_agent"
 	opListAgents    telemetry.Operation = "list_agents"
+	opGetAgent      telemetry.Operation = "get_agent"
 	opArchiveAgent  telemetry.Operation = "archive_agent"
 )
 
@@ -85,7 +86,7 @@ func (o observed) SetBudget(ctx context.Context, sessionID string, budget *int64
 }
 
 // ObserveWorkspace returns w with each call timed and traced as Observe does a Backend's, under the operations
-// create_agent, update_agent, list_agents and archive_agent. Nil tel observes nothing.
+// create_agent, update_agent, list_agents, get_agent and archive_agent. Nil tel observes nothing.
 func ObserveWorkspace(w agents.Workspace, tel *telemetry.Telemetry) agents.Workspace {
 	return observedWorkspace{next: w, tel: tel}
 }
@@ -97,6 +98,12 @@ type observedWorkspace struct {
 
 func (o observedWorkspace) List(ctx context.Context) ([]agents.WorkspaceAgent, error) {
 	return telemetry.Observe(ctx, o.tel, opListAgents, statusOf, o.next.List)
+}
+
+func (o observedWorkspace) Get(ctx context.Context, id string) (agents.AgentDetail, error) {
+	return telemetry.Observe(ctx, o.tel, opGetAgent, statusOf, func(ctx context.Context) (agents.AgentDetail, error) {
+		return o.next.Get(ctx, id)
+	})
 }
 
 func (o observedWorkspace) Create(ctx context.Context, def agents.Definition) (agents.WorkspaceAgent, error) {
