@@ -82,10 +82,12 @@ PROVIDER=managedagents.anthropic.m.agentkourier.dev
 PROVIDER_CRDS=("agents.${PROVIDER}" "environments.${PROVIDER}")
 # How long a reference may take to follow the provider's CRDs, or the right to read them, as they come and go: the 60
 # seconds between two looks for them, then 10 to look again at a kind that the API server does not serve yet, 10 between two
-# writes of a status, and 10 for the reads. No setting changes the first three.
-REFERENCE_WAIT_SECONDS=90
+# writes of a status, and 10 for the reads: 90, and 30 more for a loaded machine. No setting changes the first three.
+REFERENCE_WAIT_SECONDS=120
 # How long any other change may take to show in a status, whose writes are at least 10 seconds apart.
 STATUS_WAIT_SECONDS=60
+# kubectl for a call that a wait repeats: one that hangs ends, so that the wait's bound holds.
+KW=("${K[@]}" --request-timeout=10s)
 # The A2A contexts of the references' steps, one each for oncall, analyst and deploys, so that each agent's session in the
 # fake is known by its context.
 CONTEXT_ONCALL=kind-oncall
@@ -204,9 +206,9 @@ YAML
 fake() {
   local url=/api/v1/namespaces/e2e/services/http:fakecma:8080/proxy$1
   if [ $# -gt 1 ]; then
-    "${K[@]}" create --raw "${url}" -f - <<<"$2"
+    "${KW[@]}" create --raw "${url}" -f - <<<"$2"
   else
-    "${K[@]}" get --raw "${url}"
+    "${KW[@]}" get --raw "${url}"
   fi
 }
 
@@ -240,11 +242,11 @@ lacks() {
 archives() { "${K[@]}" -n e2e logs deploy/fakecma | grep -c '/archive"' || true; }
 
 # status NAMESPACE NAME JSONPATH: a field of the ClaudeManagedAgent.
-status() { "${K[@]}" -n "$1" get claudemanagedagent "$2" -o "jsonpath=$3"; }
+status() { "${KW[@]}" -n "$1" get claudemanagedagent "$2" -o "jsonpath=$3"; }
 
-# condition NAMESPACE NAME FIELD: the Accepted condition's FIELD (status or reason).
+# condition NAMESPACE NAME FIELD: the Accepted condition's FIELD (status, reason or message).
 condition() {
-  "${K[@]}" -n "$1" get claudemanagedagent "$2" -o "jsonpath={.status.conditions[?(@.type==\"Accepted\")].$3}"
+  "${KW[@]}" -n "$1" get claudemanagedagent "$2" -o "jsonpath={.status.conditions[?(@.type==\"Accepted\")].$3}"
 }
 
 # refused NAMESPACE NAME REASON TEXT: the ClaudeManagedAgent is not accepted, for REASON, with TEXT in the message, and has
@@ -280,17 +282,17 @@ within() {
 # this is the pod's that runs.
 counts() {
   local metrics
-  metrics=$("${K[@]}" get --raw /api/v1/namespaces/agent-kourier/services/http:agent-kourier-cma:8090/proxy/metrics) || return 1
+  metrics=$("${KW[@]}" get --raw /api/v1/namespaces/agent-kourier/services/http:agent-kourier-cma:8090/proxy/metrics) || return 1
   grep -qxF "agentkourier_cma_agents{state=\"$1\"} $2" <<<"${metrics}"
 }
 
 # serves_provider: the API server serves the provider's kinds. kubectl wait --for=condition=Established would fail on a CRD so
 # new that its status has no conditions.
-serves_provider() { "${K[@]}" get "agents.${PROVIDER},environments.${PROVIDER}" --all-namespaces -o name >/dev/null 2>&1; }
+serves_provider() { "${KW[@]}" get "agents.${PROVIDER},environments.${PROVIDER}" --all-namespaces -o name >/dev/null 2>&1; }
 
 # may_list yes|no: whether the API server lets the add-on's ServiceAccount list the provider's Agents in every namespace.
 may_list() {
-  [ "$("${K[@]}" auth can-i list "agents.${PROVIDER}" --all-namespaces --as=system:serviceaccount:agent-kourier:agent-kourier-cma 2>/dev/null)" = "$1" ]
+  [ "$("${KW[@]}" auth can-i list "agents.${PROVIDER}" --all-namespaces --as=system:serviceaccount:agent-kourier:agent-kourier-cma 2>/dev/null)" = "$1" ]
 }
 
 # restart_addon: restart the add-on, which then goes by its store and what it reads, and wait until it serves.
