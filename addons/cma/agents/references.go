@@ -174,22 +174,16 @@ func (r references) find(q lookup, allow config.Entries) found {
 
 // mayKeep reports whether allow still lets a's namespace use what a was last served on, so that a may keep its sessions
 // and running turns while its references cannot be read (Manager.apply): each of its IDs is listed for the namespace,
-// claimed by it, or an Environment's that the operator lets it reference; the agent it defines, if any, is one it may
-// define; and the agent it references, if any, is one that check allows, or cannot tell of.
+// claimed by it, or an Environment's that the operator lets it reference, whatever ID that Environment has now; the
+// agent it defines, if any, is one it may define; and the agent it references, if any, is one that check allows, or
+// cannot tell of.
 func (r references) mayKeep(a Agent, allow config.Entries) bool {
 	ns, _ := allow.Namespace(a.Namespace)
 	claims := func(v kindView, id string) bool {
 		c, held := r.held[claimKey{v.kind.claim, id}]
 		return held && c.Namespace == a.Namespace && !v.kind.othersAlone(allow, a.Namespace, id)
 	}
-	granted := func() bool {
-		for _, obj := range r.environments.objects {
-			if obj.id == a.EnvironmentID && ns.AllowsEnvironmentRef(obj.namespace, obj.name) {
-				return true
-			}
-		}
-		return false
-	}
+	granted := ns.AllowsEnvironmentRef(a.EnvironmentRef.Namespace, a.EnvironmentRef.Name)
 	agent := ns.AllowsAgent(a.AgentID) || ns.AllowsReferences() && claims(r.agents, a.AgentID)
 	if d := a.Definition; d != nil {
 		agent = ns.AllowsModel(d.Model.ID) && !slices.ContainsFunc(d.MCPServers, func(s MCPServer) bool {
@@ -201,7 +195,7 @@ func (r references) mayKeep(a Agent, allow config.Entries) bool {
 		_, refused := r.check(a.AgentID, "", a.Namespace, allow)
 		agent = refused == nil || refused.held
 	}
-	return agent && (ns.AllowsEnvironment(a.EnvironmentID) || claims(r.environments, a.EnvironmentID) || granted()) &&
+	return agent && (ns.AllowsEnvironment(a.EnvironmentID) || claims(r.environments, a.EnvironmentID) || granted) &&
 		!slices.ContainsFunc(a.VaultIDs, func(id string) bool { return !ns.AllowsVault(id) })
 }
 

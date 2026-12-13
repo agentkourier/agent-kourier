@@ -24,25 +24,31 @@ import (
 //   - What is kept is what was read, not a verdict: each pass of the loop decides from the allowlist as it is then
 //     (references.check), so that a change of it applies with no read.
 //   - One read is made for an ID, whatever number of objects reference it, and only for an object that is served, or
-//     that would be if its agent were allowed: one for which there is a place (selection.reads). One refused for what was
-//     read takes no place, and is read again too, so that a change of the agent lets it in (selection.again): of those,
-//     the leader reads no more than MaxAgents every Resync, the least recently read first.
+//     that would be if its agent were allowed: one for which there is a place (selection.reads). One refused for what
+//     was read takes no place, and is read again too, so that a change of the agent lets it in (selection.again): of
+//     those, the leader reads no more than MaxAgents every Resync, the least recently read first. So what it goes by may
+//     be older than Resync: when the allowlist then lets the agent in, it is read again before it is served
+//     (finding.stale).
 //   - Each read is a goroutine of its own, at most checksAtOnce of them call the workspace together, and each is cut at
 //     workspaceTimeout, so the loop waits for none.
 //   - A read that fails says nothing of the agent: what was last read counts, however old, and the read is tried again
-//     after writeBackoff, then twice as long each time, up to writeBackoffCap. An agent never read is not served, and the
-//     sessions it may have are kept (refusal.held).
-//   - A single 404 is not taken for an agent that is gone, since letting go of its sessions cannot be undone: a second
-//     one, SweepGap later or more with no answer in between that has the agent, is. An agent that is archived says so in
-//     its answer, and is gone at once.
-//   - A reading that no object goes by is forgotten once it is Resync old, or, while the reads of it fail, once no object
-//     has gone by it for Resync: so no object is served on one that had gone stale while nothing read it again.
+//     after writeBackoff, then twice as long each time, up to writeBackoffCap. An agent never read is not served, and
+//     the sessions it may have are kept (refusal.held).
+//   - A single 404 of the API (notFoundType) is not taken for an agent that is gone, since letting go of its sessions
+//     cannot be undone: a second one, SweepGap later or more with no answer in between that has the agent, is. An agent
+//     that is archived says so in its answer, and is gone at once.
+//   - A reading that no object goes by is forgotten once it is Resync old, or, while the reads of it fail, once no
+//     object has gone by it for Resync: so no object is served on one that had gone stale while nothing read it again.
 //
 // A standby reads nothing, and takes a referenced agent for one that passes. It serves no request itself, and a lead
 // starts with no reading: the takeover waits for those it needs (Manager.Restore).
 
 // checksAtOnce is how many referenced agents the leader reads at one time, at most.
 const checksAtOnce = 10
+
+// notFoundType is the API's error type of a 404 that says that the workspace does not hold the agent. Any other 404 is
+// not the API's answer, but that of a proxy in front of it, or of a path that is not the API's.
+const notFoundType = "not_found_error"
 
 // checker reads the agents that the ClaudeManagedAgents reference, for one lead.
 type checker struct {
@@ -62,8 +68,12 @@ type checker struct {
 // finding is what the reads of an agent have come to.
 type finding struct {
 	agent *AgentDetail // as last read; nil before a read that had it, and once it is gone. It does not change.
-	// missing is set once the workspace has answered 404, until it answers otherwise; gone once that is believed.
+	// missing is set once the workspace has answered that it does not hold the agent, until it answers otherwise; gone
+	// once that is believed.
 	missing, gone bool
+	// stale is set when agent was read Resync ago or more while no object was served on it: it is read again before one is.
+	stale bool
+	tried bool // a read has ended, well or not
 }
 
 // reading is what the checker keeps of one agent.
@@ -73,24 +83,25 @@ type reading struct {
 	refused  bool      // an object is refused for it, and none needs it (selection.again)
 	left     time.Time // when neither was first so, while neither is
 	calling  bool      // a read of it runs, or waits for a slot
-	tried    bool      // a read of it has ended, well or not
 	started  time.Time // when the last read of it was started
 	at       time.Time // when the last read that answered began
 	next     time.Time // when it is read again
-	since    time.Time // when the first 404 of the run came; zero when the last answer had the agent
+	since    time.Time // when the first answer of the run that it does not exist came; zero when the last one had the agent
 	failures int       // reads that failed in a row
 }
 
 // newChecker is the checker of the lead whose context is lead. Its reads end with the lead, or with the Manager.
 func (m *Manager) newChecker(lead context.Context) *checker {
 	ctx, cancel := context.WithCancel(lead)
-	context.AfterFunc(m.ctx, cancel) //nolint:contextcheck // the reads end with whichever of the two contexts ends first
+	stop := context.AfterFunc(m.ctx, cancel) //nolint:contextcheck // the reads end with whichever of the two contexts ends first
+	// So that m.ctx, which outlives the lead, keeps nothing of it.
+	context.AfterFunc(ctx, func() { stop() })
 	return &checker{ctx: ctx, ws: m.opts.Workspace, t: m.opts.Timings, log: m.log, spawn: m.wg.Go, changed: m.nudge,
 		slots: make(chan struct{}, checksAtOnce), most: m.opts.MaxAgents, readings: map[string]*reading{}}
 }
 
-// findings are what the reads have come to, by agent ID, for one pass of the loop, once the readings that went stale
-// while no object went by them are forgotten.
+// findings are what the reads have come to, by agent ID, for one pass of the loop, once the old readings that no object
+// goes by are forgotten, and those that only refused objects go by are stale (finding.stale).
 func (c *checker) findings() map[string]finding {
 	now := c.t.Now()
 	c.mu.Lock()
@@ -101,14 +112,16 @@ func (c *checker) findings() map[string]finding {
 			delete(c.readings, id)
 			continue
 		}
+		if !r.wanted && r.agent != nil && now.Sub(r.at) >= c.t.Resync {
+			r.stale = true
+		}
 		out[id] = r.finding
 	}
 	return out
 }
 
-// want makes reads the agents that are read, and again the refused ones that are, and starts the reads that are due. It
-// reports whether one of reads had not been read once, well or not, before.
-func (c *checker) want(reads, again map[string]bool) bool {
+// want makes reads the agents that are read, and again the refused ones that are, and starts the reads that are due.
+func (c *checker) want(reads, again map[string]bool) {
 	now := c.t.Now()
 	c.mu.Lock()
 	for id, r := range c.readings {
@@ -123,10 +136,8 @@ func (c *checker) want(reads, again map[string]bool) bool {
 			c.readings[id] = &reading{wanted: true}
 		}
 	}
-	unread := c.unread()
 	c.mu.Unlock()
 	c.start()
-	return unread
 }
 
 // start starts the reads that are due, the least recent first, and of the refused agents no more than most within
@@ -189,8 +200,8 @@ func (c *checker) record(id string, began time.Time, agent AgentDetail, err erro
 	var wsErr *WorkspaceError
 	switch {
 	case err == nil:
-		r.finding, r.at, r.next, r.since, r.failures = finding{agent: &agent}, began, began.Add(c.t.Resync), time.Time{}, 0
-	case errors.As(err, &wsErr) && wsErr.Status == http.StatusNotFound:
+		r.finding, r.at, r.next, r.since, r.failures = finding{agent: &agent, tried: true}, began, began.Add(c.t.Resync), time.Time{}, 0
+	case errors.As(err, &wsErr) && wsErr.Status == http.StatusNotFound && wsErr.Type == notFoundType:
 		r.failures, r.missing = 0, true
 		if r.since.IsZero() {
 			r.since = began
@@ -199,7 +210,7 @@ func (c *checker) record(id string, began time.Time, agent AgentDetail, err erro
 			r.next = r.since.Add(c.t.SweepGap)
 			return
 		}
-		r.finding, r.at, r.next = finding{missing: true, gone: true}, began, began.Add(c.t.Resync)
+		r.finding, r.at, r.next = finding{missing: true, gone: true, tried: true}, began, began.Add(c.t.Resync)
 	default:
 		r.failures++
 		r.next = c.t.Now().Add(doubling(writeBackoff, writeBackoffCap, r.failures))
@@ -214,11 +225,6 @@ func (c *checker) record(id string, began time.Time, agent AgentDetail, err erro
 func (c *checker) pending() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.unread()
-}
-
-// unread is pending for a caller that holds c.mu.
-func (c *checker) unread() bool {
 	for _, r := range c.readings {
 		if r.wanted && !r.tried {
 			return true
@@ -231,6 +237,7 @@ func (c *checker) unread() bool {
 // put after the field and the object it names.
 const (
 	checkingText = "and the add-on is checking its agent, which it has not read in the workspace yet; it keeps trying"
+	staleText    = "and the add-on is checking its agent, which it has to read in the workspace again first; it keeps trying"
 	noAgentText  = "whose agent does not exist in the workspace"
 	archivedText = "whose agent is archived in the workspace"
 )
@@ -291,7 +298,10 @@ func (r references) check(id, name, namespace string, allow config.Entries) (rea
 	if owner, _, _ := strings.Cut(a.Owner, "/"); a.Owner != "" && owner != namespace && !listed {
 		why = append(why, ownerBound)
 	}
-	if len(why) == 0 {
+	switch {
+	case len(why) == 0 && f.stale:
+		return true, not(true, staleText)
+	case len(why) == 0:
 		return true, nil
 	}
 	return true, &refusal{reason: ReasonIDNotAllowed, message: fmt.Sprintf(boundsText, strings.Join(why, "; "))}
@@ -299,7 +309,7 @@ func (r references) check(id, name, namespace string, allow config.Entries) (rea
 
 // digest writes to w what check reads of f, the finding of agent id.
 func (f finding) digest(w io.Writer, id string) {
-	_, _ = fmt.Fprintf(w, "read %s %t %t\n", id, f.missing, f.gone)
+	_, _ = fmt.Fprintf(w, "read %s %t %t %t\n", id, f.missing, f.gone, f.stale)
 	if a := f.agent; a != nil {
 		_, _ = fmt.Fprintf(w, "agent %t %q %q %t %t %q\n", a.Archived, a.Model, a.MCPHosts, a.UnknownMCP, a.Multiagent, a.Owner)
 	}

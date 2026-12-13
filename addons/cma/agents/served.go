@@ -58,6 +58,8 @@ type Agent struct {
 	AgentID, EnvironmentID string
 	// Referenced is whether AgentID is the one that spec.agentRef resolved to.
 	Referenced bool
+	// EnvironmentRef is the Environment that spec.environmentRef names, whose ID EnvironmentID is; zero without one.
+	EnvironmentRef types.NamespacedName
 	// Definition is the agent the spec defines (spec.agent), with its name defaulted and its Owner tag set; nil for an
 	// agent the spec names or references. It shares nothing with the object it was read from.
 	Definition *Definition
@@ -90,8 +92,8 @@ type verdict struct {
 	agent           *Agent // nil when the object is not valid
 	// reason is "" for an agent served, else the Accepted condition's reason, with message.
 	reason, message string
-	// held and waits are the refusal's of a reference (refusal), and held is set too for an object past the limit while
-	// one before it is not read; placed is set for an object that waits and holds its place in the served set meanwhile.
+	// held and waits are the refusal's of a reference (refusal); placed is set for an object that waits and holds its
+	// place in the served set meanwhile.
 	held, waits, placed bool
 	// read is the ID of the agent it references, when the leader reads that agent to tell whether it may be served; ""
 	// otherwise.
@@ -111,95 +113,121 @@ type selection struct {
 	mayKeep func(Agent) bool
 }
 
+// unread reports whether an agent to read has not been, well or not, by what findings were when s was made: s may be
+// another once it has.
+func (s selection) unread(findings map[string]finding) bool {
+	for id := range s.reads {
+		if !findings[id].tried {
+			return true
+		}
+	}
+	return false
+}
+
+// seat is the claim that an object has to a place in the served set from before (Manager.holding).
+type seat struct {
+	uid types.UID
+	// waiting is set when the last leader refused the object since a reference of it was not ready, which may be all that
+	// keeps it from a place that it held; otherwise the object holds a place.
+	waiting bool
+}
+
+// rank is how early an object comes to a place in the served set: by its rank, then by its age.
+type rank int
+
+const (
+	rankHolds   rank = iota // it holds a place
+	rankWaited              // the last leader refused it for a reference (seat.waiting), and it is accepted now, or not read
+	rankAccepts             // it is accepted
+	rankUnread              // it is accepted, but for its agent, which is not read
+	rankNone                // it takes no place
+)
+
+// rankOf is v's rank, by seats.
+func rankOf(v verdict, seats map[string]seat) rank {
+	s, ok := seats[v.key()]
+	ok = ok && s.uid == v.uid
+	accepted := v.reason == ""
+	switch {
+	case ok && !s.waiting && (accepted || v.waits):
+		return rankHolds
+	case ok && s.waiting && (accepted || v.held):
+		return rankWaited
+	case accepted:
+		return rankAccepts
+	case v.held && v.read != "":
+		return rankUnread
+	}
+	return rankNone
+}
+
 // selectServed decides which of objs, the ClaudeManagedAgents of the cluster, are served: each must decode, pass Default
 // and Validate (else InvalidSpec), name only IDs, and reference only objects, that allow lets its namespace name (else
 // IDNotAllowed), and its references, if any, must resolve with refs (else IDClaimed or ReferenceNotReady). Of those,
 // maxAgents in all with the single agent, which takes the first place when legacy is set, are served, and the rest are
-// AgentLimitReached. An agent served keeps its place: holding are the agents served now, by key and uid, and each of
-// them still accepted is served first; one whose references cannot be read now, or give an ID that is not Ready yet,
-// keeps its place too, unserved. The places left go to the oldest by creationTimestamp (then namespace and name, as
-// creationTimestamp has a resolution of a second). One object's refusal changes nothing for another. An
-// object being deleted is left out, as if it were gone: it has no verdict, and no status is written to it.
+// AgentLimitReached. The places go by rank, then to the oldest by creationTimestamp (then namespace and name, as
+// creationTimestamp has a resolution of a second):
 //
-// The referenced agents to read are those of the objects that hold a place, and, for the places left after them, those
-// of the oldest objects whose agent is not read yet: so there are never more than places, and an object past them whose
-// agent is not read is AgentLimitReached, and held still while one before it is not read, whose place it may get or have
-// had. An agent that was read and is refused takes no place, and is apart (again).
-func selectServed(objs []*unstructured.Unstructured, allow config.Entries, refs references, legacy bool, maxAgents int, holding map[string]types.UID) selection {
+//   - An object that holds a place (seats) keeps it while it is accepted, and, unserved, while its references, or the
+//     agent behind one, cannot be read, or give an ID that is not Ready yet.
+//   - Then come those that the last leader refused for a reference, if they are accepted now or still cannot be read: one
+//     of them may have held a place that no Accepted condition tells of any more, and losing it would cost it its
+//     sessions. They come after those that hold one, so they take it from none that is served.
+//   - Then the others that are accepted, and last those whose agent alone is not read yet.
+//
+// One object's refusal changes nothing for another. An object being deleted is left out, as if it were gone: it has no
+// verdict, and no status is written to it.
+//
+// The referenced agents to read are those of the objects with a place, so there are never more than places: an object
+// past them whose agent is not read is AgentLimitReached. An agent that was read and is refused takes no place, and is
+// apart (again).
+func selectServed(objs []*unstructured.Unstructured, allow config.Entries, refs references, legacy bool, maxAgents int, seats map[string]seat) selection {
 	sel := selection{served: map[string]Agent{}, verdicts: make(map[string]verdict, len(objs)),
 		reads: map[string]bool{}, again: map[string]bool{}, mayKeep: func(a Agent) bool { return refs.mayKeep(a, allow) }}
-	held := func(v verdict) bool { uid, ok := holding[v.key()]; return ok && uid == v.uid }
 	places := maxAgents
 	if legacy {
 		places--
 	}
-	var accepted, unread []verdict // unread: accepted, but for their agent, which is not read yet
+	var ranked [rankNone][]verdict
 	for _, obj := range objs {
 		if obj.GetDeletionTimestamp() != nil {
 			continue
 		}
 		v := decide(obj, allow, refs)
-		if v.reason == "" {
-			accepted = append(accepted, v)
+		if r := rankOf(v, seats); r < rankNone {
+			ranked[r] = append(ranked[r], v)
 			continue
 		}
-		switch {
-		case v.waits && held(v):
-			v.placed = true
-			places--
-			if v.read != "" {
-				sel.reads[v.read] = true
-			}
-		case v.read != "" && v.held:
-			unread = append(unread, v)
-		case v.read != "":
+		if v.read != "" {
 			sel.again[v.read] = true
 		}
 		sel.verdicts[v.key()] = v
 	}
-	order := func(a, b verdict) int {
-		return cmp.Or(compareBool(held(b), held(a)), a.created.Compare(b.created), cmp.Compare(a.namespace, b.namespace),
-			cmp.Compare(a.name, b.name))
-	}
-	slices.SortStableFunc(accepted, order)
-	slices.SortStableFunc(unread, order)
-	past := func(v verdict) {
-		v.agent, v.waits = nil, false
-		v.reason = ReasonAgentLimitReached
-		v.message = fmt.Sprintf("The add-on serves at most %d agents, the single agent included, and the agents already served, then the oldest, hold every place.", maxAgents)
-		sel.verdicts[v.key()] = v
-	}
-	for i, v := range accepted {
-		if i >= places {
-			past(v)
-			continue
+	for r, verdicts := range ranked {
+		slices.SortStableFunc(verdicts, func(a, b verdict) int {
+			return cmp.Or(a.created.Compare(b.created), cmp.Compare(a.namespace, b.namespace), cmp.Compare(a.name, b.name))
+		})
+		for _, v := range verdicts {
+			switch {
+			case places > 0:
+				places--
+				if v.reason == "" {
+					sel.served[v.key()] = *v.agent
+				} else {
+					v.placed = rank(r) < rankUnread
+				}
+				if v.read != "" {
+					sel.reads[v.read] = true
+				}
+			case v.reason == "" || v.read != "":
+				v.agent, v.held, v.waits = nil, false, false
+				v.reason = ReasonAgentLimitReached
+				v.message = fmt.Sprintf("The add-on serves at most %d agents, the single agent included, and the agents already served, then the oldest, hold every place.", maxAgents)
+			}
+			sel.verdicts[v.key()] = v
 		}
-		sel.served[v.key()], sel.verdicts[v.key()] = *v.agent, v
-		if v.read != "" {
-			sel.reads[v.read] = true
-		}
-	}
-	left := places - len(sel.served)
-	for i, v := range unread {
-		if i >= left {
-			v.held = left > 0
-			past(v)
-			continue
-		}
-		sel.reads[v.read] = true
 	}
 	return sel
-}
-
-// compareBool orders false before true.
-func compareBool(a, b bool) int {
-	switch {
-	case a == b:
-		return 0
-	case a:
-		return 1
-	}
-	return -1
 }
 
 // decide decodes obj, checks it against allow, resolves its references with refs, and checks the agent it references, once
@@ -239,6 +267,9 @@ func decide(obj *unstructured.Unstructured, allow config.Entries, refs reference
 	v.agent = &Agent{Namespace: v.namespace, Name: v.name, UID: v.uid, Generation: v.generation, AgentID: agentID,
 		Referenced: cma.Spec.AgentRef != nil, EnvironmentID: environmentID, VaultIDs: slices.Clone(cma.Spec.VaultIDs),
 		Digests: digests, Limits: turnLimitsOf(cma.Spec.TurnLimits)}
+	if ref := cma.Spec.EnvironmentRef; ref != nil {
+		v.agent.EnvironmentRef = types.NamespacedName{Namespace: cmp.Or(ref.Namespace, v.namespace), Name: ref.Name}
+	}
 	if d := cma.Spec.Agent; d != nil {
 		v.agent.Definition = definitionOf(v.namespace, v.name, v.uid, d)
 	}

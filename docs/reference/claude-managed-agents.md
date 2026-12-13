@@ -412,26 +412,32 @@ that `spec.agentId` names is not read: the operator listed its ID.
   removed as any resource refused is ([Changes while it is served](#changes-while-it-is-served)): its running turns end,
   and its sessions are archived. An agent edited back is served again after the next read, with none of them.
 - **A change of the allowlist.** It applies to what was last read, at once and with no new read, whether it narrows the
-  lists or widens them.
+  lists or widens them. With one exception: an agent refused until then, and last read
+  `5m`<!--addon-limit:cma.agent-resync--> ago or more, is read again before it is served, with `ReferenceNotReady` until
+  a read succeeds.
 - **A new external name.** The new agent is read before it is served. Until then the resource is refused with
   `ReferenceNotReady` and its path answers 404, and its sessions, its running turns and its place are kept.
-- **A workspace that does not answer.** A read that fails, for any answer but a 404, says nothing of the agent. An agent
-  that was read stays served on what was last read, however long ago. One that was never read by this leader is not
-  served, with `ReferenceNotReady`, and nothing is let go of: its sessions and its place are kept. The read is tried
-  again after `10s`<!--addon-limit:cma.agent-write-backoff-->, then twice as long each time, up to
-  `5m`<!--addon-limit:cma.agent-write-backoff-cap-->, and each is cut at `10s`<!--addon-limit:cma.workspace-timeout-->.
-- **An agent that is gone.** One answer of 404 changes nothing for an agent served. A second one, at least
+- **A workspace that does not answer.** A read that fails, for any answer but the API's own 404 (the error type
+  `not_found_error`; another 404, such as a proxy's, is a failed read), says nothing of the agent. An agent that is
+  served stays served on what was last read, however long ago. One that was never read by this leader is not served,
+  with `ReferenceNotReady`, and nothing is let go of: its sessions and its [place](#places-at-the-cap) are kept, across
+  a change of the leader too. The read is tried again after `10s`<!--addon-limit:cma.agent-write-backoff-->, then twice
+  as long each time, up to `5m`<!--addon-limit:cma.agent-write-backoff-cap-->, and each is cut at
+  `10s`<!--addon-limit:cma.workspace-timeout-->.
+- **An agent that is gone.** One such 404 changes nothing for an agent served. A second one, at least
   `60s`<!--addon-limit:cma.agent-sweep-gap--> after the first and with no answer in between that has the agent, is
   believed, as is one answer that says the agent is archived: the resource is refused with `ReferenceNotReady`, which is
   a removal.
 - **A new leader.** It has read nothing, so the takeover reads the agents it needs before it restores the sessions, within
   its [one wait](#when-the-first-reading-is-slow). At most `10`<!--addon-limit:cma.reference-reads--> reads run at one
-  time, so a hundred agents take ten rounds of the workspace's answer. An agent not read by then is restored and served
-  once it is. At the [cap](#places-at-the-cap), while one that a place would go to is not read, the takeover archives no
-  session of those past it either.
+  time, so a hundred agents take ten rounds of the workspace's answer. While a place is free it reads the next agents that
+  could take it, so it also reads every agent it then refuses: many references to agents that the allowlist refuses make
+  the takeover longer, up to the whole wait of `30s`<!--addon-limit:cma.sync-wait-->. An agent not read by then is
+  restored and served once it is.
 - **What is read.** Each agent is read once, however many resources reference it, and only for a resource that has a
   place or that a free place would go to. Of the agents it refused, the leader reads at most `CMA_MAX_AGENTS` again every
-  5 minutes, those read longest ago first.
+  5 minutes, those read longest ago first. That bounds the reads after the first: each leader reads a refused agent once
+  before it can refuse it.
 
 Only the leader reads. A standby counts a resource that the leader refuses by this check as if it passed, in its gauge of
 agents: it serves no request itself, and it checks every agent before it serves as the leader.
@@ -446,10 +452,14 @@ included. The single agent takes the first place, and the accepted `ClaudeManage
   An agent that is no longer accepted frees its place, unless its [reference](#references), or the
   [agent behind it](#the-check-of-a-referenced-agent), cannot be read now, or it names an object that has not been
   `Ready` with the ID it has now: then it keeps the place, unserved, for as long as that lasts and the same replica
-  leads.
+  leads. In the first two cases it keeps it across a takeover too, as the next point says.
 - **Across restarts and takeovers.** An agent whose `Accepted` condition, as the leader last wrote it, is `True` holds
-  its place. A replica that restarts, or a standby that takes over, goes by that condition, even one the last leader
-  wrote before a later change, and by its own reading only for an agent with no condition written.
+  its place. An agent whose reference, or whose agent in the workspace, could not be read has the reason
+  `ReferenceNotReady` instead, and the condition does not tell whether it held a place. So the places left go first to
+  the agents with that reason that are accepted now or still cannot be read, oldest first, and then to the others: such
+  an agent keeps its place and its sessions across any number of takeovers, unless more of them wait than places are
+  left. A replica that restarts, or a standby that takes over, goes by that condition, even one the last leader wrote
+  before a later change, and by its own reading only for an agent with no condition written.
 - **The window before a status is written.** A change of places that the leader has not yet written to the status
   (writes come at most once every 10 seconds per object) is decided again by the replica that takes over, from its own
   reading of the cluster and the allowlist.

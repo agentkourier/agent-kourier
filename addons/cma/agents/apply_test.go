@@ -588,7 +588,8 @@ func (r *managerRig) setStatus(t *testing.T, ns, name string, with func(*unstruc
 
 // Where to hold a place, the leader goes by its own verdict first, and the status only for an object it has not
 // decided; a standby goes by the Accepted condition the leader wrote first, and by its own verdict only for an object
-// that has none. An object neither decided nor accepted holds no place.
+// that has none. An object neither decided nor accepted holds no place, and one that the last leader refused for a
+// reference waits for one.
 func TestHoldingPrefersTheLastSelectionToTheStatus(t *testing.T) {
 	m := &Manager{}
 	refused := accepted(object("team-a", "refused", t0, spec("agent_a1", "env_a")))
@@ -602,7 +603,9 @@ func TestHoldingPrefersTheLastSelectionToTheStatus(t *testing.T) {
 		"team-a/served-rejected":  {namespace: "team-a", name: "served-rejected", uid: servedRejected.GetUID()},
 		"team-a/remade":           {namespace: "team-a", name: "remade", uid: "an-older-uid", reason: ReasonIDNotAllowed},
 	}})
-	objs := []*unstructured.Unstructured{refused, servedNoStatus, servedRejected, remade, fresh}
+	// The last leader refused it for a reference, which it may have held a place in spite of.
+	waited := rejected(object("team-a", "waited", t0, refSpec("mine", "env_a")), ReasonReferenceNotReady)
+	objs := []*unstructured.Unstructured{refused, servedNoStatus, servedRejected, remade, fresh, waited}
 	for _, tc := range []struct {
 		name    string
 		leading bool
@@ -612,9 +615,9 @@ func TestHoldingPrefersTheLastSelectionToTheStatus(t *testing.T) {
 		{"standby", false, []*unstructured.Unstructured{refused, servedNoStatus, remade}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			want := map[string]types.UID{}
+			want := map[string]seat{"team-a/waited": {uid: waited.GetUID(), waiting: true}}
 			for _, o := range tc.want {
-				want[o.GetNamespace()+"/"+o.GetName()] = o.GetUID()
+				want[o.GetNamespace()+"/"+o.GetName()] = seat{uid: o.GetUID()}
 			}
 			if got := m.holding(objs, tc.leading); !maps.Equal(got, want) {
 				t.Fatalf("holding = %v, want %v", got, want)

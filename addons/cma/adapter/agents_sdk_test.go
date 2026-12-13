@@ -460,6 +460,23 @@ func TestSDKAgentsRefusedWrite(t *testing.T) {
 	}
 }
 
+// A 404 that is not the API's, such as that of a proxy in front of it, has no error type, so that a caller can tell it
+// from the API's answer that the agent does not exist.
+func TestSDKAgentsGetOfA404ThatIsNotTheAPIs(t *testing.T) {
+	for name, body := range map[string]string{"HTML": "<html>404 page not found</html>", "nothing": "", "other JSON": `{"message":"no Route matched"}`} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = io.WriteString(w, body)
+		}))
+		_, err := (&SDKAgents{Client: clientOf(srv.URL)}).Get(t.Context(), "agent_1")
+		srv.Close()
+		want := agents.WorkspaceError{Refused: true, Status: http.StatusNotFound}
+		if wsErr := (*agents.WorkspaceError)(nil); !errors.As(err, &wsErr) || *wsErr != want {
+			t.Errorf("%s: Get = %#v, want %+v", name, err, want)
+		}
+	}
+}
+
 // Every failure is a WorkspaceError: a 4xx is refused, but for 408, 409 and 429, which a retry may get past, as it may
 // a 5xx or no answer at all. The error type is kept only when it is a plain identifier.
 func TestSDKAgentsErrorClasses(t *testing.T) {

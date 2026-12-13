@@ -3,9 +3,11 @@ package agents
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"maps"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -64,6 +66,7 @@ func (w *fakeWorkspace) waiting() (now, most int) {
 var (
 	errWorkspace = &WorkspaceError{Status: 503, Type: "overloaded_error"}
 	errNoAgent   = &WorkspaceError{Refused: true, Status: 404, Type: "not_found_error"}
+	errNoPath    = &WorkspaceError{Refused: true, Status: 404}
 )
 
 // A referenced agent is served when what was read of it is within the operator's bounds, and refused with what is wrong
@@ -121,6 +124,8 @@ func TestAReferencedAgentIsHeldToTheBounds(t *testing.T) {
 		{name: "archived and on a model not listed", edit: func(d *AgentDetail) { d.Archived = true; model(d) }, reason: ReasonReferenceNotReady, message: names + archivedText + "."},
 		{name: "not read yet", finding: &finding{}, reason: ReasonReferenceNotReady, message: names + checkingText + ".", held: true},
 		{name: "one answer of 404", finding: &finding{missing: true}, reason: ReasonReferenceNotReady, message: names + noAgentText + ".", held: true},
+		{name: "within the bounds by an old read", finding: &finding{agent: ptr(detail("agent_x1", nil)), stale: true}, reason: ReasonReferenceNotReady, message: names + staleText + ".", held: true},
+		{name: "refused by an old read", finding: &finding{agent: ptr(detail("agent_x1", model)), stale: true}, reason: ReasonIDNotAllowed, message: prefix + modelBound + "."},
 		{name: "gone", finding: &finding{missing: true, gone: true}, reason: ReasonReferenceNotReady, message: names + noAgentText + "."},
 		{name: "not read, for a standby", finding: &finding{}, standby: true, unread: true},
 	} {
@@ -159,6 +164,8 @@ func TestAReferencedAgentIsHeldToTheBounds(t *testing.T) {
 	}
 }
 
+func ptr[T any](v T) *T { return &v }
+
 // What check reads of an agent moves the fingerprint, so that a pass follows a change of it; the version alone does not.
 func TestWhatWasReadMovesTheFingerprint(t *testing.T) {
 	kinds := newProvider(nil, nil, nil)
@@ -182,6 +189,7 @@ func TestWhatWasReadMovesTheFingerprint(t *testing.T) {
 		"one 404":     {missing: true},
 		"gone":        {missing: true, gone: true},
 		"404 on read": {agent: of(nil).agent, missing: true},
+		"staleness":   {agent: of(nil).agent, stale: true},
 	} {
 		if digest("", true, f) == base {
 			t.Errorf("a change of the %s does not move the fingerprint", name)
@@ -194,9 +202,9 @@ func TestWhatWasReadMovesTheFingerprint(t *testing.T) {
 
 // No more agents are read to be served than there are places: those of the objects that hold one, then of the oldest
 // whose agent is not read, one read for an ID however many objects reference it. An object past them whose agent is not
-// read is at the limit, and is held back for as long as one before it is not read, since it may be the one that was
-// served. One whose agent is refused takes no place, and is apart. An object that only waits for a read takes
-// no place from one that can be served.
+// read is at the limit. One whose agent is refused takes no place, and is apart. An object that only waits for a read
+// takes no place from one that can be served, unless the last leader left it waiting for its reference: then it comes
+// before each that holds no place, and after those that do.
 func TestTheReadsAreWithinThePlaces(t *testing.T) {
 	kinds := newProvider(nil, nil, nil)
 	build := func(ages map[string]int, findings map[string]finding) ([]*unstructured.Unstructured, references) {
@@ -220,30 +228,42 @@ func TestTheReadsAreWithinThePlaces(t *testing.T) {
 		places    int
 		legacy    bool
 		holding   []string
+		waited    []string // the last leader refused them for a reference
 		wantReads []string
 		wantAgain []string
 		reasons   map[string]string
 	}{
-		{"everything fits", map[string]int{"ok": 1, "new": 2, "refused": 3, "gone": 4}, 4, false, nil,
-			[]string{"agent_new", "agent_ok"}, []string{"agent_gone", "agent_refused"}, nil},
-		{"one ID for several", map[string]int{"new1": 1, "new2": 2, "new3": 3}, 3, false, nil, []string{"agent_new"}, nil, nil},
-		{"the oldest come first, and the refused take no place", map[string]int{"refused": 1, "newa": 2, "newb": 3}, 1, false, nil,
-			[]string{"agent_newa"}, []string{"agent_refused"},
-			map[string]string{"newa": ReasonReferenceNotReady, "newb": ReasonAgentLimitReached, "refused": ReasonIDNotAllowed}},
-		{"an unread one takes no place from one read", map[string]int{"newa": 1, "ok": 2}, 1, false, nil, []string{"agent_ok"}, nil,
-			map[string]string{"ok": "", "newa": ReasonAgentLimitReached}},
-		{"an unread one that holds a place keeps it", map[string]int{"ok": 1, "newa": 2}, 1, false, []string{"newa"}, []string{"agent_newa"}, nil,
-			map[string]string{"ok": ReasonAgentLimitReached, "newa": ReasonReferenceNotReady}},
-		{"the single agent has a place", map[string]int{"newa": 1, "newb": 2}, 2, true, nil, []string{"agent_newa"}, nil, nil},
-		{"no place left", map[string]int{"newa": 1}, 1, true, nil, nil, nil, map[string]string{"newa": ReasonAgentLimitReached}},
+		{name: "everything fits", ages: map[string]int{"ok": 1, "new": 2, "refused": 3, "gone": 4}, places: 4,
+			wantReads: []string{"agent_new", "agent_ok"}, wantAgain: []string{"agent_gone", "agent_refused"}},
+		{name: "one ID for several", ages: map[string]int{"new1": 1, "new2": 2, "new3": 3}, places: 3, wantReads: []string{"agent_new"}},
+		{name: "the oldest come first, and the refused take no place", ages: map[string]int{"refused": 1, "newa": 2, "newb": 3}, places: 1,
+			wantReads: []string{"agent_newa"}, wantAgain: []string{"agent_refused"},
+			reasons: map[string]string{"newa": ReasonReferenceNotReady, "newb": ReasonAgentLimitReached, "refused": ReasonIDNotAllowed}},
+		{name: "an unread one takes no place from one read", ages: map[string]int{"newa": 1, "ok": 2}, places: 1, wantReads: []string{"agent_ok"},
+			reasons: map[string]string{"ok": "", "newa": ReasonAgentLimitReached}},
+		{name: "an unread one that holds a place keeps it", ages: map[string]int{"ok": 1, "newa": 2}, places: 1, holding: []string{"newa"},
+			wantReads: []string{"agent_newa"}, reasons: map[string]string{"ok": ReasonAgentLimitReached, "newa": ReasonReferenceNotReady}},
+		{name: "one left waiting comes before one that holds none", ages: map[string]int{"ok": 1, "newa": 2}, places: 1, waited: []string{"newa"},
+			wantReads: []string{"agent_newa"}, reasons: map[string]string{"ok": ReasonAgentLimitReached, "newa": ReasonReferenceNotReady}},
+		{name: "one left waiting, and read since", ages: map[string]int{"newa": 1, "ok1": 2, "ok2": 3}, places: 1, waited: []string{"ok2"},
+			wantReads: []string{"agent_ok"}, reasons: map[string]string{"newa": ReasonAgentLimitReached, "ok1": ReasonAgentLimitReached, "ok2": ""}},
+		{name: "one left waiting comes after one that holds a place", ages: map[string]int{"newa": 1, "ok": 2}, places: 1, holding: []string{"ok"}, waited: []string{"newa"},
+			wantReads: []string{"agent_ok"}, reasons: map[string]string{"ok": "", "newa": ReasonAgentLimitReached}},
+		{name: "one left waiting, and refused", ages: map[string]int{"refused": 1, "ok": 2}, places: 1, waited: []string{"refused"},
+			wantReads: []string{"agent_ok"}, wantAgain: []string{"agent_refused"}, reasons: map[string]string{"ok": "", "refused": ReasonIDNotAllowed}},
+		{name: "the single agent has a place", ages: map[string]int{"newa": 1, "newb": 2}, places: 2, legacy: true, wantReads: []string{"agent_newa"}},
+		{name: "no place left", ages: map[string]int{"newa": 1}, places: 1, legacy: true, reasons: map[string]string{"newa": ReasonAgentLimitReached}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			objs, refs := build(tc.ages, findings)
-			holding := map[string]types.UID{}
+			seats := map[string]seat{}
 			for _, name := range tc.holding {
-				holding["team-a/"+name] = types.UID("uid-team-a-" + name)
+				seats["team-a/"+name] = seat{uid: types.UID("uid-team-a-" + name)}
 			}
-			sel := selectServed(objs, allowlist(t, checkAllowlist).Current(), refs, tc.legacy, tc.places, holding)
+			for _, name := range tc.waited {
+				seats["team-a/"+name] = seat{uid: types.UID("uid-team-a-" + name), waiting: true}
+			}
+			sel := selectServed(objs, allowlist(t, checkAllowlist).Current(), refs, tc.legacy, tc.places, seats)
 			if got := slices.Sorted(maps.Keys(sel.reads)); !slices.Equal(got, tc.wantReads) {
 				t.Errorf("reads %v, want %v", got, tc.wantReads)
 			}
@@ -255,11 +275,119 @@ func TestTheReadsAreWithinThePlaces(t *testing.T) {
 				if v.reason != want {
 					t.Errorf("%s's reason is %q, want %q", name, v.reason, want)
 				}
-				if unsettled := slices.Contains(tc.wantReads, "agent_newa") && tc.holding == nil; v.reason == ReasonAgentLimitReached && v.held != unsettled {
-					t.Errorf("%s at the limit is held back: %v, want %v", name, v.held, unsettled)
+				if v.held != (want == ReasonReferenceNotReady) {
+					t.Errorf("%s is held back: %v, with the reason %q", name, v.held, v.reason)
+				}
+				if placed := v.held && (slices.Contains(tc.holding, name) || slices.Contains(tc.waited, name)); v.placed != placed {
+					t.Errorf("%s keeps its place: %v, want %v", name, v.placed, placed)
 				}
 			}
 		})
+	}
+}
+
+// A served set waits for a read while an agent to read has none that ended, well or not, by the findings it was made
+// with, whatever has ended since.
+func TestASelectionIsUnread(t *testing.T) {
+	agent := detail("agent_a", nil)
+	for _, tc := range []struct {
+		name     string
+		reads    []string
+		findings map[string]finding
+		want     bool
+	}{
+		{"nothing to read", nil, map[string]finding{"agent_a": {}}, false},
+		{"no reading", []string{"agent_a"}, nil, true},
+		{"a read that has not ended", []string{"agent_a"}, map[string]finding{"agent_a": {}}, true},
+		{"a read that failed", []string{"agent_a"}, map[string]finding{"agent_a": {tried: true}}, false},
+		{"one read, and one not", []string{"agent_a", "agent_b"}, map[string]finding{"agent_a": {agent: &agent, tried: true}, "agent_b": {}}, true},
+		{"each read", []string{"agent_a", "agent_b"}, map[string]finding{"agent_a": {agent: &agent, tried: true}, "agent_b": {missing: true, tried: true}}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sel := selection{reads: map[string]bool{}}
+			for _, id := range tc.reads {
+				sel.reads[id] = true
+			}
+			if got := sel.unread(tc.findings); got != tc.want {
+				t.Fatalf("unread = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// A survey goes by the findings it made the served set with: a read that ends between the two, here as it starts, leaves
+// the takeover another survey to do, or it would be served without what the read found.
+func TestASurveyCountsAReadThatEndedSince(t *testing.T) {
+	r := newStandbyRigWith(t, checked(), referencing()...)
+	r.claims.seed(t, store.ClaimAgent, "agent_x1", "team-a", r.clock.Now())
+	r.passed(t)
+	surveyed := make(chan [2]bool, 2)
+	if !r.m.do(t.Context(), func() {
+		c := r.m.newChecker(t.Context())
+		c.spawn = func(func()) { // called with c.mu held
+			d := detail("agent_x1", nil)
+			c.readings["agent_x1"].finding, c.readings["agent_x1"].calling = finding{agent: &d, tried: true}, false
+		}
+		for range 2 {
+			waits := r.m.survey(c)
+			surveyed <- [2]bool{waits, c.pending()}
+		}
+	}) {
+		t.Fatal("the loop did not take the surveys")
+	}
+	if first, second := <-surveyed, <-surveyed; first != [2]bool{true, false} || second != [2]bool{false, false} {
+		t.Fatalf("waits and pending are %v, then %v; want another survey after the first alone", first, second)
+	}
+}
+
+// Each end of a read is told to the next pass: an answer, an answer that there is no agent, and a failure.
+func TestARecordedReadIsTried(t *testing.T) {
+	m := &Manager{ctx: t.Context(), opts: Options{Timings: Timings{Now: func() time.Time { return t0 }, Resync: DefaultResync, SweepGap: DefaultSweepGap}},
+		log: slog.New(slog.DiscardHandler)}
+	for name, err := range map[string]error{"an answer": nil, "a 404": errNoAgent, "a failure": errWorkspace} {
+		c := m.newChecker(t.Context())
+		c.spawn = func(func()) {}
+		c.want(map[string]bool{"agent_a": true}, nil)
+		if c.findings()["agent_a"].tried || !c.pending() {
+			t.Fatalf("%s: the read counts as ended before it has", name)
+		}
+		c.record("agent_a", t0, detail("agent_a", nil), err)
+		if !c.findings()["agent_a"].tried || c.pending() {
+			t.Fatalf("%s: the read does not count as ended", name)
+		}
+	}
+}
+
+// watchedContext counts the functions registered to run at its end.
+type watchedContext struct {
+	context.Context
+	done       chan struct{}
+	registered atomic.Int32
+}
+
+func (c *watchedContext) Done() <-chan struct{} { return c.done }
+
+// AfterFunc is what context.AfterFunc calls on a context that has it.
+func (c *watchedContext) AfterFunc(func()) func() bool {
+	c.registered.Add(1)
+	return func() bool { c.registered.Add(-1); return true }
+}
+
+// The Manager's context, which outlives each lead, keeps nothing of a checker whose lead has ended.
+func TestAnEndedLeadLeavesNothingOnTheManager(t *testing.T) {
+	parent := &watchedContext{Context: context.Background(), done: make(chan struct{})}
+	m := &Manager{ctx: parent}
+	lead, end := context.WithCancel(t.Context())
+	c := m.newChecker(lead)
+	if n := parent.registered.Load(); n != 1 {
+		t.Fatalf("%d functions wait for the Manager's end, want one", n)
+	}
+	end()
+	<-c.ctx.Done()
+	for deadline := time.Now().Add(5 * time.Second); parent.registered.Load() != 0; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the Manager's context still holds the checker of a lead that has ended")
+		}
 	}
 }
 
@@ -444,7 +572,7 @@ func TestTheRefusedAreReadInTurn(t *testing.T) {
 // others are served, and no full restore runs. The agents are restored once the workspace answers.
 func TestATakeoverWithTheWorkspaceDownArchivesNothing(t *testing.T) {
 	for name, err := range map[string]error{"503": errWorkspace, "401": &WorkspaceError{Refused: true, Status: 401, Type: "authentication_error"},
-		"429": &WorkspaceError{Status: 429, Type: "rate_limit_error"}, "a timeout": &WorkspaceError{Err: context.DeadlineExceeded}, "one 404": errNoAgent} {
+		"429": &WorkspaceError{Status: 429, Type: "rate_limit_error"}, "a timeout": &WorkspaceError{Err: context.DeadlineExceeded}, "one 404": errNoAgent, "a 404 of a proxy": errNoPath} {
 		t.Run(name, func(t *testing.T) {
 			cluster := newCluster(t, served("supervisor")...)
 			cluster.claims.seed(t, store.ClaimAgent, "agent_x1", "team-a", cluster.clock.Now())
@@ -465,24 +593,105 @@ func TestATakeoverWithTheWorkspaceDownArchivesNothing(t *testing.T) {
 	}
 }
 
-// A second leader change before the workspace answers archives nothing either, though by then no Accepted condition says
-// who had the places, and an older object waits for one.
-func TestASecondTakeoverWithTheWorkspaceDownArchivesNothing(t *testing.T) {
-	refused := object("team-a", "one", t0.Add(time.Hour), refSpec("supervisor", "env_a"))
-	refused.Object["status"] = map[string]any{"conditions": []any{map[string]any{"type": ConditionAccepted, "status": "False", "reason": ReasonReferenceNotReady}}}
-	cluster := newCluster(t, refused, managed("Agent", "team-a", "supervisor", "agent_x1", true),
-		object("team-a", "older", t0, refSpec("other", "env_a")), managed("Agent", "team-a", "other", "agent_x2", true))
-	for _, id := range []string{"agent_x1", "agent_x2"} {
-		cluster.claims.seed(t, store.ClaimAgent, id, "team-a", cluster.clock.Now())
+// An object that lost its Accepted condition since a reference of it could not be read keeps its place, and its sessions,
+// at every later takeover while that lasts, whatever waits for a place, and gets its agent back once it is read. It is
+// the same for an agent not read in the workspace, for a kind that is denied, and for claims that cannot be read.
+func TestATakeoverKeepsThePlaceOfAnAgentLeftWaiting(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		claims bool              // the namespace holds the IDs
+		getErr error             // the workspace's
+		broken func(*managerRig) // breaks the cluster, before the replica starts
+		mended func(*managerRig) // nil when nothing is broken
+	}{
+		{"the workspace is down", true, errWorkspace, nil, func(r *managerRig) {
+			r.ws.set(func(w *fakeWorkspace) { w.getErr = nil })
+			r.clock.advance(writeBackoffCap)
+		}},
+		{"the kind is denied", true, nil, func(cluster *managerRig) { cluster.reads.set(agentsGVR, errDenied) },
+			func(r *managerRig) { r.reads.set(agentsGVR, nil) }},
+		{"the claims cannot be read", false, nil, func(cluster *managerRig) { cluster.claims.fail(errStore, errStore) }, func(r *managerRig) {
+			r.claims.fail(nil, nil)
+			r.clock.advance(claimsRefresh)
+		}},
+		{"nothing is wrong any more", true, nil, nil, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cluster := newCluster(t, rejected(object("team-a", "one", t0.Add(time.Hour), refSpec("supervisor", "env_a")), ReasonReferenceNotReady),
+				managed("Agent", "team-a", "supervisor", "agent_x1", true),
+				rejected(object("team-a", "literal", t0, spec("agent_listed", "env_a")), ReasonAgentLimitReached),
+				object("team-a", "unread", t0, refSpec("other", "env_a")), managed("Agent", "team-a", "other", "agent_x2", true))
+			if tc.claims {
+				cluster.claims.seed(t, store.ClaimAgent, "agent_x1", "team-a", cluster.clock.Now())
+				cluster.claims.seed(t, store.ClaimAgent, "agent_x2", "team-a", cluster.clock.Now())
+			}
+			if tc.broken != nil {
+				tc.broken(cluster)
+			}
+			r := newStandbyRigWith(t, rigOptions{allowlist: checkAllowlist, maxAgents: 1, after: cluster})
+			r.ws.set(func(w *fakeWorkspace) { w.getErr = tc.getErr })
+			r.takeOver(t)
+			if got := r.reason("team-a/literal"); got != ReasonAgentLimitReached || r.routed("team-a/literal") {
+				t.Fatalf("the literal agent's reason is %q, want %q: it took the place", got, ReasonAgentLimitReached)
+			}
+			if tc.mended == nil {
+				if !r.routed("team-a/one") || r.index("restore") < 0 {
+					t.Fatalf("one routed %v; events %q, want it served by a full restore", r.routed("team-a/one"), r.j.all())
+				}
+				return
+			}
+			if got := r.reason("team-a/one"); got != ReasonReferenceNotReady {
+				t.Fatalf("one's reason is %q, want %q", got, ReasonReferenceNotReady)
+			}
+			r.passed(t)
+			r.recorded(t) // a read that fails later would be tried again by the clock as it is then
+			tc.mended(r)
+			r.waitFor(t, "one routed", func() bool { return r.routed("team-a/one") })
+			r.unwanted(t, "restore", "remove ", "purge ", "serve team-a/literal")
+		})
 	}
+}
+
+// One leader change is enough to lose the condition: the external name of the agent served changes while the workspace
+// does not answer, its leader writes that it waits, and the next leader finds another object waiting for the place.
+func TestATakeoverAfterARenameKeepsThePlace(t *testing.T) {
+	o := checked()
+	o.maxAgents = 1
+	r := newManagerRigWith(t, o, accepted(object("team-a", "one", t0.Add(time.Hour), refSpec("mine", "env_a"))), managed("Agent", "team-a", "mine", "agent_x1", true),
+		object("team-a", "literal", t0, spec("agent_listed", "env_a")))
+	r.waitFor(t, "one routed", func() bool { return r.routed("team-a/one") })
+	r.ws.set(func(w *fakeWorkspace) { w.getErr = errWorkspace })
+	r.apply(t, agentsGVR, managed("Agent", "team-a", "mine", "agent_x2", true))
+	r.waitReason(t, "team-a/one", ReasonReferenceNotReady)
+	r.hours(t, 1) // past the hour after which the namespace holds the new ID
+	r.unwanted(t, "remove ", "close ")
+	r.setStatus(t, "team-a", "one", func(u *unstructured.Unstructured) *unstructured.Unstructured {
+		return rejected(u, r.reason("team-a/one"))
+	})
+	r.cancelLead()
+	r.m.Close()
+
+	next := newStandbyRigWith(t, rigOptions{allowlist: checkAllowlist, maxAgents: 1, after: r})
+	next.ws.set(func(w *fakeWorkspace) { w.getErr = errWorkspace })
+	next.takeOver(t)
+	if one, literal := next.reason("team-a/one"), next.reason("team-a/literal"); one != ReasonReferenceNotReady || literal != ReasonAgentLimitReached {
+		t.Fatalf("the reasons are %q and %q, want %q and %q", one, literal, ReasonReferenceNotReady, ReasonAgentLimitReached)
+	}
+	next.unwanted(t, "restore", "serve ")
+}
+
+// An object left waiting takes no place from one that the last leader served, and does not keep the takeover from
+// letting go of what is not served any more.
+func TestATakeoverWithEveryPlaceHeldIsAFullRestore(t *testing.T) {
+	cluster := newCluster(t, rejected(object("team-a", "one", t0, refSpec("supervisor", "env_a")), ReasonReferenceNotReady),
+		managed("Agent", "team-a", "supervisor", "agent_x1", true), accepted(object("team-a", "literal", t0.Add(time.Hour), spec("agent_listed", "env_a"))))
+	cluster.claims.seed(t, store.ClaimAgent, "agent_x1", "team-a", cluster.clock.Now())
 	r := newStandbyRigWith(t, rigOptions{allowlist: checkAllowlist, maxAgents: 1, after: cluster})
 	r.ws.set(func(w *fakeWorkspace) { w.getErr = errWorkspace })
 	r.takeOver(t)
-	if got := r.reason("team-a/one"); got != ReasonAgentLimitReached {
-		t.Fatalf("the reason is %q, want %q", got, ReasonAgentLimitReached)
+	if !r.routed("team-a/literal") || r.reason("team-a/one") != ReasonAgentLimitReached || r.index("restore") < 0 {
+		t.Fatalf("the literal agent routed %v, one's reason %q; events %q, want a full restore", r.routed("team-a/literal"), r.reason("team-a/one"), r.j.all())
 	}
-	r.passed(t)
-	r.unwanted(t, "restore", "remove ", "purge ")
 }
 
 // An agent served stays served, with its sessions, while the workspace does not answer, however long, on what was last
@@ -571,6 +780,16 @@ func TestAnAgentGoneIsBelievedTwice(t *testing.T) {
 	r := newManagerRigWith(t, checked(), referencing()...)
 	r.waitFor(t, "one routed", func() bool { return r.routed("team-a/one") })
 	missing := func(err error) { r.ws.set(func(w *fakeWorkspace) { w.getErr = err }) }
+	missing(errNoPath) // not the API's answer: a failed read, however often
+	r.reread(t, "agent_x1", DefaultResync)
+	for range 8 {
+		r.reread(t, "agent_x1", writeBackoffCap)
+	}
+	if r.passed(t); !r.routed("team-a/one") {
+		t.Fatal("answers of 404 that are not the API's stopped the agent")
+	}
+	missing(nil)
+	r.reread(t, "agent_x1", writeBackoffCap)
 	missing(errNoAgent)
 	r.reread(t, "agent_x1", DefaultResync)
 	r.notReread(t, DefaultSweepGap-time.Second)
@@ -634,6 +853,52 @@ func TestANewExternalNameIsCheckedFirst(t *testing.T) {
 				t.Fatalf("routed %v, reason %q", r.routed("team-a/one"), r.reason("team-a/one"))
 			}
 		})
+	}
+}
+
+// A refused agent whose turn to be read has not come may have been read long ago. An allowlist that lets it in by that has
+// it read again first, and it is served by what that finds: while the workspace does not answer, it is not served. The
+// agent served meanwhile is served on, however old its reading.
+func TestAnOldReadingOfARefusedAgentIsReadAgainFirst(t *testing.T) {
+	r := newStandbyRigWith(t, checked(), referencing(object("team-a", "bad", t0, refSpec("bad", "env_a")), managed("Agent", "team-a", "bad", "agent_bad", true))...)
+	r.ws.holds("agent_bad", func(d *AgentDetail) { d.Model = "claude-haiku-4-5" })
+	r.takeOver(t)
+	r.waitFor(t, "one routed", func() bool { return r.routed("team-a/one") })
+	r.waitReason(t, "team-a/bad", ReasonIDNotAllowed)
+	r.ws.set(func(w *fakeWorkspace) { w.getErr = errWorkspace })
+	for range 4 {
+		r.reread(t, "agent_bad", writeBackoffCap)
+	}
+	widened := strings.ReplaceAll(checkAllowlist, `["claude-opus-5-5"]`, `["claude-opus-5-5", "claude-haiku-4-5"]`)
+	r.relist(t, widened)
+	if got := r.reason("team-a/bad"); got != ReasonReferenceNotReady || r.routed("team-a/bad") || !r.routed("team-a/one") {
+		t.Fatalf("bad's reason is %q, routed %v, one routed %v; want bad alone not served before it is read", got, r.routed("team-a/bad"), r.routed("team-a/one"))
+	}
+	r.unwanted(t, "serve team-a/bad uid-team-a-bad", "remove ")
+	r.recorded(t)
+	r.ws.set(func(w *fakeWorkspace) { w.getErr = nil })
+	r.clock.advance(writeBackoffCap)
+	r.waitFor(t, "bad routed", func() bool { return r.routed("team-a/bad") })
+}
+
+// An agent whose sessions are kept while its new reference cannot be read, on an Environment of another namespace that the
+// operator lets it reference, keeps them when that Environment gets another ID, and not once the operator takes the
+// Environment away.
+func TestAnAgentKeptOutlivesItsEnvironmentsID(t *testing.T) {
+	const allow = `{"team-a": {"environmentRefs": [{"namespace": "platform", "name": "shared"}], "agentReferences": {"models": ["claude-opus-5-5"]}}}`
+	r := newManagerRigWith(t, rigOptions{provider: true, allowlist: allow}, object("team-a", "one", t0, refSpec("mine", "platform/shared")),
+		managed("Agent", "team-a", "mine", "agent_x1", true), managed("Environment", "platform", "shared", "env_1", true))
+	r.waitFor(t, "one routed", func() bool { return r.routed("team-a/one") })
+	r.ws.set(func(w *fakeWorkspace) { w.getErr = errWorkspace })
+	r.apply(t, agentsGVR, managed("Agent", "team-a", "mine", "agent_x2", true))
+	r.waitReason(t, "team-a/one", ReasonReferenceNotReady)
+	r.apply(t, environmentsGVR, managed("Environment", "platform", "shared", "env_2", true))
+	r.waitFor(t, "the new environment's ID", func() bool { return r.m.provider.environments.view().objects["platform/shared"].id == "env_2" })
+	r.passed(t)
+	r.unwanted(t, "remove ", "close ")
+	r.relist(t, strings.Replace(allow, `"shared"`, `"other"`, 1))
+	if r.j.count("remove "+oneUID) != 1 {
+		t.Fatalf("events %q, want the agent removed", r.j.all())
 	}
 }
 

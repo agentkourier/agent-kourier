@@ -15,7 +15,7 @@ type Workspace interface {
 	// List is every agent of the workspace that is not archived, the add-on's and others', with the tags each carries.
 	List(ctx context.Context) ([]WorkspaceAgent, error)
 	// Get reads agent id at its current version, archived or not. An agent the workspace does not hold is a
-	// *WorkspaceError with the Status 404.
+	// *WorkspaceError with the Status 404 and the Type not_found_error.
 	Get(ctx context.Context, id string) (AgentDetail, error)
 	// Create makes an agent of def, tagged with its Owner and Install.
 	Create(ctx context.Context, def Definition) (WorkspaceAgent, error)
