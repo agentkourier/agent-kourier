@@ -18,6 +18,10 @@
 // Agents workspace, keeps it as the object says, serves the object on its ID, and archives it once no object defines it
 // (define.go).
 //
+// An object may also reference its agent, and its environment, as managed resources of the provider that Crossplane runs
+// (provider.go): it is served on the IDs they carry (references.go), each while its namespace claims it (claims.go). An
+// ID that changes is served from the next pass, as a change of the spec's is.
+//
 // Nothing here reads a Secret: a ClaudeManagedAgent holds the digests of its callers' tokens, never a token.
 package agents
 
@@ -39,6 +43,7 @@ import (
 	"k8s.io/client-go/dynamic"
 
 	"github.com/agentkourier/agent-kourier/addons/cma/config"
+	"github.com/agentkourier/agent-kourier/addons/cma/store"
 	"github.com/agentkourier/agent-kourier/addons/kit/auth"
 	"github.com/agentkourier/agent-kourier/addons/kit/runtime"
 )
@@ -74,8 +79,10 @@ type endpoint interface {
 
 // Timings are the Manager's waits. A zero field is its default; a test's are shorter.
 type Timings struct {
-	// SyncWait bounds how long Restore waits for the informer's first sync: DefaultSyncWait.
+	// SyncWait bounds how long Restore waits for the informers' first sync: DefaultSyncWait.
 	SyncWait time.Duration
+	// Probe is how often the provider's CRDs are looked for: DefaultProbeInterval.
+	Probe time.Duration
 	// Retry is how often an agent the leader could not restore or build an endpoint for is tried again: retryInterval.
 	Retry time.Duration
 	// StatusGap, StatusTick and StatusTimeout are the status writer's (see statusWriter): statusGap, statusTick and
@@ -84,25 +91,30 @@ type Timings struct {
 	// Resync is how often the leader writes each agent definition again: DefaultResync. SweepGap is the least time
 	// between the two sweeps that must agree before an agent is archived: DefaultSweepGap (define.go).
 	Resync, SweepGap time.Duration
-	// Now is the clock of the status writer and of the agent definitions: time.Now.
+	// Now is the clock of the status writer, of the agent definitions and of the claims: time.Now.
 	Now func() time.Time
 }
 
 // DefaultSyncWait is how long a takeover waits for the informer's first sync before it restores the single agent
-// alone; each ClaudeManagedAgent is then restored once the informer has it, before its path is routed.
+// alone; each ClaudeManagedAgent is then restored once the informer has it, before its path is routed. While an object
+// references one of the provider's, the same wait covers the provider's kinds; past it the objects that need them are
+// those left for later.
 const DefaultSyncWait = 30 * time.Second
 
 // retryInterval is how often the leader tries again an agent whose restore failed, or whose endpoint could not be
 // built.
 const retryInterval = 10 * time.Second
 
-// Options is what a Manager is made of. Client, Allowlist, Owners, OwnerOf, Workspace, PublicBase and MaxAgents are
-// required.
+// Options is what a Manager is made of. Client, Allowlist, Claims, Owners, OwnerOf, Workspace, PublicBase and MaxAgents
+// are required.
 type Options struct {
-	// Client reads ClaudeManagedAgents and writes their status: the dynamic client of the add-on's ServiceAccount.
+	// Client reads ClaudeManagedAgents and the provider's two kinds, and writes the status of the first: the dynamic
+	// client of the add-on's ServiceAccount.
 	Client dynamic.Interface
 	// Allowlist is the operator's allowlist (CMA_ALLOWLIST_FILE). The Manager re-reads it (Allowlist.Watch).
 	Allowlist *config.Allowlist
+	// Claims is the registry of the IDs that the provider's objects carry, in the add-on's store.
+	Claims Claims
 	// Legacy is set when the add-on serves the single agent too, which takes the first of MaxAgents' places.
 	Legacy bool
 	// MaxAgents is CMA_MAX_AGENTS: the most agents served, the single agent included.
@@ -143,10 +155,11 @@ type Manager struct {
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
 
-	watch *watcher
-	wake  chan struct{} // a change the loop has not seen
-	reqs  chan func()   // work for the loop: a takeover, a deposition
-	build func(runtime.EndpointSpec) (endpoint, error)
+	watch    *watcher
+	provider *provider
+	wake     chan struct{} // a change the loop has not seen
+	reqs     chan func()   // work for the loop: a takeover, a deposition
+	build    func(runtime.EndpointSpec) (endpoint, error)
 
 	routes      atomic.Pointer[map[string]endpoint] // the dispatcher's, by key
 	snap        atomic.Pointer[snapshot]            // what the loop last made, for the status writer and the gauge
@@ -156,6 +169,7 @@ type Manager struct {
 
 	// The loop's own.
 	entries map[string]*entry
+	claims  registry
 	// lead is the context of this replica's lead, from the end of its takeover to its deposition, and nil otherwise:
 	// while it has not ended the loop acts on the executor, with it (leading).
 	lead context.Context
@@ -188,8 +202,8 @@ type entry struct {
 // New is a Manager of opts, which does nothing until it is started.
 func New(opts Options) (*Manager, error) {
 	switch {
-	case opts.Client == nil || opts.Allowlist == nil || opts.Owners == nil || opts.OwnerOf == nil || opts.Workspace == nil:
-		return nil, errors.New("agents: Options.Client, Allowlist, Owners, OwnerOf and Workspace are required")
+	case opts.Client == nil || opts.Allowlist == nil || opts.Claims == nil || opts.Owners == nil || opts.OwnerOf == nil || opts.Workspace == nil:
+		return nil, errors.New("agents: Options.Client, Allowlist, Claims, Owners, OwnerOf and Workspace are required")
 	case opts.MaxAgents < 1 || opts.PublicBase == "":
 		return nil, errors.New("agents: Options.MaxAgents and PublicBase are required")
 	}
@@ -198,6 +212,7 @@ func New(opts Options) (*Manager, error) {
 	}
 	t := &opts.Timings
 	t.SyncWait = cmpOr(t.SyncWait, DefaultSyncWait)
+	t.Probe = cmpOr(t.Probe, DefaultProbeInterval)
 	t.Retry = cmpOr(t.Retry, retryInterval)
 	t.Resync = cmpOr(t.Resync, DefaultResync)
 	t.SweepGap = cmpOr(t.SweepGap, DefaultSweepGap)
@@ -205,7 +220,9 @@ func New(opts Options) (*Manager, error) {
 		t.Now = time.Now
 	}
 	m := &Manager{opts: opts, log: opts.Log, wake: make(chan struct{}, 1), reqs: make(chan func()), statusWake: make(chan struct{}, 1),
-		entries: map[string]*entry{}, removed: map[string]types.UID{}}
+		entries: map[string]*entry{}, removed: map[string]types.UID{},
+		claims: registry{ties: map[claimKey]bool{}, since: map[store.ClaimKind]time.Time{}}}
+	m.provider = newProvider(opts.Client, m.nudge, m.log)
 	m.ctx, m.cancel = context.WithCancel(context.Background())
 	m.routes.Store(&map[string]endpoint{})
 	return m, nil
@@ -219,8 +236,9 @@ func cmpOr(d, def time.Duration) time.Duration {
 }
 
 // Start probes the API server (it fails, with ErrCRDsAbsent or ErrAccessDenied, when the CRD is not installed or the
-// add-on may not read ClaudeManagedAgents), then starts the informer and the re-read of the allowlist. It does not
-// wait for the informer to sync. On an error nothing runs, but Close must still be called.
+// add-on may not read ClaudeManagedAgents), then starts the informer, the probes of the provider's kinds, whose absence
+// is no failure, and the re-read of the allowlist. It does not wait for an informer to sync. On an error nothing runs,
+// but Close must still be called.
 func (m *Manager) Start(ctx context.Context) error {
 	install, err := probe(ctx, m.opts.Client)
 	if err != nil {
@@ -230,21 +248,10 @@ func (m *Manager) Start(ctx context.Context) error {
 		m.log.Warn("the API server did not answer at start; ClaudeManagedAgents are served once it does", "error", err)
 	}
 	m.install = install
-	m.watch = startWatch(m.opts.Client, m.nudge, m.log, m.ctx.Done())
-	// The informer's events of its first listing may reach the loop before it reports the sync, and a pass before the
-	// sync does nothing; so the sync nudges the loop too.
-	m.wg.Go(func() {
-		tick := time.NewTicker(20 * time.Millisecond)
-		defer tick.Stop()
-		for !m.watch.synced() {
-			select {
-			case <-m.ctx.Done():
-				return
-			case <-tick.C:
-			}
-		}
-		m.nudge()
-	})
+	m.watch = startWatch(m.opts.Client, watchSpec{gvr: GVR, transform: slim,
+		failed: "the ClaudeManagedAgent informer cannot list or watch; the agents last read are kept"}, m.nudge, m.log, m.ctx.Done())
+	m.wg.Go(func() { m.watch.whenSynced(m.ctx, m.nudge) })
+	m.wg.Go(func() { m.provider.run(m.ctx, m.opts.Timings.Probe, m.opts.Timings.Retry) })
 	m.wg.Go(func() { m.opts.Allowlist.Watch(m.ctx, config.AllowlistReloadInterval, m.log) })
 	m.wg.Go(func() {
 		for {
@@ -301,14 +308,16 @@ func (m *Manager) dispatch(w http.ResponseWriter, r *http.Request) {
 // once the informer has it, before its path is routed. So does a synced takeover whose first listing of the workspace
 // fails while the cache holds an object that defines its agent: it restores the agents it serves alone (the single
 // agent, and the ClaudeManagedAgents that name theirs), and each defined agent is served and restored once a listing
-// succeeds. From then on the loop acts on the executor, with ctx, the lead's context, until it ends.
+// succeeds. And so does one that holds an object back since its references cannot be read: the provider's kinds did not
+// sync within the same wait, are denied or unserved, or the claims could not be read. A reference that does not resolve
+// for another reason (the managed resource, or the provider's CRD, is gone) holds nothing back: its object is not served,
+// and its sessions are let go of. From then on the loop acts on the executor, with ctx, the lead's context, until it ends.
 //
-// Such a partial restore, before the sync or without a listing, leaves two things undone that a full one does, and
-// nothing does them later in the lead. The sessions of the turns a restart cut off are interrupted at the takeover
-// (runtime.Interrupter) only for the agents restored then: a ClaudeManagedAgent restored later has its cut-off turns
-// failed, but its session is not interrupted, and runs on until it idles. And the stored contexts of a
-// ClaudeManagedAgent deleted while no replica led are not let go of by any restore: the upkeep archives and forgets each
-// once it has been idle for SESSION_IDLE_TTL.
+// Such a partial restore leaves two things undone that a full one does, and nothing does them later in the lead. The
+// sessions of the turns a restart cut off are interrupted at the takeover (runtime.Interrupter) only for the agents
+// restored then: a ClaudeManagedAgent restored later has its cut-off turns failed, but its session is not interrupted,
+// and runs on until it idles. And the stored contexts of a ClaudeManagedAgent deleted while no replica led are not let
+// go of by any restore: the upkeep archives and forgets each once it has been idle for SESSION_IDLE_TTL.
 //
 // An object made again under its name, while no replica led, has another uid, and so is another owner: the restore
 // lets go of the old owner's stored contexts, and of every session CMA lists for it, as of any owner not served. When
@@ -318,12 +327,17 @@ func (m *Manager) dispatch(w http.ResponseWriter, r *http.Request) {
 // that did not succeed before its lead ended. The purge of an agent accepted again (removed) covers the same uid within
 // a lead.
 func (m *Manager) Restore(ctx context.Context) error {
-	synced := m.waitSynced(ctx)
+	settled := m.waitSettled(ctx)
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if !synced {
+	synced := m.watch.synced()
+	switch {
+	case !synced:
 		m.log.Warn("the ClaudeManagedAgents did not sync in time; restoring the single agent alone, and each ClaudeManagedAgent once it is read",
+			"sync_wait", m.opts.Timings.SyncWait)
+	case !settled:
+		m.log.Warn("the provider's kinds were not read in time; restoring the agents that reference none of their objects, and the others once they are read",
 			"sync_wait", m.opts.Timings.SyncWait)
 	}
 	done := make(chan error, 1)
@@ -338,20 +352,22 @@ func (m *Manager) Restore(ctx context.Context) error {
 	}
 }
 
-// waitSynced waits for the informer's first sync, up to SyncWait, and reports whether it came.
-func (m *Manager) waitSynced(ctx context.Context) bool {
+// waitSettled waits until the served set can be told, up to SyncWait, and reports whether it can: the informer has
+// synced, and so have the provider's, or their kinds are known not to be readable, unless no object references one.
+func (m *Manager) waitSettled(ctx context.Context) bool {
 	ctx, cancel := context.WithTimeout(ctx, m.opts.Timings.SyncWait)
 	defer cancel()
-	for {
-		if m.watch.synced() {
-			return true
-		}
+	settled := func() bool {
+		return m.watch.synced() && (m.provider.settled() || !anyReference(m.watch.list()))
+	}
+	for !settled() {
 		select {
 		case <-ctx.Done():
-			return m.watch.synced()
+			return settled()
 		case <-time.After(20 * time.Millisecond):
 		}
 	}
+	return true
 }
 
 // do hands f to the loop, and reports whether the loop took it before ctx or the Manager ended.
@@ -374,7 +390,7 @@ func (m *Manager) RunLeader(ctx context.Context) {
 	w.run(ctx)
 }
 
-// Close stops the loop, the informer and the re-read of the allowlist, and waits for them. The endpoints stay as they
+// Close stops the loop, the informers and the re-read of the allowlist, and waits for them. The endpoints stay as they
 // are: the runtime stops serving first.
 func (m *Manager) Close() {
 	m.cancel()
@@ -386,9 +402,13 @@ func (m *Manager) Close() {
 
 // States counts the agents by state, for the agents gauge: served (the single agent, when there is one, and each
 // ClaudeManagedAgent routed), pending (accepted, and not yet routed: the leader has not restored it, or not yet made
-// the agent it defines), and one state for each reason of refusal (invalid_spec, id_not_allowed, agent_limit_reached).
+// the agent it defines), and one state for each reason of refusal (invalid_spec, id_not_allowed, id_claimed,
+// reference_not_ready, agent_limit_reached).
 func (m *Manager) States() map[string]int {
-	out := map[string]int{StateServed: 0, StatePending: 0, StateInvalidSpec: 0, StateIDNotAllowed: 0, StateAgentLimitReached: 0}
+	out := map[string]int{StateServed: 0, StatePending: 0}
+	for _, state := range stateOf {
+		out[state] = 0
+	}
 	if m.opts.Legacy {
 		out[StateServed]++
 	}
@@ -415,11 +435,13 @@ const (
 	StatePending           = "pending"
 	StateInvalidSpec       = "invalid_spec"
 	StateIDNotAllowed      = "id_not_allowed"
+	StateIDClaimed         = "id_claimed"
+	StateReferenceNotReady = "reference_not_ready"
 	StateAgentLimitReached = "agent_limit_reached"
 )
 
 var stateOf = map[string]string{ReasonInvalidSpec: StateInvalidSpec, ReasonIDNotAllowed: StateIDNotAllowed,
-	ReasonAgentLimitReached: StateAgentLimitReached}
+	ReasonIDClaimed: StateIDClaimed, ReasonReferenceNotReady: StateReferenceNotReady, ReasonAgentLimitReached: StateAgentLimitReached}
 
 // nudge tells the loop that something it reads may have changed. It never blocks.
 func (m *Manager) nudge() {
@@ -429,8 +451,8 @@ func (m *Manager) nudge() {
 	}
 }
 
-// loop applies the served set at each change, does the work Restore and RunLeader hand it, and tries again what
-// failed, until the Manager is closed.
+// loop applies the served set at each change, does the work Restore and RunLeader hand it, reads the claims again when
+// that is due, and tries again what failed, until the Manager is closed.
 func (m *Manager) loop() {
 	tick := time.NewTicker(m.opts.Timings.Retry)
 	defer tick.Stop()
@@ -443,8 +465,11 @@ func (m *Manager) loop() {
 		case f := <-m.reqs:
 			f()
 		case <-tick.C:
-			if m.retry || m.definitionsDue() {
+			switch {
+			case m.retry || m.definitionsDue():
 				m.pass(true)
+			case m.claimsDue():
+				m.pass(false)
 			}
 		}
 	}
@@ -460,6 +485,7 @@ func (m *Manager) loop() {
 func (m *Manager) takeOver(lead context.Context, synced bool) error {
 	// The agent definitions are the lead's from its first pass: a defined agent is served on its agent's ID.
 	m.def = newDefiner(lead, m.install)
+	m.claims.startLead()
 	if synced {
 		m.pass(true) //nolint:contextcheck // the pass's workspace calls run on lead, which m.def holds, as every later pass's do
 	}
@@ -472,10 +498,10 @@ func (m *Manager) takeOver(lead context.Context, synced bool) error {
 	}
 	// Restore lets go of the owners it does not serve. Until a listing succeeds, the defined agents are not served, so a
 	// cache that holds one is restored as an unsynced one is: the agents served alone, the others' sessions kept for
-	// the pass that serves them.
+	// the pass that serves them. So is one that holds an object whose references cannot be read now.
 	var err error
 	switch {
-	case synced && (m.def.listed || len(m.def.defining) == 0):
+	case synced && (m.def.listed || len(m.def.defining) == 0) && !m.holdsBack():
 		err = m.opts.Owners.Restore(lead)
 	case len(agents) > 0 || m.opts.Legacy:
 		err = m.opts.Owners.RestoreAgents(lead, m.opts.Legacy, agents...)
@@ -492,13 +518,27 @@ func (m *Manager) takeOver(lead context.Context, synced bool) error {
 	return nil
 }
 
+// holdsBack reports whether the last pass refused an object only since its references could not be read (verdict.held).
+func (m *Manager) holdsBack() bool {
+	s := m.snap.Load()
+	if s == nil {
+		return false
+	}
+	for _, v := range s.verdicts {
+		if v.held {
+			return true
+		}
+	}
+	return false
+}
+
 // leading reports whether the loop acts on the executor: the takeover is done, and the lead has not ended. It is
 // checked before each owner call, so that a pass stops acting on the executor as soon as the lead ends.
 func (m *Manager) leading() bool { return m.lead != nil && m.lead.Err() == nil }
 
 // pass recomputes the served set and applies what changed, unless nothing it reads has changed since the last pass,
-// no definition's work is due, and force is unset. It does nothing while the informer has not synced: an empty cache
-// would read as every agent removed. It writes at most one update of a defined agent, after it has applied the served
+// no definition's work is due, and force is unset; the claims are brought up to date first either way (observe). It does
+// nothing while the informer has not synced: an empty cache would read as every agent removed. It writes at most one update of a defined agent, after it has applied the served
 // set, and, after a pass that wrote one, nudges the loop for the next if more are due. So a change of the cache or the
 // allowlist (a revoked digest, an object deleted) waits for the pass in flight (its creates, at most one update, and its
 // sweep), not for a whole resync. A due create or sweep with no update waits for the ticker.
@@ -506,13 +546,13 @@ func (m *Manager) pass(force bool) {
 	if m.watch == nil || !m.watch.synced() {
 		return
 	}
-	objs := m.watch.list()
-	fp, epoch := fingerprint(objs), m.allowEpoch.Load()
+	objs, refs := m.watch.list(), m.observe()
+	fp, epoch := fingerprint(objs, refs), m.allowEpoch.Load()
 	if !force && fp == m.lastFP && epoch == m.lastEpoch && !m.definitionsDue() {
 		return
 	}
 	// A takeover's first pass runs before m.lead is set, so it goes by the conditions the last leader wrote (holding).
-	sel := selectServed(objs, m.opts.Allowlist.Current(), m.opts.Legacy, m.opts.MaxAgents, m.holding(objs, m.leading()))
+	sel := selectServed(objs, m.opts.Allowlist.Current(), refs, m.opts.Legacy, m.opts.MaxAgents, m.holding(objs, m.leading()))
 	m.lastFP, m.lastEpoch, m.retry = fp, epoch, false
 	defining := m.defining()
 	if defining {
@@ -536,7 +576,8 @@ func (m *Manager) pass(force bool) {
 // holding are the objects of objs that hold a place in the served set, by key and uid. A place is the object's (its
 // uid's), whatever its spec has turned into since: a new spec is decided as any is, and an object refused frees its
 // place. So an Accepted condition that describes an older generation counts as one that describes the current one: the
-// leader that wrote it kept the object's place across the change, as long as it stayed accepted.
+// leader that wrote it kept the object's place across the change, as long as it stayed accepted. An object refused only
+// since its references cannot be read keeps the place it held (verdict.placed), for as long as this replica leads.
 //
 // Two sources say who holds a place: this replica's last selection, and the Accepted condition the leader wrote, True
 // for an object it served. The leader (leading) goes by its own selection first, which is the newest, and by the
@@ -562,7 +603,7 @@ func (m *Manager) holding(objs []*unstructured.Unstructured, leading bool) map[s
 		case written && !leading:
 			held = c.Status == metav1.ConditionTrue
 		case decided:
-			held = v.reason == ""
+			held = v.reason == "" || v.placed
 		case written:
 			held = c.Status == metav1.ConditionTrue
 		}
@@ -686,7 +727,8 @@ func (m *Manager) add(a Agent) *entry {
 
 // update applies to e, on the leader, what changed in a, the same object's newer spec, beside its digests (apply):
 // its vaults (the creator of its new sessions) or its turn limits, which its turns read as each starts, or its agent or
-// environment (a retirement). A turn already running keeps the limits it started with.
+// environment, or the ID that its reference to one resolves to (a retirement). A turn already running keeps the limits it
+// started with.
 func (m *Manager) update(e *entry, a Agent) {
 	if e.owned && m.leading() {
 		switch {
@@ -752,11 +794,12 @@ type snapshot struct {
 
 // agentStatus is what the status says of the agent an accepted object is served on.
 type agentStatus struct {
-	// id is the agent's ID: the spec's, or the one the leader made for the definition; "" while it has none.
+	// id is the agent's ID: the spec's, the one its reference resolves to, or the one the leader made for the
+	// definition; "" while it has none.
 	id string
-	// environmentID is the environment the agent is served in: the spec's.
+	// environmentID is the environment the agent is served in: the spec's, or the one its reference resolves to.
 	environmentID string
-	// version is the defined agent's version, as the last write or listing gave it; 0 for an agent the spec names.
+	// version is the defined agent's version, as the last write or listing gave it; 0 for any other agent.
 	version int64
 	// defined is set for an agent the spec defines, which alone has a Synced condition: syncReason and syncMessage.
 	defined                 bool

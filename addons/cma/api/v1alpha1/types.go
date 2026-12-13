@@ -6,9 +6,9 @@ import (
 
 // ClaudeManagedAgent declares one Claude Managed Agents agent for the CMA add-on to serve as an A2A agent of its own,
 // at /a2a/agents/<namespace>/<name>, to the callers whose token digests it lists. It names an agent made in the
-// workspace (agentId) or defines one (agent). The add-on serves it only when the operator's allowlist lets its
-// namespace use every ID it names, and writes the outcome to its status. The references agentRef and environmentRef are
-// not served yet.
+// workspace (agentId), defines one (agent), or references one that Crossplane's provider-claude-managed-agents makes
+// (agentRef). The add-on serves it only when the operator's allowlist lets its namespace use every ID it names, and make
+// each reference, and writes the outcome to its status.
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:resource:scope=Namespaced
@@ -55,9 +55,10 @@ type ClaudeManagedAgentSpec struct {
 	// Set exactly one of agentId, agent and agentRef.
 	// +optional
 	Agent *AgentDefinition `json:"agent,omitempty"`
-	// AgentRef names an Agent of managedagents.anthropic.m.agentkourier.dev in this resource's namespace. It is not
-	// served yet: the API server accepts a resource that sets it, and the add-on refuses it with the reason
-	// IDNotAllowed. Set exactly one of agentId, agent and agentRef.
+	// AgentRef names an Agent of managedagents.anthropic.m.agentkourier.dev in this resource's namespace. Each new
+	// session runs the agent whose ID is in the Agent's crossplane.io/external-name annotation, and follows it when it
+	// changes. The namespace must hold the ID: the add-on gives it to the first namespace in which an Agent that is Ready
+	// carries it. Set exactly one of agentId, agent and agentRef.
 	// +optional
 	AgentRef *LocalRef `json:"agentRef,omitempty"`
 	// EnvironmentID is the Managed Agents environment that each new session runs in: env_ and then letters and digits,
@@ -66,9 +67,10 @@ type ClaudeManagedAgentSpec struct {
 	// +kubebuilder:validation:Pattern=`^env_[A-Za-z0-9]+$`
 	// +optional
 	EnvironmentID string `json:"environmentId,omitempty"`
-	// EnvironmentRef names an Environment of managedagents.anthropic.m.agentkourier.dev. It is not served yet: the API
-	// server accepts a resource that sets it, and the add-on refuses it with the reason IDNotAllowed. Set exactly one of
-	// environmentId and environmentRef.
+	// EnvironmentRef names an Environment of managedagents.anthropic.m.agentkourier.dev, in this resource's namespace or
+	// in another whose Environment the operator's allowlist lets this namespace reference. Each new session runs in the
+	// environment whose ID is in the Environment's crossplane.io/external-name annotation, as agentRef has it. Set exactly
+	// one of environmentId and environmentRef.
 	// +optional
 	EnvironmentRef *Ref `json:"environmentRef,omitempty"`
 	// VaultIDs are the vaults that each new session is created with, in order: each vlt_ and then letters and digits,
@@ -122,11 +124,12 @@ type ClaudeManagedAgentStatus struct {
 	// URL is the agent's A2A URL, for the url of an a2a AgentBackend, set once the agent is accepted.
 	// +optional
 	URL string `json:"url,omitempty"`
-	// AgentID is the Managed Agents agent the resource is served on: spec.agentId, or the agent the add-on made for
-	// spec.agent.
+	// AgentID is the Managed Agents agent the resource is served on: spec.agentId, the agent the add-on made for
+	// spec.agent, or the one spec.agentRef resolves to.
 	// +optional
 	AgentID string `json:"agentId,omitempty"`
-	// EnvironmentID is the Managed Agents environment the resource is served in: spec.environmentId.
+	// EnvironmentID is the Managed Agents environment the resource is served in: spec.environmentId, or the one
+	// spec.environmentRef resolves to.
 	// +optional
 	EnvironmentID string `json:"environmentId,omitempty"`
 	// AgentVersion is the version of the defined agent that the add-on last wrote; absent for a named agent.

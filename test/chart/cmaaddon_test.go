@@ -292,7 +292,9 @@ func TestCMAManagedAgents(t *testing.T) {
 	wantRules := []rbacv1.PolicyRule{
 		{APIGroups: []string{"cma.agentkourier.dev"}, Resources: []string{"claudemanagedagents"}, Verbs: []string{"list", "watch"}},
 		{APIGroups: []string{"cma.agentkourier.dev"}, Resources: []string{"claudemanagedagents/status"}, Verbs: []string{"patch"}},
-		{APIGroups: []string{"apiextensions.k8s.io"}, Resources: []string{"customresourcedefinitions"}, ResourceNames: []string{cmaCRD}, Verbs: []string{"get"}},
+		{APIGroups: []string{"managedagents.anthropic.m.agentkourier.dev"}, Resources: []string{"agents", "environments"}, Verbs: []string{"list", "watch"}},
+		{APIGroups: []string{"apiextensions.k8s.io"}, Resources: []string{"customresourcedefinitions"}, ResourceNames: []string{cmaCRD,
+			"agents.managedagents.anthropic.m.agentkourier.dev", "environments.managedagents.anthropic.m.agentkourier.dev"}, Verbs: []string{"get"}},
 	}
 	if !equality.Semantic.DeepEqual(role.Rules, wantRules) {
 		t.Errorf("ClusterRole rules:\n%s", diff(t, wantRules, role.Rules))

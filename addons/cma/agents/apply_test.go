@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -19,7 +18,9 @@ import (
 	k8sruntime "k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/watch"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
+	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/agentkourier/agent-kourier/addons/cma/api/v1alpha1"
 	"github.com/agentkourier/agent-kourier/addons/kit/auth"
@@ -148,11 +149,51 @@ func (e *fakeEndpoint) Close() {
 	e.j.add("close %s routed=%v", e.key, routed)
 }
 
+// logBuffer is what a Manager logged.
+type logBuffer struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (l *logBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *logBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
+// watchCounts counts the watches that the fake API server has opened, by resource.
+type watchCounts struct {
+	mu sync.Mutex
+	n  map[schema.GroupVersionResource]int
+}
+
+func (w *watchCounts) add(gvr schema.GroupVersionResource) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.n[gvr]++
+}
+
+func (w *watchCounts) all() map[schema.GroupVersionResource]int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return maps.Clone(w.n)
+}
+
 // managerRig is a Manager on a fake API server holding objs, with fake owners and endpoints, a fake workspace and a
 // clock the test moves, that has taken over with lead.
 type managerRig struct {
 	m          *Manager
 	dyn        *dynamicfake.FakeDynamicClient
+	lists      *listErrors
+	watches    *watchCounts
+	claims     *rigClaims
+	log        *logBuffer
 	owners     *fakeOwners
 	ws         *fakeWorkspace
 	clock      *fakeClock
@@ -174,6 +215,11 @@ type rigOptions struct {
 	allowlist string
 	// retry is the loop's tick: 20ms when zero.
 	retry time.Duration
+	// provider installs the provider's two CRDs, and syncWait bounds the takeover's wait for them: 5s when zero.
+	provider bool
+	syncWait time.Duration
+	// after, when set, makes the rig another replica, or a restart, of after's: on its cluster, its claims and its clock.
+	after *managerRig
 }
 
 func newManagerRig(t *testing.T, objs ...*unstructured.Unstructured) *managerRig {
@@ -212,31 +258,46 @@ func newStandbyRig(t *testing.T, maxAgents int, objs ...*unstructured.Unstructur
 // newStandbyRigWith is a standby rig made with o.
 func newStandbyRigWith(t *testing.T, o rigOptions, objs ...*unstructured.Unstructured) *managerRig {
 	t.Helper()
-	crd := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "apiextensions.k8s.io/v1", "kind": "CustomResourceDefinition"}}
-	crd.SetName(v1alpha1.CRDName)
+	own := crd(v1alpha1.CRDName)
 	if !o.noInstall {
-		crd.SetUID(rigInstall)
+		own.SetUID(rigInstall)
 	}
-	all := []k8sruntime.Object{crd}
+	all := []k8sruntime.Object{own}
+	if o.provider {
+		all = append(all, crd(agentsCRD), crd(environmentsCRD))
+	}
 	for _, o := range objs {
 		all = append(all, o)
 	}
-	r := &managerRig{j: &journal{}, clock: &fakeClock{now: t0.Add(24 * time.Hour)}}
+	r := &managerRig{j: &journal{}, log: &logBuffer{}, clock: &fakeClock{now: t0.Add(24 * time.Hour)}}
+	if o.after != nil {
+		r.dyn, r.lists, r.watches, r.claims, r.clock = o.after.dyn, o.after.lists, o.after.watches, o.after.claims, o.after.clock
+	} else {
+		r.lists, r.watches, r.claims = &listErrors{}, &watchCounts{n: map[schema.GroupVersionResource]int{}}, newRigClaims(t)
+		r.dyn = dynamicfake.NewSimpleDynamicClientWithCustomListKinds(k8sruntime.NewScheme(),
+			map[schema.GroupVersionResource]string{GVR: v1alpha1.Kind + "List", crdGVR: "CustomResourceDefinitionList",
+				agentsGVR: "AgentList", environmentsGVR: "EnvironmentList"}, all...)
+		r.dyn.PrependReactor("list", "*", r.lists.react)
+		r.dyn.PrependWatchReactor("*", func(a k8stesting.Action) (bool, watch.Interface, error) {
+			w, err := r.dyn.Tracker().Watch(a.GetResource(), a.GetNamespace())
+			r.watches.add(a.GetResource())
+			return true, w, err
+		})
+	}
 	r.ws = newFakeWorkspace(r.j, r.clock, o.seed...)
-	r.dyn = dynamicfake.NewSimpleDynamicClientWithCustomListKinds(k8sruntime.NewScheme(),
-		map[schema.GroupVersionResource]string{GVR: v1alpha1.Kind + "List", crdGVR: "CustomResourceDefinitionList"}, all...)
 	r.owners = &fakeOwners{j: r.j}
 	content := cmp.Or(o.allowlist, teamAAllowlist)
-	m, err := New(Options{Client: r.dyn, Allowlist: allowlist(t, content), MaxAgents: cmp.Or(o.maxAgents, 100), PublicBase: "http://kourier.test",
+	m, err := New(Options{Client: r.dyn, Allowlist: allowlist(t, content), Claims: r.claims, MaxAgents: cmp.Or(o.maxAgents, 100), PublicBase: "http://kourier.test",
 		Owners: r.owners, OwnerOf: func(a Agent) string { return a.Key() + "/" + string(a.UID) }, Workspace: r.ws,
 		Wrote: func(op, outcome string) { r.j.add("wrote %s %s", op, outcome) }, Foreign: func(n int) { r.ws.setForeign(n) },
-		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Timings: Timings{Retry: cmp.Or(o.retry, 20*time.Millisecond), SyncWait: 5 * time.Second,
-			Now: r.clock.Now}})
+		Log: slog.New(slog.NewTextHandler(r.log, nil)), Timings: Timings{Retry: cmp.Or(o.retry, 20*time.Millisecond), SyncWait: cmp.Or(o.syncWait, 5*time.Second),
+			Probe: 30 * time.Millisecond, Now: r.clock.Now}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	r.m = m
 	t.Cleanup(m.Close)
+	before := r.watches.all()
 	if err := m.Start(context.Background()); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
@@ -245,6 +306,17 @@ func newStandbyRigWith(t *testing.T, o rigOptions, objs ...*unstructured.Unstruc
 	})
 	r.lead, r.cancelLead = context.WithCancel(context.Background())
 	t.Cleanup(r.cancelLead)
+	// The fake loses a change made between an informer's list and its watch, so the rig is ready once every informer that
+	// can run watches: the ClaudeManagedAgents', after the probe's watch, and those of the provider's kinds that are there.
+	r.waitFor(t, "the informers to watch", func() bool {
+		now := r.watches.all()
+		for _, k := range m.provider.kinds() {
+			if state, w := k.current(); state == kindUnknown || w != nil && now[k.gvr] == before[k.gvr] {
+				return false
+			}
+		}
+		return now[GVR] >= before[GVR]+2
+	})
 	return r
 }
 

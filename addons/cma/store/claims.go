@@ -77,16 +77,16 @@ func (s *Store) Claims(ctx context.Context) ([]Claim, error) {
 	return out, nil
 }
 
-// LapseClaims deletes the claims last seen before before, so that their IDs are free to claim again, and returns how
-// many it deleted.
-func (s *Store) LapseClaims(ctx context.Context, before time.Time) (int, error) {
+// LapseClaims deletes the claims of kind last seen before before, so that their IDs are free to claim again, and returns
+// how many it deleted.
+func (s *Store) LapseClaims(ctx context.Context, kind ClaimKind, before time.Time) (int, error) {
 	var n int64
 	err := s.Write(ctx, func(q kitstore.Querier) (err error) {
-		n, err = q.Exec(ctx, `DELETE FROM id_claims WHERE last_seen < ?`, before.UnixNano())
+		n, err = q.Exec(ctx, `DELETE FROM id_claims WHERE kind = ? AND last_seen < ?`, string(kind), before.UnixNano())
 		return err
 	})
 	if err != nil {
-		return 0, fmt.Errorf("lapse the claims last seen before %s: %w", before.Format(time.RFC3339), err)
+		return 0, fmt.Errorf("lapse the %s claims last seen before %s: %w", kind, before.Format(time.RFC3339), err)
 	}
 	return int(n), nil
 }

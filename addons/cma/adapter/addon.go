@@ -27,8 +27,8 @@ type API struct {
 	// (with the single agent's IDs, or none without it), and for each ClaudeManagedAgent it serves, at each change of
 	// its IDs or vaults. Required.
 	NewBackend func(agentID, environmentID string, vaultIDs []string) Backend
-	// Kubernetes is the client the adapter reads ClaudeManagedAgents with and writes their status with. The adapter
-	// calls it once, at start, when CMA_ALLOWLIST_FILE is set; it is required then.
+	// Kubernetes is the client with which the adapter reads ClaudeManagedAgents and the objects they reference, and writes
+	// the status of the first. The adapter calls it once, at start, when CMA_ALLOWLIST_FILE is set; it is required then.
 	Kubernetes func() (dynamic.Interface, error)
 	// NewWorkspace builds the Managed Agents workspace's agents, which the leader makes, writes and archives for the
 	// ClaudeManagedAgents that define their agent (spec.agent). The adapter calls it once, at start, when
@@ -134,7 +134,7 @@ func checkCallers(cfg config.Config) (string, error) {
 // fails when the CRD is not installed or the add-on may not read them (agents.ErrCRDsAbsent, agents.ErrAccessDenied).
 // The workspace's agents, which the leader writes for the ClaudeManagedAgents that define theirs, are timed and traced
 // (ObserveWorkspace), and their writes and the agents of other installs are counted (Metrics.AgentWrite,
-// Metrics.ForeignAgents).
+// Metrics.ForeignAgents). The claims of the IDs that their references resolve to are in the adapter's store.
 func startAgents(ctx context.Context, env runtime.Env[*store.Store], cfg config.Config, api API, exec *Executor, publicBase string) (*agents.Manager, error) {
 	if api.Kubernetes == nil {
 		return nil, errors.New("CMA_ALLOWLIST_FILE is set, and the adapter has no Kubernetes client to read ClaudeManagedAgents with")
@@ -146,7 +146,7 @@ func startAgents(ctx context.Context, env runtime.Env[*store.Store], cfg config.
 	if err != nil {
 		return nil, fmt.Errorf("CMA_ALLOWLIST_FILE is set, and the Kubernetes client cannot be made: %w", err)
 	}
-	m, err := agents.New(agents.Options{Client: client, Allowlist: cfg.Allowlist, Legacy: cfg.Legacy(), MaxAgents: cfg.MaxAgents,
+	m, err := agents.New(agents.Options{Client: client, Allowlist: cfg.Allowlist, Claims: env.Store, Legacy: cfg.Legacy(), MaxAgents: cfg.MaxAgents,
 		PublicBase: publicBase, Card: card, Owners: managedOwners{exec: exec, api: api, tel: env.Telemetry}, OwnerOf: owner,
 		Workspace: ObserveWorkspace(api.NewWorkspace(), env.Telemetry),
 		Refused:   func(owner string, reason auth.Reason) { exec.Metrics.AuthRefused(owner, reason) },
@@ -257,7 +257,7 @@ func (b *addonBackend) RunLeader(ctx context.Context) {
 	}
 }
 
-// Close stops the ClaudeManagedAgents' informer and loop.
+// Close stops the ClaudeManagedAgents' informers and loop.
 func (b *addonBackend) Close() error {
 	b.closeAgents()
 	return nil

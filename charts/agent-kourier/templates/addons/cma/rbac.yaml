@@ -1,8 +1,9 @@
 {{- /* With managed agents, what the add-on does through the Kubernetes API, and no more. Every replica reads ClaudeManagedAgents with an
        informer (list and watch), in every namespace, which is why this is a ClusterRole; the leader writes their status with a
-       server-side apply, a patch on the status subresource (no create, update or get). The CRD may be got by name, so the add-on can tell
-       at start that it is not installed. No Secret: a ClaudeManagedAgent holds token digests, not tokens. Cluster-scoped, so the
-       release namespace is in the name. */}}
+       server-side apply, a patch on the status subresource (no create, update or get). Every replica reads the Agents and Environments of
+       Crossplane's provider-claude-managed-agents the same way, which spec.agentRef and spec.environmentRef name, and writes neither. The
+       three CRDs may be got by name, so the add-on can tell which are installed. No Secret: a ClaudeManagedAgent holds token digests, not
+       tokens. Cluster-scoped, so the release namespace is in the name. */}}
 {{- $addon := dict "ctx" . "name" "cma" }}
 {{- if and .Values.rbac.create (include "agentkourier.addon.enabled" $addon) }}
 {{- if include "agentkourier.addon.cma.managed" $addon }}
@@ -20,9 +21,15 @@ rules:
   - apiGroups: [cma.agentkourier.dev]
     resources: [claudemanagedagents/status]
     verbs: [patch]
+  - apiGroups: [managedagents.anthropic.m.agentkourier.dev]
+    resources: [agents, environments]
+    verbs: [list, watch]
   - apiGroups: [apiextensions.k8s.io]
     resources: [customresourcedefinitions]
-    resourceNames: [claudemanagedagents.cma.agentkourier.dev]
+    resourceNames:
+      - claudemanagedagents.cma.agentkourier.dev
+      - agents.managedagents.anthropic.m.agentkourier.dev
+      - environments.managedagents.anthropic.m.agentkourier.dev
     verbs: [get]
 ---
 apiVersion: rbac.authorization.k8s.io/v1

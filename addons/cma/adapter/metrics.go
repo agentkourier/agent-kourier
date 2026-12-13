@@ -123,14 +123,14 @@ type agentGauges struct {
 
 // agentStates are the states of agentkourier_cma_agents, each reported, at zero too.
 var agentStates = []string{agents.StateServed, agents.StatePending, agents.StateInvalidSpec, agents.StateIDNotAllowed,
-	agents.StateAgentLimitReached}
+	agents.StateIDClaimed, agents.StateReferenceNotReady, agents.StateAgentLimitReached}
 
 var (
 	agentSessionsDesc = prometheus.NewDesc("agentkourier_cma_agent_sessions",
 		"A2A contexts that have a CMA session in this replica's map, by agent (legacy, or a ClaudeManagedAgent's namespace/name): the leader's are every context the store holds; a standby's are none.",
 		[]string{"agent"}, nil)
 	agentsDesc = prometheus.NewDesc("agentkourier_cma_agents",
-		"Agents by state: served (the legacy agent, and each ClaudeManagedAgent this replica routes to), pending (a ClaudeManagedAgent accepted whose sessions the leader has not yet restored, or, for one that defines its agent, whose agent it has not yet made), and invalid_spec, id_not_allowed and agent_limit_reached (a ClaudeManagedAgent not accepted, for the reason its Accepted condition names).",
+		"Agents by state: served (the legacy agent, and each ClaudeManagedAgent this replica routes to), pending (a ClaudeManagedAgent accepted whose sessions the leader has not yet restored, or, for one that defines its agent, whose agent it has not yet made), and invalid_spec, id_not_allowed, id_claimed, reference_not_ready and agent_limit_reached (a ClaudeManagedAgent not accepted, for the reason its Accepted condition names).",
 		[]string{"state"}, nil)
 )
 

@@ -96,7 +96,7 @@ its own, `ClaudeManagedAgent` (group `cma.agentkourier.dev`), and Agent Kourier 
   its own in the add-on's store, so one agent's callers never see another's tasks or sessions. The add-on reads no
   Secret.
 - **The operator's consent.** Any namespace may create a resource, and the add-on serves it only when the operator's
-  allowlist lets that namespace name each of its agent, environment and vault IDs. The leader writes the outcome to the
+  allowlist lets that namespace use its agent, environment and vaults. The leader writes the outcome to the
   resource's `Accepted` and `Ready` conditions, so a team reads why in its own namespace.
 - **Bounds per agent.** The add-on serves a capped number of agents, keeps an agent's place once it has one, and bounds
   each agent's running turns, so one agent's load holds back no other's.
