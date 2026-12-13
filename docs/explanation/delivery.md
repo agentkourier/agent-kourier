@@ -69,8 +69,10 @@ that does not drop a message ID it has seen runs the turn again.
 
 How often that can happen depends on how the send failed. An agent that answers a send with a JSON-RPC error, such as
 `-32603`, before it names a task may have run the turn and failed at the end of it. It can do the same at every send, so
-the third such answer for a turn fails it, with or without a lookup between. A send that ends in another way before it
-names a task, such as a lost stream, is not counted, and the turn is tried again for 15 minutes.
+the third such answer for a turn fails it, with or without a lookup between. The turn is not looked up after that answer,
+so if the agent did begin work on the last send, the work may go on with nothing shown in the thread. A send that ends in
+another way before it names a task, such as a lost stream, is not counted, and the turn is tried again for 15 minutes. A
+busy answer in between starts those 15 minutes over.
 
 An A2A 0.3 agent cannot list its tasks, so that question cannot be asked: a resend treats the turn as absent, and the
 turn may run twice. That is harmless for a read-only agent and not for one that changes things.
