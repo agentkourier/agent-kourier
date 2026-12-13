@@ -31,8 +31,9 @@ const (
 	TurnForbidden TurnOutcome = "forbidden"
 	// TurnUnreachable is a turn given up on after SendGiveUp of an agent that could not be reached.
 	TurnUnreachable TurnOutcome = "unreachable"
-	// TurnAgentError is a turn given up on after SendGiveUp of an agent that answered with a JSON-RPC error before it named a task (other than
-	// the ones with a meaning of their own: busy, not ready, a refused identity). Whether the agent ran the turn is not known.
+	// TurnAgentError is a turn given up on because the agent answered maxAnsweredSends sends of it with a JSON-RPC error before it named a task
+	// (other than the ones with a meaning of their own: busy, not ready, a refused identity), or because its lookup was still answered with
+	// one after SendGiveUp. Whether the agent ran the turn is not known.
 	TurnAgentError TurnOutcome = "agent_error"
 	// TurnSessionGone is a turn whose task or session the agent no longer has.
 	TurnSessionGone TurnOutcome = "session_gone"

@@ -642,6 +642,7 @@ func TestTurnWithNoNamedTaskIsLookedUpNotResent(t *testing.T) {
 	}
 	<-sink.finals
 	testutil.Eventually(t, "turn 1 to end", func() bool { return f.taskID() == "" })
+	f.retired(t) // or the wake of turn 2 could find turn 1's runner alive, and be what tries turn 2 again
 	if _, err := f.submit(inbound("2")); err != nil {
 		t.Fatal(err)
 	}

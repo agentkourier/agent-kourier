@@ -1146,9 +1146,11 @@ and recovery does not ask again. A reply that this process queued and that the a
 task and never sent is not such a turn, since the agent does not have it: it is sent, whatever the list says. An agent card past its bound is
 no answer (`dialect.ErrCardTooLarge`): a lookup that meets it is retried as any that cannot reach the agent. A send that ends in any other way
 before the agent names a task has an unknown outcome too, a JSON-RPC error such as `-32603` included, since the agent may have started the task and
-failed on the way back: it is looked up and sent again with the backoff, as after a lost stream, and given up on after `sendGiveUp` (section 11). Until it
-is, its row is undelivered, so a trigger's start holds its place in `maxConcurrent`; once the turn has failed, the row is marked delivered and the place is
-free. Whether the model runs twice for a
+failed on the way back: it is looked up and sent again with the backoff, as after a lost stream, and given up on after `sendGiveUp` (section 11). An agent
+that answers with an error may have run the turn, and a stock a2a-go server stores no task for it and does not deduplicate its `messageId`, so at most 3 sends of one turn may be answered with an error, whether or not a lookup is possible: the
+third fails the turn. Busy answers, lost streams and lookups between do not start that count over, and it also ends a turn that `sendGiveUp` does not
+(one the agent took and that could not be recorded, whose lookup failed). Until the turn is given up on, its row is undelivered, so a trigger's start
+holds its place in `maxConcurrent`; once the turn has failed, the row is marked delivered and the place is free. Whether the model runs twice for a
 duplicate task is not measured; the second task runs in full. An expired session is kept for a grace period (90 days) after its threadTTL has run out, so that
 Agent Kourier can tell a reply in an expired thread (notice) from a reply in a thread it never owned (ignored). After the grace the
 session is deleted with every row that belongs to it, and the thread is one Agent Kourier never owned: a reply without an @mention is
@@ -1845,12 +1847,12 @@ a root post (a role the store accepts and nothing in production has ever posted)
   Kourier runs alongside the kagent 1.0 alpha install.
 - **Failure behavior.** If the backend is unreachable, Agent Kourier retries with backoff; the
   first failed send is retried silently (the first call of a new pod can fail where the next
-  works), and if the retry fails too it posts a visible notice in the thread. After 15 minutes (`sendGiveUp`) the turn fails with
-  a notice and the queue moves on. An agent that answers the send with a JSON-RPC error before it names a task (other than `-32004`, which waits, and
-  `-31403`, which fails at once) is retried the same way; the notices then say that the agent answered with an error, never its text, and the turn's outcome is
-  `agent_error` and not `unreachable`. A queue, a session or a Binding that cannot be read when a turn is taken up is read again with the backoff, and a turn
-  that failed and cannot be marked delivered is marked again with the backoff, and not sent again; neither has an end, and the thread is told nothing of
-  it. Events are never dropped silently.
+  works), and if the retry fails too it posts a visible notice in the thread. After 15 minutes (`sendGiveUp`) the turn fails with a notice and the queue
+  moves on. An agent that answers the send with a JSON-RPC error before it names a task (other than `-32004`, which waits, and `-31403`, which fails at
+  once) is retried the same way, but the third such answer for a turn fails it without waiting for `sendGiveUp`; the notices then say that the agent
+  answered with an error, never its text, and the turn's outcome is `agent_error` and not `unreachable`. A queue, a session or a Binding that cannot be
+  read when a turn is taken up is read again with the backoff, and a turn that failed and cannot be marked delivered is marked again with the backoff, and
+  not sent again; neither has an end, and the thread is told nothing of it. Events are never dropped silently.
 
 ## 12. Phases
 

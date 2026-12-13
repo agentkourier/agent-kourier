@@ -51,10 +51,11 @@ func TestAStartTheAgentAnswersWithAnErrorFreesItsPlaceWhenItIsGivenUpOn(t *testi
 			st := tc.open(t)
 			s := newWebhookStarter(t)
 
-			// The manager's clock moves on by every wait, so that the default SendGiveUp passes at once, and the first wait is held until the
+			// The manager's clock moves on by every wait, so that the default backoff passes at once, and the first wait is held until the
 			// test has seen the place taken.
 			var clock atomic.Int64
-			clock.Store(time.Now().UnixNano())
+			began := time.Now().UnixNano()
+			clock.Store(began)
 			now := func() time.Time { return time.Unix(0, clock.Load()) }
 			waiting, goOn := make(chan struct{}), make(chan struct{})
 			var once sync.Once
@@ -133,6 +134,9 @@ func TestAStartTheAgentAnswersWithAnErrorFreesItsPlaceWhenItIsGivenUpOn(t *testi
 
 			release()
 			testutil.Eventually(t, "the failed start to end", func() bool { return ended.Load() == 1 })
+			if held := time.Duration(clock.Load() - began); held != 3*time.Second { // the backoffs of 1 and 2 seconds between three sends
+				t.Errorf("the start held its place for %v of backoff; want 3s", held)
+			}
 			if got := reported("pr-42"); len(got) != 1 || got[0].Outcome != session.TurnAgentError || got[0].NoticeKind != session.NoticeFailed {
 				t.Errorf("reports of the failed start = %+v; want one, %s", got, session.TurnAgentError)
 			}

@@ -27,6 +27,7 @@ import (
 // Only the runner reads and writes tries and ttl; the Manager's mutex guards the rest.
 type convo struct {
 	again         bool            // a wake arrived while the runner was busy
+	head          string          // the ID of the turn last read at the head of the queue, whose retry state settle forgets
 	tries         int             // sends of the head turn that failed in a way to retry, in a row
 	since         time.Time       // when the first of them failed, for SendGiveUp
 	unreached     int             // sends or lookups of the head turn that failed to reach the agent, in a row: the second tells the thread
@@ -37,7 +38,7 @@ type convo struct {
 	life          life            // what Agent Kourier already holds of that task, so a replayed snapshot is not life
 	cancelFrom    time.Time       // when the first attempt to cancel a wedged task was made, for SendGiveUp
 	cancelNow     bool            // the task is known to be wedged: cancel it at once, without waiting for its age
-	patient       bool            // the turn is never given up on: the agent may have taken it
+	patient       bool            // SendGiveUp does not end the turn: the agent may have taken it. maxAnsweredSends still does
 	follow        *tstate         // the turn whose task is followed again, after its stream was lost
 	left          *tstate         // the head turn whose send's outcome is unknown: what it showed waits for its next attempt
 	paused        *tstate         // the turn whose task waits for input, while it does
@@ -249,6 +250,10 @@ func (m *Manager) turn(key Key, c *convo) (outcome, error) {
 		c.tries++ // a store failure, not an empty queue: nothing else would wake the runner for a turn that waits in it
 		return blocked, fmt.Errorf("read queue: %w", err)
 	}
+	if c.head != r.ID { // however the turn before it left the queue, this one starts with no failure and no clock
+		c.head = r.ID
+		c.settle()
+	}
 	sctx = telemetry.Restore(sctx, r.TraceParent, r.TraceState)
 	m.mu.Lock()
 	_, fresh := m.fresh[r.ID]
@@ -317,11 +322,13 @@ func (m *Manager) turn(key Key, c *convo) (outcome, error) {
 	hold := m.held(key, r.ID, sess)
 	m.mu.Lock()
 	prev := m.attempted[key]
+	if prev.id != r.ID {
+		m.attempted[key] = attempt{id: r.ID}
+	}
 	_, fresh = m.fresh[r.ID]
 	// A turn this process sent before, or one it did not enqueue itself (a process that died may have
 	// sent it), is a resend: looked up first, however the wake got here.
 	resend := prev.id == r.ID || !fresh
-	m.attempted[key] = attempt{id: r.ID, unknown: prev.id == r.ID && prev.unknown}
 	m.mu.Unlock()
 	// The first attempt here at a turn that an earlier process queued continues what that process may have left for it, which
 	// no attempt here has taken over or ended: the renderer takes it over, or ends it. A later attempt here has only what this
@@ -367,7 +374,7 @@ func (m *Manager) turn(key Key, c *convo) (outcome, error) {
 				}
 				return m.unverified(t, err)
 			case err != nil:
-				c.patient = c.patient || hold != nil // a turn the agent took is never failed
+				c.patient = c.patient || hold != nil // a turn the agent took is never failed for a lookup that cannot be answered
 				if first && c.left == nil {
 					// An earlier process may have left a message that no attempt here has taken over: a turn given up on before
 					// it is sent or followed ends it (finish).
@@ -379,6 +386,7 @@ func (m *Manager) turn(key Key, c *convo) (outcome, error) {
 					m.duplicates(t, holders)
 				}
 				send, sends = func(ctx context.Context, h agent.Handler) error { return backend.Agent.Follow(ctx, task.ID, h) }, false
+				t.found = true
 			case sess.TaskID != "": // absent, and a task of the session runs: this turn is behind it
 				return idle, hold
 			}
@@ -564,6 +572,7 @@ func (l *life) tool(key string) bool {
 // tstate is the turn being run: its queue row, the session it runs in, and its Binding.
 type tstate struct {
 	follow    bool              // the attempt follows a task instead of sending
+	found     bool              // the attempt follows the task that the turn's lookup found: nothing is sent
 	answer    bool              // the attempt answers the paused task
 	nid       string            // what a notice of this attempt is named after, if not the turn
 	taskID    a2a.TaskID        // the task the agent named, or the one followed or answered

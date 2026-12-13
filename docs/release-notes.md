@@ -94,14 +94,15 @@ has the upgrade and the way back.
 
 ### Other changes
 
-- **A turn whose send the agent answers with an error is tried again, and fails after 15 minutes.** The error is a JSON-RPC error
-  such as `-32603` that comes before the agent names a task, for example when it cannot create its session. In 0.12.0 and every
-  release before it, Agent Kourier only logged `session turn failed`: the thread was told nothing, and the turn stayed queued until
-  another message came in its thread or the broker restarted. A trigger's start left that way held its place in
-  `rateLimit.maxConcurrent` for up to 24 hours, so with `maxConcurrent: 1` every other start of the trigger was stopped, a webhook
-  event for the same thread too. Now the turn is sent again after a backoff, and is looked up first where the agent can list its
-  tasks. The thread is told at the second failure, and again when the turn is given up on; a Binding with `chat.report` reports it, and
-  the trigger's place is free
+- **A turn whose send the agent answers with an error is tried again, and fails at the third such answer.** The error is a
+  JSON-RPC error such as `-32603` that comes before the agent names a task, for example when it cannot create its session. In
+  0.12.0 and every release before it, Agent Kourier only logged `session turn failed`: the thread was told nothing, and the
+  turn stayed queued until another message came in its thread or the broker restarted. A trigger's start left that way held
+  its place in `rateLimit.maxConcurrent` for up to 24 hours, so with `maxConcurrent: 1` every other start of the trigger was
+  stopped, a webhook event for the same thread too. Now the turn is sent again after a backoff, and is looked up first where
+  the agent can list its tasks. An agent that stores no task and does not drop a repeated message ID runs the turn at each of
+  the three sends. The thread is told at the second failure, and again when the turn is given up on; a Binding with
+  `chat.report` reports it, and the trigger's place is free
   ([Troubleshoot](how-to/troubleshoot.md#the-thread-says-the-agent-answered-with-an-error-and-im-trying-again)).
 - **Two new metric values for it.** Such a turn ends with the outcome `agent_error` of `agentkourier_turn_outcomes_total`, and
   `agentkourier_session_recovery_total` counts its retry notice as `retrying_after_error`. A turn whose lookup the agent answers with an

@@ -34,6 +34,12 @@ func (m *Manager) unverified(t *tstate, cause error) (outcome, error) {
 // The agent's own words are not shown, for they may quote a credential or what the model said.
 const agentErrorDetail = "the agent answered with an error"
 
+// maxAnsweredSends is how many sends of one turn the agent may answer with an error before it names a task: the last of them fails the turn.
+// Such an agent may have run the turn and then failed, and it answers at once, so SendGiveUp would let the turn run many times. The count is
+// the turn's: what came between, a busy answer or a lost stream, does not start it over, and it holds for a turn that SendGiveUp does not end
+// (convo.patient). It is in memory, so a restart starts it over.
+const maxAnsweredSends = 3
+
 // unsent handles a send that failed before the agent named a task, by what the error says
 // about how far the message got (see the agent package's errors).
 func (m *Manager) unsent(t *tstate, err error) (outcome, error) {
@@ -81,14 +87,17 @@ func (m *Manager) unsent(t *tstate, err error) (outcome, error) {
 		}
 		m.mu.Unlock()
 		return m.retry(t, err)
-	case m.ctx.Err() != nil: // a shutdown cut the send: the turn stays queued for the next process, and the thread is told nothing
-		return ended, fmt.Errorf("send turn %s: %w", t.r.ID, err)
 	}
 	// The agent may have taken it: looked up before any resend. That is agent.ErrOutcomeUnknown, and any other failure before a task was
 	// named, a JSON-RPC error that is not busy such as -32603 among them: it says nothing of whether the agent took the message, which may have
 	// started the task and failed on its way back. A lookup that cannot be answered then fails the turn and does not send it again.
 	m.mu.Lock()
-	m.attempted[t.key] = attempt{id: t.r.ID, unknown: true}
+	a := m.attempted[t.key]
+	a.id, a.unknown = t.r.ID, true
+	if !t.found && answered(err) {
+		a.errored++
+	}
+	m.attempted[t.key] = a
 	m.mu.Unlock()
 	return m.retry(t, err)
 }
@@ -120,18 +129,24 @@ func (m *Manager) waiting(t *tstate, kind NoticeKind) {
 	}
 }
 
-// retry waits and tries the head turn again. It gives up, failing the turn, after SendGiveUp of
-// failures, unless the turn is one never to give up on. The first failure is retried silently, for the
+// retry waits and tries the head turn again. It gives up, failing the turn, when maxAnsweredSends of its sends were answered with an
+// error, and after SendGiveUp of failures, unless the turn is one never to give up on. The first failure is retried silently, for the
 // first call of a new pod can fail where the next one works; when the second fails too, it tells the
 // thread, once for the run of trouble (spec 11). The count is in memory, so a restart starts it over:
 // at most one more silent retry, and a notice named after the turn, which the sink posts once. What the thread is told, and the
 // outcome of a turn given up on, say whether the last failure was the agent's answer or a failure to reach it.
 func (m *Manager) retry(t *tstate, err error) (outcome, error) {
+	if m.ctx.Err() != nil { // a shutdown cut the connect, the send or the lookup: the turn stays queued for the next process, and nobody is told
+		return ended, fmt.Errorf("send turn %s: %w", t.r.ID, err)
+	}
 	c := t.c
 	if c.since.IsZero() {
 		c.since = m.cfg.Now()
 	}
-	if !c.patient && m.cfg.Now().Sub(c.since) >= m.cfg.SendGiveUp {
+	m.mu.Lock()
+	errored := m.attempted[t.key].errored
+	m.mu.Unlock()
+	if errored >= maxAnsweredSends || !c.patient && m.cfg.Now().Sub(c.since) >= m.cfg.SendGiveUp {
 		if answered(err) {
 			return m.fail(t, TurnAgentError, agentErrorDetail, err)
 		}
@@ -186,7 +201,7 @@ func (m *Manager) drop(t *tstate, class TurnOutcome) (outcome, error) {
 		c.tries++
 		return blocked, fmt.Errorf("mark turn %s delivered: %w", t.r.ID, err)
 	}
-	c.over, c.tries = nil, 0
+	c.over = nil
 	m.finish(t, class)
 	m.endHanded(t)
 	return ended, nil

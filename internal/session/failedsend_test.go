@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"iter"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -16,10 +17,12 @@ import (
 	"time"
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
+	"github.com/a2aproject/a2a-go/v2/a2asrv"
 
 	"github.com/agentkourier/agent-kourier/api/v1alpha1"
 	"github.com/agentkourier/agent-kourier/internal/agent"
 	"github.com/agentkourier/agent-kourier/internal/dialect"
+	"github.com/agentkourier/agent-kourier/internal/dialect/generic"
 	"github.com/agentkourier/agent-kourier/internal/dialect/kagentv1"
 	"github.com/agentkourier/agent-kourier/internal/store"
 	"github.com/agentkourier/agent-kourier/internal/testutil"
@@ -43,9 +46,29 @@ func (f *fixture) waitsPass() {
 	}
 }
 
-// An agent that answers every send of a first turn with an error, and names no task, is given up on as one whose outcome is unknown: the
-// turn is sent again with the same message ID after each backoff, the thread is told once that it is tried again, and after SendGiveUp the
-// turn fails: the notice, the report, the outcome, the delivered mark, and the next turn of the queue, with nothing to wake the runner.
+// setBindingErr makes every Binding lookup fail with err, or work again when it is nil.
+func (f *fixture) setBindingErr(err error) {
+	f.amu.Lock()
+	defer f.amu.Unlock()
+	f.bindingErr = err
+}
+
+// setStuck makes every call of the store named call fail with err, or work again when it is nil. setFail fails the next one alone.
+func (s *spyStore) setStuck(call string, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.stuck[call] = err
+}
+
+func (s *spyStore) setFail(call string, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.fail[call] = err
+}
+
+// An agent that answers every send of a first turn with an error, and names no task, has the turn sent again with the same message ID after
+// each backoff. The thread is told once that it is tried again, and the third such answer fails the turn: the notice, the report, the
+// outcome, the delivered mark, and the next turn of the queue, with nothing to wake the runner.
 func TestASendAnsweredWithAnErrorIsGivenUpOnAndTheQueueGoesOn(t *testing.T) {
 	f, sink, logs, ends := logged(t)
 	f.waitsPass()
@@ -88,10 +111,9 @@ func TestASendAnsweredWithAnErrorIsGivenUpOnAndTheQueueGoesOn(t *testing.T) {
 	if got, want := ends.get(), []string{"ns/b1 " + string(TurnAgentError), "ns/b1 " + string(TurnCompleted)}; !slices.Equal(got, want) {
 		t.Errorf("outcomes = %v; want %v", got, want)
 	}
-	// 1, 2, 4, 8, 16 and 32 seconds, then a minute 14 times: the first wait that ends past the 15 minutes is the last.
 	end := logs.lines("session turn ended")[0].attrs
-	if want := 15*time.Minute + 3*time.Second; end["duration_ms"] != want.Milliseconds() || len(ids) != 22 {
-		t.Errorf("given up on after %v ms and %d sends; want %d ms and 21", end["duration_ms"], len(ids)-1, want.Milliseconds())
+	if want := backoffs(2); end["duration_ms"] != want.Milliseconds() || len(ids) != 4 {
+		t.Errorf("given up on after %v ms and %d sends; want %d ms and 3", end["duration_ms"], len(ids)-1, want.Milliseconds())
 	}
 	if !f.queueEmpty() {
 		t.Error("a turn is still queued")
@@ -100,6 +122,179 @@ func TestASendAnsweredWithAnErrorIsGivenUpOnAndTheQueueGoesOn(t *testing.T) {
 	defer sink.mu.Unlock()
 	if shown := fmt.Sprintf("%+v %+v", sink.notices, reports.get()); strings.Contains(shown, "FAKE-ERROR-TEXT") {
 		t.Errorf("the thread or the report holds the agent's own text: %s", shown)
+	}
+}
+
+// backoffs is how long the first n waits of a turn that keeps failing take with the default backoff: a second, doubling, up to a minute.
+func backoffs(n int) (sum time.Duration) {
+	for wait := time.Second; n > 0; n-- {
+		sum += wait
+		wait = min(2*wait, time.Minute)
+	}
+	return sum
+}
+
+// Three sends of one turn may be answered with an error, whatever came between them: each may have run the turn, and an agent that fails this
+// way answers at once, so the 15 minutes would let it run many times. A failure that is no answer keeps the 15 minutes, however many errors
+// came before it, and is counted as an agent that could not be reached.
+func TestOnlyThreeSendsOfATurnMayBeAnsweredWithAnError(t *testing.T) {
+	busy := fmt.Errorf("send message: %w: %w", agent.ErrBusy, a2a.ErrUnsupportedOperation)
+	lostStream := fmt.Errorf("send message: %w: connection reset", agent.ErrOutcomeUnknown)
+	notSent := fmt.Errorf("send message: %w: connection refused", agent.ErrNotSent)
+	for _, tc := range []struct {
+		name    string
+		cycle   []error // what the sends of the turn are answered with, over and over
+		once    []error // and before that, once
+		sends   int
+		errored int
+		want    TurnOutcome
+	}{
+		{"nothing between", []error{errAnswered}, nil, 3, 3, TurnAgentError},
+		{"busy answers between, for longer than SendGiveUp", append([]error{errAnswered}, slices.Repeat([]error{busy}, 24)...), nil, 51, 3, TurnAgentError},
+		{"lost streams between", []error{lostStream, errAnswered}, nil, 6, 3, TurnAgentError},
+		{"failed connects between", []error{notSent, errAnswered}, nil, 6, 3, TurnAgentError},
+		{"lost streams after two errors", []error{lostStream}, []error{errAnswered, errAnswered}, 21, 2, TurnUnreachable},
+		{"lost streams alone", []error{lostStream}, nil, 21, 0, TurnUnreachable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, sink, logs, ends := logged(t)
+			f.waitsPass()
+			f.agent.sent = make(chan string, 256)
+			errored := 0 // the runner writes it, and the test reads it once the runner has retired
+			f.agent.script = func(ctx context.Context, n int, _ agent.Handler) error {
+				if n >= 200 { // never given up on: end the test instead of a loop that has no waits
+					<-ctx.Done()
+					return ctx.Err()
+				}
+				err := tc.cycle[max(n-len(tc.once), 0)%len(tc.cycle)]
+				if n < len(tc.once) {
+					err = tc.once[n]
+				}
+				if errors.Is(err, errAnswered) {
+					errored++
+				}
+				return err
+			}
+			if _, err := f.submit(inbound("1")); err != nil {
+				t.Fatal(err)
+			}
+			testutil.Eventually(t, "the turn to end", func() bool { return len(ends.get()) == 1 })
+			f.retired(t)
+			if sends, _, _ := f.agent.counts(); sends != tc.sends || errored != tc.errored {
+				t.Errorf("%d sends, %d of them answered with an error; want %d and %d", sends, errored, tc.sends, tc.errored)
+			}
+			if got := ends.get(); got[0] != "ns/b1 "+string(tc.want) || !f.queueEmpty() || len(sink.noticesOf(NoticeFailed)) != 1 {
+				t.Errorf("outcomes = %v, queue empty %v; want %s, told once, and the turn out of the queue", got, f.queueEmpty(), tc.want)
+			}
+			if got, want := logs.lines("session turn ended")[0].attrs["duration_ms"], backoffs(tc.sends-1); got != want.Milliseconds() {
+				t.Errorf("the turn took %v ms; want %d: the backoffs between its sends", got, want.Milliseconds())
+			}
+		})
+	}
+}
+
+// A turn that the agent took, and the store could not record, is never given up on for a lookup that fails. Once a lookup says that the agent
+// does not have it, it is sent, and the three answers count for it as for any turn.
+func TestATurnNeverGivenUpOnIsStillSentThreeTimesAtMost(t *testing.T) {
+	f, sink, _, ends := logged(t)
+	f.waitsPass()
+	f.agent.sent = make(chan string, 256)
+	f.agent.script = func(ctx context.Context, n int, h agent.Handler) error {
+		switch {
+		case n == 0:
+			return turn(h, n, a2a.TaskStateCompleted)
+		case n == 1: // taken, and not recorded
+			f.st.setStuck("set", errors.New("disk full"))
+			defer f.st.setStuck("set", nil)
+			return turn(h, n, a2a.TaskStateCompleted)
+		case n >= 200:
+			<-ctx.Done()
+			return ctx.Err()
+		}
+		return errAnswered
+	}
+	finds := 0 // the runner alone touches it
+	f.agent.find = func(string, string) (*a2a.Task, []a2a.TaskID, error) {
+		if finds++; finds == 1 {
+			return nil, nil, errors.New("connection refused")
+		}
+		return nil, nil, nil
+	}
+	for _, ts := range []string{"1", "2"} {
+		if _, err := f.submit(inbound(ts)); err != nil {
+			t.Fatal(err)
+		}
+		waitFinal(t, sink)
+		f.retired(t)
+	}
+	f.m.start(key) // as the next message of the thread does
+	testutil.Eventually(t, "the turn to end", func() bool { return len(ends.get()) == 2 })
+	f.retired(t)
+	if sends, _, _ := f.agent.counts(); sends != 5 || ends.get()[1] != "ns/b1 "+string(TurnAgentError) || !f.queueEmpty() {
+		t.Errorf("%d sends, outcomes %v, queue empty %v; want each turn taken once, then three sends answered with an error", sends, ends.get(), f.queueEmpty())
+	}
+}
+
+// A turn starts with a clock, a backoff and a count of failures of its own, however the turn before it left the queue while it was failing.
+func TestATurnDoesNotInheritTheFailuresOfTheOneBeforeIt(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		leave func(t *testing.T, f *fixture, sink *fakeSink) // called in the wait before turn 1 is gone from the queue
+		ends  []string
+	}{
+		{"its Binding left the config", func(_ *testing.T, f *fixture, sink *fakeSink) {
+			sink.onNotice = func(n Notice) { // and is back for the next turn
+				if n.Kind == NoticeBindingGone {
+					f.setBindingErr(nil)
+				}
+			}
+			f.setBindingErr(ErrUnknownBinding)
+		}, []string{"ns/b1 " + string(TurnBindingGone), "ns/b1 " + string(TurnCompleted)}},
+		{"something else marked it delivered", func(t *testing.T, f *fixture, _ *fakeSink) {
+			if err := f.st.Store.MarkReplyDelivered(t.Context(), inbound("1").MessageID, t0); err != nil {
+				t.Error(err)
+			}
+		}, []string{"ns/b1 " + string(TurnCompleted)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, sink, _, ends := logged(t)
+			f.waitsPass()
+			f.agent.sent = make(chan string, 64)
+			first, seconds := inbound("1").MessageID, 0
+			f.agent.script = func(_ context.Context, n int, h agent.Handler) error {
+				f.agent.mu.Lock()
+				id := f.agent.msgs[n].ID
+				f.agent.mu.Unlock()
+				if id != first {
+					seconds++
+				}
+				if seconds < 2 {
+					return fmt.Errorf("%w: connection reset", agent.ErrOutcomeUnknown)
+				}
+				return turn(h, n, a2a.TaskStateCompleted)
+			}
+			var waits []time.Duration // the runner alone writes it
+			pass := f.m.cfg.After
+			f.m.cfg.After = func(d time.Duration) <-chan time.Time {
+				if waits = append(waits, d); len(waits) == 18 { // 13 minutes into turn 1's 15
+					tc.leave(t, f, sink)
+					f.now.Add(int64(3 * time.Minute))
+				}
+				return pass(d)
+			}
+			f.submitTurns("1", "2")
+			testutil.Eventually(t, "the turns to end", func() bool { return len(ends.get()) == len(tc.ends) })
+			f.retired(t)
+			if got := ends.get(); !slices.Equal(got, tc.ends) || seconds != 2 || !f.queueEmpty() {
+				t.Errorf("outcomes = %v, turn 2 sent %d times; want %v, and turn 2 sent again after its first failure", got, seconds, tc.ends)
+			}
+			if got := waits[len(waits)-1]; len(waits) != 19 || got != time.Second {
+				t.Errorf("%d waits, the last of %v; want one for turn 2, of the first backoff", len(waits), got)
+			}
+			if got := sink.noticesOf(NoticeRetrying); len(got) != 1 || got[0].MessageRef != "1" {
+				t.Errorf("notices that the agent cannot be reached = %+v; want turn 1's alone", got)
+			}
+		})
 	}
 }
 
@@ -151,19 +346,21 @@ func TestASendAnsweredWithAnErrorIsLookedUpBeforeAnyResend(t *testing.T) {
 }
 
 // What a turn is given up on with says what the last failure was: an agent whose lookup answers with an error was reached, and one whose
-// connection fails was not.
+// connection fails was not. A lookup, and a follow of the task it found, send nothing, so they are tried for the 15 minutes whatever they are
+// answered with.
 func TestTheWordsOfAGiveUpSayWhetherTheAgentAnswered(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
-		lookup  error
+		lookup  error // of the lookup; nil finds a task, whose follow is answered with an error
 		outcome TurnOutcome
 		detail  string
 	}{
 		{"the lookup is answered with an error", fmt.Errorf("list tasks: %w", a2a.NewError(a2a.ErrInternalError, "FAKE-ERROR-TEXT")), TurnAgentError, agentErrorDetail},
+		{"the follow of the task found is answered with an error", nil, TurnAgentError, agentErrorDetail},
 		{"the lookup cannot reach the agent", errors.New("connection refused"), TurnUnreachable, "the agent could not be reached"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f, sink, _, ends := logged(t)
+			f, sink, logs, ends := logged(t)
 			f.waitsPass()
 			f.agent.script = func(_ context.Context, n int, h agent.Handler) error {
 				if n == 1 {
@@ -171,7 +368,13 @@ func TestTheWordsOfAGiveUpSayWhetherTheAgentAnswered(t *testing.T) {
 				}
 				return turn(h, n, a2a.TaskStateCompleted)
 			}
-			f.agent.find = func(string, string) (*a2a.Task, []a2a.TaskID, error) { return nil, nil, tc.lookup }
+			f.agent.find = func(string, string) (*a2a.Task, []a2a.TaskID, error) {
+				if tc.lookup != nil {
+					return nil, nil, tc.lookup
+				}
+				return &a2a.Task{ID: "t9", ContextID: "c1"}, nil, nil
+			}
+			f.agent.follow = func(a2a.TaskID, agent.Handler) error { return errAnswered }
 			if _, err := f.submit(inbound("1")); err != nil {
 				t.Fatal(err)
 			}
@@ -191,35 +394,79 @@ func TestTheWordsOfAGiveUpSayWhetherTheAgentAnswered(t *testing.T) {
 			if sends, _, _ := f.agent.counts(); sends != 2 {
 				t.Errorf("%d sends; want each turn once: a lookup that fails lets no resend through", sends)
 			}
+			if got, want := logs.lines("session turn ended")[1].attrs["duration_ms"], backoffs(20); got != want.Milliseconds() {
+				t.Errorf("given up on after %v ms; want %d: the first wait that ends past the 15 minutes is the last", got, want.Milliseconds())
+			}
 		})
 	}
 }
 
-// A shutdown that cuts a send is no failure of the turn, however long its agent has been failing: nobody is told, and the turn stays queued
-// for the process that comes next.
-func TestAShutdownDuringASendThatKeepsFailingLeavesTheTurnQueued(t *testing.T) {
-	f := newFixture(t)
-	sink := f.live()
-	f.waitsPass()
-	f.agent.script = func(ctx context.Context, n int, _ agent.Handler) error {
-		if n == 0 {
-			return errAnswered
-		}
-		f.now.Add(int64(16 * time.Minute)) // past SendGiveUp
-		<-ctx.Done()
-		return fmt.Errorf("send message: %w", ctx.Err())
-	}
-	if _, err := f.submit(inbound("1")); err != nil {
-		t.Fatal(err)
-	}
-	testutil.Eventually(t, "the second send", func() bool { sends, _, _ := f.agent.counts(); return sends == 2 })
-	if err := f.close(); err != nil {
-		t.Fatal(err)
-	}
-	sink.mu.Lock()
-	defer sink.mu.Unlock()
-	if len(sink.notices) != 0 || f.queueEmpty() {
-		t.Errorf("notices = %+v, queue empty %v; want none and the turn still queued", sink.notices, f.queueEmpty())
+// A shutdown that cuts a call of a turn is no failure of the turn, however long its agent has been failing: nobody is told, nothing is
+// reported or counted, and the turn stays queued for the process that comes next.
+func TestAShutdownThatCutsACallOfAFailingTurnLeavesItQueued(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		first error // how the turn's first send fails
+		cut   error // what the call that the shutdown cuts returns
+		find  bool  // that call is the lookup, and not the next send
+	}{
+		{"the send", errAnswered, fmt.Errorf("send message: %w", context.Canceled), false},
+		{"the connect", fmt.Errorf("%w: connection refused", agent.ErrNotSent), fmt.Errorf("%w: fetch the agent card: %w", agent.ErrNotSent, context.Canceled), false},
+		{"the lookup", errAnswered, fmt.Errorf("list tasks: %w", context.Canceled), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, sink, _, ends := logged(t)
+			f.waitsPass()
+			reports := &turnReports{}
+			f.m.cfg.OnTurnReport = reports.add
+			inCall := make(chan struct{})
+			cut := func(done <-chan struct{}) error {
+				f.now.Add(int64(16 * time.Minute)) // past SendGiveUp
+				close(inCall)
+				<-done
+				return tc.cut
+			}
+			f.agent.script = func(ctx context.Context, n int, h agent.Handler) error {
+				switch n {
+				case 0:
+					return turn(h, n, a2a.TaskStateCompleted) // so that turn 2 has a context to be looked up in
+				case 1:
+					return tc.first
+				}
+				return cut(ctx.Done())
+			}
+			f.agent.find = func(string, string) (*a2a.Task, []a2a.TaskID, error) {
+				if tc.find {
+					return nil, nil, cut(f.m.ctx.Done())
+				}
+				return nil, nil, nil
+			}
+			if _, err := f.submit(inbound("1")); err != nil {
+				t.Fatal(err)
+			}
+			waitFinal(t, sink)
+			f.retired(t)
+			if _, err := f.submit(inbound("2")); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-inCall:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the call that the shutdown cuts was not made")
+			}
+			if err := f.close(); err != nil {
+				t.Fatal(err)
+			}
+			if got := len(ends.get()) + len(reports.get()); got != 2 {
+				t.Errorf("outcomes %v, reports %+v; want turn 1's alone", ends.get(), reports.get())
+			}
+			if got := append(sink.noticesOf(NoticeFailed), sink.noticesOf(NoticeRetrying)...); len(got) != 0 {
+				t.Errorf("notices = %+v; want none", got)
+			}
+			if next, err := f.st.Store.NextReply(t.Context(), key); err != nil || next.ID != inbound("2").MessageID {
+				t.Errorf("queue head = %+v, %v; want turn 2 still queued", next, err)
+			}
+		})
 	}
 }
 
@@ -268,12 +515,10 @@ func TestATurnIsTriedAgainWhenItCannotBeReadForAMoment(t *testing.T) {
 		{"the queue", func(f *fixture) { f.st.fail["next"] = boom }},
 		{"the session", func(f *fixture) { f.st.fail["get"] = boom }},
 		{"the Binding", func(f *fixture) {
-			f.bindingErr = boom
+			f.setBindingErr(boom)
 			pass := f.m.cfg.After
 			f.m.cfg.After = func(d time.Duration) <-chan time.Time {
-				f.amu.Lock()
-				f.bindingErr = nil
-				f.amu.Unlock()
+				f.setBindingErr(nil)
 				return pass(d)
 			}
 		}},
@@ -322,13 +567,11 @@ func TestAFailedTurnWhoseMarkFailsIsMarkedAgainAndNotSentAgain(t *testing.T) {
 			f.waitsPass()
 			var marks atomic.Int32
 			f.st.onMark = func(string) { marks.Add(1) }
-			f.st.stuck["mark"] = boom
+			f.st.setStuck("mark", boom)
 			pass := f.m.cfg.After
 			f.m.cfg.After = func(d time.Duration) <-chan time.Time {
 				if marks.Load() == 3 { // the store works again after three failures
-					f.st.mu.Lock()
-					delete(f.st.stuck, "mark")
-					f.st.mu.Unlock()
+					f.st.setStuck("mark", nil)
 				}
 				return pass(d)
 			}
@@ -374,6 +617,75 @@ func TestARecoveredTaskThatCannotBeCancelledEndsItsTurn(t *testing.T) {
 		if strings.Contains(fmt.Sprint(l.attrs["error"]), store.ErrNotFound.Error()) {
 			t.Errorf("a failure of the mark was logged: %+v; there is no row to mark", l)
 		}
+	}
+}
+
+// A task that lost its stream and cannot be cancelled ends its turn, and the message its stream left is ended with it, also when the turn
+// could not be marked delivered at first: the sink is given the turn once more, on a context that is over.
+func TestATurnWhoseMarkFailsStillEndsWhatItsLostStreamLeft(t *testing.T) {
+	f, sink := wedgedFixture(t, func(f *fixture) {
+		f.agent.cancelErr = func(int) error {
+			f.st.setFail("mark", errors.New("delivery write unavailable")) // the mark of the turn's end, after the one of its start
+			return agent.ErrForbidden
+		}
+	}, "1")
+	f.retired(t)
+	if got := sink.noticesOf(NoticeFailed); len(got) != 1 {
+		t.Fatalf("failed notices = %+v; want one", got)
+	}
+	if cause := sink.causeOf(t, 1); errors.Is(cause, ErrTurnContinues) {
+		t.Errorf("the sink context of the turn given up on ended with %v; want the turn over", cause)
+	}
+	sink.mu.Lock()
+	defer sink.mu.Unlock()
+	if len(sink.refs) != 2 || !sink.refs[1].Recovered || sink.refs[1].MessageID != sink.refs[0].MessageID {
+		t.Errorf("sink turns = %+v; want the send's, and a recovered one of the same message", sink.refs)
+	}
+}
+
+// runsThenFails is an agent that works on each message and then fails, before its first event.
+type runsThenFails struct{ runs atomic.Int32 }
+
+func (r *runsThenFails) Execute(context.Context, *a2asrv.ExecutorContext) iter.Seq2[a2a.Event, error] {
+	return func(yield func(a2a.Event, error) bool) {
+		r.runs.Add(1)
+		yield(nil, errors.New("FAKE-ERROR-TEXT: the model call failed"))
+	}
+}
+
+func (*runsThenFails) Cancel(context.Context, *a2asrv.ExecutorContext) iter.Seq2[a2a.Event, error] {
+	return func(func(a2a.Event, error) bool) {}
+}
+
+// The server of the A2A Go SDK stores no task for a message whose executor failed before its first event, and runs the executor again for the
+// same message ID: the sends that are answered with an error are the runs of the agent.
+func TestAnAgentOnTheStockServerThatFailsBeforeItsFirstEventRunsThreeTimes(t *testing.T) {
+	ex := &runsThenFails{}
+	mux := http.NewServeMux()
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	mux.Handle(a2asrv.WellKnownAgentCardPath, a2asrv.NewStaticAgentCardHandler(&a2a.AgentCard{
+		Name: "x", Version: "1", Capabilities: a2a.AgentCapabilities{Streaming: true},
+		SupportedInterfaces: []*a2a.AgentInterface{a2a.NewAgentInterface(srv.URL, a2a.TransportProtocolJSONRPC)},
+	}))
+	mux.Handle("/", a2asrv.NewJSONRPCHandler(a2asrv.NewHandler(ex)))
+	pool := agent.NewPool(generic.New(0), agent.Config{})
+	t.Cleanup(pool.Close)
+	f, _, _, ends := logged(t)
+	f.real = pool.Agent(agent.Target{
+		Binding:     "ns/b1",
+		Backend:     &v1alpha1.AgentBackend{Spec: v1alpha1.AgentBackendSpec{Dialect: v1alpha1.DialectA2A, URL: srv.URL}},
+		Agent:       v1alpha1.AgentRef{Namespace: "n", Name: "x"},
+		Credentials: func(context.Context) (dialect.Credentials, error) { return dialect.Credentials{UserID: "u"}, nil },
+	})
+	f.waitsPass()
+	if _, err := f.submit(inbound("1")); err != nil {
+		t.Fatal(err)
+	}
+	testutil.Eventually(t, "the turn to end", func() bool { return len(ends.get()) == 1 })
+	f.retired(t)
+	if got := ends.get(); got[0] != "ns/b1 "+string(TurnAgentError) || ex.runs.Load() != 3 {
+		t.Errorf("outcomes = %v, %d runs; want %s after three", got, ex.runs.Load(), TurnAgentError)
 	}
 }
 

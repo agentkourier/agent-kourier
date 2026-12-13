@@ -469,12 +469,16 @@ the chart's NetworkPolicy allows the agent only through `networkPolicy.extraEgre
 
 Agent Kourier reached the agent, and the agent answered the send with a JSON-RPC error, such as `-32603`, before it named a
 task. It may have started the work and failed on the way back, so the turn is
-[looked up where it can be](../explanation/delivery.md#turns-that-may-run-twice), and sent again after a backoff of up to a minute.
+[looked up where it can be](../explanation/delivery.md#turns-that-may-run-twice), and sent again after a backoff. This message comes
+after the second failure in a row.
 
-After 15 minutes of that the turn fails. The thread gets "This request failed, and I won't try it again" with the detail that the
-agent answered with an error, the turn is counted in `agentkourier_turn_outcomes_total` with the outcome `agent_error`, and the next
-message of the thread is sent. Until then a start of a trigger holds its place in the trigger's `rateLimit.maxConcurrent`, so with `1` every
-other start is stopped for as long.
+The third send that the agent answers with an error fails the turn, since the agent may run it at each send. The thread gets
+"This request failed, and I won't try it again" with the detail that the agent answered with an error, the turn is counted in
+`agentkourier_turn_outcomes_total` with the outcome `agent_error`, and the next message of the thread is sent. That is about 3
+seconds after the first error if the agent answers each send at once, and later if it works before it fails, or says it is busy
+between. Until then a start of a trigger holds its place in the trigger's `rateLimit.maxConcurrent`, so with `1` every other
+start is stopped for as long. A lookup that the agent answers with an error sends nothing, and is tried again for 15 minutes
+before the turn fails the same way.
 
 Neither the thread nor the log shows the agent's error text, which may hold what the model said or a credential. The `error` of
 `session turn failed` names only the kind of error. The cause is in the agent's own log.

@@ -74,7 +74,7 @@ for it on every message that names the extension in its `extensions` (an answer 
 | End the stream with a full `Task`, or a `TaskStatusUpdateEvent`, in a terminal, `input-required` or `auth-required` state | The stream is treated as dropped: a second later, `GetTask` reads the task, and `SubscribeToTask` follows it if it is still running |
 | Send an event at least every 5 minutes, including during a long tool call | The stream is cut and the task followed again with `GetTask` and `SubscribeToTask` |
 | Run one task per context at a time | While a task of the session is recorded, no new turn is sent to it; replies queue behind it |
-| Treat a repeated `messageId` as the same turn | A thread's first turn has no context to look in, so after an unknown outcome it is sent again with the same `messageId`, and an agent that does not drop it runs it twice |
+| Treat a repeated `messageId` as the same turn | A thread's first turn has no context to look in, so after an unknown outcome it is sent again with the same `messageId`, and an agent that does not drop it runs it again at each send: up to 3 times when it answers each with a JSON-RPC error, and for 15 minutes when each stream ends or is lost before it names a task |
 
 When the stream closes normally after such a status update, without the full `Task`, Agent Kourier reads the task with one `GetTask`
 at once and takes it as the final one. If that call fails, or the task it returns is in none of those states, or the stream ended
@@ -324,7 +324,7 @@ A `Retry-After` header is honoured on reconnects, up to a day.
 |---|---|
 | JSON-RPC `-31403` | The identity is refused for this session: the turn fails |
 | JSON-RPC `-32004` to a send | Busy: the same message is sent again after a backoff, for as long as it takes, and the thread is told after 2 minutes. Do not use `-32004` for an operation the agent does not support, or a turn waits for ever |
-| Any other JSON-RPC error to a send, such as `-32603`, before a task is named | Outcome unknown, since the agent may have started the turn: looked up with `ListTasks` where it can be, then sent again with the same `messageId` after a backoff. After 15 minutes the turn fails with the outcome `agent_error`, and the thread is told that the agent answered with an error, without its text. A thread's first turn has no context to look in, so it is sent each time: up to 21 times when every send is answered at once |
+| Any other JSON-RPC error to a send, such as `-32603`, before a task is named | Outcome unknown, since the agent may have started the turn: looked up with `ListTasks` where it can be, then sent again with the same `messageId` after a backoff. The third such answer for a turn, or 15 minutes of failures if they pass first, fails it with the outcome `agent_error`, and the thread is told that the agent answered with an error, without its text. A thread's first turn has no context to look in, so it is sent without a lookup |
 | JSON-RPC `-32603` to an answer | The answer is rejected: the paused task is cancelled and the thread told |
 | JSON-RPC `-32001` (task not found) while a task is followed | The session is gone: the thread is told and the next turn starts a new context |
 
