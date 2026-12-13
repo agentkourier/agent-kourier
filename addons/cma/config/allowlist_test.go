@@ -73,6 +73,11 @@ func envRefs(refs string) string {
 	return `{"team-a": {"environmentRefs": ` + refs + `}}`
 }
 
+// ownEnvRefs is an allowlist of team-a alone, whose ownEnvironmentRefs is value.
+func ownEnvRefs(value string) string {
+	return `{"team-a": {"ownEnvironmentRefs": ` + value + `}}`
+}
+
 // refList is a JSON list of n distinct environment references, each in namespace and named prefix and its number.
 func refList(namespace, prefix string, n int) string {
 	out := make([]string, n)
@@ -153,11 +158,13 @@ func TestEmptyAllowlist(t *testing.T) {
 
 // Each refusal is the whole error, so that none of them grows a copy of the file's contents.
 func TestAllowlistRefused(t *testing.T) {
-	const objectOf = "is not an object of agentIds, environmentIds, vaultIds, agentDefinitions, agentReferences and environmentRefs"
-	const otherKey = "has a key other than agentIds, environmentIds, vaultIds, agentDefinitions, agentReferences and environmentRefs"
+	const objectOf = "is not an object of agentIds, environmentIds, vaultIds, agentDefinitions, agentReferences, environmentRefs and ownEnvironmentRefs"
+	const otherKey = "has a key other than agentIds, environmentIds, vaultIds, agentDefinitions, agentReferences, environmentRefs and ownEnvironmentRefs"
 	const definitionsOf = "the allowlist's namespace 1: agentDefinitions is not an object of models and mcpServerHosts"
 	const referencesOf = "the allowlist's namespace 1: agentReferences is not an object of models and mcpServerHosts"
 	const refsOf = "the allowlist's namespace 1: environmentRefs is not a list of objects of namespace and name"
+	const ownRefs = "names the namespace's own namespace: set ownEnvironmentRefs to true to let it reference its own Environments"
+	const ownRefsOf = "the allowlist's namespace 1: ownEnvironmentRefs is not true or false"
 	const refNamespaceShape = "is not a namespace name: lowercase letters, digits and '-', at most 63, starting and ending with a letter or digit"
 	const refNameShape = "is not a resource name: lower-case letters, digits, '-' and '.', starting and ending with a letter or digit"
 	const modelShape = "is not a model ID: lower-case letters, digits, '.' and '-', starting with a letter or digit"
@@ -336,10 +343,21 @@ func TestAllowlistRefused(t *testing.T) {
 			"the allowlist's namespace 2: environmentRefs entry 1 has no name"},
 		// A namespace's own Environments are not granted by name: the namespace writes their external names itself.
 		{"ref to the namespace's own namespace", envRefs(`[{"namespace": "platform", "name": "a"}, {"namespace": "team-a", "name": "shared"}]`),
-			"the allowlist's namespace 1: environmentRefs entry 2 names the namespace's own namespace"},
+			"the allowlist's namespace 1: environmentRefs entry 2 " + ownRefs},
+		{"ref to its own namespace beside ownEnvironmentRefs", `{"team-a": {"ownEnvironmentRefs": true, "environmentRefs": [{"namespace": "team-a", "name": "shared"}]}}`,
+			"the allowlist's namespace 1: environmentRefs entry 1 " + ownRefs},
 		{"ref to its own namespace in the second namespace",
 			`{"team-a": {"environmentRefs": [{"namespace": "team-b", "name": "shared"}]}, "team-b": {"environmentRefs": [{"namespace": "team-b", "name": "shared"}]}}`,
-			"the allowlist's namespace 2: environmentRefs entry 1 names the namespace's own namespace"},
+			"the allowlist's namespace 2: environmentRefs entry 1 " + ownRefs},
+		// ownEnvironmentRefs is true or false, and nothing that could be read as one of them.
+		{"own refs key in other case", `{"team-a": {"OwnEnvironmentRefs": true}}`, "the allowlist's namespace 1 " + otherKey},
+		{"own refs a string", ownEnvRefs(`"true"`), ownRefsOf},
+		{"own refs a number", ownEnvRefs(`1`), ownRefsOf},
+		{"own refs null", ownEnvRefs(`null`), ownRefsOf},
+		{"own refs a list", ownEnvRefs(`[true]`), ownRefsOf},
+		{"own refs an object", ownEnvRefs(`{"name": "shared"}`), ownRefsOf},
+		{"own refs refused in the second namespace", `{"team-a": {"ownEnvironmentRefs": true}, "team-b": {"ownEnvironmentRefs": "yes"}}`,
+			"the allowlist's namespace 2: ownEnvironmentRefs is not true or false"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := LoadAllowlist(writeAllowlist(t, tc.content))
@@ -858,7 +876,41 @@ func TestAllowlistReferences(t *testing.T) {
 	}
 }
 
-// A reload that changes agentReferences or environmentRefs changes the allowlist: Changed closes. One that changes only
+// ownEnvironmentRefs lets a namespace reference its own Environments (spec.environmentRef) when it is true: one without it,
+// or with false, may not, whatever else its entry allows. Written twice in an entry, the last stands, as for any of an
+// entry's keys.
+func TestAllowlistOwnEnvironmentRefs(t *testing.T) {
+	for _, tc := range []struct {
+		name, content string
+		want          bool
+	}{
+		{"true", ownEnvRefs(`true`), true},
+		{"true, amid white space", ownEnvRefs("\n\ttrue\n"), true},
+		{"false", ownEnvRefs(`false`), false},
+		{"absent", `{"team-a": {}}`, false},
+		{"absent beside every other key", `{"team-a": {"agentIds": ["agent_a"], "environmentIds": ["env_a"], "vaultIds": ["vlt_a"], "agentDefinitions": {"models": ["m"]},
+			"agentReferences": {"models": ["m"]}, "environmentRefs": [{"namespace": "platform", "name": "shared"}]}}`, false},
+		{"another namespace's", `{"team-a": {}, "team-b": {"ownEnvironmentRefs": true}}`, false},
+		{"twice, false last", `{"team-a": {"ownEnvironmentRefs": true, "ownEnvironmentRefs": false}}`, false},
+		{"twice, true last", `{"team-a": {"ownEnvironmentRefs": false, "ownEnvironmentRefs": true}}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, err := LoadAllowlist(writeAllowlist(t, tc.content))
+			if err != nil {
+				t.Fatalf("LoadAllowlist: %v", err)
+			}
+			teamA, ok := a.Current().Namespace("team-a")
+			if !ok || teamA.AllowsOwnEnvironmentRefs() != tc.want {
+				t.Fatalf("team-a named %v, may reference its own Environments %v; want it named, and %v", ok, teamA.AllowsOwnEnvironmentRefs(), tc.want)
+			}
+			if teamA.AllowsEnvironmentRef("team-a", "shared") {
+				t.Error("environmentRefs lists an Environment of team-a's own")
+			}
+		})
+	}
+}
+
+// A reload that changes agentReferences, environmentRefs or ownEnvironmentRefs changes the allowlist: Changed closes. One that changes only
 // their order, or writes an empty list for an absent one, does not.
 func TestAllowlistChangedByReferences(t *testing.T) {
 	const base = `{"team-a": {"agentReferences": {"models": ["m1", "m2"], "mcpServerHosts": ["h1.example.com"]},
@@ -883,6 +935,10 @@ func TestAllowlistChangedByReferences(t *testing.T) {
 			"environmentRefs": [{"namespace": "platform", "name": "a"}, {"namespace": "platform", "name": "b"}]}}`, true},
 		{"refs of one namespace in another order", `{"team-a": {"agentReferences": {"models": ["m1", "m2"], "mcpServerHosts": ["h1.example.com"]},
 			"environmentRefs": [{"namespace": "infra", "name": "b"}, {"namespace": "platform", "name": "a"}]}}`, false},
+		{"its own environments allowed", `{"team-a": {"agentReferences": {"models": ["m1", "m2"], "mcpServerHosts": ["h1.example.com"]},
+			"environmentRefs": [{"namespace": "platform", "name": "a"}, {"namespace": "infra", "name": "b"}], "ownEnvironmentRefs": true}}`, true},
+		{"its own environments refused in so many words", `{"team-a": {"agentReferences": {"models": ["m1", "m2"], "mcpServerHosts": ["h1.example.com"]},
+			"environmentRefs": [{"namespace": "platform", "name": "a"}, {"namespace": "infra", "name": "b"}], "ownEnvironmentRefs": false}}`, false},
 		{"namespace and name swapped", `{"team-a": {"agentReferences": {"models": ["m1", "m2"], "mcpServerHosts": ["h1.example.com"]},
 			"environmentRefs": [{"namespace": "a", "name": "platform"}, {"namespace": "infra", "name": "b"}]}}`, true},
 	} {
@@ -948,10 +1004,10 @@ func TestAllowlistChangedByReferences(t *testing.T) {
 	}
 }
 
-// A reload whose agentReferences or environmentRefs breaks a rule keeps the last good allowlist, references included.
+// A reload whose agentReferences, environmentRefs or ownEnvironmentRefs breaks a rule keeps the last good allowlist, references included.
 func TestAllowlistReloadKeepsTheLastGoodReferences(t *testing.T) {
 	path := writeAllowlist(t, `{"team-a": {"agentReferences": {"models": ["m1"], "mcpServerHosts": ["h1.example.com"]},
-		"environmentRefs": [{"namespace": "platform", "name": "shared"}]}}`)
+		"environmentRefs": [{"namespace": "platform", "name": "shared"}], "ownEnvironmentRefs": true}}`)
 	a, err := LoadAllowlist(path)
 	if err != nil {
 		t.Fatal(err)
@@ -963,12 +1019,14 @@ func TestAllowlistReloadKeepsTheLastGoodReferences(t *testing.T) {
 		envRefs(`[{"namespace": "platform"}]`),
 		envRefs(`[{"namespace": "platform", "name": "shared"}, {"namespace": "platform", "name": "shared"}]`),
 		envRefs(`[{"namespace": "platform", "name": "shared"}, {"namespace": "team-a", "name": "shared"}]`),
+		ownEnvRefs(`"false"`),
+		ownEnvRefs(`null`),
 	} {
 		rewrite(t, path, content)
 		a.reload(slog.New(slog.DiscardHandler))
 		teamA, ok := a.Current().Namespace("team-a")
 		if !ok || !teamA.AllowsReferences() || !teamA.AllowsReferenceModel("m1") || !teamA.AllowsReferenceMCPHost("h1.example.com") ||
-			!teamA.AllowsEnvironmentRef("platform", "shared") {
+			!teamA.AllowsEnvironmentRef("platform", "shared") || !teamA.AllowsOwnEnvironmentRefs() {
 			t.Fatalf("after %s: team-a = %+v, %v; want the last good entry", content, teamA, ok)
 		}
 		select {

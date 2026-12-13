@@ -70,9 +70,9 @@ type ClaudeManagedAgentSpec struct {
 	// +optional
 	EnvironmentID string `json:"environmentId,omitempty"`
 	// EnvironmentRef names an Environment of managedagents.anthropic.m.agentkourier.dev, in this resource's namespace or
-	// in another whose Environment the operator's allowlist lets this namespace reference. Each new session runs in the
-	// environment whose ID is in the Environment's crossplane.io/external-name annotation, as agentRef has it. Set exactly
-	// one of environmentId and environmentRef.
+	// in another. The operator's allowlist must let this namespace reference it: its own Environments as a whole, and each
+	// of another namespace by name. Each new session runs in the environment whose ID is in the Environment's
+	// crossplane.io/external-name annotation, as agentRef has it. Set exactly one of environmentId and environmentRef.
 	// +optional
 	EnvironmentRef *Ref `json:"environmentRef,omitempty"`
 	// VaultIDs are the vaults that each new session is created with, in order: each vlt_ and then letters and digits,

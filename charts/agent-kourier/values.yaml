@@ -569,13 +569,13 @@ addons:
       # The operator's allowlist: each namespace whose ClaudeManagedAgents the add-on may serve, with the CMA IDs they may name, as
       #   team-a: {agentIds: [agent_011...], environmentIds: [env_011...], vaultIds: [vlt_011...]}
       # A ClaudeManagedAgent is served only when its namespace is a key here and its agentId (for one that defines its agent, its
-      # model and MCP server hosts, and for one that references its agent or environment, agentReferences and environmentRefs, below),
-      # environmentId and every one of its vaultIds are in that namespace's lists. A namespace
+      # model and MCP server hosts, and for one that references its agent or environment, agentReferences, environmentRefs and
+      # ownEnvironmentRefs, below), environmentId and every one of its vaultIds are in that namespace's lists. A namespace
       # left out may still create one, which is not served. Required, with at least one namespace, when enabled. A key is a
       # namespace name; each list is optional and names an ID once, at most 64 of them, each ID of the shape a ClaudeManagedAgent's
       # must have (agent_, env_ or vlt_ and then letters and digits, at most 128 characters); at most 500 namespaces; no other key
-      # but agentDefinitions, agentReferences and environmentRefs, below (the values schema refuses each of these, as the add-on
-      # does at start). No wildcards.
+      # but agentDefinitions, agentReferences, environmentRefs and ownEnvironmentRefs, below (the values schema refuses each of
+      # these, as the add-on does at start). No wildcards.
       # An entry may also carry agentDefinitions, which lets that namespace's ClaudeManagedAgents define their agent in the resource
       # (spec.agent) rather than name one made in the Claude console (spec.agentId), within two bounds:
       #   team-a: {environmentIds: [env_011...], agentDefinitions: {models: [claude-sonnet-5-5], mcpServerHosts: [mcp.example.com]}}
@@ -595,13 +595,18 @@ addons:
       # single agent (agentId, below).
       #   team-a: {agentReferences: {models: [claude-sonnet-5-5], mcpServerHosts: [mcp.example.com]}}
       # And environmentRefs, a list of the provider's Environments in other namespaces, by namespace and name, that its
-      # ClaudeManagedAgents may reference (spec.environmentRef); one in their own namespace needs no entry:
+      # ClaudeManagedAgents may reference (spec.environmentRef):
       #   team-a: {environmentRefs: [{namespace: platform, name: shared}]}
       # At most 64, none named twice, each with both keys and no other: namespace is a namespace name, and name a Kubernetes
       # object's name, at most 253 characters of lower-case letters, digits, '-' and '.', in labels that start and end with a
       # letter or digit. An entry that names the namespace's own namespace is refused too: the values schema cannot state this
       # rule, so the render refuses it, naming the namespace key and the entry's position, and the add-on refuses it in a file
       # written by hand.
+      # And ownEnvironmentRefs, which set to true lets its ClaudeManagedAgents reference the Environments of their own namespace:
+      #   team-a: {ownEnvironmentRefs: true}
+      # Left out, or false, such a reference is refused, also when environmentIds lists the ID behind it. With it, a namespace that
+      # may write Environment objects can run its agents in any environment of the workspace whose ID no namespace holds and no
+      # entry lists: list an ID in the environmentIds of the namespace it belongs to, to keep it from the others.
       # An ID that a reference resolves to must be one that the namespace holds: the add-on gives each ID to the first namespace in
       # which an Agent or Environment that is Ready carries it, and to none while several carry it and it cannot tell which was the
       # first. An ID listed in an entry's agentIds or environmentIds is that namespace's whatever carries it, and an Environment

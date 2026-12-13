@@ -19,7 +19,10 @@ It serves two kinds of agent:
   then creates the agent in the workspace, tagged with the resource and the UID of the cluster's CRD, writes the
   definition to it on each change and every 5 minutes, and archives it once two sweeps at least 60 seconds apart find no
   resource that defines it (`agents/define.go`, over the workspace client in `adapter/agents_sdk.go`). The allowlist's
-  `agentDefinitions` says which namespaces may define agents, with which models and MCP server hosts.
+  `agentDefinitions` says which namespaces may define agents, with which models and MCP server hosts. The environment is
+  an ID (`environmentId`) or a reference to an `Environment` of the same provider (`environmentRef`): one of another
+  namespace that the allowlist's `environmentRefs` names, or, where `ownEnvironmentRefs` is `true`, one of the resource's
+  own, on an ID that the namespace claims.
 - **The single agent** (`addons.cma.agentId` and `environmentId`), served at `/a2a` behind the token in
   `addons.cma.auth.tokenSecret`. It is deprecated: it still works, the add-on logs a WARN at start and the chart prints a
   note, and it will be removed no earlier than two minor releases after the release that deprecated it.
