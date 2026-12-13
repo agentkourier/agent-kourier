@@ -80,7 +80,7 @@ has the upgrade and the way back.
 - **The operator allows it.** `agentReferences` in a namespace's allowlist entry lets it use `agentRef`, and lists the models
   and the MCP server hosts that such an agent may use. The add-on reads the agent in the workspace before it serves it, and
   again every 5 minutes. An agent with a `multiagent` setting also needs its ID in `agentIds`. `environmentRefs` lets a
-  namespace use an `Environment` of another namespace; one of its own needs no key.
+  namespace use an `Environment` of another namespace, and `ownEnvironmentRefs: true` those of its own.
 - **One namespace holds an ID.** The first in which the add-on sees an ID on a `Ready` object holds it, and when the add-on
   cannot tell which was the first, none does. A reference that gives an ID its namespace does not hold is refused with
   `IDClaimed`, unless `environmentRefs` allows it or the allowlist lists the ID for that namespace. An ID that the allowlist

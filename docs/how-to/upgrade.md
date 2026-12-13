@@ -1874,10 +1874,6 @@ An ordinary upgrade: no values key, metric or label is removed or renamed, and A
   `rbac.create: false`, grant them yourself before a resource uses `agentRef` or `environmentRef`: without them the add-on
   serves every other resource, and refuses those with `ReferenceNotReady`. It also logs a warning for each of the two kinds,
   whether or not the provider is installed. It finds the rights within a minute once they are granted, with no restart.
-- **If Crossplane's provider-claude-managed-agents is installed**, a namespace in the allowlist that may write its own
-  `Environment` objects can now run its agents in any environment of the workspace whose ID no namespace holds and the
-  allowlist does not list. No key turns this off. Before you upgrade, list each environment's ID in the `environmentIds` of
-  the namespaces it belongs to ([Let the team reference](connect-claude-managed-agents.md#2-let-the-team-reference)).
 - **An agent with declared people is told its mention cap** in the first prompt of each new session. Nothing to do.
 
 ### Roll back from the release with turn reports and turn limits
@@ -1902,7 +1898,7 @@ An ordinary upgrade: no values key, metric or label is removed or renamed, and A
 
     Keep the IDs in the values you roll back with. `helm rollback` takes the old revision's values, whose allowlist does not
     list them: use `helm upgrade` with the chart of 0.12.0 instead.
-- **Then take `agentReferences` and `environmentRefs` out of the allowlist**, if you set them. The values schema of 0.12.0
+- **Then take `agentReferences`, `environmentRefs` and `ownEnvironmentRefs` out of the allowlist**, if you set them. The values schema of 0.12.0
   refuses them, so the chart does not render.
 - **Reports stop.** 0.12.0 does not read `chat.report`, and serves the Binding without it.
 - **The databases need nothing.** The add-on of 0.12.0 opens the database this release has written.
