@@ -465,6 +465,20 @@ release after the Application, so an Application called `my-kagent` produced
 `my-kagent-controller`, not `kagent-controller`. Then check the egress rule:
 the chart's NetworkPolicy allows the agent only through `networkPolicy.extraEgress`.
 
+## The thread says "The agent answered with an error, and I'm trying again."
+
+Agent Kourier reached the agent, and the agent answered the send with a JSON-RPC error, such as `-32603`, before it named a
+task. It may have started the work and failed on the way back, so the turn is
+[looked up where it can be](../explanation/delivery.md#turns-that-may-run-twice), and sent again after a backoff of up to a minute.
+
+After 15 minutes of that the turn fails. The thread gets "This request failed, and I won't try it again" with the detail that the
+agent answered with an error, the turn is counted in `agentkourier_turn_outcomes_total` with the outcome `agent_error`, and the next
+message of the thread is sent. Until then a start of a trigger holds its place in the trigger's `rateLimit.maxConcurrent`, so with `1` every
+other start is stopped for as long.
+
+Neither the thread nor the log shows the agent's error text, which may hold what the model said or a credential. The `error` of
+`session turn failed` names only the kind of error. The cause is in the agent's own log.
+
 ## The log says `slack connection ended; connecting again`
 
 Agent Kourier lost its Socket Mode connection to Slack, or could not open one, and runs the connection again after a wait. While

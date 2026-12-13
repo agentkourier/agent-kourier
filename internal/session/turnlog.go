@@ -31,6 +31,9 @@ const (
 	TurnForbidden TurnOutcome = "forbidden"
 	// TurnUnreachable is a turn given up on after SendGiveUp of an agent that could not be reached.
 	TurnUnreachable TurnOutcome = "unreachable"
+	// TurnAgentError is a turn given up on after SendGiveUp of an agent that answered with a JSON-RPC error before it named a task (other than
+	// the ones with a meaning of their own: busy, not ready, a refused identity). Whether the agent ran the turn is not known.
+	TurnAgentError TurnOutcome = "agent_error"
 	// TurnSessionGone is a turn whose task or session the agent no longer has.
 	TurnSessionGone TurnOutcome = "session_gone"
 	// TurnBindingGone is a turn dropped because its Binding left the config.
@@ -60,7 +63,7 @@ const (
 
 // TurnOutcomes returns every outcome a turn can have.
 func TurnOutcomes() []TurnOutcome {
-	return []TurnOutcome{TurnCompleted, TurnFailed, TurnRejected, TurnCanceled, TurnCredentialsRejected, TurnForbidden, TurnUnreachable,
+	return []TurnOutcome{TurnCompleted, TurnFailed, TurnRejected, TurnCanceled, TurnCredentialsRejected, TurnForbidden, TurnUnreachable, TurnAgentError,
 		TurnSessionGone, TurnBindingGone, TurnWedged, TurnUncancellable, TurnPauseEnded, TurnAnswerRejected, TurnRefused, TurnNoFinal, TurnResponseTooLarge, TurnLookupIncomplete}
 }
 
@@ -154,8 +157,8 @@ func (m *Manager) finish(t *tstate, outcome TurnOutcome, extra ...any) {
 
 // report hands the ending of the turn t to Config.OnTurnReport, once for t: a path that marks the turn delivered before finish
 // (fail, tooLarge) reports first, so that a mark that fails, or a crash between the two, does not lose the report, and finish then
-// reports nothing more. A turn that a failed mark leaves queued is a new attempt, whose report is of the same turn: the hook's
-// queue takes the two as one post. The context is not the shutdown's, as for the other writes of a turn's end: a turn that ends
+// reports nothing more. A turn whose mark was not made before the process stopped is a new attempt in the next one, whose report is of the
+// same turn: the hook's queue takes the two as one post. The context is not the shutdown's, as for the other writes of a turn's end: a turn that ends
 // while the manager closes is still reported.
 func (m *Manager) report(t *tstate, outcome TurnOutcome) {
 	if m.cfg.OnTurnReport == nil || t.reported {

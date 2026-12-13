@@ -447,11 +447,12 @@ func TestCloseLeavesAnAcceptedTurnRecorded(t *testing.T) {
 	goleak.VerifyNone(t, ignore)
 }
 
-// A send that fails before the task is named leaves the turn queued, and does not spin: the
-// redelivered event, waking the runner again, sends the same messageId once more.
-func TestFailedSendStaysQueued(t *testing.T) {
+// A send that fails before the task is named leaves the turn queued, and does not spin: the same
+// messageId is sent once more after a wait, with nothing to wake the runner.
+func TestFailedSendStaysQueuedAndIsSentAgainAfterAWait(t *testing.T) {
 	f := newFixture(t)
 	sink := f.live()
+	waiting, goOn := f.heldWaits()
 	f.agent.script = func(_ context.Context, n int, h agent.Handler) error {
 		if n == 0 {
 			return errors.New("connection refused")
@@ -462,18 +463,15 @@ func TestFailedSendStaysQueued(t *testing.T) {
 	if _, err := f.submit(in); err != nil {
 		t.Fatal(err)
 	}
-	<-f.agent.sent
-	select {
-	case id := <-f.agent.sent:
-		t.Fatalf("%s was sent again with nothing to wake the runner", id)
-	case <-time.After(100 * time.Millisecond):
+	waiting()
+	if sends, _, _ := f.agent.counts(); sends != 1 {
+		t.Fatalf("%d sends before the wait is over; want one", sends)
 	}
 	if next, err := f.st.NextReply(t.Context(), key); err != nil || next.ID != in.MessageID {
 		t.Fatalf("queue head %+v, %v; want the failed turn", next, err)
 	}
-	if _, err := f.submit(in); err != nil {
-		t.Fatal(err)
-	}
+	goOn()
+	<-f.agent.sent
 	if id := <-f.agent.sent; id != in.MessageID {
 		t.Errorf("resent %s; want the same messageId %s", id, in.MessageID)
 	}
@@ -624,10 +622,11 @@ func TestSessionWithAnActiveTaskIsNotSentInto(t *testing.T) {
 }
 
 // If the agent ends a stream without naming a task, it may still have run the turn: the
-// next wake looks it up, and follows what it finds, instead of sending it into the context.
+// turn is looked up after a backoff, and what is found is followed, instead of sending it into the context.
 func TestTurnWithNoNamedTaskIsLookedUpNotResent(t *testing.T) {
 	f := newFixture(t)
 	sink := f.live()
+	f.m.cfg.RetryBase, f.m.cfg.RetryMax = time.Millisecond, time.Millisecond
 	f.agent.script = func(_ context.Context, n int, h agent.Handler) error {
 		if n == 1 {
 			return nil // turn 2: the stream ends clean, naming nothing
@@ -643,17 +642,14 @@ func TestTurnWithNoNamedTaskIsLookedUpNotResent(t *testing.T) {
 	}
 	<-sink.finals
 	testutil.Eventually(t, "turn 1 to end", func() bool { return f.taskID() == "" })
-	for range 2 { // the event, then its redelivery
-		if _, err := f.submit(inbound("2")); err != nil {
-			t.Fatal(err)
-		}
-		time.Sleep(50 * time.Millisecond)
+	if _, err := f.submit(inbound("2")); err != nil {
+		t.Fatal(err)
 	}
-	testutil.Eventually(t, "the turn to be followed", func() bool { _, _, fo := f.agent.counts(); return fo >= 1 })
-	if sends, _, _ := f.agent.counts(); sends != 2 {
-		t.Errorf("%d sends; want turn 1, and turn 2 once", sends)
+	waitFinal(t, sink)
+	f.retired(t)
+	if sends, _, follows := f.agent.counts(); sends != 2 || follows != 1 || !f.queueEmpty() {
+		t.Errorf("%d sends, %d follows, queue empty %v; want turn 1 and turn 2 sent once, and turn 2 followed to its end", sends, follows, f.queueEmpty())
 	}
-	testutil.Eventually(t, "the hold to be lifted", func() bool { f.m.mu.Lock(); defer f.m.mu.Unlock(); return len(f.m.unrecorded) == 0 })
 }
 
 // A turn queued for a session whose Binding then left the config is not retried: the thread is
@@ -695,11 +691,35 @@ func TestTransientBindingErrorLeavesTheTurnQueued(t *testing.T) {
 	f.amu.Lock()
 	f.bindingErr = errors.New("config reload in progress")
 	f.amu.Unlock()
+	waiting, _ := f.heldWaits()
 	f.m.start(key)
-	f.retired(t) // the runner gives up on this wake, leaving the turn queued
+	waiting() // the turn is tried again after a wait
 	if next, err := f.st.NextReply(t.Context(), key); err != nil || next.ID != inbound("1").MessageID || len(sink.noticesOf(NoticeBindingGone)) != 0 {
 		t.Errorf("queue head %+v, %v; want the turn still queued and no notice", next, err)
 	}
+}
+
+// heldWaits makes every wait for a retry last until goOn ends it; waiting blocks until the runner waits.
+func (f *fixture) heldWaits() (waiting, goOn func()) {
+	began, end := make(chan struct{}, 16), make(chan time.Time)
+	f.m.cfg.After = func(time.Duration) <-chan time.Time { began <- struct{}{}; return end }
+	waiting = func() {
+		f.t.Helper()
+		select {
+		case <-began:
+		case <-time.After(10 * time.Second):
+			f.t.Fatal("the runner did not wait for a retry")
+		}
+	}
+	goOn = func() {
+		f.t.Helper()
+		select {
+		case end <- time.Time{}:
+		case <-time.After(10 * time.Second):
+			f.t.Fatal("no runner waits for a retry")
+		}
+	}
+	return waiting, goOn
 }
 
 // countWaits makes every wait for a retry endless, and counts them: a runner that has stopped

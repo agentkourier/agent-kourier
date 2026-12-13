@@ -56,6 +56,13 @@ type convo struct {
 	pendingAnswer *answerWork   // an answer whose source is being durably recorded or delivered
 	queued        chan struct{} // wakes a parked text-question runner
 	window        windowText    // the thread context of the head turn, so that a resend does not ask for it again
+	over          *overTurn     // the head turn ended and its delivered mark failed: only the mark is made again (Manager.drop)
+}
+
+// overTurn is a turn that ended without the agent taking it, and how.
+type overTurn struct {
+	t     *tstate
+	class TurnOutcome
 }
 
 // windowText is the thread context (Config.ThreadContext) of one turn, kept for as long as the turn is the head of its
@@ -77,7 +84,7 @@ const (
 	idle outcome = iota
 	ended
 	paused
-	blocked // the agent is busy with a task Agent Kourier did not record, or the lookup failed
+	blocked // to be tried again after a backoff: the agent is busy, a send or a lookup failed, or the store or the config did
 )
 
 // start is the wake hook: it makes sure a runner is draining key's queue.
@@ -150,8 +157,9 @@ func (m *Manager) backoff(tries int) time.Duration {
 	return backoff.Doubling(m.cfg.RetryBase, m.cfg.RetryMax, tries)
 }
 
-// run drains key's queue. A turn that fails stays queued, for the next wake to retry; one that
-// is blocked is retried after a backoff, and never dropped.
+// run drains key's queue. A turn that is blocked is retried after a backoff. A runner that retires with the head turn still queued leaves
+// it to the next wake, a new reply in the thread or a restart, so only a turn that must wait for one may end that way: one behind a task
+// that stays recorded, or one the agent took and the store could not record.
 func (m *Manager) run(key Key, c *convo) {
 	defer m.wg.Done()
 	defer telemetry.AddGauge(m.ctx, "agentkourier_sessions_active", -1)
@@ -204,6 +212,9 @@ func (m *Manager) log(key Key, c *convo, out outcome, err error) {
 // turn sends the oldest queued turn of key and follows it until its task ends or pauses.
 // Store writes ignore a shutdown, so an accepted turn is never left unrecorded.
 func (m *Manager) turn(key Key, c *convo) (outcome, error) {
+	if c.over != nil { // nothing is sent or followed until the turn that ended is out of the queue
+		return m.drop(c.over.t, c.over.class)
+	}
 	if err := m.flushTextReply(c); err != nil {
 		c.tries++
 		return blocked, err
@@ -235,7 +246,8 @@ func (m *Manager) turn(key Key, c *convo) (outcome, error) {
 		m.mu.Unlock()
 		return idle, nil
 	} else if err != nil {
-		return idle, fmt.Errorf("read queue: %w", err)
+		c.tries++ // a store failure, not an empty queue: nothing else would wake the runner for a turn that waits in it
+		return blocked, fmt.Errorf("read queue: %w", err)
 	}
 	sctx = telemetry.Restore(sctx, r.TraceParent, r.TraceState)
 	m.mu.Lock()
@@ -254,24 +266,20 @@ func (m *Manager) turn(key Key, c *convo) (outcome, error) {
 	}
 	sess, err := m.cfg.Store.GetSession(sctx, key, store.AnyAge, m.cfg.Now())
 	if err != nil {
-		return idle, fmt.Errorf("read session: %w", err)
+		c.tries++
+		return blocked, fmt.Errorf("read session: %w", err)
 	}
 	backend, err := m.sessionBackend(sess)
 	if errors.Is(err, ErrUnknownBinding) { // it left the config since the turn was queued: no retry loop
 		t := &tstate{key: key, c: c, r: r, sess: sess}
 		m.notice(t, NoticeBindingGone, "")
-		// Delivered_at on this row means dropped, not sent: recovery and audit readers must not
-		// take it for a turn the agent received.
 		m.mu.Lock()
 		delete(m.fresh, r.ID)
 		m.mu.Unlock()
-		if err := m.cfg.Store.MarkReplyDelivered(sctx, r.ID, m.cfg.Now()); err != nil {
-			return ended, err // still queued: dropped again on the next pass
-		}
-		m.finish(t, TurnBindingGone)
-		return ended, nil
-	} else if err != nil {
-		return idle, fmt.Errorf("session Binding %q: %w", sess.Binding, err)
+		return m.drop(t, TurnBindingGone)
+	} else if err != nil { // the config or the identity cannot be read now, and may be later
+		c.tries++
+		return blocked, fmt.Errorf("session Binding %q: %w", sess.Binding, err)
 	}
 	// A claimed answer left by a crash, or one queued pinned by the intake, must be reconciled with its
 	// question, never sent as an ordinary turn, whatever the Binding's dialect is by now.
@@ -596,7 +604,7 @@ func (t *tstate) keepText(ev agent.TextEvent) {
 // an ending, and is not kept.
 func (t *tstate) told(kind NoticeKind, detail string) {
 	switch kind {
-	case NoticeQueued, NoticeDequeued, NoticeAcknowledged, NoticeUnacknowledged, NoticeRetrying, NoticeStillBusy, NoticeNotReady, NoticeDuplicateRun:
+	case NoticeQueued, NoticeDequeued, NoticeAcknowledged, NoticeUnacknowledged, NoticeRetrying, NoticeRetryingAfterError, NoticeStillBusy, NoticeNotReady, NoticeDuplicateRun:
 		return
 	}
 	t.endKind, t.endDetail = kind, detail
@@ -813,6 +821,11 @@ func (m *Manager) drive(t *tstate, send func(context.Context, agent.Handler) err
 			}
 		}
 	})
+	if err == nil && !named {
+		// The stream ended clean and named no task, so the agent may have run the turn: the outcome is unknown. A real client says so
+		// itself (Agent.Send), but the AgentAPI does not promise it.
+		err = fmt.Errorf("%w: the agent named no task", agent.ErrOutcomeUnknown)
+	}
 	if err == nil {
 		c.follow = nil
 	}
@@ -829,9 +842,6 @@ func (m *Manager) drive(t *tstate, send func(context.Context, agent.Handler) err
 		return m.unanswered(t, err)
 	case err != nil:
 		return m.unsent(t, err)
-	case !named: // the stream ended clean but named no task: the agent may have run the turn
-		m.hold(key, r.ID)
-		return ended, fmt.Errorf("send turn %s: the agent named no task", r.ID)
 	case final == nil:
 		// A real client never returns nil without a final event (Agent.Send and Follow return nil only once
 		// the task has settled), but the AgentAPI does not promise it: the thread is told, not left waiting.

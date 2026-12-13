@@ -9,8 +9,8 @@ A webhook Binding can report how each of its turns ended to a Slack channel. On 
 add-on, a `ClaudeManagedAgent` can limit what each turn spends and how long it runs, and can reference an agent and an
 environment that Crossplane declares instead of naming their IDs. Agent Kourier and the add-ons move to Go 1.27.5, which
 fixes six vulnerabilities in Go's standard library that Go 1.27.4 has. The Binding CRD gains a field;
-Agent Kourier's database schema and its metrics are 0.12.0's, and the Claude Managed Agents add-on migrates its own
-database. The AX add-on still builds on AX v0.4.0-rc.2.
+Agent Kourier's database schema is 0.12.0's, two of its counters gain an outcome, and the Claude Managed Agents add-on
+migrates its own database. The AX add-on still builds on AX v0.4.0-rc.2.
 [Upgrade to the release with turn reports and turn limits](how-to/upgrade.md#upgrade-to-the-release-with-turn-reports-and-turn-limits)
 has the upgrade and the way back.
 
@@ -94,6 +94,21 @@ has the upgrade and the way back.
 
 ### Other changes
 
+- **A turn whose send the agent answers with an error is tried again, and fails after 15 minutes.** The error is a JSON-RPC error
+  such as `-32603` that comes before the agent names a task, for example when it cannot create its session. In 0.12.0 and every
+  release before it, Agent Kourier only logged `session turn failed`: the thread was told nothing, and the turn stayed queued until
+  another message came in its thread or the broker restarted. A trigger's start left that way held its place in
+  `rateLimit.maxConcurrent` for up to 24 hours, so with `maxConcurrent: 1` every other start of the trigger was stopped, a webhook
+  event for the same thread too. Now the turn is sent again after a backoff, and is looked up first where the agent can list its
+  tasks. The thread is told at the second failure, and again when the turn is given up on; a Binding with `chat.report` reports it, and
+  the trigger's place is free
+  ([Troubleshoot](how-to/troubleshoot.md#the-thread-says-the-agent-answered-with-an-error-and-im-trying-again)).
+- **Two new metric values for it.** Such a turn ends with the outcome `agent_error` of `agentkourier_turn_outcomes_total`, and
+  `agentkourier_session_recovery_total` counts its retry notice as `retrying_after_error`. A turn whose lookup the agent answers with an
+  error for 15 minutes also ends as `agent_error`; in 0.12.0 it was `unreachable`.
+- **A store or config error no longer leaves a turn queued.** When the queue, the session or the Binding could not be read, or a
+  failed turn could not be recorded as handled, the turn also waited for another message or a restart. Agent Kourier now tries
+  again after a backoff, with no limit. For a turn that failed, it makes only the record again, and does not resend the turn.
 - **The agent is told how many people a turn may mention.** The prompt that gives an agent the names in `chat.mentions` now
   also gives the Binding's `chat.maxMentionsPerTurn`, 2 by default, and says that names after it notify nobody. The cap itself
   does not change.

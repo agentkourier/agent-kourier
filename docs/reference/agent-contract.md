@@ -324,6 +324,7 @@ A `Retry-After` header is honoured on reconnects, up to a day.
 |---|---|
 | JSON-RPC `-31403` | The identity is refused for this session: the turn fails |
 | JSON-RPC `-32004` to a send | Busy: the same message is sent again after a backoff, for as long as it takes, and the thread is told after 2 minutes. Do not use `-32004` for an operation the agent does not support, or a turn waits for ever |
+| Any other JSON-RPC error to a send, such as `-32603`, before a task is named | Outcome unknown, since the agent may have started the turn: looked up with `ListTasks` where it can be, then sent again with the same `messageId` after a backoff. After 15 minutes the turn fails with the outcome `agent_error`, and the thread is told that the agent answered with an error, without its text. A thread's first turn has no context to look in, so it is sent each time: up to 21 times when every send is answered at once |
 | JSON-RPC `-32603` to an answer | The answer is rejected: the paused task is cancelled and the thread told |
 | JSON-RPC `-32001` (task not found) while a task is followed | The session is gone: the thread is told and the next turn starts a new context |
 
