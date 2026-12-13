@@ -19,8 +19,9 @@
 // (define.go).
 //
 // An object may also reference its agent, and its environment, as managed resources of the provider that Crossplane runs
-// (provider.go): it is served on the IDs they carry (references.go), each while its namespace claims it (claims.go). An
-// ID that changes is served from the next pass, as a change of the spec's is.
+// (provider.go): it is served on the IDs they carry (references.go), each while its namespace claims it (claims.go), and
+// while the agent, as the leader last read it in the workspace, is within the operator's bounds (check.go). An ID that
+// changes is served from the next pass, as a change of the spec's is, once the new agent has been read.
 //
 // Nothing here reads a Secret: a ClaudeManagedAgent holds the digests of its callers' tokens, never a token.
 package agents
@@ -88,17 +89,19 @@ type Timings struct {
 	// StatusGap, StatusTick and StatusTimeout are the status writer's (see statusWriter): statusGap, statusTick and
 	// statusTimeout.
 	StatusGap, StatusTick, StatusTimeout time.Duration
-	// Resync is how often the leader writes each agent definition again: DefaultResync. SweepGap is the least time
-	// between the two sweeps that must agree before an agent is archived: DefaultSweepGap (define.go).
+	// Resync is how often the leader writes each agent definition again, and reads each referenced agent again:
+	// DefaultResync. SweepGap is the least time between the two sweeps that must agree before an agent is archived, and
+	// between the two answers of 404 before a referenced one counts as gone: DefaultSweepGap (define.go, check.go).
 	Resync, SweepGap time.Duration
-	// Now is the clock of the status writer, of the agent definitions and of the claims: time.Now.
+	// Now is the clock of the status writer, of the agent definitions, of the claims and of the referenced agents' reads:
+	// time.Now.
 	Now func() time.Time
 }
 
 // DefaultSyncWait is how long a takeover waits for the informer's first sync before it restores the single agent
 // alone; each ClaudeManagedAgent is then restored once the informer has it, before its path is routed. While an object
-// references one of the provider's, the same wait covers the provider's kinds; past it the objects that need them are
-// those left for later.
+// references one of the provider's, the same wait covers the provider's kinds, and then the first read of each agent
+// referenced; past it the objects that need them are those left for later.
 const DefaultSyncWait = 30 * time.Second
 
 // retryInterval is how often the leader tries again an agent whose restore failed, or whose endpoint could not be
@@ -115,8 +118,10 @@ type Options struct {
 	Allowlist *config.Allowlist
 	// Claims is the registry of the IDs that the provider's objects carry, in the add-on's store.
 	Claims Claims
-	// Legacy is set when the add-on serves the single agent too, which takes the first of MaxAgents' places.
-	Legacy bool
+	// Legacy is set when the add-on serves the single agent too, which takes the first of MaxAgents' places; LegacyAgent
+	// is then its agent's ID, which an object may reference only if its namespace's agentIds list it.
+	Legacy      bool
+	LegacyAgent string
 	// MaxAgents is CMA_MAX_AGENTS: the most agents served, the single agent included.
 	MaxAgents int
 	// PublicBase is PUBLIC_URL without its /a2a: an agent's URL is PublicBase, AgentsPath and <namespace>/<name>.
@@ -129,7 +134,7 @@ type Options struct {
 	// an object made again under its name is another owner.
 	OwnerOf func(Agent) string
 	// Workspace is the Managed Agents workspace's agents, which the leader makes, writes and archives for the objects
-	// that define their agent.
+	// that define their agent, and reads for those that reference one.
 	Workspace Workspace
 	// Refused, if set, is told of each request an agent's endpoint refuses, with the agent's owner.
 	Refused func(owner string, reason auth.Reason)
@@ -189,6 +194,9 @@ type Manager struct {
 	// def is the agent definitions' state from the start of a takeover to the deposition, and nil otherwise
 	// (define.go).
 	def *definer
+	// check reads the agents that objects reference, from the start of a takeover to the deposition, and is nil otherwise
+	// (check.go).
+	check *checker
 }
 
 // entry is an agent of the served set, as the loop keeps it.
@@ -310,9 +318,10 @@ func (m *Manager) dispatch(w http.ResponseWriter, r *http.Request) {
 // fails while the cache holds an object that defines its agent: it restores the agents it serves alone (the single
 // agent, and the ClaudeManagedAgents that name theirs), and each defined agent is served and restored once a listing
 // succeeds. And so does one that holds an object back since its references cannot be read: the provider's kinds did not
-// sync within the same wait, are denied or unserved, or the claims could not be read. A reference that does not resolve
-// for another reason (the managed resource, or the provider's CRD, is gone) holds nothing back: its object is not served,
-// and its sessions are let go of. From then on the loop acts on the executor, with ctx, the lead's context, until it ends.
+// sync within the same wait, are denied or unserved, the claims could not be read, or no read of the agent in the
+// workspace, which is waited for next (waitRead), has told what it is yet. A reference that does not resolve for another
+// reason (the managed resource, or the provider's CRD, is gone) holds nothing back: its object is not served, and its
+// sessions are let go of. From then on the loop acts on the executor, with ctx, the lead's context, until it ends.
 //
 // Such a partial restore leaves two things undone that a full one does, and nothing does them later in the lead. The
 // sessions of the turns a restart cut off are interrupted at the takeover (runtime.Interrupter) only for the agents
@@ -328,11 +337,19 @@ func (m *Manager) dispatch(w http.ResponseWriter, r *http.Request) {
 // that did not succeed before its lead ended. The purge of an agent accepted again (removed) covers the same uid within
 // a lead.
 func (m *Manager) Restore(ctx context.Context) error {
-	settled := m.waitSettled(ctx)
+	waiting, cancel := context.WithTimeout(ctx, m.opts.Timings.SyncWait)
+	defer cancel()
+	settled := m.waitSettled(waiting)
+	synced := m.watch.synced()
+	check := m.newChecker(ctx)
+	read := !settled || m.waitRead(waiting, check)
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	synced := m.watch.synced()
+	if !read {
+		m.log.Warn("the agents referenced were not all read in the workspace in time; restoring the others, and each of those once it is read",
+			"sync_wait", m.opts.Timings.SyncWait)
+	}
 	switch {
 	case !synced:
 		m.log.Warn("the ClaudeManagedAgents did not sync in time; restoring the single agent alone, and each ClaudeManagedAgent once it is read",
@@ -342,7 +359,7 @@ func (m *Manager) Restore(ctx context.Context) error {
 			"sync_wait", m.opts.Timings.SyncWait)
 	}
 	done := make(chan error, 1)
-	if !m.do(ctx, func() { done <- m.takeOver(ctx, synced) }) {
+	if !m.do(ctx, func() { done <- m.takeOver(ctx, synced, check) }) {
 		return errors.Join(ctx.Err(), errors.New("agents: the manager stopped before the takeover"))
 	}
 	select {
@@ -353,11 +370,9 @@ func (m *Manager) Restore(ctx context.Context) error {
 	}
 }
 
-// waitSettled waits until the served set can be told, up to SyncWait, and reports whether it can: the informer has
-// synced, and so have the provider's, or their kinds are known not to be readable, unless no object references one.
+// waitSettled waits until the objects' references can be resolved, or ctx ends, and reports whether they can: the informer
+// has synced, and so have the provider's, or their kinds are known not to be readable, unless no object references one.
 func (m *Manager) waitSettled(ctx context.Context) bool {
-	ctx, cancel := context.WithTimeout(ctx, m.opts.Timings.SyncWait)
-	defer cancel()
 	settled := func() bool {
 		return m.watch.synced() && (m.provider.settled() || !anyReference(m.watch.list()))
 	}
@@ -369,6 +384,43 @@ func (m *Manager) waitSettled(ctx context.Context) bool {
 		}
 	}
 	return true
+}
+
+// waitRead has check read the agents that the takeover needs read, those of the objects it would serve, and waits until
+// each read has ended, well or not, or ctx ends. It reports whether they all have. The places that the agents it finds
+// refused leave free are another's, whose agent it then reads too. Nothing is applied: the loop is still a standby's.
+func (m *Manager) waitRead(ctx context.Context, check *checker) bool {
+	m.do(ctx, func() { m.claims.next = time.Time{} }) // the last leader may have claimed an ID since the last read
+	for {
+		surveyed := make(chan bool, 1)
+		//nolint:contextcheck // the claims are read on the Manager's context, as in every pass of the loop
+		if !m.do(ctx, func() { surveyed <- m.survey(check) }) {
+			return false
+		}
+		select {
+		case waits := <-surveyed:
+			if !waits {
+				return true
+			}
+		case <-ctx.Done():
+			return false
+		}
+		for check.pending() {
+			select {
+			case <-ctx.Done():
+				return false
+			case <-time.After(20 * time.Millisecond):
+			}
+		}
+	}
+}
+
+// survey has check read what the served set needs read, as the takeover's first pass would make the set, and applies
+// nothing. It reports whether a first read had yet to end, and so whether the set may differ once it has.
+func (m *Manager) survey(check *checker) bool {
+	objs, refs := m.watch.list(), m.observe(check)
+	sel := selectServed(objs, m.opts.Allowlist.Current(), refs, m.opts.Legacy, m.opts.MaxAgents, m.holding(objs, false))
+	return check.want(sel.reads, sel.again)
 }
 
 // do hands f to the loop, and reports whether the loop took it before ctx or the Manager ended.
@@ -466,6 +518,9 @@ func (m *Manager) loop() {
 		case f := <-m.reqs:
 			f()
 		case <-tick.C:
+			if m.check != nil {
+				m.check.start()
+			}
 			switch {
 			case m.retry || m.definitionsDue():
 				m.pass(true)
@@ -483,9 +538,10 @@ func (m *Manager) loop() {
 // as no request reaches an agent's endpoint before the takeover is done (the kit's router serves locally only once
 // its status is serving, which the runtime sets after Restore returns). From then on the loop acts on the executor
 // with lead, until lead ends or the lead is deposed.
-func (m *Manager) takeOver(lead context.Context, synced bool) error {
-	// The agent definitions are the lead's from its first pass: a defined agent is served on its agent's ID.
-	m.def = newDefiner(lead, m.install)
+func (m *Manager) takeOver(lead context.Context, synced bool, check *checker) error {
+	// The agent definitions are the lead's from its first pass: a defined agent is served on its agent's ID. So is the
+	// check of the referenced agents: none is served that check has not read.
+	m.def, m.check = newDefiner(lead, m.install), check
 	m.claims.startLead()
 	if synced {
 		m.pass(true) //nolint:contextcheck // the pass's workspace calls run on lead, which m.def holds, as every later pass's do
@@ -508,7 +564,7 @@ func (m *Manager) takeOver(lead context.Context, synced bool) error {
 		err = m.opts.Owners.RestoreAgents(lead, m.opts.Legacy, agents...)
 	}
 	if err != nil {
-		m.def = nil
+		m.def, m.check = nil, nil
 		return err
 	}
 	m.lead = lead
@@ -519,7 +575,7 @@ func (m *Manager) takeOver(lead context.Context, synced bool) error {
 	return nil
 }
 
-// holdsBack reports whether the last pass refused an object only since its references could not be read (verdict.held).
+// holdsBack reports whether the last pass refused an object only since something could not be read (verdict.held).
 func (m *Manager) holdsBack() bool {
 	s := m.snap.Load()
 	if s == nil {
@@ -548,13 +604,16 @@ func (m *Manager) pass(force bool) {
 	if m.watch == nil || !m.watch.synced() {
 		return
 	}
-	objs, refs := m.watch.list(), m.observe()
+	objs, refs := m.watch.list(), m.observe(m.check)
 	fp, epoch := fingerprint(objs, refs), m.allowEpoch.Load()
 	if !force && fp == m.lastFP && epoch == m.lastEpoch && !m.definitionsDue() {
 		return
 	}
 	// A takeover's first pass runs before m.lead is set, so it goes by the conditions the last leader wrote (holding).
 	sel := selectServed(objs, m.opts.Allowlist.Current(), refs, m.opts.Legacy, m.opts.MaxAgents, m.holding(objs, m.leading()))
+	if m.check != nil {
+		m.check.want(m.reads(sel), sel.again)
+	}
 	m.lastFP, m.lastEpoch, m.retry = fp, epoch, false
 	defining := m.defining()
 	if defining {
@@ -575,12 +634,23 @@ func (m *Manager) pass(force bool) {
 	}
 }
 
+// reads are the IDs of the agents to read for sel: its own, and that of each referenced agent whose sessions are kept
+// though its object waits for another to be read, so that what mayKeep goes by is as new as for an agent served.
+func (m *Manager) reads(sel selection) map[string]bool {
+	for key, e := range m.entries {
+		if v := sel.verdicts[key]; v.held && v.uid == e.agent.UID && e.owned && e.agent.Referenced {
+			sel.reads[e.agent.AgentID] = true
+		}
+	}
+	return sel.reads
+}
+
 // holding are the objects of objs that hold a place in the served set, by key and uid. A place is the object's (its
 // uid's), whatever its spec has turned into since: a new spec is decided as any is, and an object refused frees its
 // place. So an Accepted condition that describes an older generation counts as one that describes the current one: the
 // leader that wrote it kept the object's place across the change, as long as it stayed accepted. An object refused only
-// since its references cannot be read, or give an ID that is not Ready yet, keeps the place it held (verdict.placed), for
-// as long as this replica leads.
+// since its references, or the agent behind one, cannot be read, or give an ID that is not Ready yet, keeps the place it
+// held (verdict.placed), for as long as this replica leads.
 //
 // Two sources say who holds a place: this replica's last selection, and the Accepted condition the leader wrote, True
 // for an object it served. The leader (leading) goes by its own selection first, which is the newest, and by the
@@ -619,12 +689,12 @@ func (m *Manager) holding(objs []*unstructured.Unstructured, leading bool) map[s
 
 // apply makes the entries the served set sel: first it applies each change of digests of an agent still served, then
 // it removes each agent no longer served, or re-made under its name (another uid), then it updates each one still
-// served and adds each new one. An agent that the leader serves, and whose object is refused only since its references
-// cannot be read now (verdict.held), is not removed but parked (park), until it is accepted again or refused for another
-// reason, or the allowlist no longer lets its namespace use what it was served on (references.mayKeep). The leader
-// restores the agents it adds, in one listing, before it routes them; one accepted again after its removal during the
-// lead, with the same uid, is purged before it is served. So the path of an object made again under its name never
-// routes to the old one's owner: the old one is unrouted and removed before the new one is served.
+// served and adds each new one. An agent that the leader serves, and whose object is refused only since its references,
+// or the agent behind one, cannot be read now (verdict.held), is not removed but parked (park), until it is accepted
+// again or refused for another reason, or its namespace may no longer use what it was served on (references.mayKeep).
+// The leader restores the agents it adds, in one listing, before it routes them; one accepted again after its removal
+// during the lead, with the same uid, is purged before it is served. So the path of an object made again under its name
+// never routes to the old one's owner: the old one is unrouted and removed before the new one is served.
 func (m *Manager) apply(sel selection) {
 	for key, e := range m.entries {
 		if a, ok := sel.served[key]; ok && a.UID == e.agent.UID && !slices.Equal(a.Digests, e.agent.Digests) {
@@ -780,7 +850,7 @@ func (m *Manager) park(e *entry) {
 	}
 	m.unroute(e.agent.Key())
 	e.routed, e.parked = false, true
-	m.log.Info("stopped serving an agent whose references cannot be read; its sessions are kept", "agent", e.agent.Key())
+	m.log.Info("stopped serving an agent whose references, or whose agent in the workspace, cannot be read; its sessions are kept", "agent", e.agent.Key())
 }
 
 // route puts e into the dispatcher.
@@ -898,7 +968,7 @@ func digestSet(digests []string) auth.Digests {
 // anew.
 func (m *Manager) depose() {
 	m.lead = nil
-	m.def = nil
+	m.def, m.check = nil, nil
 	clear(m.removed)
 	for _, e := range m.entries {
 		e.owned = false

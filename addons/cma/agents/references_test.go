@@ -242,6 +242,7 @@ func TestWhatAnAgentMayKeep(t *testing.T) {
 			{store.ClaimAgent, "agent_b"}:        {Namespace: "team-a"},
 			{store.ClaimEnvironment, "env_mine"}: {Namespace: "team-a"},
 		},
+		checks: true,
 	}
 	defined := func(model, server string) *Definition {
 		return &Definition{Model: Model{ID: model}, MCPServers: []MCPServer{{Name: "x", URL: server}}}
@@ -257,6 +258,7 @@ func TestWhatAnAgentMayKeep(t *testing.T) {
 		{"an environment not listed", referencesAllowlist, Agent{AgentID: "agent_a1", EnvironmentID: "env_x"}, false},
 		{"a vault not listed", referencesAllowlist, Agent{AgentID: "agent_a1", EnvironmentID: "env_a", VaultIDs: []string{"vlt_a1", "vlt_x"}}, false},
 		{"IDs claimed", referencesAllowlist, Agent{AgentID: "agent_mine", EnvironmentID: "env_mine"}, true},
+		{"a referenced agent not read", referencesAllowlist, Agent{AgentID: "agent_mine", Referenced: true, EnvironmentID: "env_mine"}, true},
 		{"an agent claimed, and no more agentReferences", noReferences, Agent{AgentID: "agent_mine", EnvironmentID: "env_a"}, false},
 		{"an agent another claims", referencesAllowlist, Agent{AgentID: "agent_theirs", EnvironmentID: "env_a"}, false},
 		{"an agent claimed, and listed for another alone", referencesAllowlist, Agent{AgentID: "agent_b", EnvironmentID: "env_a"}, false},

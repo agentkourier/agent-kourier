@@ -6,13 +6,17 @@ import (
 	"time"
 )
 
-// Workspace is the Claude Managed Agents workspace's agents, as the leader defines them: it creates an agent for a
-// ClaudeManagedAgent that defines one, writes the definition to it again, lists the workspace's agents to find its
-// own, and archives those it no longer needs. A call the workspace fails or refuses is a *WorkspaceError; Create and
-// Update fail with another error, before any call, for a definition they cannot write as it is.
+// Workspace is the Claude Managed Agents workspace's agents, as the leader defines and checks them: it creates an agent
+// for a ClaudeManagedAgent that defines one, writes the definition to it again, lists the workspace's agents to find its
+// own, and archives those it no longer needs; and it reads each agent that a ClaudeManagedAgent references. A call the
+// workspace fails or refuses is a *WorkspaceError; Create and Update fail with another error, before any call, for a
+// definition they cannot write as it is.
 type Workspace interface {
 	// List is every agent of the workspace that is not archived, the add-on's and others', with the tags each carries.
 	List(ctx context.Context) ([]WorkspaceAgent, error)
+	// Get reads agent id at its current version, archived or not. An agent the workspace does not hold is a
+	// *WorkspaceError with the Status 404.
+	Get(ctx context.Context, id string) (AgentDetail, error)
 	// Create makes an agent of def, tagged with its Owner and Install.
 	Create(ctx context.Context, def Definition) (WorkspaceAgent, error)
 	// Update writes def to agent id, every field, whatever the agent holds, and resets the fields a Definition does
@@ -35,6 +39,25 @@ type WorkspaceAgent struct {
 	Owner, Install string
 	// Created is when the agent was created.
 	Created time.Time
+}
+
+// AgentDetail is an agent of the workspace as Get reads it: beside what a WorkspaceAgent holds, what the operator's
+// allowlist bounds of an agent that a ClaudeManagedAgent references. What the add-on cannot tell of it is said, and never
+// left out, so that it can be refused.
+type AgentDetail struct {
+	WorkspaceAgent
+	// Archived is whether the agent is archived, which is for good: it takes no new session.
+	Archived bool
+	// Model is the ID of the model the agent runs on; empty when the answer names none.
+	Model string
+	// MCPHosts are the hosts of the URLs of its MCP servers, with no port.
+	MCPHosts []string
+	// UnknownMCP is set when the add-on cannot tell the host of one of its MCP servers: it is not reached by URL, or its
+	// URL is not an http or https one with a host, or the answer does not list the servers as the API documents.
+	UnknownMCP bool
+	// Multiagent is set unless the answer says that the agent has no multiagent setting: one of any kind, known to the
+	// add-on or not, may let it call other agents.
+	Multiagent bool
 }
 
 // The types of a Definition's tools.

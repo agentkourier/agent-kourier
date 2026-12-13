@@ -589,7 +589,10 @@ addons:
       # An entry may also carry agentReferences, which lets that namespace's ClaudeManagedAgents reference an Agent of Crossplane's
       # provider-claude-managed-agents in their own namespace (spec.agentRef): an object of models and mcpServerHosts with the same
       # rules for each list as agentDefinitions (models required, 1 to 64; mcpServerHosts optional, at most 64), apart from it: an
-      # entry may have either or both. The add-on checks the shape of the two lists, and does not hold a referenced agent to them yet.
+      # entry may have either or both. The add-on reads each referenced agent in the workspace before it serves it and every 5 minutes
+      # after, and refuses one whose model or the host of an MCP server is not in the two lists, whatever agentIds lists; and, unless
+      # its ID is in the entry's agentIds, one that is multiagent, that the add-on made for another namespace, or that is the
+      # single agent (agentId, below).
       #   team-a: {agentReferences: {models: [claude-sonnet-5-5], mcpServerHosts: [mcp.example.com]}}
       # And environmentRefs, a list of the provider's Environments in other namespaces, by namespace and name, that its
       # ClaudeManagedAgents may reference (spec.environmentRef); one in their own namespace needs no entry:

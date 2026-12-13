@@ -9,7 +9,8 @@ import (
 // TestLimitsPage holds the limits of the ClaudeManagedAgents' serving to docs/reference/limits.md: the probe's timeout
 // at start, the takeover's wait for the first read, the retry of an agent not yet served, the probe of the provider's
 // kinds, the lapse, touch, refresh and timeout of the claims, the status writer's gap, timeout, back-off cap and message
-// length, and the agent definitions' resync, sweep gap, write back-off and its cap, and each workspace call's timeout.
+// length, the agent definitions' resync, sweep gap, write back-off and its cap, each workspace call's timeout, and how
+// many referenced agents are read at one time.
 func TestLimitsPage(t *testing.T) {
 	limitsdoc.Duration(t, "cma.probe-timeout", probeTimeout)
 	limitsdoc.Duration(t, "cma.sync-wait", DefaultSyncWait)
@@ -29,4 +30,5 @@ func TestLimitsPage(t *testing.T) {
 	limitsdoc.Duration(t, "cma.agent-write-backoff-cap", writeBackoffCap)
 	limitsdoc.Duration(t, "cma.workspace-timeout", workspaceTimeout)
 	limitsdoc.Count(t, "cma.agent-name", maxAgentName)
+	limitsdoc.Count(t, "cma.reference-reads", checksAtOnce)
 }

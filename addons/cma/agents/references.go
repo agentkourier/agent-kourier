@@ -24,6 +24,12 @@ type references struct {
 	ties                 map[claimKey]bool
 	// current is whether held and ties are as the store and the objects say now (registry.current).
 	current bool
+	// single is the ID of the add-on's single agent; "" when there is none.
+	single string
+	// checks is set on the leader, which serves a referenced agent only by what it has read of it in the workspace:
+	// findings, by agent ID (check.go).
+	checks   bool
+	findings map[string]finding
 }
 
 func (r references) views() []kindView { return []kindView{r.agents, r.environments} }
@@ -31,9 +37,9 @@ func (r references) views() []kindView { return []kindView{r.agents, r.environme
 // refusal is why an object's references resolve to no IDs it may be served on.
 type refusal struct {
 	reason, message string
-	// held is set when nothing but what the add-on could not read is in the way: a kind it has not read, or the claims.
-	// The object may have been served until now, so the sessions it has are kept, at a takeover (Manager.takeOver) as in a
-	// lead (Manager.apply).
+	// held is set when nothing but what the add-on could not read is in the way: a kind it has not read, the claims, or
+	// the agent in the workspace. The object may have been served until now, so the sessions it has are kept, at a
+	// takeover (Manager.takeOver) as in a lead (Manager.apply).
 	held bool
 	// waits is set when nothing is in the way but that, or an ID that the object named has not been Ready with yet, as
 	// while Crossplane replaces what it stands for: the object keeps the place it holds at the cap.
@@ -168,8 +174,8 @@ func (r references) find(q lookup, allow config.Entries) found {
 
 // mayKeep reports whether allow still lets a's namespace use what a was last served on, so that a may keep its sessions
 // and running turns while its references cannot be read (Manager.apply): each of its IDs is listed for the namespace,
-// claimed by it, or an Environment's that the operator lets it reference, and the agent it defines, if any, is one it
-// may define.
+// claimed by it, or an Environment's that the operator lets it reference; the agent it defines, if any, is one it may
+// define; and the agent it references, if any, is one that check allows, or cannot tell of.
 func (r references) mayKeep(a Agent, allow config.Entries) bool {
 	ns, _ := allow.Namespace(a.Namespace)
 	claims := func(v kindView, id string) bool {
@@ -191,11 +197,15 @@ func (r references) mayKeep(a Agent, allow config.Entries) bool {
 			return err != nil || !ns.AllowsMCPHost(u.Hostname())
 		})
 	}
+	if a.Referenced && agent {
+		_, refused := r.check(a.AgentID, "", a.Namespace, allow)
+		agent = refused == nil || refused.held
+	}
 	return agent && (ns.AllowsEnvironment(a.EnvironmentID) || claims(r.environments, a.EnvironmentID) || granted()) &&
 		!slices.ContainsFunc(a.VaultIDs, func(id string) bool { return !ns.AllowsVault(id) })
 }
 
-// digest writes to w everything resolve reads, so that a change of any of it moves the fingerprint.
+// digest writes to w everything resolve and check read, so that a change of any of it moves the fingerprint.
 func (r references) digest(w io.Writer) {
 	for _, v := range r.views() {
 		_, _ = fmt.Fprintf(w, "state %d\n", v.state)
@@ -210,7 +220,10 @@ func (r references) digest(w io.Writer) {
 	for _, key := range slices.SortedFunc(maps.Keys(r.ties), claimKey.compare) {
 		_, _ = fmt.Fprintf(w, "tie %s %s\n", key.kind, key.id)
 	}
-	_, _ = fmt.Fprintf(w, "current %t\n", r.current)
+	_, _ = fmt.Fprintf(w, "current %t checks %t\n", r.current, r.checks)
+	for _, id := range slices.Sorted(maps.Keys(r.findings)) {
+		r.findings[id].digest(w, id)
+	}
 }
 
 // anyReference reports whether an object of objs references one of the provider's, whatever else its spec holds.

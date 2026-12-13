@@ -56,6 +56,8 @@ type Agent struct {
 	// those its references resolve to now (references.resolve). For an agent the spec defines, AgentID is the agent the
 	// leader made for it (define.go), and empty until there is one.
 	AgentID, EnvironmentID string
+	// Referenced is whether AgentID is the one that spec.agentRef resolved to.
+	Referenced bool
 	// Definition is the agent the spec defines (spec.agent), with its name defaulted and its Owner tag set; nil for an
 	// agent the spec names or references. It shares nothing with the object it was read from.
 	Definition *Definition
@@ -88,17 +90,23 @@ type verdict struct {
 	agent           *Agent // nil when the object is not valid
 	// reason is "" for an agent served, else the Accepted condition's reason, with message.
 	reason, message string
-	// held and waits are the refusal's of a reference (refusal); placed is set for an object that waits and holds its
-	// place in the served set meanwhile.
+	// held and waits are the refusal's of a reference (refusal), and held is set too for an object past the limit while
+	// one before it is not read; placed is set for an object that waits and holds its place in the served set meanwhile.
 	held, waits, placed bool
+	// read is the ID of the agent it references, when the leader reads that agent to tell whether it may be served; ""
+	// otherwise.
+	read string
 }
 
 func (v verdict) key() string { return v.namespace + "/" + v.name }
 
-// selection is the served set: the agents served, by key, and the verdict of every object.
+// selection is the served set: the agents served, by key, the verdict of every object, and the IDs of the referenced
+// agents that the leader reads in the workspace.
 type selection struct {
 	served   map[string]Agent
 	verdicts map[string]verdict
+	// reads are the agents that the objects need read to be served, and again those whose agent was read, and refused.
+	reads, again map[string]bool
 	// mayKeep is references.mayKeep, by the references and the allowlist the selection was made with.
 	mayKeep func(Agent) bool
 }
@@ -112,15 +120,20 @@ type selection struct {
 // keeps its place too, unserved. The places left go to the oldest by creationTimestamp (then namespace and name, as
 // creationTimestamp has a resolution of a second). One object's refusal changes nothing for another. An
 // object being deleted is left out, as if it were gone: it has no verdict, and no status is written to it.
+//
+// The referenced agents to read are those of the objects that hold a place, and, for the places left after them, those
+// of the oldest objects whose agent is not read yet: so there are never more than places, and an object past them whose
+// agent is not read is AgentLimitReached, and held still while one before it is not read, whose place it may get or have
+// had. An agent that was read and is refused takes no place, and is apart (again).
 func selectServed(objs []*unstructured.Unstructured, allow config.Entries, refs references, legacy bool, maxAgents int, holding map[string]types.UID) selection {
 	sel := selection{served: map[string]Agent{}, verdicts: make(map[string]verdict, len(objs)),
-		mayKeep: func(a Agent) bool { return refs.mayKeep(a, allow) }}
+		reads: map[string]bool{}, again: map[string]bool{}, mayKeep: func(a Agent) bool { return refs.mayKeep(a, allow) }}
 	held := func(v verdict) bool { uid, ok := holding[v.key()]; return ok && uid == v.uid }
 	places := maxAgents
 	if legacy {
 		places--
 	}
-	var accepted []verdict
+	var accepted, unread []verdict // unread: accepted, but for their agent, which is not read yet
 	for _, obj := range objs {
 		if obj.GetDeletionTimestamp() != nil {
 			continue
@@ -130,25 +143,50 @@ func selectServed(objs []*unstructured.Unstructured, allow config.Entries, refs 
 			accepted = append(accepted, v)
 			continue
 		}
-		if v.waits && held(v) {
+		switch {
+		case v.waits && held(v):
 			v.placed = true
 			places--
+			if v.read != "" {
+				sel.reads[v.read] = true
+			}
+		case v.read != "" && v.held:
+			unread = append(unread, v)
+		case v.read != "":
+			sel.again[v.read] = true
 		}
 		sel.verdicts[v.key()] = v
 	}
-	slices.SortStableFunc(accepted, func(a, b verdict) int {
+	order := func(a, b verdict) int {
 		return cmp.Or(compareBool(held(b), held(a)), a.created.Compare(b.created), cmp.Compare(a.namespace, b.namespace),
 			cmp.Compare(a.name, b.name))
-	})
+	}
+	slices.SortStableFunc(accepted, order)
+	slices.SortStableFunc(unread, order)
+	past := func(v verdict) {
+		v.agent, v.waits = nil, false
+		v.reason = ReasonAgentLimitReached
+		v.message = fmt.Sprintf("The add-on serves at most %d agents, the single agent included, and the agents already served, then the oldest, hold every place.", maxAgents)
+		sel.verdicts[v.key()] = v
+	}
 	for i, v := range accepted {
 		if i >= places {
-			v.agent = nil
-			v.reason = ReasonAgentLimitReached
-			v.message = fmt.Sprintf("The add-on serves at most %d agents, the single agent included, and the agents already served, then the oldest, hold every place.", maxAgents)
-		} else {
-			sel.served[v.key()] = *v.agent
+			past(v)
+			continue
 		}
-		sel.verdicts[v.key()] = v
+		sel.served[v.key()], sel.verdicts[v.key()] = *v.agent, v
+		if v.read != "" {
+			sel.reads[v.read] = true
+		}
+	}
+	left := places - len(sel.served)
+	for i, v := range unread {
+		if i >= left {
+			v.held = left > 0
+			past(v)
+			continue
+		}
+		sel.reads[v.read] = true
 	}
 	return sel
 }
@@ -164,8 +202,9 @@ func compareBool(a, b bool) int {
 	return -1
 }
 
-// decide decodes obj, checks it against allow and resolves its references with refs, alone. The allowlist comes first, so
-// that a namespace it does not let reference an object learns nothing of that object.
+// decide decodes obj, checks it against allow, resolves its references with refs, and checks the agent it references, once
+// nothing else is in the way, alone. The allowlist comes first, so that a namespace it does not let reference an object
+// learns nothing of that object.
 func decide(obj *unstructured.Unstructured, allow config.Entries, refs references) verdict {
 	v := verdict{namespace: obj.GetNamespace(), name: obj.GetName(), uid: obj.GetUID(), generation: obj.GetGeneration(),
 		created: obj.GetCreationTimestamp().Time}
@@ -185,6 +224,12 @@ func decide(obj *unstructured.Unstructured, allow config.Entries, refs reference
 		return v
 	}
 	agentID, environmentID, refused := refs.resolve(cma, allow)
+	if ref := cma.Spec.AgentRef; ref != nil && refused == nil {
+		var reads bool
+		if reads, refused = refs.check(agentID, ref.Name, v.namespace, allow); reads {
+			v.read = agentID
+		}
+	}
 	if refused != nil {
 		v.reason, v.message, v.held, v.waits = refused.reason, refused.message, refused.held, refused.waits
 		return v
@@ -192,8 +237,8 @@ func decide(obj *unstructured.Unstructured, allow config.Entries, refs reference
 	digests := slices.Clone(cma.Spec.CallerTokenDigests)
 	slices.Sort(digests)
 	v.agent = &Agent{Namespace: v.namespace, Name: v.name, UID: v.uid, Generation: v.generation, AgentID: agentID,
-		EnvironmentID: environmentID, VaultIDs: slices.Clone(cma.Spec.VaultIDs), Digests: digests,
-		Limits: turnLimitsOf(cma.Spec.TurnLimits)}
+		Referenced: cma.Spec.AgentRef != nil, EnvironmentID: environmentID, VaultIDs: slices.Clone(cma.Spec.VaultIDs),
+		Digests: digests, Limits: turnLimitsOf(cma.Spec.TurnLimits)}
 	if d := cma.Spec.Agent; d != nil {
 		v.agent.Definition = definitionOf(v.namespace, v.name, v.uid, d)
 	}
@@ -211,7 +256,8 @@ func turnLimitsOf(l *v1alpha1.TurnLimits) TurnLimits {
 // defines needs the namespace's agentDefinitions, with its model and the host of each MCP server's URL listed there; one
 // it references needs the namespace's agentReferences. An environment the spec names needs its environmentId listed, and
 // one it references in another namespace its namespace and name listed in environmentRefs; the IDs that references resolve
-// to are references.resolve's to check. The vaults are checked as the agentId is. It names fields, never a value.
+// to are references.resolve's to check, and the agent behind one is references.check's. The vaults are checked as the
+// agentId is. It names fields, never a value.
 func notAllowed(a v1alpha1.ClaudeManagedAgent, allow config.Entries) string {
 	ns, ok := allow.Namespace(a.Namespace)
 	if !ok {
