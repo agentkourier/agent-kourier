@@ -66,7 +66,7 @@ func Inspect(ctx context.Context, files []config.File) (*Inspection, error) {
 		}
 		_, served := snap.Binding(b.Namespace, b.Name) // one that is served may have a Rejection, of its report alone
 		if i := slices.IndexFunc(rejections, func(r config.Rejection) bool { return r.Namespace == b.Namespace && r.Name == b.Name }); i >= 0 && !served {
-			p := splitPath(Problem{Part: PartBinding, Reason: string(rejections[i].Reason), Message: rejections[i].Message})
+			p := rejectionProblem(rejections[i])
 			info.Rejected = &p
 		}
 		out.Bindings = append(out.Bindings, info)

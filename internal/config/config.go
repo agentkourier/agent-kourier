@@ -26,6 +26,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -146,13 +147,16 @@ func LoadFiles(ctx context.Context, files []File) (*Set, error) {
 		errs = []error{err}
 	}
 	for _, name := range slices.Compact(slices.Sorted(slices.Values(repeated))) {
-		errs = append(errs, invalid{fmt.Errorf("%s: the name is given more than once", name)})
+		errs = append(errs, invalid{&Located{File: name, Err: errRepeatedName}})
 	}
 	return nil, errors.Join(errs...)
 }
 
 // errTooLarge is the problem with a file past maxFileSize.
 var errTooLarge = fmt.Errorf("file is larger than %d bytes", maxFileSize)
+
+// errRepeatedName is the problem with a file name that LoadFiles is given more than once.
+var errRepeatedName = errors.New("the name is given more than once")
 
 // load decodes the files names, in order, reading each through read when its turn comes: Load's and LoadFiles' one loop.
 func load(ctx context.Context, names []string, read func(name string) ([]byte, error)) (*Set, error) {
@@ -163,7 +167,7 @@ func load(ctx context.Context, names []string, read func(name string) ([]byte, e
 		}
 		data, err := read(name)
 		if err != nil {
-			l.fail(name, err)
+			l.fail(Located{File: name}, err)
 			continue
 		}
 		l.file(name, data)
@@ -190,17 +194,53 @@ func (id identity) String() string {
 	return strings.TrimSpace(id.kind + " " + path.Join(id.namespace, id.name))
 }
 
+// Located is a problem that Load or LoadFiles found, with where it was found: the file, the document (its 1-based number in
+// the file, 0 for a problem of the whole file), the line the document starts on (0 when it is not known), and whatever is known
+// of the object the document holds. Each problem of a load is one, and errors.As reaches it through the mark of ErrInvalid.
+type Located struct {
+	File     string
+	Document int
+	Line     int
+	// Kind, Namespace and Name are what the document says of its object, each empty when it does not say or is not read.
+	Kind, Namespace, Name string
+	// Err is the problem. A problem with one field is a *v1alpha1.FieldError.
+	Err error
+
+	// headed is set when the document's header (its apiVersion, kind and metadata) was read, whatever it holds. The location
+	// of such a problem is trimmed of white space, as it always has been, and that of a file or a document that does not
+	// parse is not.
+	headed bool
+}
+
+// Error returns the problem after its location, as "<file>#<n> <kind> <namespace>/<name>: <problem>", with what is not known
+// left out.
+func (e *Located) Error() string {
+	at := e.File
+	if e.Document > 0 {
+		at += "#" + strconv.Itoa(e.Document)
+	}
+	if id := (identity{e.Kind, e.Namespace, e.Name}).String(); id != "" || e.headed {
+		at = strings.TrimSpace(at + " " + id)
+	}
+	return at + ": " + e.Err.Error()
+}
+
+// Unwrap returns the problem.
+func (e *Located) Unwrap() error { return e.Err }
+
 type loader struct {
 	set  *Set
 	seen map[identity]string // first location of each object, as "file#n"
 	errs []error
 }
 
-// fail records problems found at loc, the location and whatever is known of the object. Each wraps ErrInvalid
-// but a file that cannot be read (an *fs.PathError), which is not the config's fault.
-func (l *loader) fail(loc string, errs ...error) {
+// fail records problems found at loc, the location and whatever is known of the object; loc.Err is set to each problem in
+// turn. Each wraps ErrInvalid but a file that cannot be read (an *fs.PathError), which is not the config's fault.
+func (l *loader) fail(loc Located, errs ...error) {
 	for _, err := range errs {
-		err = fmt.Errorf("%s: %w", loc, err)
+		at := loc
+		at.Err = err
+		err = &at
 		if !errors.As(err, new(*fs.PathError)) {
 			err = invalid{err}
 		}
@@ -219,7 +259,7 @@ func (l *loader) file(name string, data []byte) {
 			return
 		}
 		if err != nil {
-			l.fail(fmt.Sprintf("%s#%d", name, n), atLine(line, err))
+			l.fail(Located{File: name, Document: n, Line: line}, atLine(line, err))
 			return
 		}
 		if !blank(doc) {
@@ -238,7 +278,7 @@ func atLine(line int, err error) error {
 // document decodes one non-blank document from file, where n is its number in the file and
 // line the line it starts on.
 func (l *loader) document(file string, n, line int, doc []byte) {
-	at := fmt.Sprintf("%s#%d", file, n)
+	at := Located{File: file, Document: n, Line: line}
 	j, err := yaml.YAMLToJSONStrict(doc) // also rejects duplicate keys
 	if err != nil {
 		l.fail(at, atLine(line, err))
@@ -253,7 +293,8 @@ func (l *loader) document(file string, n, line int, doc []byte) {
 	var h metav1.PartialObjectMetadata
 	_ = json.Unmarshal(j, &h)
 	id := identity{h.Kind, h.Namespace, h.Name}
-	loc := strings.TrimSpace(at + " " + id.String())
+	loc := at
+	loc.Kind, loc.Namespace, loc.Name, loc.headed = id.kind, id.namespace, id.name, true
 	if h.APIVersion != v1alpha1.APIVersion {
 		l.fail(loc, fmt.Errorf("apiVersion %q is not supported, must be %s", h.APIVersion, v1alpha1.APIVersion))
 		return
@@ -277,7 +318,7 @@ func (l *loader) document(file string, n, line int, doc []byte) {
 	if first, dup := l.seen[id]; dup {
 		l.fail(loc, fmt.Errorf("duplicate of %s", first))
 	} else {
-		l.seen[id] = at
+		l.seen[id] = fmt.Sprintf("%s#%d", file, n)
 	}
 }
 
@@ -305,7 +346,9 @@ func decode[T any, PT interface {
 }
 
 // errStatusInFile is the problem with a Binding file that has a status key.
-var errStatusInFile = errors.New("status: a file may not set it, remove it")
+func errStatusInFile() error {
+	return &v1alpha1.FieldError{Path: "status", Message: "a file may not set it, remove it"}
+}
 
 // decodeBindingFile is decode for the Binding in a file, which may not set a status. The Binding type has the field,
 // so strict decoding accepts it and this refuses it. The refusal is here, not in decode or Validate, because a custom
@@ -321,12 +364,12 @@ func decodeBindingFile(j []byte, dst *[]v1alpha1.Binding) []error {
 		return append(errs, err)
 	}
 	if _, ok := top["status"]; ok {
-		errs = append(errs, errStatusInFile)
+		errs = append(errs, errStatusInFile())
 	}
 	return errs
 }
 
-// strictDecode decodes the JSON in j into obj and returns each unknown field as an error "path: unknown field".
+// strictDecode decodes the JSON in j into obj and returns each unknown field as a *v1alpha1.FieldError, "path: unknown field".
 // The error result is set when j cannot be decoded at all, as with a value of the wrong type.
 func strictDecode(j []byte, obj any) (unknown []error, err error) {
 	paths, other, err := scanDecode(j, obj)
@@ -334,7 +377,7 @@ func strictDecode(j []byte, obj any) (unknown []error, err error) {
 		return nil, err
 	}
 	for _, p := range paths {
-		unknown = append(unknown, fmt.Errorf("%s: unknown field", p))
+		unknown = append(unknown, &v1alpha1.FieldError{Path: p, Message: "unknown field"})
 	}
 	return append(unknown, other...), nil
 }

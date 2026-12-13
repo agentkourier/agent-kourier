@@ -43,7 +43,7 @@ func TestResolvePerObject(t *testing.T) {
 		{"a reference that is not found keeps its reason and gains the generation",
 			func(s *Set) { sreAlerts(s).Spec.Agent.BackendRef.Name = "nope" },
 			[]Rejection{{Namespace: "sre", Name: "sre-alerts", Reason: ReasonBackendNotFound, Generation: 2,
-				Message: "spec.agent.backendRef: AgentBackend agent-kourier-system/nope not found"}},
+				Path: "spec.agent.backendRef", Message: "spec.agent.backendRef: AgentBackend agent-kourier-system/nope not found"}},
 			[]string{"sre/chat-only"}},
 		{"a Binding that was edited into an invalid spec keeps its last good generation",
 			func(s *Set) {
@@ -51,7 +51,7 @@ func TestResolvePerObject(t *testing.T) {
 				s.Invalid = []Invalid{{Kind: KindBinding, Namespace: "sre", Name: "sre-alerts", Generation: 3, Served: 2, Message: "spec.chat.channel: required"}}
 			},
 			[]Rejection{{Namespace: "sre", Name: "sre-alerts", Reason: ReasonInvalidSpec, Generation: 3, Served: 2,
-				Message: "spec: Binding sre/sre-alerts generation 3 is invalid, serving generation 2: spec.chat.channel: required"}},
+				Path: "spec", Message: "spec: Binding sre/sre-alerts generation 3 is invalid, serving generation 2: spec.chat.channel: required"}},
 			[]string{"sre/chat-only", "sre/sre-alerts"}},
 		{"a new Binding that is invalid is not served",
 			func(s *Set) {
@@ -59,7 +59,7 @@ func TestResolvePerObject(t *testing.T) {
 				s.Invalid = []Invalid{{Kind: KindBinding, Namespace: "sre", Name: "sre-alerts", Generation: 1, Message: "spec.chat.channel: required"}}
 			},
 			[]Rejection{{Namespace: "sre", Name: "sre-alerts", Reason: ReasonInvalidSpec, Generation: 1,
-				Message: "spec: Binding sre/sre-alerts generation 1 is invalid, with no earlier generation to serve: spec.chat.channel: required"}},
+				Path: "spec", Message: "spec: Binding sre/sre-alerts generation 1 is invalid, with no earlier generation to serve: spec.chat.channel: required"}},
 			[]string{"sre/chat-only"}},
 		{"a backend of another namespace that is invalid, has no good generation and allows the Binding is BackendRejected without the owner's text",
 			func(s *Set) {
@@ -68,9 +68,9 @@ func TestResolvePerObject(t *testing.T) {
 			},
 			[]Rejection{
 				{Namespace: "sre", Name: "chat-only", Reason: ReasonBackendRejected, Generation: 2,
-					Message: "spec.agent.backendRef: " + backend + " generation 5 is invalid, with no earlier generation to serve"},
+					Path: "spec.agent.backendRef", Message: "spec.agent.backendRef: " + backend + " generation 5 is invalid, with no earlier generation to serve"},
 				{Namespace: "sre", Name: "sre-alerts", Reason: ReasonBackendRejected, Generation: 2,
-					Message: "spec.agent.backendRef: " + backend + " generation 5 is invalid, with no earlier generation to serve"},
+					Path: "spec.agent.backendRef", Message: "spec.agent.backendRef: " + backend + " generation 5 is invalid, with no earlier generation to serve"},
 			},
 			nil},
 		{"a backend of another namespace that is invalid, has no good generation and does not allow the Binding answers as a valid one does",
@@ -79,8 +79,8 @@ func TestResolvePerObject(t *testing.T) {
 				s.Invalid = []Invalid{{Kind: KindAgentBackend, Namespace: "agent-kourier-system", Name: "kagent-pilot", Generation: 5, Message: "spec.url: required", AllowedNamespaces: []string{"payments"}}}
 			},
 			[]Rejection{
-				{Namespace: "sre", Name: "chat-only", Reason: ReasonNamespaceNotAllowed, Generation: 2, Message: "spec.agent.backendRef: " + backend + " does not allow namespace sre"},
-				{Namespace: "sre", Name: "sre-alerts", Reason: ReasonNamespaceNotAllowed, Generation: 2, Message: "spec.agent.backendRef: " + backend + " does not allow namespace sre"},
+				{Namespace: "sre", Name: "chat-only", Reason: ReasonNamespaceNotAllowed, Generation: 2, Path: "spec.agent.backendRef", Message: "spec.agent.backendRef: " + backend + " does not allow namespace sre"},
+				{Namespace: "sre", Name: "sre-alerts", Reason: ReasonNamespaceNotAllowed, Generation: 2, Path: "spec.agent.backendRef", Message: "spec.agent.backendRef: " + backend + " does not allow namespace sre"},
 			},
 			nil},
 		{"a backend in the Binding's own namespace that is invalid has the owner's text in the rejection",
@@ -89,7 +89,7 @@ func TestResolvePerObject(t *testing.T) {
 				s.Invalid = []Invalid{{Kind: KindAgentBackend, Namespace: "sre", Name: "mine", Generation: 5, Message: "spec.url: required"}}
 			},
 			[]Rejection{{Namespace: "sre", Name: "sre-alerts", Reason: ReasonBackendRejected, Generation: 2,
-				Message: "spec.agent.backendRef: AgentBackend sre/mine generation 5 is invalid, with no earlier generation to serve: spec.url: required"}},
+				Path: "spec.agent.backendRef", Message: "spec.agent.backendRef: AgentBackend sre/mine generation 5 is invalid, with no earlier generation to serve: spec.url: required"}},
 			[]string{"sre/chat-only"}},
 		{"a backend that is invalid and has a last good generation leaves its Bindings served and flagged, without the owner's text",
 			func(s *Set) {
@@ -97,9 +97,9 @@ func TestResolvePerObject(t *testing.T) {
 			},
 			[]Rejection{
 				{Namespace: "sre", Name: "chat-only", Reason: ReasonBackendRejected, Generation: 2, Served: 2,
-					Message: "spec.agent.backendRef: " + backend + " generation 5 is invalid, serving generation 4"},
+					Path: "spec.agent.backendRef", Message: "spec.agent.backendRef: " + backend + " generation 5 is invalid, serving generation 4"},
 				{Namespace: "sre", Name: "sre-alerts", Reason: ReasonBackendRejected, Generation: 2, Served: 2,
-					Message: "spec.agent.backendRef: " + backend + " generation 5 is invalid, serving generation 4"},
+					Path: "spec.agent.backendRef", Message: "spec.agent.backendRef: " + backend + " generation 5 is invalid, serving generation 4"},
 			},
 			[]string{"sre/chat-only", "sre/sre-alerts"}},
 		{"a backend whose last good generation limits the agent namespaces leaves a Binding out for it and says that the limit is the served generation's",
@@ -109,9 +109,9 @@ func TestResolvePerObject(t *testing.T) {
 			},
 			[]Rejection{
 				{Namespace: "sre", Name: "chat-only", Reason: ReasonAgentNamespaceNotAllowed, Generation: 2,
-					Message: "spec.agent.namespace: " + backend + " does not allow agents in namespace kagent (the limit is that of the generation being served: " + backend + " generation 5 is invalid, serving generation 4)"},
+					Path: "spec.agent.namespace", Message: "spec.agent.namespace: " + backend + " does not allow agents in namespace kagent (the limit is that of the generation being served: " + backend + " generation 5 is invalid, serving generation 4)"},
 				{Namespace: "sre", Name: "sre-alerts", Reason: ReasonAgentNamespaceNotAllowed, Generation: 2,
-					Message: "spec.agent.namespace: " + backend + " does not allow agents in namespace kagent (the limit is that of the generation being served: " + backend + " generation 5 is invalid, serving generation 4)"},
+					Path: "spec.agent.namespace", Message: "spec.agent.namespace: " + backend + " does not allow agents in namespace kagent (the limit is that of the generation being served: " + backend + " generation 5 is invalid, serving generation 4)"},
 			},
 			nil},
 		{"a connection that is invalid, has no good generation and allows the Binding is ConnectionRejected",
@@ -121,9 +121,9 @@ func TestResolvePerObject(t *testing.T) {
 			},
 			[]Rejection{
 				{Namespace: "sre", Name: "chat-only", Reason: ReasonConnectionRejected, Generation: 2,
-					Message: "spec.chat.connectionRef: " + conn + " generation 7 is invalid, with no earlier generation to serve"},
+					Path: "spec.chat.connectionRef", Message: "spec.chat.connectionRef: " + conn + " generation 7 is invalid, with no earlier generation to serve"},
 				{Namespace: "sre", Name: "sre-alerts", Reason: ReasonConnectionRejected, Generation: 2,
-					Message: "spec.chat.connectionRef: " + conn + " generation 7 is invalid, with no earlier generation to serve"},
+					Path: "spec.chat.connectionRef", Message: "spec.chat.connectionRef: " + conn + " generation 7 is invalid, with no earlier generation to serve"},
 			},
 			nil},
 		{"a backend in the Binding's own namespace, whose newest generation is invalid, tells its owner the problems and which limit is in force",
@@ -138,9 +138,9 @@ func TestResolvePerObject(t *testing.T) {
 			},
 			[]Rejection{
 				{Namespace: "sre", Name: "chat-only", Reason: ReasonAgentNamespaceNotAllowed, Generation: 2,
-					Message: "spec.agent.namespace: AgentBackend sre/kagent-pilot does not allow agents in namespace kagent (the limit is that of the generation being served: AgentBackend sre/kagent-pilot generation 5 is invalid, serving generation 4: spec.url: required)"},
+					Path: "spec.agent.namespace", Message: "spec.agent.namespace: AgentBackend sre/kagent-pilot does not allow agents in namespace kagent (the limit is that of the generation being served: AgentBackend sre/kagent-pilot generation 5 is invalid, serving generation 4: spec.url: required)"},
 				{Namespace: "sre", Name: "sre-alerts", Reason: ReasonAgentNamespaceNotAllowed, Generation: 2,
-					Message: "spec.agent.namespace: AgentBackend sre/kagent-pilot does not allow agents in namespace kagent (the limit is that of the generation being served: AgentBackend sre/kagent-pilot generation 5 is invalid, serving generation 4: spec.url: required)"},
+					Path: "spec.agent.namespace", Message: "spec.agent.namespace: AgentBackend sre/kagent-pilot does not allow agents in namespace kagent (the limit is that of the generation being served: AgentBackend sre/kagent-pilot generation 5 is invalid, serving generation 4: spec.url: required)"},
 			},
 			nil},
 		{"a backend that was deleted and is held leaves a Binding out for its limit and says so",
@@ -150,9 +150,9 @@ func TestResolvePerObject(t *testing.T) {
 			},
 			[]Rejection{
 				{Namespace: "sre", Name: "chat-only", Reason: ReasonAgentNamespaceNotAllowed, Generation: 2,
-					Message: "spec.agent.namespace: " + backend + " does not allow agents in namespace kagent (the limit is that of the generation being served: " + backend + " was deleted, serving generation 4)"},
+					Path: "spec.agent.namespace", Message: "spec.agent.namespace: " + backend + " does not allow agents in namespace kagent (the limit is that of the generation being served: " + backend + " was deleted, serving generation 4)"},
 				{Namespace: "sre", Name: "sre-alerts", Reason: ReasonAgentNamespaceNotAllowed, Generation: 2,
-					Message: "spec.agent.namespace: " + backend + " does not allow agents in namespace kagent (the limit is that of the generation being served: " + backend + " was deleted, serving generation 4)"},
+					Path: "spec.agent.namespace", Message: "spec.agent.namespace: " + backend + " does not allow agents in namespace kagent (the limit is that of the generation being served: " + backend + " was deleted, serving generation 4)"},
 			},
 			nil},
 		{"a connection that was deleted and is held says so",
@@ -161,9 +161,9 @@ func TestResolvePerObject(t *testing.T) {
 			},
 			[]Rejection{
 				{Namespace: "sre", Name: "chat-only", Reason: ReasonConnectionRejected, Generation: 2, Served: 2,
-					Message: "spec.chat.connectionRef: " + conn + " was deleted, serving generation 6"},
+					Path: "spec.chat.connectionRef", Message: "spec.chat.connectionRef: " + conn + " was deleted, serving generation 6"},
 				{Namespace: "sre", Name: "sre-alerts", Reason: ReasonConnectionRejected, Generation: 2, Served: 2,
-					Message: "spec.chat.connectionRef: " + conn + " was deleted, serving generation 6"},
+					Path: "spec.chat.connectionRef", Message: "spec.chat.connectionRef: " + conn + " was deleted, serving generation 6"},
 			},
 			[]string{"sre/chat-only", "sre/sre-alerts"}},
 		{"an invalid Binding on an invalid backend has both, its own spec first",
@@ -175,11 +175,11 @@ func TestResolvePerObject(t *testing.T) {
 			},
 			[]Rejection{
 				{Namespace: "sre", Name: "chat-only", Reason: ReasonInvalidSpec, Generation: 3, Served: 2,
-					Message: "spec: Binding sre/chat-only generation 3 is invalid, serving generation 2: a"},
+					Path: "spec", Message: "spec: Binding sre/chat-only generation 3 is invalid, serving generation 2: a"},
 				{Namespace: "sre", Name: "chat-only", Reason: ReasonBackendRejected, Generation: 2, Served: 2,
-					Message: "spec.agent.backendRef: " + backend + " generation 5 is invalid, serving generation 4"},
+					Path: "spec.agent.backendRef", Message: "spec.agent.backendRef: " + backend + " generation 5 is invalid, serving generation 4"},
 				{Namespace: "sre", Name: "sre-alerts", Reason: ReasonBackendRejected, Generation: 2, Served: 2,
-					Message: "spec.agent.backendRef: " + backend + " generation 5 is invalid, serving generation 4"},
+					Path: "spec.agent.backendRef", Message: "spec.agent.backendRef: " + backend + " generation 5 is invalid, serving generation 4"},
 			},
 			[]string{"sre/chat-only", "sre/sre-alerts"}},
 		{"a Binding at its last good generation that resolution then drops still has its refused spec, at the new generation",
@@ -189,9 +189,9 @@ func TestResolvePerObject(t *testing.T) {
 			},
 			[]Rejection{
 				{Namespace: "sre", Name: "sre-alerts", Reason: ReasonInvalidSpec, Generation: 5,
-					Message: "spec: Binding sre/sre-alerts generation 5 is invalid, and its last good generation 2 is not served either: x"},
+					Path: "spec", Message: "spec: Binding sre/sre-alerts generation 5 is invalid, and its last good generation 2 is not served either: x"},
 				{Namespace: "sre", Name: "sre-alerts", Reason: ReasonBackendNotFound, Generation: 5,
-					Message: "spec.agent.backendRef: AgentBackend agent-kourier-system/nope not found"},
+					Path: "spec.agent.backendRef", Message: "spec.agent.backendRef: AgentBackend agent-kourier-system/nope not found"},
 			},
 			[]string{"sre/chat-only"}},
 		{"a Binding at its last good generation that the agents limit then drops still has its refused spec first, at the new generation",
@@ -201,11 +201,11 @@ func TestResolvePerObject(t *testing.T) {
 			},
 			[]Rejection{
 				{Namespace: "sre", Name: "chat-only", Reason: ReasonAgentNamespaceNotAllowed, Generation: 2,
-					Message: "spec.agent.namespace: " + backend + " does not allow agents in namespace kagent"},
+					Path: "spec.agent.namespace", Message: "spec.agent.namespace: " + backend + " does not allow agents in namespace kagent"},
 				{Namespace: "sre", Name: "sre-alerts", Reason: ReasonInvalidSpec, Generation: 5,
-					Message: "spec: Binding sre/sre-alerts generation 5 is invalid, and its last good generation 2 is not served either: x"},
+					Path: "spec", Message: "spec: Binding sre/sre-alerts generation 5 is invalid, and its last good generation 2 is not served either: x"},
 				{Namespace: "sre", Name: "sre-alerts", Reason: ReasonAgentNamespaceNotAllowed, Generation: 5,
-					Message: "spec.agent.namespace: " + backend + " does not allow agents in namespace kagent"},
+					Path: "spec.agent.namespace", Message: "spec.agent.namespace: " + backend + " does not allow agents in namespace kagent"},
 			},
 			nil},
 		{"a channel conflict is a rejection that is not served",
@@ -214,7 +214,7 @@ func TestResolvePerObject(t *testing.T) {
 				s.Bindings = append(s.Bindings, bindingLike(s, "sre", "older", "C0123456789", func(b *v1alpha1.Binding) { b.CreationTimestamp = at(1); b.Generation = 9 }))
 			},
 			[]Rejection{{Namespace: "sre", Name: "sre-alerts", Reason: ReasonChannelConflict, Generation: 2,
-				Message: "spec.chat.channel: C0123456789 on " + conn + " is already bound by Binding sre/older"}},
+				Path: "spec.chat.channel", Message: "spec.chat.channel: C0123456789 on " + conn + " is already bound by Binding sre/older"}},
 			[]string{"sre/chat-only", "sre/older"}},
 	}
 	for _, tc := range tests {
