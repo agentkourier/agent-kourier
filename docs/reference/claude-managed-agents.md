@@ -12,10 +12,10 @@ It is experimental: the single agent was tested against a self-hosted environmen
 the release (22 and 23 November 2026) it was also tested on Postgres with two replicas, where a leader killed during an
 approval left the standby to take over and complete the same task. The `ClaudeManagedAgent` resource is newer than those
 tests. On a build before the release (1 December 2026), one defined agent ran against a live self-hosted environment
-with Slack ([Defined agents](#defined-agents)). On a later one (13 December 2026), the add-on resolved references to an
-agent and an environment of provider-claude-managed-agents v0.1.0 in a live workspace, and served the agent. No turn ran,
-and a turn of a referenced agent has been tested only against a fake Managed Agents API. Turns in cloud environments are
-untested.
+with Slack ([Defined agents](#defined-agents)). On a later one (13 December 2026), with provider-claude-managed-agents
+v0.1.0 and a live workspace, the add-on resolved references to an existing agent and environment, and served the agent.
+No turn ran, so the environment was not used. A turn of a referenced agent, and the move of a served resource to another
+agent, have been tested only against a fake Managed Agents API. Cloud environments are untested.
 
 [Connect Claude Managed Agents](../how-to/connect-claude-managed-agents.md) installs it.
 [Add-ons](../explanation/add-ons.md) says what an add-on is.
