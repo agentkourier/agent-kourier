@@ -547,8 +547,9 @@ addons:
     # own, at /a2a/agents/<namespace>/<name>, to the callers whose token digests its spec.callerTokenDigests lists, and creates that
     # agent's sessions with its spec's agent, environment and vaults. It watches them in every namespace, and its leader writes each one's
     # status: the conditions Accepted and Ready, and status.url once it is accepted. One it does not serve has Accepted False with the
-    # reason: IDNotAllowed (the allowlist below does not allow it), AgentLimitReached (maxAgents) or InvalidSpec. A change to one, to
-    # its digests or to the allowlist takes effect without a restart. With enabled the chart renders, beside the add-on's objects:
+    # reason: IDNotAllowed (the allowlist below does not allow it), IDClaimed or ReferenceNotReady (the Agent or Environment it
+    # references carries an ID its namespace does not hold, or gives none yet), AgentLimitReached (maxAgents) or InvalidSpec. A change
+    # to one, to its digests or to the allowlist takes effect without a restart. With enabled the chart renders, beside the add-on's objects:
     #   - the ClaudeManagedAgent CRD, from charts/agent-kourier/files/addons/cma/crds, with helm.sh/resource-policy: keep and
     #     argocd.argoproj.io/sync-options: Prune=false,Delete=false, as crds.install describes for the broker's CRDs: uninstalling the
     #     release, or turning this off, leaves it, and with it every ClaudeManagedAgent. It renders whatever config.source is, unless
@@ -556,7 +557,9 @@ addons:
     #     charts/agent-kourier/files/addons/cma/crds). Render it from one release only: two releases that render the same CRD conflict.
     #     Turn managedAgents on in one release per cluster: two add-ons would both serve every ClaudeManagedAgent and both write its status.
     #   - the ClusterRole <fullname>-cma-<namespace>, bound to the add-on's ServiceAccount, unless rbac.create is false: list and watch on
-    #     claudemanagedagents and patch on claudemanagedagents/status, in every namespace, and get on that one CRD by name. No Secret.
+    #     claudemanagedagents, and on the agents and environments of managedagents.anthropic.m.agentkourier.dev, the kinds of Crossplane's
+    #     provider-claude-managed-agents that a ClaudeManagedAgent may reference; patch on claudemanagedagents/status; all in every
+    #     namespace; and get on those three CRDs by name. No Secret. The add-on starts, and serves, without the provider's CRDs.
     #   - the ConfigMap <fullname>-cma-allowlist, the allowlist as JSON, mounted as the file CMA_ALLOWLIST_FILE names.
     #   - the ServiceAccount's API token in the pod and, with networkPolicy.enabled, egress to the API server on the addresses and ports
     #     of networkPolicy.kubeApiServer, which Agent Kourier's own policy uses too.
@@ -566,7 +569,8 @@ addons:
       # The operator's allowlist: each namespace whose ClaudeManagedAgents the add-on may serve, with the CMA IDs they may name, as
       #   team-a: {agentIds: [agent_011...], environmentIds: [env_011...], vaultIds: [vlt_011...]}
       # A ClaudeManagedAgent is served only when its namespace is a key here and its agentId (for one that defines its agent, its
-      # model and MCP server hosts, below), environmentId and every one of its vaultIds are in that namespace's lists. A namespace
+      # model and MCP server hosts, and for one that references its agent or environment, agentReferences and environmentRefs, below),
+      # environmentId and every one of its vaultIds are in that namespace's lists. A namespace
       # left out may still create one, which is not served. Required, with at least one namespace, when enabled. A key is a
       # namespace name; each list is optional and names an ID once, at most 64 of them, each ID of the shape a ClaudeManagedAgent's
       # must have (agent_, env_ or vlt_ and then letters and digits, at most 128 characters); at most 500 namespaces; no other key
@@ -582,18 +586,26 @@ addons:
       # match. With none, it may name no MCP server. A defined agent needs no agentIds; its
       # environmentId and vaultIds are checked against the entry's lists as any other's. An entry without agentDefinitions may not
       # define agents.
-      # An entry may also carry agentReferences, an object of models and mcpServerHosts with the same rules for each list as
-      # agentDefinitions (models required, 1 to 64; mcpServerHosts optional, at most 64), apart from it: an entry may have either
-      # or both, and each list allows only what its own key names.
+      # An entry may also carry agentReferences, which lets that namespace's ClaudeManagedAgents reference an Agent of Crossplane's
+      # provider-claude-managed-agents in their own namespace (spec.agentRef): an object of models and mcpServerHosts with the same
+      # rules for each list as agentDefinitions (models required, 1 to 64; mcpServerHosts optional, at most 64), apart from it: an
+      # entry may have either or both. The add-on reads each referenced agent in the workspace before it serves it and every 5 minutes
+      # after, and refuses one whose model or the host of an MCP server is not in the two lists, whatever agentIds lists; and, unless
+      # its ID is in the entry's agentIds, one that is multiagent, that the add-on made for another namespace, or that is the
+      # single agent (agentId, below).
       #   team-a: {agentReferences: {models: [claude-sonnet-5-5], mcpServerHosts: [mcp.example.com]}}
-      # And environmentRefs, a list of Environments by namespace and name:
+      # And environmentRefs, a list of the provider's Environments in other namespaces, by namespace and name, that its
+      # ClaudeManagedAgents may reference (spec.environmentRef); one in their own namespace needs no entry:
       #   team-a: {environmentRefs: [{namespace: platform, name: shared}]}
       # At most 64, none named twice, each with both keys and no other: namespace is a namespace name, and name a Kubernetes
       # object's name, at most 253 characters of lower-case letters, digits, '-' and '.', in labels that start and end with a
       # letter or digit. An entry that names the namespace's own namespace is refused too: the values schema cannot state this
       # rule, so the render refuses it, naming the namespace key and the entry's position, and the add-on refuses it in a file
-      # written by hand. The add-on reads and checks agentReferences and environmentRefs, at start and on each reload, but serves
-      # no ClaudeManagedAgent through them yet.
+      # written by hand.
+      # An ID that a reference resolves to must be one that the namespace holds: the add-on gives each ID to the first namespace in
+      # which an Agent or Environment that is Ready carries it, and to none while several carry it and it cannot tell which was the
+      # first. An ID listed in an entry's agentIds or environmentIds is that namespace's whatever carries it, and an Environment
+      # named in environmentRefs needs no more.
       # The file is this map as JSON, at most 1 MiB, which no setting changes: past it the add-on does not start, and Kubernetes
       # refuses a ConfigMap whose data passes 1 MiB (a Kubernetes rule, not checked here against Kubernetes). IDs of 30 characters
       # make about 6.2 KiB of JSON for a namespace that names 64 of each kind, so about 160 such namespaces reach 1 MiB. An edit needs

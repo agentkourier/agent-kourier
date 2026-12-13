@@ -41,18 +41,11 @@ const (
 	// maxAllowlistEnvironmentRefs is the most Environments that one namespace's environmentRefs may name, each in another
 	// namespace.
 	maxAllowlistEnvironmentRefs = 64
-	// maxResourceNameLength is the most characters of a Kubernetes object's name, a DNS-1123 subdomain, and so of the name of
-	// an environmentRefs entry.
-	maxResourceNameLength = 253
 )
 
 // hostPattern is the shape of an MCP server host: a lower-case DNS name, labels of 1 to 63 letters, digits and '-' that
 // start and end with a letter or digit, joined by dots. It has no scheme, port, path, trailing dot or wildcard.
 const hostPattern = `^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?(\.[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)*$`
-
-// resourceNamePattern is the shape of a Kubernetes object's name, a DNS-1123 subdomain: lower-case letters, digits, '-' and
-// '.', in labels that start and end with a letter or digit, joined by dots. Unlike a host's, a label may pass 63 characters.
-const resourceNamePattern = `^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
 
 // AllowlistReloadInterval is how often Watch re-reads the allowlist file, as the kit re-reads the token file.
 const AllowlistReloadInterval = 5 * time.Second
@@ -108,8 +101,9 @@ var (
 		"a host name: a lower-case DNS name, with no scheme, port, path or wildcard"}
 )
 
-// resourceNameRE is resourceNamePattern compiled.
-var resourceNameRE = regexp.MustCompile(resourceNamePattern)
+// objectNameRE is the shape of the name of an environmentRefs entry, the one that a ClaudeManagedAgent's environmentRef may
+// have: a Kubernetes object's name, of at most v1alpha1.MaxObjectNameLength characters.
+var objectNameRE = regexp.MustCompile(v1alpha1.ObjectNamePattern)
 
 // objectRef names a Kubernetes object by its namespace and name.
 type objectRef struct{ namespace, name string }
@@ -207,6 +201,26 @@ type Entries struct {
 func (e Entries) Namespace(name string) (Namespace, bool) {
 	n, ok := e.namespaces[name]
 	return n, ok
+}
+
+// ListsAgent reports whether any namespace's entry lists the CMA agent id: those that do hold it, by the operator's grant.
+func (e Entries) ListsAgent(id string) bool {
+	return e.any(func(n Namespace) bool { return n.AllowsAgent(id) })
+}
+
+// ListsEnvironment reports whether any namespace's entry lists the environment id, as ListsAgent does an agent's.
+func (e Entries) ListsEnvironment(id string) bool {
+	return e.any(func(n Namespace) bool { return n.AllowsEnvironment(id) })
+}
+
+// any reports whether f holds for any namespace's entry.
+func (e Entries) any(f func(Namespace) bool) bool {
+	for _, n := range e.namespaces {
+		if f(n) {
+			return true
+		}
+	}
+	return false
 }
 
 // Len is how many namespaces the allowlist names.
@@ -358,7 +372,7 @@ func parseAllowlist(content []byte) (Entries, error) {
 			return Entries{}, fmt.Errorf("the allowlist names more than %d namespaces", maxAllowlistNamespaces)
 		case !namespaceName(name):
 			return Entries{}, fmt.Errorf("the allowlist's namespace %d is not a namespace name: lowercase letters, digits and '-', "+
-				"at most 63, starting and ending with a letter or digit", i)
+				"at most %d, starting and ending with a letter or digit", i, v1alpha1.MaxNamespaceLength)
 		case dup:
 			return Entries{}, fmt.Errorf("the allowlist's namespace %d repeats namespace %d", i, first)
 		}
@@ -514,17 +528,17 @@ func parseEnvironmentRef(at string, raw json.RawMessage) (objectRef, error) {
 		return objectRef{}, err
 	}
 	if !namespaceName(namespace) {
-		return objectRef{}, fmt.Errorf("%s's namespace is not a namespace name: lowercase letters, digits and '-', at most 63, "+
-			"starting and ending with a letter or digit", at)
+		return objectRef{}, fmt.Errorf("%s's namespace is not a namespace name: lowercase letters, digits and '-', at most %d, "+
+			"starting and ending with a letter or digit", at, v1alpha1.MaxNamespaceLength)
 	}
 	name, err := refField(at, fields, refNameKey)
 	if err != nil {
 		return objectRef{}, err
 	}
 	switch {
-	case len(name) > maxResourceNameLength:
-		return objectRef{}, fmt.Errorf("%s's name is longer than %d characters", at, maxResourceNameLength)
-	case !resourceNameRE.MatchString(name):
+	case len(name) > v1alpha1.MaxObjectNameLength:
+		return objectRef{}, fmt.Errorf("%s's name is longer than %d characters", at, v1alpha1.MaxObjectNameLength)
+	case !objectNameRE.MatchString(name):
 		return objectRef{}, fmt.Errorf("%s's name is not a resource name: lower-case letters, digits, '-' and '.', "+
 			"starting and ending with a letter or digit", at)
 	}
@@ -604,7 +618,7 @@ func jsonError(err error) error {
 // namespaceName reports whether name is a Kubernetes namespace name, an RFC 1123 label: 1 to 63 lowercase ASCII letters,
 // digits and '-', starting and ending with a letter or digit.
 func namespaceName(name string) bool {
-	if name == "" || len(name) > 63 || name[0] == '-' || name[len(name)-1] == '-' {
+	if name == "" || len(name) > v1alpha1.MaxNamespaceLength || name[0] == '-' || name[len(name)-1] == '-' {
 		return false
 	}
 	for _, r := range name {

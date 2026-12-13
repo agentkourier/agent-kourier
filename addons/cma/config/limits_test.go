@@ -41,7 +41,7 @@ func TestAllowlistLimitsPage(t *testing.T) {
 	limitsdoc.Count(t, "cma.allowlist-mcp-hosts", maxAllowlistMCPHosts)
 	limitsdoc.Count(t, "cma.allowlist-host-length", maxHostLength)
 	limitsdoc.Count(t, "cma.allowlist-environment-refs", maxAllowlistEnvironmentRefs)
-	limitsdoc.Count(t, "cma.allowlist-resource-name-length", maxResourceNameLength)
+	limitsdoc.Count(t, "cma.allowlist-resource-name-length", v1alpha1.MaxObjectNameLength)
 }
 
 // TestChartVaultLimit holds the chart's schema to the add-on's limit: addons.cma.vaultIds has maxItems maxVaultIDs, so
@@ -262,8 +262,8 @@ func chartDefinitionsLimits(t *testing.T, key string, raw json.RawMessage) {
 
 // chartEnvironmentRefsLimits holds raw, the schema of an allowlist entry's environmentRefs, to the parser's rules: at most
 // maxAllowlistEnvironmentRefs entries, none twice, each an object of a namespace, of the shape of the allowlist's namespace
-// names (namespacePattern, the schema's propertyNames for them) and at most 63 characters, and a name of resourceNamePattern
-// and at most maxResourceNameLength characters, both required and no other key.
+// names (namespacePattern, the schema's propertyNames for them) and at most 63 characters, and a name of
+// v1alpha1.ObjectNamePattern and at most v1alpha1.MaxObjectNameLength characters, both required and no other key.
 func chartEnvironmentRefsLimits(t *testing.T, raw json.RawMessage, namespacePattern string) {
 	t.Helper()
 	const at = "values.schema.json addons.cma.managedAgents.allowlist.*." + environmentRefsKey
@@ -305,7 +305,7 @@ func chartEnvironmentRefsLimits(t *testing.T, raw json.RawMessage, namespacePatt
 		lengthName                string
 	}{
 		{refNamespaceKey, namespacePattern, "the allowlist's propertyNames", 63, "a namespace name's"},
-		{refNameKey, resourceNamePattern, "resourceNamePattern", maxResourceNameLength, "maxResourceNameLength"},
+		{refNameKey, v1alpha1.ObjectNamePattern, "v1alpha1.ObjectNamePattern", v1alpha1.MaxObjectNameLength, "v1alpha1.MaxObjectNameLength"},
 	} {
 		f, ok := s.Items.Properties[tc.key]
 		switch {

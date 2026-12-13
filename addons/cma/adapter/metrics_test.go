@@ -11,7 +11,7 @@ import (
 
 // The adapter's metric families are the ones it has always served, with the same names, types and label names, beside
 // the families by agent and those of the agents it defines: the archive reasons gain removed and retired, the
-// operations gain the four calls to the workspace's agents and the two to a session's budget, the turns gain
+// operations gain the five calls to the workspace's agents and the two to a session's budget, the turns gain
 // budget_reached and time_limit_reached, uncapped turns are counted by agent, and nothing else changes. The registry is
 // built as the adapter builds it, and every family it registers must count here.
 func TestMetricFamiliesAreUnchanged(t *testing.T) {
@@ -35,7 +35,7 @@ func TestMetricFamiliesAreUnchanged(t *testing.T) {
 	exec.Metrics.Busy(auth.Caller)
 	exec.Metrics.UncappedTurn(auth.Caller)
 	for _, op := range []telemetry.Operation{opCreateSession, opStream, opSend, opListSessions, opArchive, opCreateAgent,
-		opUpdateAgent, opListAgents, opArchiveAgent, opGetSession, opUpdateSession} {
+		opUpdateAgent, opListAgents, opGetAgent, opArchiveAgent, opGetSession, opUpdateSession} {
 		_, call := tel.StartCall(t.Context(), op)
 		call.End("success")
 	}
