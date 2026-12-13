@@ -131,8 +131,9 @@ With `managedAgents.enabled` the chart also renders:
   `files/addons/cma/crds/cma.agentkourier.dev_claudemanagedagents.yaml`, yourself, with `kubectl apply --server-side`.
   The add-on exits at start when the CRD is not installed.
 - **The ClusterRole `<fullname>-cma-<namespace>`** and its binding, with `rbac.create`: `list` and `watch` on
-  `claudemanagedagents`, `patch` on their status, and `get` on the CRD by name. No Secret. With `rbac.create: false`,
-  grant the same rules yourself.
+  `claudemanagedagents` and on the `agents` and `environments` of `managedagents.anthropic.m.agentkourier.dev`, `patch`
+  on the status of the first, and `get` on the three CRDs by name. No Secret. With `rbac.create: false`, grant the same
+  rules yourself.
 - **The ConfigMap `<fullname>-cma-allowlist`**, which holds the allowlist, and the ServiceAccount's token in the add-on's
   pod.
 

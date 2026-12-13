@@ -549,7 +549,8 @@ func TestATakeoverReindexesAndArchivesTheDuplicate(t *testing.T) {
 // A deleted object's agent is archived only once two sweeps at least SweepGap apart found it, and a failed archive is
 // tried at the next sweep.
 func TestADeletedAgentIsArchivedAfterTheSweepGap(t *testing.T) {
-	r := newManagerRig(t, object("team-a", "one", t0, definedSpec(modelOK)))
+	// No tick of the loop's falls in the test: each would try a failed archive again.
+	r := newManagerRigWith(t, rigOptions{retry: time.Hour}, object("team-a", "one", t0, definedSpec(modelOK)))
 	r.waitFor(t, "routed", func() bool { return r.routed("team-a/one") })
 	if err := r.dyn.Tracker().Delete(GVR, "team-a", "one"); err != nil {
 		t.Fatal(err)

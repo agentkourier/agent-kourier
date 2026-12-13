@@ -36,12 +36,14 @@ agentkourier_cma_agent_writes_total{op="create",outcome="refused"}
 agentkourier_cma_agent_writes_total{op="update",outcome="error"}
 agentkourier_cma_agent_writes_total{op="update",outcome="ok"}
 agentkourier_cma_agent_writes_total{op="update",outcome="refused"}
-# HELP agentkourier_cma_agents Agents by state: served (the legacy agent, and each ClaudeManagedAgent this replica routes to), pending (a ClaudeManagedAgent accepted whose sessions the leader has not yet restored, or, for one that defines its agent, whose agent it has not yet made), and invalid_spec, id_not_allowed and agent_limit_reached (a ClaudeManagedAgent not accepted, for the reason its Accepted condition names).
+# HELP agentkourier_cma_agents Agents by state: served (the legacy agent, and each ClaudeManagedAgent this replica routes to), pending (a ClaudeManagedAgent accepted whose sessions the leader has not yet restored, or, for one that defines its agent, whose agent it has not yet made), and invalid_spec, id_not_allowed, id_claimed, reference_not_ready and agent_limit_reached (a ClaudeManagedAgent not accepted, for the reason its Accepted condition names).
 # TYPE agentkourier_cma_agents gauge
 agentkourier_cma_agents{state="agent_limit_reached"}
+agentkourier_cma_agents{state="id_claimed"}
 agentkourier_cma_agents{state="id_not_allowed"}
 agentkourier_cma_agents{state="invalid_spec"}
 agentkourier_cma_agents{state="pending"}
+agentkourier_cma_agents{state="reference_not_ready"}
 agentkourier_cma_agents{state="served"}
 # HELP agentkourier_cma_auth_refused_total A2A requests the caller check refused (401), by reason: missing (no token in the header) or invalid (not an accepted token, or an Authorization header that is not Bearer).
 # TYPE agentkourier_cma_auth_refused_total counter

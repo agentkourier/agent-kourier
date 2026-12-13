@@ -95,7 +95,7 @@ func testEveryWriteIsFenced(t *testing.T, s *Store) {
 			_, err := s.Claim(ctx, ClaimAgent, "agent_2", "team-a", future)
 			return err
 		},
-		"LapseClaims": func() error { _, err := s.LapseClaims(ctx, future); return err },
+		"LapseClaims": func() error { _, err := s.LapseClaims(ctx, ClaimAgent, future); return err },
 	}
 	for name, write := range writes {
 		if err := write(); !errors.Is(err, errFenced) {

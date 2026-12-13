@@ -34,11 +34,11 @@ type Claim struct {
 // Claim claims id, of kind, for namespace at now, and returns the namespace that holds it. An ID no namespace holds
 // becomes namespace's; the holder's own claim moves the claim's LastSeen forward to now, never back (a leader whose
 // clock lags leaves it); another namespace's changes nothing. A claim with no ID or namespace, or of a kind other than
-// ClaimAgent and ClaimEnvironment, is refused.
+// ClaimAgent and ClaimEnvironment, is refused. An error names neither the ID nor the namespace: the caller logs it, and a
+// log does not say who holds an ID.
 func (s *Store) Claim(ctx context.Context, kind ClaimKind, id, namespace string, now time.Time) (string, error) {
 	if id == "" || namespace == "" || (kind != ClaimAgent && kind != ClaimEnvironment) {
-		return "", fmt.Errorf("claim %s %q for namespace %q: it needs an ID, a namespace and the kind %s or %s",
-			kind, id, namespace, ClaimAgent, ClaimEnvironment)
+		return "", fmt.Errorf("claim an ID: it needs an ID, a namespace and the kind %s or %s, not %q", ClaimAgent, ClaimEnvironment, kind)
 	}
 	var holder string
 	err := s.Write(ctx, func(q kitstore.Querier) error {
@@ -51,7 +51,7 @@ func (s *Store) Claim(ctx context.Context, kind ClaimKind, id, namespace string,
 		return q.QueryRow(ctx, `SELECT namespace FROM id_claims WHERE id = ? AND kind = ?`, id, string(kind)).Scan(&holder)
 	})
 	if err != nil {
-		return "", fmt.Errorf("claim %s %s for namespace %s: %w", kind, id, namespace, err)
+		return "", fmt.Errorf("claim an ID of kind %s: %w", kind, err)
 	}
 	return holder, nil
 }
@@ -77,16 +77,16 @@ func (s *Store) Claims(ctx context.Context) ([]Claim, error) {
 	return out, nil
 }
 
-// LapseClaims deletes the claims last seen before before, so that their IDs are free to claim again, and returns how
-// many it deleted.
-func (s *Store) LapseClaims(ctx context.Context, before time.Time) (int, error) {
+// LapseClaims deletes the claims of kind last seen before before, so that their IDs are free to claim again, and returns
+// how many it deleted.
+func (s *Store) LapseClaims(ctx context.Context, kind ClaimKind, before time.Time) (int, error) {
 	var n int64
 	err := s.Write(ctx, func(q kitstore.Querier) (err error) {
-		n, err = q.Exec(ctx, `DELETE FROM id_claims WHERE last_seen < ?`, before.UnixNano())
+		n, err = q.Exec(ctx, `DELETE FROM id_claims WHERE kind = ? AND last_seen < ?`, string(kind), before.UnixNano())
 		return err
 	})
 	if err != nil {
-		return 0, fmt.Errorf("lapse the claims last seen before %s: %w", before.Format(time.RFC3339), err)
+		return 0, fmt.Errorf("lapse the %s claims last seen before %s: %w", kind, before.Format(time.RFC3339), err)
 	}
 	return int(n), nil
 }

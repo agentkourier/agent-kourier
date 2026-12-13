@@ -258,17 +258,17 @@ status:
 |---|---|---|
 | `spec.agentId` | One of `agentId`, `agent` and `agentRef` | The agent each new session runs, made in the workspace: `agent_` and then ASCII letters and digits, at most `128`<!--addon-limit:cma.id-length--> characters. |
 | `spec.agent` | One of `agentId`, `agent` and `agentRef` | The agent the add-on makes in the workspace and keeps as the field says ([Defined agents](#defined-agents)), in the structure of the Agents API's create request with its names in camelCase. Its fields are in [The agent definition](#the-agent-definition). |
-| `spec.agentRef` | One of `agentId`, `agent` and `agentRef` | An `Agent` of `managedagents.anthropic.m.agentkourier.dev` in the resource's namespace, by its `name`: a Kubernetes object name of at most `253`<!--addon-limit:cma.ref-name--> characters. The API server accepts it, and the add-on does not serve it yet: it refuses the resource with `IDNotAllowed`. |
+| `spec.agentRef` | One of `agentId`, `agent` and `agentRef` | An `Agent` of `managedagents.anthropic.m.agentkourier.dev` in the resource's namespace, by its `name`: a Kubernetes object name of at most `253`<!--addon-limit:cma.ref-name--> characters. Each new session runs the agent whose ID is the `Agent`'s external name, its annotation `crossplane.io/external-name` ([References](#references)). |
 | `spec.environmentId` | One of `environmentId` and `environmentRef` | The environment each new session runs in: `env_` and then letters and digits, at most 128 characters. |
-| `spec.environmentRef` | One of `environmentId` and `environmentRef` | An `Environment` of `managedagents.anthropic.m.agentkourier.dev`, by its `name`, a Kubernetes object name of at most 253 characters, and its `namespace`, of at most `63`<!--addon-limit:cma.ref-namespace--> characters, left out for the resource's own. The API server accepts it, and the add-on does not serve it yet: it refuses the resource with `IDNotAllowed`. |
+| `spec.environmentRef` | One of `environmentId` and `environmentRef` | An `Environment` of `managedagents.anthropic.m.agentkourier.dev`, by its `name`, a Kubernetes object name of at most 253 characters, and its `namespace`, of at most `63`<!--addon-limit:cma.ref-namespace--> characters, left out for the resource's own. Each new session runs in the environment whose ID is the `Environment`'s external name ([References](#references)). |
 | `spec.vaultIds` | No | The [vaults](#vaults) each new session is created with, in order: each `vlt_` and then letters and digits, at most 128 characters, none twice, at most `16`<!--addon-limit:cma.vault-ids--> of them. A writer replaces the list whole. |
 | `spec.callerTokenDigests` | Yes | The SHA-256 digests of the tokens that may call the agent ([Caller check](#caller-check)): each `sha256:` and then 64 lower-case hex digits, none twice, `1` to `4`<!--addon-limit:cma.caller-digests--> of them. |
 | `spec.turnLimits.maxListCost` | No | The US dollars of list cost each turn of the agent's sessions may spend ([Turn limits](#turn-limits)), as a string: from `0.01`<!--addon-limit:cma.turn-list-cost-min--> to `1000`<!--addon-limit:cma.turn-list-cost-max-->, with at most two decimal places, such as `"20"` or `"0.50"`: `"020"` and `".5"` are refused. Left out, a turn's spend has no bound. |
 | `spec.turnLimits.timeout` | No | How long each turn of the agent's sessions may run ([Turn limits](#turn-limits)), as a duration: from `1m`<!--addon-limit:cma.turn-timeout-min--> to `24h`<!--addon-limit:cma.turn-timeout-max-->. Left out, a turn's time has no bound. |
 | `status.url` | Written by the add-on | The agent's A2A URL, for the `url` of an `a2a` AgentBackend: `PUBLIC_URL` without its trailing `/a2a`, then `/a2a/agents/<namespace>/<name>`. Written once the agent is accepted, and removed when it is not. |
-| `status.agentId` | Written by the add-on | The agent the resource is served on: `spec.agentId`, or the agent the add-on made for `spec.agent`, once it has made one. Written once the agent is accepted, and removed when it is not. |
-| `status.environmentId` | Written by the add-on | The environment the resource is served in, `spec.environmentId`. Written once the agent is accepted, and removed when it is not. |
-| `status.agentVersion` | Written by the add-on | For a defined agent, the agent's version as the add-on's last write, or its last listing of the workspace, gave it. Absent for an agent the spec names. |
+| `status.agentId` | Written by the add-on | The agent the resource is served on: `spec.agentId`, the ID that `spec.agentRef` resolves to, or the agent the add-on made for `spec.agent`, once it has made one. Written once the agent is accepted, and removed when it is not. |
+| `status.environmentId` | Written by the add-on | The environment the resource is served in: `spec.environmentId`, or the ID that `spec.environmentRef` resolves to. Written once the agent is accepted, and removed when it is not. |
+| `status.agentVersion` | Written by the add-on | For a defined agent, the agent's version as the add-on's last write, or its last listing of the workspace, gave it. Absent for an agent the spec names or references. |
 | `status.conditions` | Written by the add-on | `Accepted`, `Ready` and, for a defined agent once it is accepted, `Synced`, each with the `observedGeneration` of the object it describes. |
 
 The CRD's schema refuses a create or update that breaks one of the rules above. The add-on checks the same rules again
@@ -305,9 +305,11 @@ A tool of any other `type`, `custom` included, is refused. The schema has no fie
 
 | Condition | Status | Reason | When |
 |---|---|---|---|
-| `Accepted` | `True` | `Accepted` | The spec is valid, the allowlist lets the namespace name each ID, and the agent holds a place. |
+| `Accepted` | `True` | `Accepted` | The spec is valid, the namespace may use each ID it names or references, and the agent holds a place. |
 | `Accepted` | `False` | `InvalidSpec` | The object does not decode, or breaks a rule of the spec above. The message names each field and its problem. |
-| `Accepted` | `False` | `IDNotAllowed` | The [allowlist](#the-allowlist) does not name the namespace, or does not let it name the ID in a field, or, for a defined agent, does not let it define agents or use its model or the host of an MCP server's URL. The message names the fields (`spec.agentId`, `spec.environmentId`, `spec.vaultIds[<i>]`, `spec.agent.model.id`, `spec.agent.mcpServers[<i>].url`) or says `define agents (spec.agent)`, never an ID, a model or a host. A defined agent needs no entry in `agentIds`. |
+| `Accepted` | `False` | `IDNotAllowed` | The [allowlist](#the-allowlist) does not name the namespace, or does not let it name the ID in a field, or, for a defined agent, does not let it define agents or use its model or the host of an MCP server's URL; or, for a reference, does not let it reference agents, or the `Environment` of another namespace. The message names the fields (`spec.agentId`, `spec.environmentId`, `spec.vaultIds[<i>]`, `spec.agent.model.id`, `spec.agent.mcpServers[<i>].url`, `spec.environmentRef`) or says `define agents (spec.agent)` or `use agent references (spec.agentRef)`, never an ID, a model or a host. A defined agent needs no entry in `agentIds`. |
+| `Accepted` | `False` | `IDClaimed` | The object that `spec.agentRef` or `spec.environmentRef` names carries an ID that the namespace does not hold: another namespace holds it, or several carry it and the add-on cannot tell which was the first ([References](#references)). The message names the field, and never the ID or who holds it. |
+| `Accepted` | `False` | `ReferenceNotReady` | `spec.agentRef` or `spec.environmentRef` gives no ID to serve: the provider's kind is not installed or cannot be read, or the object does not exist, is being deleted, has no external name of an ID's shape, or has not been `Ready` with the ID it has now. The message names the field, the object and the cause. |
 | `Accepted` | `False` | `AgentLimitReached` | Every place under `CMA_MAX_AGENTS` is held ([Places at the cap](#places-at-the-cap)). |
 | `Ready` | `True` | `Served` | The add-on serves the agent at `status.url`. |
 | `Ready` | `False` | `Pending` | Accepted, and the leader has not yet restored the agent's sessions, or, for a defined agent, not yet made its agent (the message then points at `Synced`). A restore that fails is tried again every `10s`<!--addon-limit:cma.retry-->, and the agent's path answers 404 until one succeeds. |
@@ -317,13 +319,16 @@ A tool of any other `type`, `custom` included, is refused. The schema has no fie
 | `Synced` | `False` | `AgentRefused` | A defined agent: the workspace refused the last write, with a 4xx other than 408, 409 and 429. The message is "The workspace refused the agent definition (HTTP <status>, <type>).", or without the type when the API's error type is not lower-case letters and `_`. It is tried again with the write back-off. Or the add-on could not make a request of the definition: "The add-on cannot write this agent definition.", tried again only for a new generation. |
 | `Synced` | `False` | `WorkspaceError` | A defined agent: the last write failed otherwise (no answer, a 5xx, 408, 409 or 429): "The workspace call failed; the add-on tries again." |
 
-`Synced` is written only for a defined agent that is accepted, and an agent the spec names never has it. A defined agent
-whose agent has a version keeps being served on it while `Synced` is `False`; one with no agent yet is not served.
+`Synced` is written only for a defined agent that is accepted, and an agent the spec names or references never has it. A
+defined agent whose agent has a version keeps being served on it while `Synced` is `False`; one with no agent yet is not
+served.
 
-An object is refused for the first of `InvalidSpec`, `IDNotAllowed` and `AgentLimitReached` that it meets, in that order.
+An object is refused for the first of `InvalidSpec`, `IDNotAllowed`, `IDClaimed`, `ReferenceNotReady` and
+`AgentLimitReached` that it meets, in that order.
 One object's refusal changes nothing for another.
 
-Each message is fixed text that the add-on composes and that names fields, never a value of the spec, cut to
+Each message is fixed text that the add-on composes and that names fields, and no value of the spec but the name and
+namespace of an object it references, cut to
 `1024`<!--addon-limit:cma.status-message-bytes--> bytes at a character boundary and marked with `…`. A team reads its
 agent's status in its own namespace and needs no access to the add-on's logs.
 
@@ -332,6 +337,54 @@ Only the leader writes status, with a server-side apply of the status subresourc
 `10s`<!--addon-limit:cma.status-gap--> per object. A write that fails is tried again with a growing wait
 ([Limits](limits.md#claude-managed-agents-add-on)). An object being deleted gets no status.
 
+### References
+
+`spec.agentRef` and `spec.environmentRef` name an `Agent` and an `Environment` of Crossplane's
+provider-claude-managed-agents, group `managedagents.anthropic.m.agentkourier.dev`, version `v1alpha1`. The add-on reads
+two things of each: its ID, the annotation `crossplane.io/external-name`, and its `Ready` condition. It never writes one.
+
+- **Which namespace holds an ID.** Whoever can write an object can write any ID into its annotation, so a reference is
+  served only on an ID that the resource's namespace holds. The leader gives an ID to the first namespace in which it
+  sees an object that is `Ready` with it, and keeps that in the add-on's store. From then on a reference to it from that
+  namespace is served whether or not the object is `Ready`, and one from another is refused with `IDClaimed`.
+- **When several carry an ID that none holds.** The add-on gives the ID to none of them, and refuses each reference to
+  it with `IDClaimed`, when it cannot tell which namespace was the first. That is so when several carry the ID on `Ready`
+  objects at the same reading. It is also so when several carry it, `Ready` or not, at the first reading after the
+  replica starts, after it starts to lead, after the add-on could not read or write the store, or after the kind's CRD
+  was gone. The store keeps no record of such a refusal, so the add-on cannot know then of an earlier one, or of which
+  object was `Ready` first. The refusal lasts while more than one namespace carries the ID.
+- **An ID written early by another namespace.** An object that carries another team's ID need not be `Ready` to have this
+  effect: if no namespace holds the ID yet at such a first reading, the team it belongs to is refused too. An ID that a
+  namespace already holds stays that namespace's.
+- **How the refusal of several ends.** The operator lists the ID in the `agentIds` or `environmentIds` of the namespace
+  it belongs to, which is then served on it. Or every other namespace lets go of the ID, by an object deleted or an
+  annotation changed: the one left holds it once its object is `Ready`.
+- **What the operator lists comes first.** An ID in an entry's `agentIds` or `environmentIds` is that namespace's, and is
+  refused to a namespace that does not list it, whatever the add-on saw. An `Environment` in another namespace is
+  served when `environmentRefs` names it, and needs no more.
+- **When an ID is free again.** Once nothing in its namespace has carried an ID for
+  `24h`<!--addon-limit:cma.claim-lapse-->, the leader lets it go, at most about an hour later. It lets nothing go while it
+  cannot read the kind, nor in the first `1h`<!--addon-limit:cma.claim-touch--> that it reads it.
+- **A new ID, or none.** An object whose external name changes to another ID moves the resource to it, a retirement
+  ([Changes while it is served](#changes-while-it-is-served)), once the namespace holds the new ID. Until then, and
+  while the object does not exist, is being deleted or has no ID, the resource is not served, which is a removal.
+  While the only cause is that the object has not been `Ready` with its new ID, the resource keeps its
+  [place](#places-at-the-cap).
+- **A reference that cannot be read.** A resource that is served, and whose spec changes to a reference that the add-on
+  cannot read (the API server denies the kind, does not answer or does not serve it, its objects are not all read yet,
+  or the store does not say who holds the ID), is refused and its path answers 404, but nothing is let go of: its
+  sessions and its place are kept, and its running turns go on. The reason is `ReferenceNotReady`, or `IDClaimed` when
+  the store cannot be read and its last reading shows that another namespace holds the ID, or that several carry it. Once
+  the reference is read the resource is served again, or refused for what was read, which is a removal. It is a removal
+  too when the allowlist no longer lets the namespace use what the resource was last served on: an ID it neither lists nor
+  the namespace holds, an `Environment` it no longer names in `environmentRefs`, a vault, or what its definition uses.
+- **Without the provider.** The add-on starts without the provider's CRDs, or the right to read them, and looks for them
+  every `1m`<!--addon-limit:cma.provider-probe-->. It starts to read a kind that appears, with no restart. When a CRD is
+  deleted, its references are refused with `ReferenceNotReady`.
+
+Every replica reads which namespace holds each ID from the store every `1m`<!--addon-limit:cma.claims-refresh-->. A read
+that fails keeps the last one.
+
 ### Places at the cap
 
 The add-on serves at most `CMA_MAX_AGENTS` agents, `100`<!--addon-limit:cma.max-agents--> by default, the single agent
@@ -339,6 +392,9 @@ included. The single agent takes the first place, and the accepted `ClaudeManage
 
 - **Places are kept.** An agent already served keeps its place. A free place goes to the oldest waiting agent, by
   `creationTimestamp`, then namespace and name. A change to one agent, or to the allowlist, never takes another's place.
+  An agent that is no longer accepted frees its place, unless its [reference](#references) cannot be read now, or names
+  an object that has not been `Ready` with the ID it has now: then it keeps the place, unserved, for as long as that
+  lasts and the same replica leads.
 - **Across restarts and takeovers.** An agent whose `Accepted` condition, as the leader last wrote it, is `True` holds
   its place. A replica that restarts, or a standby that takes over, goes by that condition, even one the last leader
   wrote before a later change, and by its own reading only for an agent with no condition written.
@@ -373,8 +429,8 @@ Every change below takes effect without a restart, and none of them cuts a runni
   with their tasks. A session that fails to archive is logged, and the removal does not try it again: it keeps its
   context in the store, for the upkeep once it has been idle for `SESSION_IDLE_TTL`, or for the next restart or takeover
   ([When the first reading is slow](#when-the-first-reading-is-slow) says when that one leaves it too).
-  An agent loses acceptance when an allowlist change drops its namespace or one of its IDs, or when its spec turns
-  invalid.
+  An agent loses acceptance when an allowlist change drops its namespace or one of its IDs, when its spec turns invalid,
+  or when its [reference](#references) gives no ID any more, unless that is only because the add-on cannot read it.
 - **A defined agent's definition.** The leader writes it to the same agent, which ends no session: each session keeps
   the version it was created on, and new sessions get the new one ([Defined agents](#defined-agents)).
 - **From `agentId` to `agent`, or back.** The agent the resource is served on changes, so this is a retirement, as a new
@@ -542,11 +598,11 @@ reads it from the file `CMA_ALLOWLIST_FILE` names, a JSON object of namespaces:
 ```
 
 - A `ClaudeManagedAgent` is accepted only when its namespace is a key and its `agentId`, its `environmentId` and every
-  one of its `vaultIds` are in that namespace's lists. Any namespace may create one; one the allowlist does not name
-  gets `IDNotAllowed`. There are no wildcards.
+  one of its `vaultIds`, as far as it names them, are in that namespace's lists. Any namespace may create one; one the
+  allowlist does not name gets `IDNotAllowed`. There are no wildcards.
 - A key is a namespace name. Each list is optional, names an ID once, and holds IDs of the shape and length a
-  `ClaudeManagedAgent` may name. The other keys allowed are `agentDefinitions`, and `agentReferences` and
-  `environmentRefs`, which the add-on checks but does not act on yet.
+  `ClaudeManagedAgent` may name. The other keys allowed are `agentDefinitions`, `agentReferences` and
+  `environmentRefs`.
 - **`agentDefinitions`** lets the namespace's `ClaudeManagedAgent`s define their agent (`spec.agent`); without it they may
   only name one. It has two keys, and no other:
     - `models`, required: the model IDs a defined agent may run on, `1` to `64`<!--addon-limit:cma.allowlist-models-->,
@@ -559,6 +615,12 @@ reads it from the file `CMA_ALLOWLIST_FILE` names, a JSON object of namespaces:
     A defined agent needs no entry in `agentIds`; its `environmentId` and `vaultIds` are checked against the namespace's
     lists as any other's. Taking `agentDefinitions`, a model or a host away stops serving the agents that need it, as
     any refusal does, and keeps their agents in the workspace ([Archiving: sweeps](#archiving-sweeps)).
+- **`agentReferences`** lets the namespace's `ClaudeManagedAgent`s reference an `Agent` of their own namespace
+  (`spec.agentRef`). It has the keys of `agentDefinitions`, with the same rules. The add-on does not hold a referenced
+  agent to its `models` and `mcpServerHosts` yet.
+- **`environmentRefs`** lists the `Environment`s of other namespaces, each by its `namespace` and `name`, that the
+  namespace's `ClaudeManagedAgent`s may reference (`spec.environmentRef`). One in their own namespace needs no entry, and
+  its ID must be one the namespace [holds](#references).
 - The add-on reads the file again every `5s`<!--addon-limit:cma.allowlist-reload-->. A mounted ConfigMap changes in
   place, so an edit needs no restart, but the kubelet updates the file only after a sync delay of its own, and the
   add-on's next read picks the change up after that. On the repository's kind tier the two took about a minute (67 to
@@ -667,6 +729,12 @@ and only then served: until then its path answers 404. Such a takeover leaves th
 - **Sessions the store never held.** A session that Claude Managed Agents lists for an owner not served, and that the
   store holds no context of, is not archived. A crash between creating a session and storing it leaves one, and so does
   a failed archive. This holds after a synced reading too.
+
+The same wait covers the [provider's kinds](#references), when a `ClaudeManagedAgent` references one. A resource whose
+reference cannot be read by then, or whose namespace's hold on an ID cannot be read from the store, keeps its sessions
+and, at the cap, its place: it is restored once it can be, and the takeover leaves the same things undone. A kind that
+the API server denies, or does not serve at `v1alpha1`, is not waited for, and counts as one that cannot be read; a CRD
+that is not installed does not.
 
 An API server that does not answer at start does not stop the add-on: it logs a WARN, and reads the
 `ClaudeManagedAgent`s once the API server answers.
@@ -820,14 +888,17 @@ chart's ClusterRole `<fullname>-cma-<namespace>` grants:
 - `list` and `watch` on `claudemanagedagents` in every namespace, for the informer every replica runs;
 - `patch` on `claudemanagedagents/status`, for the leader's status writes;
 - `get` on the CRD `claudemanagedagents.cma.agentkourier.dev`, by name, so that it can tell at start that the CRD is
-  missing, and read its UID, the install's tag on the [agents it defines](#defined-agents).
+  missing, and read its UID, the install's tag on the [agents it defines](#defined-agents);
+- `list` and `watch` on the `agents` and `environments` of `managedagents.anthropic.m.agentkourier.dev` in every
+  namespace, for the [references](#references), and `get` on their two CRDs, by name, to tell whether they are installed.
 
 It reads no Secret, in any namespace: a `ClaudeManagedAgent` holds digests, not tokens. With `rbac.create: false`, grant
 the same rules yourself.
 
 At start the add-on gets the CRD, lists one `ClaudeManagedAgent` and opens a watch, each within
 `10s`<!--addon-limit:cma.probe-timeout-->. A CRD that is not installed, or a call the API server denies, stops it with
-exit code 1 and an error that names the cause. Any other failure is logged at WARN, and the add-on starts.
+exit code 1 and an error that names the cause. Any other failure is logged at WARN, and the add-on starts. Neither holds
+for the provider's two kinds, whose absence or denial is logged and stops nothing.
 
 Turn managed agents on in one add-on per cluster. Two add-ons that read `ClaudeManagedAgent`s would both serve every
 one, under the same owners, and both write its status.
@@ -938,7 +1009,7 @@ ServiceMonitor of the add-on's own. The families without an `agent` label count 
 | `agentkourier_cma_uncapped_turns_total{agent}` | Counter | Turns that ran with no spend ceiling although their agent has `spec.turnLimits.maxListCost`, because their session has no budget ([Turn limits](#turn-limits)) |
 | `agentkourier_cma_agent_busy_total{agent}` | Counter | Messages answered busy (`-32004`) because their agent already ran `CMA_MAX_RUNNING_TURNS_PER_AGENT` turns |
 | `agentkourier_cma_agent_auth_refused_total{agent,reason}` | Counter | Requests a `ClaudeManagedAgent`'s check refused, by the agent whose path they reached, and by `missing` or `invalid`. Refusals at `/a2a` are counted only in `agentkourier_cma_auth_refused_total`. |
-| `agentkourier_cma_agents{state}` | Gauge | Agents by state: `served` (the single agent, and each `ClaudeManagedAgent` this replica routes to), `pending` (accepted, not yet restored by the leader, or, for a defined agent, whose agent it has not yet made), `invalid_spec`, `id_not_allowed` and `agent_limit_reached` (not accepted, for the reason its `Accepted` condition names) |
+| `agentkourier_cma_agents{state}` | Gauge | Agents by state: `served` (the single agent, and each `ClaudeManagedAgent` this replica routes to), `pending` (accepted, not yet restored by the leader, or, for a defined agent, whose agent it has not yet made), `invalid_spec`, `id_not_allowed`, `id_claimed`, `reference_not_ready` and `agent_limit_reached` (not accepted, for the reason its `Accepted` condition names) |
 | `agentkourier_cma_agent_writes_total{op,outcome}` | Counter | The leader's writes to the workspace's agents for the defined agents, by `op` (`create`, `update` or `archive`) and `outcome`: `ok`, `refused` (a 4xx other than 408, 409 and 429, a 404 to an update included) or `error` (any other failure, or a definition the add-on could not send) |
 | `agentkourier_cma_foreign_agents{state}` | Gauge | Agents of the workspace that carry the add-on's owner tag and another install's tag, or none, as the leader's last listing found them; one state, `orphaned`. The add-on never writes or archives them ([Archiving: sweeps](#archiving-sweeps)). |
 | `agentkourier_cma_message_replays_total` | Counter | Resent messages that joined their first send's task |
