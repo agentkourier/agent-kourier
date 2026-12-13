@@ -224,7 +224,7 @@ func TestServedAgentsKeepTheirPlaces(t *testing.T) {
 	older := object("team-a", "older", t0, spec("agent_a1", "env_a"))
 	newer := object("team-a", "newer", t0.Add(time.Hour), spec("agent_a1", "env_a"))
 	newest := object("team-a", "newest", t0.Add(2*time.Hour), spec("agent_a1", "env_a"))
-	holding := map[string]types.UID{"team-a/newer": newer.GetUID(), "team-a/newest": newest.GetUID()}
+	holding := map[string]seat{"team-a/newer": {uid: newer.GetUID()}, "team-a/newest": {uid: newest.GetUID()}}
 	sel := selectServed([]*unstructured.Unstructured{older, newer, newest}, allow, references{}, false, 2, holding)
 	if _, ok := sel.served["team-a/older"]; ok || sel.verdicts["team-a/older"].reason != ReasonAgentLimitReached {
 		t.Fatalf("the older agent accepted later = %q, want it to wait with AgentLimitReached", sel.verdicts["team-a/older"].reason)
@@ -235,7 +235,7 @@ func TestServedAgentsKeepTheirPlaces(t *testing.T) {
 		}
 	}
 	// A place held under another uid is not held: the object was re-made.
-	holding["team-a/newest"] = "uid-of-an-earlier-object"
+	holding["team-a/newest"] = seat{uid: "uid-of-an-earlier-object"}
 	if sel := selectServed([]*unstructured.Unstructured{older, newer, newest}, allow, references{}, false, 2, holding); sel.verdicts["team-a/newest"].reason != ReasonAgentLimitReached {
 		t.Fatalf("a re-made agent kept its predecessor's place: %q", sel.verdicts["team-a/newest"].reason)
 	}
@@ -256,9 +256,9 @@ func TestALoweredLimitKeepsTheOldestHolders(t *testing.T) {
 	oldest := object("team-a", "z-oldest", t0.Add(time.Hour), spec("agent_a1", "env_a"))
 	middle := object("team-a", "y-middle", t0.Add(2*time.Hour), spec("agent_a1", "env_a"))
 	newest := object("team-a", "b-newest", t0.Add(3*time.Hour), spec("agent_a1", "env_a"))
-	holding := map[string]types.UID{}
+	holding := map[string]seat{}
 	for _, o := range []*unstructured.Unstructured{oldest, middle, newest} {
-		holding["team-a/"+o.GetName()] = o.GetUID()
+		holding["team-a/"+o.GetName()] = seat{uid: o.GetUID()}
 	}
 	sel := selectServed([]*unstructured.Unstructured{newest, waiting, middle, oldest}, allow, references{}, false, 2, holding)
 	if got := slices.Sorted(maps.Keys(sel.served)); !slices.Equal(got, []string{"team-a/y-middle", "team-a/z-oldest"}) {
@@ -277,7 +277,7 @@ func TestADeletedObjectIsGone(t *testing.T) {
 	now := metav1.NewTime(t0.Add(time.Minute))
 	obj.SetDeletionTimestamp(&now)
 	sel := selectServed([]*unstructured.Unstructured{obj}, allowlist(t, teamAAllowlist).Current(), references{}, false, 100,
-		map[string]types.UID{"team-a/one": obj.GetUID()})
+		map[string]seat{"team-a/one": {uid: obj.GetUID()}})
 	if _, ok := sel.served["team-a/one"]; ok {
 		t.Fatal("an object being deleted is served")
 	}

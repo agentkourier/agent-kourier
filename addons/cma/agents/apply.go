@@ -416,11 +416,12 @@ func (m *Manager) waitRead(ctx context.Context, check *checker) bool {
 }
 
 // survey has check read what the served set needs read, as the takeover's first pass would make the set, and applies
-// nothing. It reports whether a first read had yet to end, and so whether the set may differ once it has.
+// nothing. It reports whether a first read had yet to end when it looked, and so whether the set may differ once it has.
 func (m *Manager) survey(check *checker) bool {
 	objs, refs := m.watch.list(), m.observe(check)
 	sel := selectServed(objs, m.opts.Allowlist.Current(), refs, m.opts.Legacy, m.opts.MaxAgents, m.holding(objs, false))
-	return check.want(sel.reads, sel.again)
+	check.want(sel.reads, sel.again)
+	return sel.unread(refs.findings)
 }
 
 // do hands f to the loop, and reports whether the loop took it before ctx or the Manager ended.
@@ -645,12 +646,15 @@ func (m *Manager) reads(sel selection) map[string]bool {
 	return sel.reads
 }
 
-// holding are the objects of objs that hold a place in the served set, by key and uid. A place is the object's (its
-// uid's), whatever its spec has turned into since: a new spec is decided as any is, and an object refused frees its
-// place. So an Accepted condition that describes an older generation counts as one that describes the current one: the
-// leader that wrote it kept the object's place across the change, as long as it stayed accepted. An object refused only
-// since its references, or the agent behind one, cannot be read, or give an ID that is not Ready yet, keeps the place it
-// held (verdict.placed), for as long as this replica leads.
+// holding are the objects of objs that hold a place in the served set, or wait for a reference in what may have been
+// one (seat.waiting), by key. A place is the object's (its uid's), whatever its spec has turned into since: a new spec
+// is decided as any is, and an object refused frees its place. So an Accepted condition that describes an older
+// generation counts as one that describes the current one: the leader that wrote it kept the object's place across the
+// change, as long as it stayed accepted. An object refused only since its references, or the agent behind one, cannot
+// be read, or give an ID that is not Ready yet, keeps the place it held (verdict.placed), for as long as this replica
+// leads. A condition cannot say that: ReferenceNotReady is written for an object with a place and for one without. So
+// the next leader takes such an object for one that waits, and gives it a place before any that holds none
+// (selectServed).
 //
 // Two sources say who holds a place: this replica's last selection, and the Accepted condition the leader wrote, True
 // for an object it served. The leader (leading) goes by its own selection first, which is the newest, and by the
@@ -660,28 +664,27 @@ func (m *Manager) reads(sel selection) map[string]bool {
 // than the leader did, and the takeover, whose first pass runs before the lead begins, must keep the leader's. The
 // window left is a condition not written yet, or a stale one: a leader writes a change at most every status gap, and a
 // standby that takes over before it lands decides that object by its own selection, or a stale condition.
-func (m *Manager) holding(objs []*unstructured.Unstructured, leading bool) map[string]types.UID {
+func (m *Manager) holding(objs []*unstructured.Unstructured, leading bool) map[string]seat {
 	var last map[string]verdict
 	if s := m.snap.Load(); s != nil {
 		last = s.verdicts
 	}
-	out := map[string]types.UID{}
+	out := map[string]seat{}
 	for _, obj := range objs {
 		key, uid := obj.GetNamespace()+"/"+obj.GetName(), obj.GetUID()
 		v, decided := last[key]
 		decided = decided && v.uid == uid
 		c, written := byType(currentStatus(obj).conditions)[ConditionAccepted]
-		var held bool
 		switch {
-		case written && !leading:
-			held = c.Status == metav1.ConditionTrue
-		case decided:
-			held = v.reason == "" || v.placed
-		case written:
-			held = c.Status == metav1.ConditionTrue
-		}
-		if held {
-			out[key] = uid
+		case decided && (leading || !written):
+			if v.reason == "" || v.placed {
+				out[key] = seat{uid: uid}
+			}
+		case !written:
+		case c.Status == metav1.ConditionTrue:
+			out[key] = seat{uid: uid}
+		case c.Reason == ReasonReferenceNotReady:
+			out[key] = seat{uid: uid, waiting: true}
 		}
 	}
 	return out
