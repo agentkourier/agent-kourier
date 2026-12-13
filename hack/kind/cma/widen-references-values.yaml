@@ -1,0 +1,9 @@
+# Overlay on values.yaml and allow-team-b-values.yaml (hack/kind/cma/run.sh step 15): the platform team lets the agents that
+# team-a references run on a second model. Helm replaces the list.
+addons:
+  cma:
+    managedAgents:
+      allowlist:
+        team-a:
+          agentReferences:
+            models: [claude-kind-model, claude-kind-large]
