@@ -700,8 +700,8 @@ addons:
           ownEnvironmentRefs: true
 ```
 
-Left out, or `false`, the add-on refuses a reference to an `Environment` of `team-a`, also when `environmentIds` lists the
-ID behind it. Set it only where you accept what it leaves open: a team that has it, and that may write `Environment`
+Left out, or `false`, the add-on refuses `team-a`'s references to the `Environment`s of its own namespace, also when
+`environmentIds` lists the ID behind one. Set it only where you accept what it leaves open: a team that has it, and that may write `Environment`
 objects, can run its agents in any environment of the workspace whose ID no namespace holds and the allowlist does not
 list. To keep an environment to one team, list its ID in that team's `environmentIds`.
 

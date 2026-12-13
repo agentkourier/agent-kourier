@@ -22,7 +22,7 @@ It serves two kinds of agent:
   `agentDefinitions` says which namespaces may define agents, with which models and MCP server hosts. The environment is
   an ID (`environmentId`) or a reference to an `Environment` of the same provider (`environmentRef`): one of another
   namespace that the allowlist's `environmentRefs` names, or, where `ownEnvironmentRefs` is `true`, one of the resource's
-  own, on an ID that the namespace claims.
+  own, on an ID that the namespace claims or that its `environmentIds` lists.
 - **The single agent** (`addons.cma.agentId` and `environmentId`), served at `/a2a` behind the token in
   `addons.cma.auth.tokenSecret`. It is deprecated: it still works, the add-on logs a WARN at start and the chart prints a
   note, and it will be removed no earlier than two minor releases after the release that deprecated it.
