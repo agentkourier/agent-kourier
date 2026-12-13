@@ -140,6 +140,34 @@ func TestEntriesAreLinearInTheirWindow(t *testing.T) {
 	}
 }
 
+// TestBlockScalarEndIsLinear times the search for a block scalar's end by itself, once for each header of a text of them. Through the
+// entries it takes a few milliseconds, which quadraticFloor passes whatever the ratio, and under the race detector the rest of the
+// entry's work hides it in the ratio, so a search that reads to the end of the text for each header fails here and not there.
+func TestBlockScalarEndIsLinear(t *testing.T) {
+	if testing.Short() {
+		t.Skip("timing")
+	}
+	const (
+		unit    = "password: |\n  日本語日本語\n" // not ASCII: its characters cost more to count
+		header  = len("password: ")         // where a unit's "|" is
+		repeats = 50                        // takes a quadratic search well over quadraticFloor
+	)
+	small, large, verdict := timeWindows(cpuTimeOf(func(n int) {
+		s := strings.Repeat(unit, n/len(unit))
+		for range repeats {
+			for at := header; at < len(s); at += len(unit) {
+				if got, want := blockScalarEnd(s, at, at+1), at-header+len(unit)-1; got != want {
+					t.Fatalf("the scalar whose header is at %d ends at %d, want %d", at, got, want)
+				}
+			}
+		}
+	}))
+	t.Logf("%v at %d, %v at %d, %.1f times", small, smallWindow, large, largeWindow, float64(large)/float64(small))
+	if verdict != "" {
+		t.Errorf("%v at %d bytes and %v at %d: %s", small, smallWindow, large, largeWindow, verdict)
+	}
+}
+
 // TestWindowsVerdict holds the verdict to fixed times, so that no machine's speed has a part in it: which pairs are a linear path's and
 // which a quadratic one's, with each window slowed as a loaded machine slows it, and which pairs are measured again.
 func TestWindowsVerdict(t *testing.T) {
