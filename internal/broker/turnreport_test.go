@@ -218,6 +218,8 @@ func TestAReportSaysHowATurnWithNoTextEnded(t *testing.T) {
 			"The agent's task failed."},
 		{"an agent that could not be reached", session.TurnUnreachable, "", session.NoticeFailed, "the agent could not be reached",
 			"This request failed, and I won't try it again. the agent could not be reached"},
+		{"an agent that answered with an error", session.TurnAgentError, "", session.NoticeFailed, "the agent answered with an error",
+			"This request failed, and I won't try it again. the agent answered with an error"},
 		{"a task presumed wedged", session.TurnWedged, "", session.NoticeWedged, "", "The task ran for too long without progress, so I cancelled it."},
 		{"a session the agent lost", session.TurnSessionGone, "", session.NoticeSessionGone, "",
 			"The agent no longer has this conversation, so it has lost its memory of it. Your next message starts a fresh one."},

@@ -41,7 +41,7 @@ func TestAProtocolErrorBeforeATaskIsNamedIsNotSentAgainWhenTheListCannotBeRead(t
 		case 1:
 			return turn(h, n, a2a.TaskStateCompleted) // turn 1 gives the session a context
 		case 2:
-			return fmt.Errorf("send message: %w", a2a.ErrInternalError) // what Agent.Send returns for a -32603 before any event
+			return errAnswered
 		}
 		return turn(h, n, a2a.TaskStateCompleted)
 	}
@@ -55,9 +55,8 @@ func TestAProtocolErrorBeforeATaskIsNamedIsNotSentAgainWhenTheListCannotBeRead(t
 	if _, err := f.submit(inbound("2")); err != nil {
 		t.Fatal(err)
 	}
-	testutil.Eventually(t, "the second send", func() bool { return sends.Load() == 2 })
-	f.retired(t)                                      // the runner retires on the error, with the turn queued
-	if _, err := f.submit(inbound("3")); err != nil { // a later message wakes the queue, where "2" is still the head
+	testutil.Eventually(t, "the notice", func() bool { return len(sink.noticesOf(NoticeFailed)) == 1 }) // with nothing to wake the runner
+	if _, err := f.submit(inbound("3")); err != nil {
 		t.Fatal(err)
 	}
 	waitFinal(t, sink) // "3", sent after "2" failed

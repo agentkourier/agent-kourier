@@ -11,6 +11,7 @@ import (
 	"github.com/agentkourier/agent-kourier/internal/agent"
 	"github.com/agentkourier/agent-kourier/internal/audit"
 	"github.com/agentkourier/agent-kourier/internal/dialect"
+	"github.com/agentkourier/agent-kourier/internal/store"
 )
 
 // lookupIncompleteDetail is what the thread is told when the turn was not sent, because the agent's list of tasks could not be read in
@@ -28,6 +29,16 @@ func (m *Manager) unverified(t *tstate, cause error) (outcome, error) {
 	m.audit(t, audit.Call{Op: audit.OpFindTask, ContextID: t.sess.ContextID, MessageID: t.r.ID, Err: cause})
 	return m.fail(t, TurnLookupIncomplete, lookupIncompleteDetail, cause)
 }
+
+// agentErrorDetail is what the thread is told when the turn is given up on and the agent could be reached, but answered with a JSON-RPC error.
+// The agent's own words are not shown, for they may quote a credential or what the model said.
+const agentErrorDetail = "the agent answered with an error"
+
+// maxAnsweredSends is how many sends of one turn the agent may answer with an error before it names a task: the last of them fails the turn.
+// Such an agent may have run the turn and then failed, and it answers at once, so SendGiveUp would let the turn run many times. The count is
+// the turn's: what came between, a busy answer or a lost stream, does not start it over, and it holds for a turn that SendGiveUp does not end
+// (convo.patient). It is in memory, so a restart starts it over.
+const maxAnsweredSends = 3
 
 // unsent handles a send that failed before the agent named a task, by what the error says
 // about how far the message got (see the agent package's errors).
@@ -69,11 +80,6 @@ func (m *Manager) unsent(t *tstate, err error) (outcome, error) {
 		// same message again, so a resend gets nowhere, and each one would make it run the message once more. No task is
 		// named, so none can be cancelled.
 		return m.fail(t, TurnResponseTooLarge, tooLargeDetail, err)
-	case errors.Is(err, agent.ErrOutcomeUnknown): // the agent may have taken it: looked up before any resend
-		m.mu.Lock()
-		m.attempted[t.key] = attempt{id: t.r.ID, unknown: true}
-		m.mu.Unlock()
-		return m.retry(t, err)
 	case errors.Is(err, agent.ErrNotSent): // nothing left, so nothing new to look up: safe to retry
 		m.mu.Lock()
 		if !m.attempted[t.key].unknown { // but an earlier unknown outcome still needs its lookup
@@ -82,13 +88,24 @@ func (m *Manager) unsent(t *tstate, err error) (outcome, error) {
 		m.mu.Unlock()
 		return m.retry(t, err)
 	}
-	// Any other failure before a task was named, a JSON-RPC error that is not busy such as -32603 among them, says nothing of whether the
-	// agent took the message: it may have started the task and failed on its way back. The outcome is unknown, so that a lookup that cannot be
-	// answered fails the turn and does not send it again.
+	// The agent may have taken it: looked up before any resend. That is agent.ErrOutcomeUnknown, and any other failure before a task was
+	// named, a JSON-RPC error that is not busy such as -32603 among them: it says nothing of whether the agent took the message, which may have
+	// started the task and failed on its way back. A lookup that cannot be answered then fails the turn and does not send it again.
 	m.mu.Lock()
-	m.attempted[t.key] = attempt{id: t.r.ID, unknown: true}
+	a := m.attempted[t.key]
+	a.id, a.unknown = t.r.ID, true
+	if !t.found && answered(err) {
+		a.errored++
+	}
+	m.attempted[t.key] = a
 	m.mu.Unlock()
-	return ended, fmt.Errorf("send turn %s: %w", t.r.ID, err)
+	return m.retry(t, err)
+}
+
+// answered reports whether err is a JSON-RPC error that the agent answered with, so that the agent was reached.
+func answered(err error) bool {
+	var rpc *a2a.Error
+	return errors.As(err, &rpc)
 }
 
 // waitNoticeAfter is how long the head turn may get -32004, busy or not ready, before the thread is told it waits.
@@ -112,22 +129,36 @@ func (m *Manager) waiting(t *tstate, kind NoticeKind) {
 	}
 }
 
-// retry waits and tries the head turn again. It gives up, failing the turn, after SendGiveUp of
-// failures, unless the turn is one never to give up on. The first failure is retried silently, for the
+// retry waits and tries the head turn again. It gives up, failing the turn, when maxAnsweredSends of its sends were answered with an
+// error, and after SendGiveUp of failures, unless the turn is one never to give up on. The first failure is retried silently, for the
 // first call of a new pod can fail where the next one works; when the second fails too, it tells the
 // thread, once for the run of trouble (spec 11). The count is in memory, so a restart starts it over:
-// at most one more silent retry, and a notice named after the turn, which the sink posts once.
+// at most one more silent retry, and a notice named after the turn, which the sink posts once. What the thread is told, and the
+// outcome of a turn given up on, say whether the last failure was the agent's answer or a failure to reach it.
 func (m *Manager) retry(t *tstate, err error) (outcome, error) {
+	if m.ctx.Err() != nil { // a shutdown cut the connect, the send or the lookup: the turn stays queued for the next process, and nobody is told
+		return ended, fmt.Errorf("send turn %s: %w", t.r.ID, err)
+	}
 	c := t.c
 	if c.since.IsZero() {
 		c.since = m.cfg.Now()
 	}
-	if !c.patient && m.cfg.Now().Sub(c.since) >= m.cfg.SendGiveUp {
+	m.mu.Lock()
+	errored := m.attempted[t.key].errored
+	m.mu.Unlock()
+	if errored >= maxAnsweredSends || !c.patient && m.cfg.Now().Sub(c.since) >= m.cfg.SendGiveUp {
+		if answered(err) {
+			return m.fail(t, TurnAgentError, agentErrorDetail, err)
+		}
 		return m.fail(t, TurnUnreachable, "the agent could not be reached", err)
 	}
 	c.tries++
 	if c.unreached++; c.unreached == 2 {
-		m.notice(t, NoticeRetrying, "")
+		kind := NoticeRetrying
+		if answered(err) {
+			kind = NoticeRetryingAfterError
+		}
+		m.notice(t, kind, "")
 	}
 	return blocked, fmt.Errorf("send turn %s: %w", t.r.ID, err)
 }
@@ -140,9 +171,7 @@ func (m *Manager) duplicates(t *tstate, holders []a2a.TaskID) {
 }
 
 // fail ends the turn without a task: it is not sent again, the thread is told why, and the
-// queue goes on. If marking the turn delivered fails, the turn stays queued and the next attempt
-// is a real second call, with its own audit row: bounded, and never silent. class is what kind of
-// failure it was, for the end line of the turn.
+// queue goes on. class is what kind of failure it was, for the end line of the turn.
 func (m *Manager) fail(t *tstate, class TurnOutcome, why string, cause error) (outcome, error) {
 	m.drives(t.c, "") // it stops driving before it says so: a Stop that answers the notice must not find it driving
 	t.c.settle()
@@ -156,10 +185,24 @@ func (m *Manager) fail(t *tstate, class TurnOutcome, why string, cause error) (o
 		m.notice(t, NoticeFailed, why)
 	}
 	m.cfg.Logger.Warn("session turn failed", "key", t.key, "binding", t.sess.Binding, "message", t.r.ID, "reason", why, "error", cause)
-	m.report(t, class) // before the mark: a mark that fails leaves the turn for another attempt, and must not leave it unreported
-	if err := m.cfg.Store.MarkReplyDelivered(context.WithoutCancel(m.ctx), t.r.ID, m.cfg.Now()); err != nil {
-		return ended, err
+	m.report(t, class) // before the mark: a process that stops before the mark is made must not leave the turn unreported
+	return m.drop(t, class)
+}
+
+// drop marks the turn t delivered, which takes it out of the queue, for a turn that ended as class without the agent taking it (fail, or a
+// Binding that left the config): the thread was told so. Delivered_at on its row means dropped, not sent: recovery and audit readers must not
+// take it for a turn the agent received. A mark that fails is tried again after a backoff, with no end, and nothing else is: the turn is
+// neither sent nor told again. A process that stops before the mark is made leaves the turn to the next one, which sends it. A task
+// that a restart found may have no row to mark.
+func (m *Manager) drop(t *tstate, class TurnOutcome) (outcome, error) {
+	c := t.c
+	if err := m.cfg.Store.MarkReplyDelivered(context.WithoutCancel(m.ctx), t.r.ID, m.cfg.Now()); err != nil && !errors.Is(err, store.ErrNotFound) {
+		c.over = &overTurn{t: t, class: class}
+		c.tries++
+		return blocked, fmt.Errorf("mark turn %s delivered: %w", t.r.ID, err)
 	}
+	c.over = nil
 	m.finish(t, class)
+	m.endHanded(t)
 	return ended, nil
 }

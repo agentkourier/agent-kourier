@@ -1875,6 +1875,8 @@ An ordinary upgrade: no values key, metric or label is removed or renamed, and A
   serves every other resource, and refuses those with `ReferenceNotReady`. It also logs a warning for each of the two kinds,
   whether or not the provider is installed. It finds the rights within a minute once they are granted, with no restart.
 - **An agent with declared people is told its mention cap** in the first prompt of each new session. Nothing to do.
+- **An alert on the outcome `unreachable`** of `agentkourier_turn_outcomes_total` needs `agent_error` beside it, to see the turns
+  given up on because the agent answered with an error.
 
 ### Roll back from the release with turn reports and turn limits
 
