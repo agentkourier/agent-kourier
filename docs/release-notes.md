@@ -6,8 +6,9 @@ What changed in each release, newest first, and what you must do about it. The s
 ## Version 0.13.0
 
 A webhook Binding can report how each of its turns ended to a Slack channel. On the experimental Claude Managed Agents
-add-on, a `ClaudeManagedAgent` can limit what each turn spends and how long it runs. Agent Kourier and the add-ons move to
-Go 1.27.5, which fixes six vulnerabilities in Go's standard library that Go 1.27.4 has. The Binding CRD gains a field;
+add-on, a `ClaudeManagedAgent` can limit what each turn spends and how long it runs, and can reference an agent and an
+environment that Crossplane declares instead of naming their IDs. Agent Kourier and the add-ons move to Go 1.27.5, which
+fixes six vulnerabilities in Go's standard library that Go 1.27.4 has. The Binding CRD gains a field;
 Agent Kourier's database schema and its metrics are 0.12.0's, and the Claude Managed Agents add-on migrates its own
 database. The AX add-on still builds on AX v0.4.0-rc.2.
 [Upgrade to the release with turn reports and turn limits](how-to/upgrade.md#upgrade-to-the-release-with-turn-reports-and-turn-limits)
@@ -17,7 +18,8 @@ has the upgrade and the way back.
 
 - **None.** No value, metric, label or CRD field is removed or renamed. The Binding CRD gains an optional field, and the
   `ClaudeManagedAgent` CRD, which the chart renders with managed agents on, gains several: if you apply the CRDs yourself,
-  apply them again.
+  apply them again. With `rbac.create: false`, the Claude Managed Agents add-on needs more rights before it can serve a
+  reference.
 
 ### Report each webhook turn's ending to Slack
 
@@ -63,6 +65,28 @@ has the upgrade and the way back.
   sandbox command that did not return, or a session that did not resume after one.
 - **Not for the single agent.** The deprecated agent of `addons.cma.agentId` has no turn limits.
 
+### Claude Managed Agents: reference agents that Crossplane declares (experimental)
+
+- **What it does.** `spec.agentRef` of a `ClaudeManagedAgent` names an `Agent`, and `spec.environmentRef` an `Environment`, of
+  the Crossplane provider
+  [provider-claude-managed-agents](https://github.com/agentkourier/provider-claude-managed-agents). The add-on serves the
+  resource on the ID in that object's external name, and follows the ID when it changes, so nobody copies IDs. A resource
+  names exactly one of `agentId`, `agent` and `agentRef`, and exactly one of `environmentId` and `environmentRef`
+  ([Reference agents that Crossplane declares](how-to/connect-claude-managed-agents.md#reference-agents-that-crossplane-declares)).
+- **The provider is optional.** The add-on starts without it, looks for its two CRDs every minute, and needs no restart once
+  they appear.
+- **The operator allows it.** `agentReferences` in a namespace's allowlist entry lets it use `agentRef`, and lists the models
+  and the MCP server hosts that such an agent may use. The add-on reads the agent in the workspace before it serves it, and
+  again every 5 minutes. An agent with a `multiagent` setting also needs its ID in `agentIds`. `environmentRefs` lets a
+  namespace use an `Environment` of another namespace; one of its own needs no key.
+- **One namespace holds an ID.** The first in which the add-on sees an ID on a `Ready` object holds it, and a reference from
+  another is refused with `IDClaimed`. One that gives no ID the add-on can serve yet is refused with `ReferenceNotReady`.
+- **What it does not protect.** Whoever may create the provider's objects with a `ClusterProviderConfig` can change any agent
+  in that workspace, the provider's README says. The add-on decides only what it serves
+  ([Let the team reference](how-to/connect-claude-managed-agents.md#2-let-the-team-reference)).
+- **Metrics.** `agentkourier_cma_agents` gains the states `id_claimed` and `reference_not_ready`, and the duration of calls to the
+  Managed Agents API gains the operation `get_agent`.
+
 ### Other changes
 
 - **The agent is told how many people a turn may mention.** The prompt that gives an agent the names in `chat.mentions` now
@@ -71,9 +95,6 @@ has the upgrade and the way back.
 - **The Claude Managed Agents add-on ignores what a session says before it takes a turn's message**, apart from an error or
   the session's end, so a late event of an earlier turn neither ends the next one nor leads its reply.
 - **A `ClaudeManagedAgent` reports its environment** in `status.environmentId`.
-- **Fields for agents and environments declared elsewhere are accepted and do nothing yet.** The `ClaudeManagedAgent` CRD takes
-  `spec.agentRef` and `spec.environmentRef`, and the allowlist the keys `agentReferences` and `environmentRefs`. The add-on
-  does not serve a resource that uses one: it refuses it with `IDNotAllowed`. Keep `environmentId`, and `agentId` or `agent`.
 
 ### Dependencies
 

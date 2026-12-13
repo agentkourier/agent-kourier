@@ -1860,12 +1860,16 @@ An ordinary upgrade: no values key, metric or label is removed or renamed, and A
   `crds.install` is true, or unset on `config.source: crds`. If you apply the CRDs yourself, apply
   `charts/agent-kourier/files/crds` again. Until you do, the API server does not know the field, the broker logs a warning,
   `the schema hash of a CRD is not the one this broker was built with`, and `agentkourier_crd_schema_state` says the same.
-- **With managed agents on, the `ClaudeManagedAgent` CRD gains `turnLimits`** and other optional fields, and `environmentId`
-  is no longer marked required on its own: each resource names exactly one of `environmentId` and `environmentRef`. Every
+- **With managed agents on, the `ClaudeManagedAgent` CRD gains `turnLimits`, `agentRef` and `environmentRef`**, and
+  `environmentId` is no longer required on its own: each resource names exactly one of it and `environmentRef`. Every
   resource you have stays valid. The chart applies this CRD with the release, whatever `config.source` is, unless
   `crds.install` is `false`. If you apply it yourself, apply `charts/agent-kourier/files/addons/cma/crds` again.
-- **The Claude Managed Agents add-on migrates its own database** at its first start: it adds `id_claims`, which nothing uses
-  yet, and `cma_schema_migrations`, which records the migration.
+- **The Claude Managed Agents add-on migrates its own database** at its first start: it adds `id_claims`, which says
+  which namespace holds an ID that a reference gives, and `cma_schema_migrations`, which records the migration.
+- **With managed agents on, the add-on's ClusterRole gains rights**: `list` and `watch` on `agents` and `environments` of
+  `managedagents.anthropic.m.agentkourier.dev`, and `get` on those two CRDs by name. The chart grants them. With
+  `rbac.create: false`, grant them yourself before a resource uses `agentRef` or `environmentRef`: without them the add-on
+  serves every other resource, and refuses those with `ReferenceNotReady`.
 - **An agent with declared people is told its mention cap** in the first prompt of each new session. Nothing to do.
 
 ### Roll back from the release with turn reports and turn limits
@@ -1877,7 +1881,11 @@ An ordinary upgrade: no values key, metric or label is removed or renamed, and A
   new session, without the old one's history. Claude Managed Agents takes a budget only when a session is created, so after
   a later upgrade a session whose budget was removed runs without a spend ceiling until it is archived.
 - **Turn limits stop.** 0.12.0 does not read `turnLimits`: it serves the agent without them, and no turn has a time limit.
-- **Take `agentReferences` and `environmentRefs` out of the allowlist**, if you set them. The values schema of 0.12.0 refuses
-  them, so the chart does not render.
+- **Name the IDs again**, if a `ClaudeManagedAgent` uses `agentRef` or `environmentRef`. 0.12.0 does not know them: it refuses
+  the resource with `InvalidSpec`, and archives its sessions. While this release still runs, list the IDs in the
+  namespace's `agentIds` and `environmentIds`, and set `agentId` and `environmentId` in place of the references, to the IDs
+  that the resource's status shows. A move to the same IDs ends no session.
+- **Then take `agentReferences` and `environmentRefs` out of the allowlist**, if you set them. The values schema of 0.12.0
+  refuses them, so the chart does not render.
 - **Reports stop.** 0.12.0 does not read `chat.report`, and serves the Binding without it.
 - **The databases need nothing.** The add-on of 0.12.0 opens the database this release has written.
