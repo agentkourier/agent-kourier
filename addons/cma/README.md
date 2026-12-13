@@ -146,7 +146,12 @@ Managed Agents API, and spends nothing: two teams' `ClaudeManagedAgent`s under a
 token refused at the other's path, a `helm upgrade` that allows the second team with no restart of the add-on, an agent
 defined in its resource (made, tagged, served, its prompt changed to a second version, and, once deleted, archived in the
 fake only after the 60-second sweep gap, so the run takes a minute more), a delete, and the API types' validation table
-and corpus sent to the API server, where Go and the CRD's schema must agree. It needs
-Docker, kind, kubectl, Helm 4 and Go, and leaves the cluster up; `make e2e-cma-down` deletes it. `hack/kind/cma/run.sh`
+and corpus sent to the API server, where Go and the CRD's schema must agree. It then runs
+[references](../../docs/reference/claude-managed-agents.md#references) against the CRDs of Crossplane's
+provider-claude-managed-agents (copies of its v0.1.0 in `hack/kind/cma/provider-crds`), with no provider: the script
+writes the provider's objects itself. It covers the CRDs installed and deleted while the add-on runs, an external name
+that changes, an ID that another namespace holds, before and after a restart, a model the allowlist does not list until a
+`helm upgrade`, and a restart without the right to read the provider's kinds, which archives no session. It needs
+Docker, kind, kubectl, Helm 4, Go and jq, and leaves the cluster up; `make e2e-cma-down` deletes it. `hack/kind/cma/run.sh`
 lists the steps. CI does not run it.
 
