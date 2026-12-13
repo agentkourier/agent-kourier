@@ -5,14 +5,15 @@ The Claude Managed Agents add-on is an A2A server in front of agents in Claude M
 A2A agent of its own, at `/a2a/agents/<namespace>/<name>`. It can also serve one agent named in its settings at `/a2a`,
 the single agent, which is deprecated. Agent Kourier reaches each agent through an AgentBackend with the `a2a` dialect.
 The add-on turns each A2A turn into a turn of a session of that agent, through the Anthropic API. A `ClaudeManagedAgent`
-names an agent made in the Claude console, or defines one, which the add-on makes, keeps and archives in the workspace
-([Defined agents](#defined-agents)).
+names an agent made in the Claude console, defines one, which the add-on makes, keeps and archives in the workspace
+([Defined agents](#defined-agents)), or references one that Crossplane declares ([References](#references)).
 
 It is experimental: the single agent was tested against a self-hosted environment with a Haiku agent. On a build before
 the release (22 and 23 November 2026) it was also tested on Postgres with two replicas, where a leader killed during an
 approval left the standby to take over and complete the same task. The `ClaudeManagedAgent` resource is newer than those
 tests. On a build before the release (1 December 2026), one defined agent ran against a live self-hosted environment
-with Slack ([Defined agents](#defined-agents)). Cloud environments are untested.
+with Slack ([Defined agents](#defined-agents)). References have been tested against a fake Managed Agents API, and not
+yet with a running provider or a live workspace. Cloud environments are untested.
 
 [Connect Claude Managed Agents](../how-to/connect-claude-managed-agents.md) installs it.
 [Add-ons](../explanation/add-ons.md) says what an add-on is.
@@ -215,9 +216,10 @@ session's
 budget only when it does not know that the session has none: once for a session it created with a budget, or restored
 after a restart or a takeover.
 
-The Anthropic Go SDK (v2.16.0) also documents that the API refuses a budget, as `model_not_budgetable`, unless every model
-the session can run has a public list price. The add-on does not check this: when the API refuses a session's create, the
-message that needed the session is answered with an error, and when it refuses a later budget, the turn fails as above.
+The Anthropic Go SDK (v2.21.0) also documents that the API refuses a budget, as `model_not_budgetable`, unless every
+model the session can run has a public list price. The add-on does not check this: when the API refuses a session's
+create, the message that needed the session is answered with an error, and when it refuses a later budget, the turn
+fails as above.
 
 ### Time
 
@@ -345,9 +347,11 @@ provider-claude-managed-agents, group `managedagents.anthropic.m.agentkourier.de
 two things of each: its ID, the annotation `crossplane.io/external-name`, and its `Ready` condition. It never writes one.
 
 - **Which namespace holds an ID.** Whoever can write an object can write any ID into its annotation, so a reference is
-  served only on an ID that the resource's namespace holds. The leader gives an ID to the first namespace in which it
-  sees an object that is `Ready` with it, and keeps that in the add-on's store. From then on a reference to it from that
-  namespace is served whether or not the object is `Ready`, and one from another is refused with `IDClaimed`.
+  served only on an ID that the resource's namespace holds. Whoever may write these objects in a namespace decides which
+  IDs it comes to hold, and any namespace can hold an ID that the operator lists for none, even a namespace that the
+  allowlist does not name. The leader gives an ID to the first namespace in which it sees an object that is `Ready` with
+  it, and keeps that in the add-on's store. From then on a reference to it from that namespace is served whether or not
+  the object is `Ready`, and one from another is refused with `IDClaimed`.
 - **When several carry an ID that none holds.** The add-on gives the ID to none of them, and refuses each reference to
   it with `IDClaimed`, when it cannot tell which namespace was the first. That is so when several carry the ID on `Ready`
   objects at the same reading. It is also so when several carry it, `Ready` or not, at the first reading after the
@@ -360,17 +364,24 @@ two things of each: its ID, the annotation `crossplane.io/external-name`, and it
 - **How the refusal of several ends.** The operator lists the ID in the `agentIds` or `environmentIds` of the namespace
   it belongs to, which is then served on it. Or every other namespace lets go of the ID, by an object deleted or an
   annotation changed: the one left holds it once its object is `Ready`.
-- **What the operator lists comes first.** An ID in an entry's `agentIds` or `environmentIds` is that namespace's, and is
-  refused to a namespace that does not list it, whatever the add-on saw. An `Environment` in another namespace is
-  served when `environmentRefs` names it, and needs no more.
+- **What the operator lists comes first.** An ID in `agentIds` or `environmentIds` belongs to the namespaces whose
+  entries list it. A reference to it from any other is refused with `IDClaimed`, whatever the add-on saw, and one that
+  is served on it when the operator lists it is refused from then on. An `Environment` in another namespace is served
+  when `environmentRefs` names it, on whatever environment ID its annotation has, so the entry trusts whoever may write
+  that object. Neither needs the object to be `Ready`.
+- **An `Environment` in the resource's own namespace needs no key of the allowlist**, only an ID that the namespace
+  holds. So a namespace that the allowlist names, and that may write `Environment` objects, can have its agents run in
+  any environment of the workspace whose ID nobody holds and the allowlist does not list. List an environment's ID in
+  the `environmentIds` of the namespace it belongs to, to keep it from the others.
 - **When an ID is free again.** Once nothing in its namespace has carried an ID for
   `24h`<!--addon-limit:cma.claim-lapse-->, the leader lets it go, at most about an hour later. It lets nothing go while it
   cannot read the kind, nor in the first `1h`<!--addon-limit:cma.claim-touch--> that it reads it.
 - **A new ID, or none.** An object whose external name changes to another ID moves the resource to it, a retirement
   ([Changes while it is served](#changes-while-it-is-served)), once the namespace holds the new ID and the leader has
   [checked the new agent](#the-check-of-a-referenced-agent). Until the namespace holds it, and while the object does not
-  exist, is being deleted or has no ID, the resource is not served, which is a removal. While the only cause is that the
-  object has not been `Ready` with its new ID, the resource keeps its [place](#places-at-the-cap).
+  exist, is being deleted or has no ID, the resource is not served, which is a removal: its path answers 404, its
+  running turns fail and its sessions are archived. While the only cause is that the object has not been `Ready` with
+  its new ID, the resource keeps its [place](#places-at-the-cap).
 - **A reference that cannot be read.** A resource that is served, and whose spec changes to a reference that the add-on
   cannot read (the API server denies the kind, does not answer or does not serve it, its objects are not all read yet,
   or the store does not say who holds the ID), is refused and its path answers 404, but nothing is let go of: its
@@ -404,8 +415,21 @@ message names `spec.agentRef` and each that does:
 | is one that the add-on [made for another namespace](#making-the-agent-and-its-tags), by its tag | Yes |
 | is the single agent, whose ID is `CMA_AGENT_ID` | Yes |
 
-It checks nothing else of the agent: not its system prompt, its tools, its skills or its execution identity. An agent
-that `spec.agentId` names is not read: the operator listed its ID.
+It checks nothing else of the agent: not its system prompt, its built-in tools, its skills, its execution identity or
+its speed. Of a multiagent agent whose ID is listed it checks the agent's own model and MCP servers, and reads none of
+its sub-agents. It reads nothing of an environment in the workspace. An agent that `spec.agentId` names is not read: the
+operator listed its ID. So the bounds hold only while the resource uses `agentRef`: a namespace may name an ID of its
+`agentIds` in `spec.agentId` instead, whatever the agent's model and MCP servers.
+
+Nor does the check protect the workspace. The provider's README says that whoever may create its objects with a
+ClusterProviderConfig can act on that configuration's workspace: they can adopt any agent by its ID, change it, and
+archive it by deleting the object. That includes the agents the add-on made, and their tags: the provider sends the
+metadata that an `Agent` declares (read in its source, not tested here), so the tag is no protection against whoever may
+write one ([Let the team reference](../how-to/connect-claude-managed-agents.md#2-let-the-team-reference)).
+
+The tag tells one namespace from another by its name alone, not one cluster from another. An agent that an add-on in
+another cluster on the same workspace made for a namespace of the same name passes as this namespace's own. Nor does an
+add-on know which IDs the namespaces of another cluster hold: each add-on keeps that in its own store.
 
 - **An edit in the workspace.** An agent edited to what the allowlist refuses is served until the next read of it: for up
   to 5 minutes, and then at most the `10s`<!--addon-limit:cma.retry--> between two looks at what is due. It is then
@@ -415,8 +439,10 @@ that `spec.agentId` names is not read: the operator listed its ID.
   lists or widens them. With one exception: an agent refused until then, and last read
   `5m`<!--addon-limit:cma.agent-resync--> ago or more, is read again before it is served, with `ReferenceNotReady` until
   a read succeeds.
-- **A new external name.** The new agent is read before it is served. Until then the resource is refused with
-  `ReferenceNotReady` and its path answers 404, and its sessions, its running turns and its place are kept.
+- **A new external name.** Once the namespace holds the new ID, the new agent is read before it is served. Until then
+  the resource is refused with `ReferenceNotReady` and its path answers 404. It keeps its place, and it keeps its
+  sessions and its running turns while the allowlist still lets it use the old agent and the check does not refuse that
+  one. When the leader has already read the old agent as archived, they have ended.
 - **A workspace that does not answer.** A read that fails, for any answer but the API's own 404 (the error type
   `not_found_error`; another 404, such as a proxy's, is a failed read), says nothing of the agent. An agent that is
   served stays served on what was last read, however long ago. One that was never read by this leader is not served,
@@ -498,8 +524,9 @@ Every change below takes effect without a restart, and none of them cuts a runni
   the [check](#the-check-of-a-referenced-agent) refuses the agent it references.
 - **A defined agent's definition.** The leader writes it to the same agent, which ends no session: each session keeps
   the version it was created on, and new sessions get the new one ([Defined agents](#defined-agents)).
-- **From `agentId` to `agent`, or back.** The agent the resource is served on changes, so this is a retirement, as a new
-  agent ID is. A defined agent left behind is archived by the [sweep](#archiving-sweeps).
+- **From one of `agentId`, `agent` and `agentRef` to another.** When the agent the resource is served on changes, this is
+  a retirement, as a new agent ID is. Between `agentId` and an `agentRef` that gives the same ID it ends no session. A
+  defined agent left behind is archived by the [sweep](#archiving-sweeps).
 - **Deleted and made again under its name.** The new object has another uid, so it is a new agent: it takes no session,
   context or task of the old one, whether a leader runs throughout, a takeover comes between, or no replica leads
   meanwhile. It also has no status yet, so at the cap it waits for a free place like any other.
@@ -595,7 +622,7 @@ The leader archives an agent of its install when two of its sweeps, at least `60
 apart, both find that:
 
 - no object in the informer's cache with the agent's owner tag defines an agent: the object is deleted, or made again
-  under its name (another uid), or names its agent with `agentId` now; or
+  under its name (another uid), or names its agent with `agentId` or `agentRef` now; or
 - its owner is served on another agent: a duplicate from a create whose answer was lost and that was made again.
 
 A sweep runs at a takeover, in the pass after an object that defined an agent is gone or no longer defines one, every
@@ -654,12 +681,15 @@ its sweep, each call cut at `10s`<!--addon-limit:cma.workspace-timeout-->.
 
 ## The allowlist
 
-The operator's allowlist says which Claude Managed Agents IDs each namespace's `ClaudeManagedAgent`s may name. The add-on
-reads it from the file `CMA_ALLOWLIST_FILE` names, a JSON object of namespaces:
+The operator's allowlist says which Claude Managed Agents IDs each namespace's `ClaudeManagedAgent`s may name, and which
+may define their agent or reference what Crossplane declares. The add-on reads it from the file `CMA_ALLOWLIST_FILE`
+names, a JSON object of namespaces:
 
 ```json
 {"team-a": {"agentIds": ["agent_0123456789"], "environmentIds": ["env_0123456789"], "vaultIds": ["vlt_0123456789"],
-            "agentDefinitions": {"models": ["claude-sonnet-5-5"], "mcpServerHosts": ["mcp.github.example.com"]}}}
+            "agentDefinitions": {"models": ["claude-sonnet-5-5"], "mcpServerHosts": ["mcp.github.example.com"]}},
+ "team-b": {"agentReferences": {"models": ["claude-sonnet-5-5"], "mcpServerHosts": ["mcp.github.example.com"]},
+            "environmentRefs": [{"namespace": "platform", "name": "shared"}]}}
 ```
 
 - A `ClaudeManagedAgent` is accepted only when its namespace is a key and its `agentId`, its `environmentId` and every
@@ -669,7 +699,7 @@ reads it from the file `CMA_ALLOWLIST_FILE` names, a JSON object of namespaces:
   `ClaudeManagedAgent` may name. The other keys allowed are `agentDefinitions`, `agentReferences` and
   `environmentRefs`.
 - **`agentDefinitions`** lets the namespace's `ClaudeManagedAgent`s define their agent (`spec.agent`); without it they may
-  only name one. It has two keys, and no other:
+  not. It has two keys, and no other:
     - `models`, required: the model IDs a defined agent may run on, `1` to `64`<!--addon-limit:cma.allowlist-models-->,
       each named once. A defined agent's `model.id` must be one of them, exactly.
     - `mcpServerHosts`, optional: the hosts its MCP server URLs may name, at most
@@ -683,8 +713,9 @@ reads it from the file `CMA_ALLOWLIST_FILE` names, a JSON object of namespaces:
 - **`agentReferences`** lets the namespace's `ClaudeManagedAgent`s reference an `Agent` of their own namespace
   (`spec.agentRef`). It has the keys of `agentDefinitions`, with the same rules, for the agent as the workspace holds it
   ([The check of a referenced agent](#the-check-of-a-referenced-agent)). A referenced agent needs no entry in `agentIds`;
-  one that is listed there may be multiagent, made for another namespace or the single agent, and is held to `models` and
-  `mcpServerHosts` all the same.
+  one that is listed there may be multiagent, made for another namespace or the single agent. It is held to `models` and
+  `mcpServerHosts` all the same, but only while the resource uses `agentRef`: list an ID only for a namespace that you
+  trust with any model and MCP server on that agent.
 - **`environmentRefs`** lists the `Environment`s of other namespaces, each by its `namespace` and `name`, that the
   namespace's `ClaudeManagedAgent`s may reference (`spec.environmentRef`). One in their own namespace needs no entry, and
   its ID must be one the namespace [holds](#references).
@@ -740,8 +771,9 @@ server's credential comes from a [vault](#vaults) of `spec.vaultIds`; the resour
 ## Restarts
 
 The store keeps the A2A tasks, the message ID that started or joined each task, and each context's session, each under
-its agent's owner ([Caller check](#caller-check)), so a restart loses none of them. Its migrations are applied at start.
-A store that a release before the `ClaudeManagedAgent` wrote opens as it is, and its rows are the single agent's.
+its agent's owner ([Caller check](#caller-check)), so a restart loses none of them. It also keeps which namespace holds
+each ID that [references](#references) go by. Its migrations are applied at start. A store that a release before the
+`ClaudeManagedAgent` wrote opens as it is, and its rows are the single agent's.
 
 A store that an earlier version of the add-on wrote, which kept each context's session in a table of its own, is
 refused. The add-on logs that the store holds an earlier layout and exits with code 1, before it writes to the store.

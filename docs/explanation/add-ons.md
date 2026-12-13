@@ -17,9 +17,12 @@ serves A2A. A Binding reaches either like any other agent.
 - **A public contract with the broker, and nothing else.** The broker does not import an add-on, and reads nothing an
   add-on defines. An add-on that bridges to an agent, or is one, serves A2A, and a Binding reaches it through an
   AgentBackend with the `a2a` dialect, as it would reach any A2A agent. Any other A2A client can call it too.
-- **Kubernetes only for a resource of its own.** An add-on may watch one kind of its own, in its own API group, with
-  `list` and `watch` on that kind, `patch` on its status, and `get` on its CRD, and never reads a Secret. The Claude
-  Managed Agents add-on does, for its `ClaudeManagedAgent`; the AX add-on never calls the Kubernetes API.
+- **Kubernetes only for a resource of its own, and what it references.** An add-on may watch one kind of its own, in its
+  own API group, with `list` and `watch` on that kind, `patch` on its status, and `get` on its CRD. It may also read, and
+  never write, the kinds of one named provider that its resource references, with `list` and `watch` on them and `get`
+  on their CRDs. It never reads a Secret. The Claude Managed Agents add-on does both: its kind is the
+  `ClaudeManagedAgent`, and the others are the `Agent` and `Environment` of Crossplane's
+  provider-claude-managed-agents, which need not be installed. The AX add-on never calls the Kubernetes API.
 - **Released with Agent Kourier.** An add-on's image is built, scanned, given its SBOM and provenance attestations,
   and signed by the same release workflow as the broker's, under the same version tag. The chart of that release pins
   the add-on's image by digest, as it pins the broker's.
@@ -96,8 +99,9 @@ its own, `ClaudeManagedAgent` (group `cma.agentkourier.dev`), and Agent Kourier 
   its own in the add-on's store, so one agent's callers never see another's tasks or sessions. The add-on reads no
   Secret.
 - **The operator's consent.** Any namespace may create a resource, and the add-on serves it only when the operator's
-  allowlist lets that namespace use its agent, environment and vaults. The leader writes the outcome to the
-  resource's `Accepted` and `Ready` conditions, so a team reads why in its own namespace.
+  allowlist lets that namespace use its agent, environment and vaults, whether the resource names them, defines the
+  agent, or [references what Crossplane declares](../reference/claude-managed-agents.md#references). The leader writes
+  the outcome to the resource's `Accepted` and `Ready` conditions, so a team reads why in its own namespace.
 - **Bounds per agent.** The add-on serves a capped number of agents, keeps an agent's place once it has one, and bounds
   each agent's running turns, so one agent's load holds back no other's.
 
