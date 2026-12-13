@@ -7,3 +7,6 @@ addons:
         team-b:
           agentIds: [agent_kindTeamB]
           environmentIds: [env_kindTeamB]
+          # For its attempt on an ID that team-a holds (run.sh step 14).
+          agentReferences:
+            models: [claude-kind-model]
