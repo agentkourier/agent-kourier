@@ -628,7 +628,10 @@ and keeps each one's ID in its object's annotation `crossplane.io/external-name`
 objects in place of the IDs, and follows the ID when the provider changes it. The add-on reads the objects and never
 writes them.
 
-References have been tested against a fake Managed Agents API, and not yet with a running provider or a live workspace.
+On a build before the release (13 December 2026), with provider v0.1.0 and a live workspace, a `ClaudeManagedAgent` that
+references an existing agent and environment got both IDs from their objects and was served, and was served again after
+the add-on restarted with an empty database. No message was sent to it. A reply from a referenced agent, and the move of
+a served resource to another agent, have been tested only against a fake Managed Agents API.
 
 ### 1. Check what must be there
 

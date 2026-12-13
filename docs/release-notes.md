@@ -74,7 +74,9 @@ has the upgrade and the way back.
   multiagent agent's. A resource
   names exactly one of `agentId`, `agent` and `agentRef`, and exactly one of `environmentId` and `environmentRef`
   ([Reference agents that Crossplane declares](how-to/connect-claude-managed-agents.md#reference-agents-that-crossplane-declares)).
-  References have been tested against a fake Managed Agents API, and not yet with a running provider or a live workspace.
+  On a build before the release, with provider v0.1.0 and a live workspace, references to an existing agent and
+  environment were resolved and the resource was served, without a turn. A turn of a referenced agent, and the move of a
+  served resource to another agent, have been tested only against a fake Managed Agents API.
 - **The provider is optional.** The add-on starts without it, looks for its two CRDs every minute, and needs no restart once
   they appear.
 - **The operator allows it.** `agentReferences` in a namespace's allowlist entry lets it use `agentRef`, and lists the models
