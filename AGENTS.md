@@ -88,7 +88,8 @@ golangci-lint runs as `go tool golangci-lint`, never a global install.
   `e2e-full-down`, `e2e-ax-down` and `e2e-down` (all) tear them down. `e2e-fast` / `e2e-full` / `e2e-ax` run the E2E tests in that tier
   as an in-cluster Job (`hack/kind/e2e-run.sh`). `make e2e-cma` brings up the CMA tier, a cluster of its own (`agent-kourier-cma`), or
   reuses it, and runs its scenario (`hack/kind/cma/run.sh`: one CMA add-on serving two teams' `ClaudeManagedAgent`s on a fake Managed
-  Agents API, then the API types' validation table and corpus on the API server); CI does not run it. `e2e-cma-down` deletes it, and
+  Agents API, then the API types' validation table and corpus on the API server, then references to the `Agent`s and `Environment`s of
+  Crossplane's provider-claude-managed-agents, whose v0.1.0 CRDs are copied in `hack/kind/cma/provider-crds`, with no provider); CI does not run it. `e2e-cma-down` deletes it, and
   `e2e-down` deletes it too.
 - `E2E_CONFIG_SOURCE=crds make e2e-fast-up` (or `e2e-full-up`) runs the tier on custom resources: the CRDs first, then the same config as CRs and the
   release upgraded with `hack/kind/crds-values.yaml`, as the chart README says to move. The default, `files`, is the ConfigMap route, which each tier's values name (`config.source: files`) because the chart's own default is `crds`. The bring-up moves a tier

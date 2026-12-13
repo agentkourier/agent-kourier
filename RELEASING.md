@@ -84,7 +84,10 @@ tags their images with the same `vX.Y.Z`. The AX add-on image also contains the 
    11. The CMA tier, a cluster of its own with no broker (`make e2e-cma`, `hack/kind/cma/run.sh`): one CMA add-on serving
       two teams' `ClaudeManagedAgent`s on a fake Managed Agents API (the allowlist, each team's token refused at the other's
       path, a `helm upgrade` that allows a team with no restart, a delete), then the API types' validation table and
-      corpus sent to the API server, where Go and the CRD's schema must agree.
+      corpus sent to the API server, where Go and the CRD's schema must agree, then references to the objects of
+      Crossplane's provider-claude-managed-agents, with the provider's CRDs and no provider: an ID followed as it changes,
+      one that another namespace holds refused, a model the allowlist does not list refused, and no session let go of
+      while the API server denies the add-on the provider's kinds.
 
    `make e2e-crs-scenarios` and `make e2e-crs-migration` say what they need and stop if the tier is not as they need it. A failure blocks the tag.
 
