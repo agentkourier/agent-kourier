@@ -57,14 +57,15 @@ func (j *journal) count(event string) int {
 }
 
 // fakeOwners records each owner call, by agent key and uid. A Remove waits on gate when it is set; a Purge fails with
-// purgeErr while it is set.
+// purgeErr while it is set, and a RestoreAgents with restoreErr.
 type fakeOwners struct {
-	j        *journal
-	mu       sync.Mutex
-	gate     chan struct{}
-	entered  chan context.Context
-	purgeErr error
-	limits   map[string]TurnLimits // the limits each agent was last served with, by key
+	j          *journal
+	mu         sync.Mutex
+	gate       chan struct{}
+	entered    chan context.Context
+	purgeErr   error
+	restoreErr error
+	limits     map[string]TurnLimits // the limits each agent was last served with, by key
 }
 
 func (o *fakeOwners) Serve(a Agent) {
@@ -93,7 +94,16 @@ func (o *fakeOwners) RestoreAgents(_ context.Context, _ bool, as ...Agent) error
 	for _, a := range as {
 		o.j.add("restore %s %s", a.Key(), a.UID)
 	}
-	return nil
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.restoreErr
+}
+
+// failRestores makes each RestoreAgents from now on fail with err, or succeed when err is nil.
+func (o *fakeOwners) failRestores(err error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.restoreErr = err
 }
 
 func (o *fakeOwners) Remove(ctx context.Context, a Agent) error {
@@ -190,7 +200,7 @@ func (w *watchCounts) all() map[schema.GroupVersionResource]int {
 type managerRig struct {
 	m          *Manager
 	dyn        *dynamicfake.FakeDynamicClient
-	lists      *listErrors
+	reads      *readErrors
 	watches    *watchCounts
 	claims     *rigClaims
 	log        *logBuffer
@@ -271,13 +281,14 @@ func newStandbyRigWith(t *testing.T, o rigOptions, objs ...*unstructured.Unstruc
 	}
 	r := &managerRig{j: &journal{}, log: &logBuffer{}, clock: &fakeClock{now: t0.Add(24 * time.Hour)}}
 	if o.after != nil {
-		r.dyn, r.lists, r.watches, r.claims, r.clock = o.after.dyn, o.after.lists, o.after.watches, o.after.claims, o.after.clock
+		r.dyn, r.reads, r.watches, r.claims, r.clock = o.after.dyn, o.after.reads, o.after.watches, o.after.claims, o.after.clock
 	} else {
-		r.lists, r.watches, r.claims = &listErrors{}, &watchCounts{n: map[schema.GroupVersionResource]int{}}, newRigClaims(t)
+		r.reads, r.watches, r.claims = &readErrors{}, &watchCounts{n: map[schema.GroupVersionResource]int{}}, newRigClaims(t)
 		r.dyn = dynamicfake.NewSimpleDynamicClientWithCustomListKinds(k8sruntime.NewScheme(),
 			map[schema.GroupVersionResource]string{GVR: v1alpha1.Kind + "List", crdGVR: "CustomResourceDefinitionList",
 				agentsGVR: "AgentList", environmentsGVR: "EnvironmentList"}, all...)
-		r.dyn.PrependReactor("list", "*", r.lists.react)
+		r.dyn.PrependReactor("get", "*", r.reads.react)
+		r.dyn.PrependReactor("list", "*", r.reads.react)
 		r.dyn.PrependWatchReactor("*", func(a k8stesting.Action) (bool, watch.Interface, error) {
 			w, err := r.dyn.Tracker().Watch(a.GetResource(), a.GetNamespace())
 			r.watches.add(a.GetResource())

@@ -308,7 +308,7 @@ A tool of any other `type`, `custom` included, is refused. The schema has no fie
 | `Accepted` | `True` | `Accepted` | The spec is valid, the namespace may use each ID it names or references, and the agent holds a place. |
 | `Accepted` | `False` | `InvalidSpec` | The object does not decode, or breaks a rule of the spec above. The message names each field and its problem. |
 | `Accepted` | `False` | `IDNotAllowed` | The [allowlist](#the-allowlist) does not name the namespace, or does not let it name the ID in a field, or, for a defined agent, does not let it define agents or use its model or the host of an MCP server's URL; or, for a reference, does not let it reference agents, or the `Environment` of another namespace. The message names the fields (`spec.agentId`, `spec.environmentId`, `spec.vaultIds[<i>]`, `spec.agent.model.id`, `spec.agent.mcpServers[<i>].url`, `spec.environmentRef`) or says `define agents (spec.agent)` or `use agent references (spec.agentRef)`, never an ID, a model or a host. A defined agent needs no entry in `agentIds`. |
-| `Accepted` | `False` | `IDClaimed` | The object that `spec.agentRef` or `spec.environmentRef` names carries an ID that the namespace does not hold: another namespace holds it, or several carried it when the add-on first saw it ([References](#references)). The message names the field, and never the ID or who holds it. |
+| `Accepted` | `False` | `IDClaimed` | The object that `spec.agentRef` or `spec.environmentRef` names carries an ID that the namespace does not hold: another namespace holds it, or several carry it and the add-on cannot tell which was the first ([References](#references)). The message names the field, and never the ID or who holds it. |
 | `Accepted` | `False` | `ReferenceNotReady` | `spec.agentRef` or `spec.environmentRef` gives no ID to serve: the provider's kind is not installed or cannot be read, or the object does not exist, is being deleted, has no external name of an ID's shape, or has not been `Ready` with the ID it has now. The message names the field, the object and the cause. |
 | `Accepted` | `False` | `AgentLimitReached` | Every place under `CMA_MAX_AGENTS` is held ([Places at the cap](#places-at-the-cap)). |
 | `Ready` | `True` | `Served` | The add-on serves the agent at `status.url`. |
@@ -346,9 +346,19 @@ two things of each: its ID, the annotation `crossplane.io/external-name`, and it
 - **Which namespace holds an ID.** Whoever can write an object can write any ID into its annotation, so a reference is
   served only on an ID that the resource's namespace holds. The leader gives an ID to the first namespace in which it
   sees an object that is `Ready` with it, and keeps that in the add-on's store. From then on a reference to it from that
-  namespace is served whether or not the object is `Ready`, and one from another is refused with `IDClaimed`. When the
-  leader first sees several namespaces carry an ID, none holds it, and all are refused with `IDClaimed`, while more than
-  one carries it.
+  namespace is served whether or not the object is `Ready`, and one from another is refused with `IDClaimed`.
+- **When several carry an ID that none holds.** The add-on gives the ID to none of them, and refuses each reference to
+  it with `IDClaimed`, when it cannot tell which namespace was the first. That is so when several carry the ID on `Ready`
+  objects at the same reading. It is also so when several carry it, `Ready` or not, the first time a replica reads the
+  kind, which is after the replica starts, or after the kind's CRD was gone. The store keeps no record of such a refusal,
+  so a replica that starts cannot know of an earlier one, and the object that is `Ready` by then may not have been the
+  first. The refusal lasts while more than one namespace carries the ID.
+- **An ID written early by another namespace.** An object that carries another team's ID need not be `Ready` to have this
+  effect: if no namespace holds the ID yet when a replica starts, the team it belongs to is refused too. An ID that a
+  namespace already holds stays that namespace's.
+- **How the refusal of several ends.** The operator lists the ID in the `agentIds` or `environmentIds` of the namespace
+  it belongs to, which is then served on it. Or every other namespace lets go of the ID, by an object deleted or an
+  annotation changed: the one left holds it once its object is `Ready`.
 - **What the operator lists comes first.** An ID in an entry's `agentIds` or `environmentIds` is that namespace's, and is
   refused to a namespace that does not list it, whatever the add-on saw. An `Environment` in another namespace is
   served when `environmentRefs` names it, and needs no more.
@@ -358,6 +368,13 @@ two things of each: its ID, the annotation `crossplane.io/external-name`, and it
 - **A new ID, or none.** An object whose external name changes to another ID moves the resource to it, a retirement
   ([Changes while it is served](#changes-while-it-is-served)), once the namespace holds the new ID. Until then, and
   while the object does not exist, is being deleted or has no ID, the resource is not served, which is a removal.
+  While the only cause is that the object has not been `Ready` with its new ID, the resource keeps its
+  [place](#places-at-the-cap).
+- **A reference that cannot be read.** A resource that is served, and whose spec changes to a reference that the add-on
+  cannot read (the API server denies the kind, does not answer or does not serve it, its objects are not all read yet,
+  or the store does not say who holds the ID), is refused with `ReferenceNotReady` and its path answers 404, but
+  nothing is let go of: its sessions and its place are kept, and its running turns go on. Once the reference is read it
+  is served again, or refused for what was read, which is a removal.
 - **Without the provider.** The add-on starts without the provider's CRDs, or the right to read them, and looks for them
   every `1m`<!--addon-limit:cma.provider-probe-->. It starts to read a kind that appears, with no restart. When a CRD is
   deleted, its references are refused with `ReferenceNotReady`.
@@ -372,6 +389,9 @@ included. The single agent takes the first place, and the accepted `ClaudeManage
 
 - **Places are kept.** An agent already served keeps its place. A free place goes to the oldest waiting agent, by
   `creationTimestamp`, then namespace and name. A change to one agent, or to the allowlist, never takes another's place.
+  An agent that is no longer accepted frees its place, unless its [reference](#references) cannot be read now, or names
+  an object that has not been `Ready` with the ID it has now: then it keeps the place, unserved, for as long as that
+  lasts and the same replica leads.
 - **Across restarts and takeovers.** An agent whose `Accepted` condition, as the leader last wrote it, is `True` holds
   its place. A replica that restarts, or a standby that takes over, goes by that condition, even one the last leader
   wrote before a later change, and by its own reading only for an agent with no condition written.
@@ -407,7 +427,7 @@ Every change below takes effect without a restart, and none of them cuts a runni
   context in the store, for the upkeep once it has been idle for `SESSION_IDLE_TTL`, or for the next restart or takeover
   ([When the first reading is slow](#when-the-first-reading-is-slow) says when that one leaves it too).
   An agent loses acceptance when an allowlist change drops its namespace or one of its IDs, when its spec turns invalid,
-  or when its [reference](#references) gives no ID any more.
+  or when its [reference](#references) gives no ID any more, unless that is only because the add-on cannot read it.
 - **A defined agent's definition.** The leader writes it to the same agent, which ends no session: each session keeps
   the version it was created on, and new sessions get the new one ([Defined agents](#defined-agents)).
 - **From `agentId` to `agent`, or back.** The agent the resource is served on changes, so this is a retirement, as a new

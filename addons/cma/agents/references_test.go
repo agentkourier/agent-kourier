@@ -114,7 +114,7 @@ func TestReferencesResolve(t *testing.T) {
 			reason: ReasonIDClaimed, text: "does not hold the ID of the object named by spec.agentRef:"},
 		{name: "both adopted", agent: "adopted", environment: "adopted",
 			reason: ReasonIDClaimed, text: "named by spec.agentRef, spec.environmentRef:"},
-		{name: "a tie", agent: "tied", environment: "env_a", reason: ReasonIDClaimed, text: "several carried it when the add-on first saw it"},
+		{name: "a tie", agent: "tied", environment: "env_a", reason: ReasonIDClaimed, text: "or several carry it and the add-on cannot tell which was the first."},
 		{name: "never Ready", agent: "fresh", environment: "env_a", reason: ReasonReferenceNotReady,
 			text: "spec.agentRef names the Agent fresh, which has not been Ready with the ID it has now."},
 		{name: "no external name", agent: "unmade", environment: "env_a", reason: ReasonReferenceNotReady,
@@ -187,8 +187,8 @@ func TestAGrantedReferenceIsNamedWithItsNamespace(t *testing.T) {
 	}
 }
 
-// An agent that holds a place, and whose references cannot be read now, keeps it: an agent that waits for one is not
-// served in it. One that holds none, or whose reference is gone, takes none.
+// An agent that holds a place, and whose references cannot be read now, or give an ID that is not Ready yet, keeps it: an
+// agent that waits for one is not served in it. One that holds none, or whose reference is gone or a tie, takes none.
 func TestAnAgentHeldBackKeepsItsPlace(t *testing.T) {
 	allow := allowlist(t, referencesAllowlist).Current()
 	kinds := newProvider(nil, nil, nil)
@@ -201,19 +201,28 @@ func TestAnAgentHeldBackKeepsItsPlace(t *testing.T) {
 		state   kindState
 		holding map[string]types.UID
 		want    string // the waiting agent's reason
+		held    bool   // the referencing agent's
+		tied    bool
 	}{
-		{"held back in its place", kindSyncing, holding, ReasonAgentLimitReached},
-		{"held back with no place", kindSyncing, nil, ""},
-		{"gone", kindAbsent, holding, ""},
+		{"held back in its place", kindSyncing, holding, ReasonAgentLimitReached, true, false},
+		{"held back with no place", kindSyncing, nil, "", true, false},
+		{"gone", kindAbsent, holding, "", false, false},
+		{"an ID not Ready yet, in its place", kindRead, holding, ReasonAgentLimitReached, false, false},
+		{"an ID not Ready yet, with no place", kindRead, nil, "", false, false},
+		{"a tie", kindRead, holding, "", false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			refs := references{agents: kindView{kind: kinds.agents, state: tc.state}, environments: readView(kinds.environments), current: true}
+			refs := references{agents: kindView{kind: kinds.agents, state: tc.state}, environments: readView(kinds.environments), current: true,
+				ties: map[claimKey]bool{{store.ClaimAgent, "agent_new"}: tc.tied}}
+			if tc.state == kindRead {
+				refs.agents = readView(kinds.agents, managedObject{namespace: "team-a", name: "mine", id: "agent_new"})
+			}
 			sel := selectServed(objs, allow, refs, false, 1, tc.holding)
 			if got := sel.verdicts["team-a/waiting"].reason; got != tc.want {
 				t.Fatalf("the waiting agent's reason = %q, want %q", got, tc.want)
 			}
-			if got, want := sel.verdicts["team-a/referencing"].placed, tc.want != ""; got != want {
-				t.Fatalf("placed = %v, want %v", got, want)
+			if v, want := sel.verdicts["team-a/referencing"], tc.want != ""; v.placed != want || v.held != tc.held {
+				t.Fatalf("placed = %v, held = %v, want %v, %v", v.placed, v.held, want, tc.held)
 			}
 		})
 	}

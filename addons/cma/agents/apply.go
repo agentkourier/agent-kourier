@@ -197,6 +197,7 @@ type entry struct {
 	endpoint endpoint
 	owned    bool // the executor serves it (Owners.Serve): the leader's alone
 	routed   bool // the dispatcher routes to it
+	parked   bool // the executor still serves it, with its sessions restored, while the dispatcher does not route to it
 }
 
 // New is a Manager of opts, which does nothing until it is started.
@@ -221,7 +222,7 @@ func New(opts Options) (*Manager, error) {
 	}
 	m := &Manager{opts: opts, log: opts.Log, wake: make(chan struct{}, 1), reqs: make(chan func()), statusWake: make(chan struct{}, 1),
 		entries: map[string]*entry{}, removed: map[string]types.UID{},
-		claims: registry{ties: map[claimKey]bool{}, since: map[store.ClaimKind]time.Time{}}}
+		claims: registry{ties: map[claimKey]bool{}, seen: map[store.ClaimKind]bool{}, since: map[store.ClaimKind]time.Time{}}}
 	m.provider = newProvider(opts.Client, m.nudge, m.log)
 	m.ctx, m.cancel = context.WithCancel(context.Background())
 	m.routes.Store(&map[string]endpoint{})
@@ -538,10 +539,11 @@ func (m *Manager) leading() bool { return m.lead != nil && m.lead.Err() == nil }
 
 // pass recomputes the served set and applies what changed, unless nothing it reads has changed since the last pass,
 // no definition's work is due, and force is unset; the claims are brought up to date first either way (observe). It does
-// nothing while the informer has not synced: an empty cache would read as every agent removed. It writes at most one update of a defined agent, after it has applied the served
-// set, and, after a pass that wrote one, nudges the loop for the next if more are due. So a change of the cache or the
-// allowlist (a revoked digest, an object deleted) waits for the pass in flight (its creates, at most one update, and its
-// sweep), not for a whole resync. A due create or sweep with no update waits for the ticker.
+// nothing while the informer has not synced: an empty cache would read as every agent removed. It writes at most one
+// update of a defined agent, after it has applied the served set, and, after a pass that wrote one, nudges the loop for
+// the next if more are due. So a change of the cache or the allowlist (a revoked digest, an object deleted) waits for the
+// pass in flight (its creates, at most one update, and its sweep), not for a whole resync. A due create or sweep with no
+// update waits for the ticker.
 func (m *Manager) pass(force bool) {
 	if m.watch == nil || !m.watch.synced() {
 		return
@@ -577,7 +579,8 @@ func (m *Manager) pass(force bool) {
 // uid's), whatever its spec has turned into since: a new spec is decided as any is, and an object refused frees its
 // place. So an Accepted condition that describes an older generation counts as one that describes the current one: the
 // leader that wrote it kept the object's place across the change, as long as it stayed accepted. An object refused only
-// since its references cannot be read keeps the place it held (verdict.placed), for as long as this replica leads.
+// since its references cannot be read, or give an ID that is not Ready yet, keeps the place it held (verdict.placed), for
+// as long as this replica leads.
 //
 // Two sources say who holds a place: this replica's last selection, and the Accepted condition the leader wrote, True
 // for an object it served. The leader (leading) goes by its own selection first, which is the newest, and by the
@@ -616,10 +619,11 @@ func (m *Manager) holding(objs []*unstructured.Unstructured, leading bool) map[s
 
 // apply makes the entries the served set sel: first it applies each change of digests of an agent still served, then
 // it removes each agent no longer served, or re-made under its name (another uid), then it updates each one still
-// served and adds each new one. The leader restores the agents it adds, in one listing, before it routes them; one
-// accepted again after its removal during the lead, with the same uid, is purged before it is served. So the path of
-// an object made again under its name never routes to the old one's owner: the old one is unrouted and removed before
-// the new one is served.
+// served and adds each new one. An agent that the leader serves, and whose object is refused only since its references
+// cannot be read now (verdict.held), is not removed but parked (park), until it is accepted again or refused for another
+// reason. The leader restores the agents it adds, in one listing, before it routes them; one accepted again after its
+// removal during the lead, with the same uid, is purged before it is served. So the path of an object made again under
+// its name never routes to the old one's owner: the old one is unrouted and removed before the new one is served.
 func (m *Manager) apply(sel selection) {
 	for key, e := range m.entries {
 		if a, ok := sel.served[key]; ok && a.UID == e.agent.UID && !slices.Equal(a.Digests, e.agent.Digests) {
@@ -630,9 +634,14 @@ func (m *Manager) apply(sel selection) {
 	}
 	for _, key := range slices.Sorted(maps.Keys(m.entries)) {
 		e := m.entries[key]
-		if a, ok := sel.served[key]; !ok || a.UID != e.agent.UID {
-			m.remove(key, e)
+		if a, ok := sel.served[key]; ok && a.UID == e.agent.UID {
+			continue
 		}
+		if v := sel.verdicts[key]; v.held && v.uid == e.agent.UID && e.owned {
+			m.park(e)
+			continue
+		}
+		m.remove(key, e)
 	}
 	var restore []*entry
 	for _, key := range slices.Sorted(maps.Keys(sel.served)) {
@@ -647,7 +656,7 @@ func (m *Manager) apply(sel selection) {
 			}
 		}
 		if !e.routed {
-			if !m.leading() {
+			if e.parked || !m.leading() {
 				m.route(e)
 				continue
 			}
@@ -761,11 +770,24 @@ func (m *Manager) remove(key string, e *entry) {
 	m.log.Info("stopped serving an agent", "agent", key)
 }
 
+// park takes e out of the dispatcher, so that no new request reaches it, and keeps the rest: its endpoint, its sessions
+// and its running turns. One not routed yet, since its restore failed, stays as it is, and is restored before it is
+// routed.
+func (m *Manager) park(e *entry) {
+	if !e.routed {
+		return
+	}
+	m.unroute(e.agent.Key())
+	e.routed, e.parked = false, true
+	m.log.Info("stopped serving an agent whose references cannot be read; its sessions are kept", "agent", e.agent.Key())
+}
+
+// route puts e into the dispatcher.
 func (m *Manager) route(e *entry) {
 	if e.routed {
 		return
 	}
-	e.routed = true
+	e.routed, e.parked = true, false
 	m.swap(func(routes map[string]endpoint) { routes[e.agent.Key()] = e.endpoint })
 }
 

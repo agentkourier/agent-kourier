@@ -600,8 +600,9 @@ addons:
       # rule, so the render refuses it, naming the namespace key and the entry's position, and the add-on refuses it in a file
       # written by hand.
       # An ID that a reference resolves to must be one that the namespace holds: the add-on gives each ID to the first namespace in
-      # which an Agent or Environment that is Ready carries it. An ID listed in an entry's agentIds or environmentIds is that
-      # namespace's whatever carries it, and an Environment named in environmentRefs needs no more.
+      # which an Agent or Environment that is Ready carries it, and to none while several carry it and it cannot tell which was the
+      # first. An ID listed in an entry's agentIds or environmentIds is that namespace's whatever carries it, and an Environment
+      # named in environmentRefs needs no more.
       # The file is this map as JSON, at most 1 MiB, which no setting changes: past it the add-on does not start, and Kubernetes
       # refuses a ConfigMap whose data passes 1 MiB (a Kubernetes rule, not checked here against Kubernetes). IDs of 30 characters
       # make about 6.2 KiB of JSON for a namespace that names 64 of each kind, so about 160 such namespaces reach 1 MiB. An edit needs

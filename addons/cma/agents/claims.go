@@ -20,9 +20,14 @@ import (
 //     claimsRefresh, and the leader also at the start of its lead and after each write. A read that fails keeps what was
 //     last read, and is tried again at the next tick.
 //   - The leader claims an ID that no namespace holds for the one namespace that carries it on a Ready managed resource.
-//     An ID that the operator's allowlist lists for other namespaces alone is not claimed: it would be the claimant's
-//     once the operator lists it no longer. When two namespaces do at once, neither is known to be the first: the ID is a tie, and nobody's, for as long as
-//     two namespaces carry it, Ready or not. A tie is this replica's to remember; the store does not hold it.
+//     A namespace that the operator's allowlist bars from the ID, as it lists the ID for others alone, claims nothing:
+//     the ID would be its own once the operator lists it no longer.
+//   - An ID that no namespace holds is a tie, and stays nobody's, when the add-on cannot tell which was the first: two
+//     that the allowlist does not bar carry it on Ready managed resources in one pass, or two carry it at all in the
+//     first pass that has read the kind and the claims. The store does not hold a tie, so that first pass cannot know of
+//     one that this replica, before it restarted, or an earlier leader saw; that one of the two is Ready then does not
+//     say that it was the first. A tie lasts for as long as two namespaces carry the ID, Ready or not. While the
+//     allowlist bars all but one of them, that one may claim the ID as any other.
 //   - The leader writes that a claim's holder still carries the ID, Ready or not, when the last such write is
 //     claimTouch old. A claim whose last is older than claimLapse and claimTouch together lapses: its ID has had no
 //     carrier in the holder's namespace for at least claimLapse.
@@ -71,9 +76,11 @@ type registry struct {
 	held map[claimKey]store.Claim // as last read
 	// current is whether the last call to the store succeeded, so that an ID with no claim in held has none.
 	current bool
-	failing bool      // a failure was logged, and no pass has ended without one since
-	next    time.Time // when the claims are read again
-	ties    map[claimKey]bool
+	failing bool              // a failure was logged, and no pass has ended without one since
+	next    time.Time         // when the claims are read again
+	ties    map[claimKey]bool // the IDs that are ties (see the top of the file)
+	// seen is set for each kind that a pass has read, with the claims current, since the kind was last not read.
+	seen map[store.ClaimKind]bool
 	// since is when each kind was first read, its informer's calls succeeding, in an unbroken run of passes of this lead.
 	since map[store.ClaimKind]time.Time
 }
@@ -96,6 +103,9 @@ func (m *Manager) observe() references {
 	r, allow, now := &m.claims, m.opts.Allowlist.Current(), m.opts.Timings.Now()
 	refs := references{agents: m.provider.agents.view(), environments: m.provider.environments.view()}
 	for _, v := range refs.views() {
+		if v.state != kindRead {
+			delete(r.seen, v.kind.claim)
+		}
 		if _, ok := r.since[v.kind.claim]; !v.live {
 			delete(r.since, v.kind.claim)
 		} else if !ok {
@@ -147,55 +157,64 @@ func (m *Manager) claimsFailed(now time.Time, what string, err error) {
 	m.claims.failing, m.claims.current, m.claims.next = true, false, now
 }
 
-// carriers are the namespaces whose objects in v carry each ID, each with whether it may claim it: one of the objects is
-// Ready, and allow does not list the ID for others alone. An object being deleted carries its ID until it is gone, and
-// claims none.
-func (v kindView) carriers(allow config.Entries) map[string]map[string]bool {
-	out := map[string]map[string]bool{}
+// carriage is how a namespace's objects carry an ID: ready when one that is not being deleted is Ready, and barred when
+// the operator's allowlist lists the ID for others alone. An object being deleted carries its ID until it is gone.
+type carriage struct{ ready, barred bool }
+
+// carriers are the namespaces whose objects in v carry each ID, each with how.
+func (v kindView) carriers(allow config.Entries) map[string]map[string]carriage {
+	out := map[string]map[string]carriage{}
 	for _, obj := range v.objects {
 		if obj.id == "" {
 			continue
 		}
 		if out[obj.id] == nil {
-			out[obj.id] = map[string]bool{}
+			out[obj.id] = map[string]carriage{}
 		}
-		out[obj.id][obj.namespace] = out[obj.id][obj.namespace] || obj.ready && !obj.deleting && !v.kind.othersAlone(allow, obj.namespace, obj.id)
+		c := out[obj.id][obj.namespace]
+		c.ready = c.ready || obj.ready && !obj.deleting
+		c.barred = v.kind.othersAlone(allow, obj.namespace, obj.id)
+		out[obj.id][obj.namespace] = c
 	}
 	return out
 }
 
-// claimants are the namespaces of carriers, an ID's, that may claim it, sorted.
-func claimants(carriers map[string]bool) []string {
-	var out []string
+// contenders counts the namespaces of carriers, an ID's, that the allowlist does not bar, and returns those of them that
+// may claim it now: the ready ones, sorted.
+func contenders(carriers map[string]carriage) (n int, claimants []string) {
 	for _, ns := range slices.Sorted(maps.Keys(carriers)) {
-		if carriers[ns] {
-			out = append(out, ns)
+		switch c := carriers[ns]; {
+		case c.barred:
+		case c.ready:
+			claimants = append(claimants, ns)
+			n++
+		default:
+			n++
 		}
 	}
-	return out
+	return n, claimants
 }
 
-// tie records the IDs of v that no namespace holds and two or more may claim, and forgets those that a namespace holds
-// or that two no longer carry. It changes nothing while the claims are not current: an ID may then have a holder that
-// held does not show.
+// tie records the IDs of v that are ties (see the top of the file), and forgets those that are no more. It changes
+// nothing while the claims are not current: an ID may then have a holder that held does not show.
 func (r *registry) tie(v kindView, allow config.Entries) {
 	if v.state != kindRead || !r.current {
 		return
 	}
-	carriers := v.carriers(allow)
-	for key := range r.ties {
-		if key.kind == v.kind.claim && len(carriers[key.id]) < 2 {
-			delete(r.ties, key)
-		}
-	}
+	kind, carriers := v.kind.claim, v.carriers(allow)
+	maps.DeleteFunc(r.ties, func(key claimKey, _ bool) bool {
+		_, held := r.held[key]
+		return key.kind == kind && (held || len(carriers[key.id]) < 2)
+	})
 	for id, by := range carriers {
-		key := claimKey{v.kind.claim, id}
-		if _, held := r.held[key]; held {
-			delete(r.ties, key)
-		} else if len(claimants(by)) > 1 {
+		key := claimKey{kind, id}
+		_, held := r.held[key]
+		_, claimants := contenders(by)
+		if !held && (len(claimants) > 1 || !r.seen[kind] && len(by) > 1) {
 			r.ties[key] = true
 		}
 	}
+	r.seen[kind] = true
 }
 
 // writeClaims is the leader's: for each kind read, it claims each ID that no namespace holds and one may claim, and
@@ -248,17 +267,17 @@ func (m *Manager) writeClaims(ctx context.Context, refs references, allow config
 }
 
 // due is the namespace whose claim of key, which carriers carry, is to be written at now: the holder's, once claimTouch
-// has passed since it was last written as seen, or, when no namespace holds it and it is no tie, that of the one
-// namespace that may claim it. It is "" when none is.
-func (r *registry) due(key claimKey, carriers map[string]bool, now time.Time) string {
+// has passed since it was last written as seen, or, when no namespace holds it, that of the one namespace that may claim
+// it, unless it is a tie between that one and another that the allowlist does not bar. It is "" when none is.
+func (r *registry) due(key claimKey, carriers map[string]carriage, now time.Time) string {
 	if c, held := r.held[key]; held {
 		if _, carried := carriers[c.Namespace]; carried && now.Sub(c.LastSeen) >= claimTouch {
 			return c.Namespace
 		}
 		return ""
 	}
-	if may := claimants(carriers); len(may) == 1 && !r.ties[key] {
-		return may[0]
+	if n, claimants := contenders(carriers); len(claimants) == 1 && (n == 1 || !r.ties[key]) {
+		return claimants[0]
 	}
 	return ""
 }

@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	k8sruntime "k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -60,23 +62,41 @@ func equalObjects(a, b *unstructured.Unstructured) bool {
 }
 
 // rigClaims are the claims of a rig, on a SQLite store, whose calls are counted. Each read fails while readErr is set,
-// and each Claim while writeErr is; a lapse never does.
+// and each Claim while writeErr is; a lapse never does. While broken is set, each Claim goes to it, and not to st.
 type rigClaims struct {
 	st *store.Store
 
 	mu                sync.Mutex
 	readErr, writeErr error
+	broken            *store.Store
 	reads, writes     int
 }
 
 func newRigClaims(t *testing.T) *rigClaims {
+	t.Helper()
+	return &rigClaims{st: openStore(t)}
+}
+
+func openStore(t *testing.T) *store.Store {
 	t.Helper()
 	st, err := store.OpenSQLite(context.Background(), filepath.Join(t.TempDir(), "claims.db"), store.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	return &rigClaims{st: st}
+	return st
+}
+
+// breakWrites makes each Claim from now on go to a store that is closed, and so fail with the store's own error.
+func (c *rigClaims) breakWrites(t *testing.T) {
+	t.Helper()
+	st := openStore(t)
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.broken = st
 }
 
 func (c *rigClaims) fail(read, write error) {
@@ -98,11 +118,11 @@ func (c *rigClaims) read() error {
 	return c.readErr
 }
 
-func (c *rigClaims) write() error {
+func (c *rigClaims) write() (*store.Store, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.writes++
-	return c.writeErr
+	return cmp.Or(c.broken, c.st), c.writeErr
 }
 
 func (c *rigClaims) Claims(ctx context.Context) ([]store.Claim, error) {
@@ -113,14 +133,15 @@ func (c *rigClaims) Claims(ctx context.Context) ([]store.Claim, error) {
 }
 
 func (c *rigClaims) Claim(ctx context.Context, kind store.ClaimKind, id, ns string, now time.Time) (string, error) {
-	if err := c.write(); err != nil {
+	st, err := c.write()
+	if err != nil {
 		return "", err
 	}
-	return c.st.Claim(ctx, kind, id, ns, now)
+	return st.Claim(ctx, kind, id, ns, now)
 }
 
 func (c *rigClaims) LapseClaims(ctx context.Context, kind store.ClaimKind, before time.Time) (int, error) {
-	_ = c.write()
+	_, _ = c.write()
 	return c.st.LapseClaims(ctx, kind, before)
 }
 
@@ -210,28 +231,39 @@ func (r *managerRig) hours(t *testing.T, n int) {
 	}
 }
 
-// listErrors are what each list of a resource fails with, by resource, while it is set.
-type listErrors struct {
-	mu  sync.Mutex
-	err map[schema.GroupVersionResource]error
+// readErrors are what each get and list of a resource fails with, by resource, while it is set.
+type readErrors struct {
+	mu     sync.Mutex
+	err    map[schema.GroupVersionResource]error
+	failed map[schema.GroupVersionResource]int // the calls that failed
 }
 
-// set makes each list of gvr fail with err from now on, or succeed when err is nil.
-func (l *listErrors) set(gvr schema.GroupVersionResource, err error) {
+// set makes each get and list of gvr fail with err from now on, or succeed when err is nil.
+func (l *readErrors) set(gvr schema.GroupVersionResource, err error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.err == nil {
-		l.err = map[schema.GroupVersionResource]error{}
+		l.err, l.failed = map[schema.GroupVersionResource]error{}, map[schema.GroupVersionResource]int{}
 	}
 	l.err[gvr] = err
 }
 
-// react is the fake client's reactor of every list.
-func (l *listErrors) react(a k8stesting.Action) (bool, k8sruntime.Object, error) {
+// react is the fake client's reactor of every get and list.
+func (l *readErrors) react(a k8stesting.Action) (bool, k8sruntime.Object, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	err := l.err[a.GetResource()]
+	if err != nil {
+		l.failed[a.GetResource()]++
+	}
 	return err != nil, nil, err
+}
+
+// failures is how many gets and lists of gvr have failed.
+func (l *readErrors) failures(gvr schema.GroupVersionResource) int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.failed[gvr]
 }
 
 var (
@@ -337,9 +369,9 @@ func (r *managerRig) seen(t *testing.T, key string) {
 func TestATakeoverWaitsForTheProvidersKinds(t *testing.T) {
 	cluster := newCluster(t, served("supervisor")...)
 	cluster.claims.seed(t, store.ClaimAgent, "agent_x1", "team-a", cluster.clock.Now())
-	cluster.lists.set(agentsGVR, errAway)
+	cluster.reads.set(agentsGVR, errAway)
 	r := newStandbyRigWith(t, rigOptions{allowlist: referencesAllowlist, after: cluster})
-	time.AfterFunc(200*time.Millisecond, func() { cluster.lists.set(agentsGVR, nil) })
+	time.AfterFunc(200*time.Millisecond, func() { cluster.reads.set(agentsGVR, nil) })
 	r.takeOver(t)
 	if serve, restore := r.index("serve team-a/one uid-team-a-one"), r.index("restore"); serve < 0 || restore < serve {
 		t.Fatalf("events %q, want the agent served, then one full restore", r.j.all())
@@ -355,8 +387,8 @@ func TestATakeoverWaitsForTheProvidersKinds(t *testing.T) {
 func TestATakeoverKeepsTheSessionsOfAReferenceItCannotRead(t *testing.T) {
 	lists := func(failure error) func(*managerRig) func() {
 		return func(r *managerRig) func() {
-			r.lists.set(agentsGVR, failure)
-			return func() { r.lists.set(agentsGVR, nil) }
+			r.reads.set(agentsGVR, failure)
+			return func() { r.reads.set(agentsGVR, nil) }
 		}
 	}
 	for _, tc := range []struct {
@@ -397,7 +429,7 @@ func TestATakeoverKeepsTheSessionsOfAReferenceItCannotRead(t *testing.T) {
 // The wait for the provider's kinds is only for a reference: with none, a takeover does not wait for them.
 func TestATakeoverWithNoReferenceDoesNotWait(t *testing.T) {
 	cluster := newCluster(t, object("team-a", "literal", t0, spec("agent_a1", "env_a")))
-	cluster.lists.set(agentsGVR, errAway)
+	cluster.reads.set(agentsGVR, errAway)
 	r := newStandbyRigWith(t, rigOptions{allowlist: referencesAllowlist, syncWait: time.Hour, after: cluster})
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
@@ -612,25 +644,340 @@ func TestAnAdoptedIDIsRefused(t *testing.T) {
 // Two namespaces whose Ready resources carry an ID that nobody holds, first seen at once, are both refused, and stay so
 // while both carry it, though one is no longer Ready. The ID is the other's once one lets go of it.
 func TestATieRefusesBoth(t *testing.T) {
-	r := newManagerRigWith(t, provided(), object("team-a", "one", t0, refSpec("mine", "env_a")), object("team-b", "two", t0, refSpec("mine", "env_b")),
-		managed("Agent", "team-a", "mine", "agent_x1", true), managed("Agent", "team-b", "mine", "agent_x1", true))
-	both := func(when string) {
-		t.Helper()
-		if a, b := r.reason("team-a/one"), r.reason("team-b/two"); a != ReasonIDClaimed || b != ReasonIDClaimed || r.claims.holder(t, "agent_x1") != "" {
-			t.Fatalf("%s the reasons are %q and %q, and the ID is claimed by %q; want both %s, and no claim",
-				when, a, b, r.claims.holder(t, "agent_x1"), ReasonIDClaimed)
-		}
-	}
+	r := newManagerRigWith(t, provided(), tied(true, true)...)
 	r.settled(t)
-	both("at first")
-	r.apply(t, agentsGVR, managed("Agent", "team-b", "mine", "agent_x1", false))
-	r.waitFor(t, "the informer to read it", func() bool { return !r.m.provider.agents.view().objects["team-b/mine"].ready })
+	r.refusesBoth(t, "at first")
+	r.ready(t, "team-b", false)
 	r.hours(t, 3)
-	both("with one not Ready")
+	r.refusesBoth(t, "with one not Ready")
 	r.apply(t, agentsGVR, managed("Agent", "team-b", "mine", "agent_x2", true))
 	r.waitFor(t, "both routed", func() bool { return r.routed("team-a/one") && r.routed("team-b/two") })
 	if a, b := r.servedOn("team-a/one"), r.servedOn("team-b/two"); a != "agent_x1 env_a" || b != "agent_x2 env_b" {
 		t.Fatalf("served on %q and %q, want each on its own", a, b)
+	}
+}
+
+// tied are two namespaces that each reference an Agent of their own, mine, with the ID agent_x1.
+func tied(readyA, readyB bool) []*unstructured.Unstructured {
+	return []*unstructured.Unstructured{object("team-a", "one", t0, refSpec("mine", "env_a")), object("team-b", "two", t0, refSpec("mine", "env_b")),
+		managed("Agent", "team-a", "mine", "agent_x1", readyA), managed("Agent", "team-b", "mine", "agent_x1", readyB)}
+}
+
+// refusesBoth fails the test unless tied's two are refused with IDClaimed, and nothing holds the ID.
+func (r *managerRig) refusesBoth(t *testing.T, when string) {
+	t.Helper()
+	a, b, holder := r.reason("team-a/one"), r.reason("team-b/two"), r.claims.holder(t, "agent_x1")
+	if a != ReasonIDClaimed || b != ReasonIDClaimed || holder != "" {
+		t.Fatalf("%s the reasons are %q and %q, and the ID is claimed by %q; want both %s, and no claim", when, a, b, holder, ReasonIDClaimed)
+	}
+}
+
+// ready makes ns's Agent mine, whose ID is agent_x1, Ready or not, and waits until the rig's informer has read it.
+func (r *managerRig) ready(t *testing.T, ns string, ready bool) {
+	t.Helper()
+	r.apply(t, agentsGVR, managed("Agent", ns, "mine", "agent_x1", ready))
+	r.waitFor(t, "the informer to read it", func() bool { return r.m.provider.agents.view().objects[ns+"/mine"].ready == ready })
+}
+
+// A tie is not in the store, and yet a replica that reads the kind for the first time once one side alone is Ready
+// gives the ID to neither: one that has restarted, one that was started as a standby beside the leader, and one that
+// saw neither side Ready at first. The ID is the side's left once the other lets go of it.
+func TestATieOutlivesItsLeader(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		next func(t *testing.T, r *managerRig) *managerRig
+	}{
+		{"the leader restarts", func(t *testing.T, r *managerRig) *managerRig {
+			r.ready(t, "team-a", false)
+			r.m.Close()
+			return newManagerRigWith(t, rigOptions{allowlist: referencesAllowlist, after: r})
+		}},
+		{"a standby that started after the change takes over", func(t *testing.T, r *managerRig) *managerRig {
+			r.ready(t, "team-a", false)
+			standby := newStandbyRigWith(t, rigOptions{allowlist: referencesAllowlist, after: r})
+			standby.seen(t, "team-b/mine")
+			standby.hours(t, 2)
+			r.m.Close()
+			standby.takeOver(t)
+			return standby
+		}},
+		{"the leader restarts with neither Ready", func(t *testing.T, r *managerRig) *managerRig {
+			r.ready(t, "team-a", false)
+			r.ready(t, "team-b", false)
+			r.m.Close()
+			again := newManagerRigWith(t, rigOptions{allowlist: referencesAllowlist, after: r})
+			again.passed(t)
+			again.ready(t, "team-b", true)
+			return again
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newManagerRigWith(t, provided(), tied(true, true)...)
+			r.passed(t)
+			r.refusesBoth(t, "at first")
+			next := tc.next(t, r)
+			next.hours(t, 3)
+			next.refusesBoth(t, "under the next leader")
+			next.delete(t, agentsGVR, "team-a", "mine")
+			next.waitFor(t, "the side left routed", func() bool { return next.routed("team-b/two") })
+			if got := next.claims.holder(t, "agent_x1"); got != "team-b" {
+				t.Fatalf("agent_x1 is claimed by %q once team-a lets go of it, want team-b", got)
+			}
+		})
+	}
+}
+
+// A tie ends when one side lets go of the ID, though the side left is not Ready: that one then waits to be.
+func TestATieEndsWhenOneSideLetsGo(t *testing.T) {
+	r := newManagerRigWith(t, provided(), tied(true, false)...)
+	r.refusesBoth(t, "at first")
+	r.delete(t, agentsGVR, "team-a", "mine")
+	r.waitReason(t, "team-b/two", ReasonReferenceNotReady)
+	r.ready(t, "team-b", true)
+	r.waitFor(t, "the side left routed", func() bool { return r.routed("team-b/two") })
+}
+
+// A kind that was not read for a time is read as at first: an ID that two namespaces carry by then is a tie, though one
+// alone is Ready.
+func TestATieIsFoundWhenAKindIsReadAgain(t *testing.T) {
+	r := newManagerRigWith(t, provided(), object("team-a", "one", t0, refSpec("mine", "env_a")), object("team-b", "two", t0, refSpec("mine", "env_b")))
+	r.passed(t)
+	r.delete(t, crdGVR, "", agentsCRD)
+	r.waitFor(t, "the kind found absent", func() bool { return r.m.provider.agents.view().state == kindAbsent })
+	r.passed(t)
+	r.apply(t, agentsGVR, managed("Agent", "team-a", "mine", "agent_x1", false))
+	r.apply(t, agentsGVR, managed("Agent", "team-b", "mine", "agent_x1", true))
+	r.apply(t, crdGVR, crd(agentsCRD))
+	r.waitFor(t, "the kind read", func() bool { return r.m.provider.agents.view().state == kindRead })
+	r.hours(t, 3)
+	r.refusesBoth(t, "once the kind is read again")
+}
+
+// Two namespaces whose resources become Ready with an ID between two passes, long after the first, are a tie too, also
+// once one alone is Ready.
+func TestTwoReadyInOnePassAreATie(t *testing.T) {
+	r := newManagerRigWith(t, provided(), object("team-a", "one", t0, refSpec("mine", "env_a")), object("team-b", "two", t0, refSpec("mine", "env_b")))
+	r.passed(t)
+	// The loop is held while both changes reach the informer, so that one pass reads them both.
+	held, proceed := make(chan struct{}), make(chan struct{})
+	go r.m.do(context.Background(), func() { close(held); <-proceed })
+	<-held
+	r.ready(t, "team-a", true)
+	r.ready(t, "team-b", true)
+	close(proceed)
+	r.passed(t)
+	r.refusesBoth(t, "at first")
+	r.ready(t, "team-a", false)
+	r.hours(t, 3)
+	r.refusesBoth(t, "with one not Ready")
+}
+
+// After the first pass an ID is the one namespace's that carries it on a Ready resource, though another carries it on
+// one that is not: only Ready resources contend.
+func TestAnIDIsTheReadyNamespacesAfterTheFirstPass(t *testing.T) {
+	r := newManagerRigWith(t, provided(), object("team-b", "two", t0, refSpec("mine", "env_b")))
+	r.passed(t)
+	r.ready(t, "team-a", false)
+	r.passed(t)
+	r.ready(t, "team-b", true)
+	r.waitFor(t, "the ready one routed", func() bool { return r.routed("team-b/two") })
+	if got := r.claims.holder(t, "agent_x1"); got != "team-b" {
+		t.Fatalf("agent_x1 is claimed by %q, want team-b", got)
+	}
+}
+
+// An operator ends a tie by listing the ID for one of the two namespaces, which is served on it and claims it.
+func TestAListedIDIsNoTie(t *testing.T) {
+	cluster := newStandbyRigWith(t, provided(), tied(true, true)...)
+	cluster.m.Close()
+	listed := strings.Replace(referencesAllowlist, `"agent_listed"`, `"agent_listed", "agent_x1"`, 1)
+	r := newManagerRigWith(t, rigOptions{allowlist: listed, after: cluster})
+	r.waitFor(t, "the one listed routed", func() bool { return r.routed("team-a/one") })
+	r.passed(t)
+	if got := r.claims.holder(t, "agent_x1"); got != "team-a" || r.reason("team-b/two") != ReasonIDClaimed {
+		t.Fatalf("agent_x1 is claimed by %q, and the other's reason is %q; want team-a, and %s", got, r.reason("team-b/two"), ReasonIDClaimed)
+	}
+}
+
+// A Ready resource that is being deleted claims nothing.
+func TestAResourceBeingDeletedClaimsNothing(t *testing.T) {
+	going := managed("Agent", "team-a", "mine", "agent_x1", true)
+	now := metav1.NewTime(t0)
+	going.SetDeletionTimestamp(&now)
+	going.SetFinalizers([]string{"finalizer.managedresource.crossplane.io"})
+	r := newManagerRigWith(t, provided(), going)
+	r.seen(t, "team-a/mine")
+	r.hours(t, 2)
+	if got := r.claims.holder(t, "agent_x1"); got != "" {
+		t.Fatalf("agent_x1 is claimed by %q, want no claim", got)
+	}
+}
+
+// The log of a claim that the store could not write has neither the ID nor the namespace.
+func TestAFailedClaimIsLoggedWithoutTheID(t *testing.T) {
+	r := newStandbyRigWith(t, provided(), managed("Agent", "team-a", "mine", "agent_x1", true))
+	r.claims.breakWrites(t)
+	r.takeOver(t)
+	const failed = "write the claims of Claude Managed Agents IDs"
+	r.waitFor(t, "the failure logged", func() bool { return strings.Contains(r.log.String(), failed) })
+	for line := range strings.Lines(r.log.String()) {
+		if strings.Contains(line, failed) && (strings.Contains(line, "agent_x1") || strings.Contains(line, "team-a") || !strings.Contains(line, "closed")) {
+			t.Fatalf("the log of the failed write is %s, want the store's error, with no ID and no namespace", line)
+		}
+	}
+}
+
+// Once a kind is read, a probe of its CRD that fails, or is denied, changes nothing: the agents served through it stay
+// routed, with their sessions.
+func TestAFailedProbeKeepsWhatIsServed(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{"the API server does not answer", errAway},
+		{"the CRD is denied", apierrors.NewForbidden(crdGVR.GroupResource(), agentsCRD, errors.New("RBAC: access denied"))},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newManagerRigWith(t, provided(), object("team-a", "one", t0, refSpec("supervisor", "sandbox")),
+				managed("Agent", "team-a", "supervisor", "agent_x1", true), managed("Environment", "team-a", "sandbox", "env_x1", true))
+			r.waitFor(t, "one routed", func() bool { return r.routed("team-a/one") })
+			r.reads.set(crdGVR, tc.err)
+			r.waitFor(t, "three probes of each kind to fail", func() bool { return r.reads.failures(crdGVR) >= 8 })
+			r.passed(t)
+			if !r.routed("team-a/one") || strings.Contains(r.log.String(), "stopped serving") {
+				t.Fatalf("the agent is routed %v; want it served throughout; log:\n%s", r.routed("team-a/one"), r.log.String())
+			}
+			r.unwanted(t, "close ", "remove ", "retire ", "purge ")
+		})
+	}
+}
+
+// An agent served by its ID whose spec changes, during a lead, to a reference that cannot be read keeps its sessions
+// and its running turns: it is only not routed. Once the reference can be read it is routed again, with nothing restored
+// or purged, and its sessions are retired when the ID is another. One refused for good meanwhile, or gone, is removed.
+func TestAChangeToAReferenceThatCannotBeReadKeepsTheSessions(t *testing.T) {
+	kind := func(r *managerRig, err error) { r.reads.set(agentsGVR, err) }
+	const uid = "team-a/one uid-team-a-one"
+	mended := func(retired int) func(*testing.T, *managerRig, func(*managerRig, error)) {
+		return func(t *testing.T, r *managerRig, spoil func(*managerRig, error)) {
+			spoil(r, nil)
+			r.waitFor(t, "the agent routed again", func() bool { r.clock.advance(time.Second); return r.routed("team-a/one") })
+			r.settled(t)
+			r.unwanted(t, "close team-a/one routed=false", "close team-a/one routed=true", "remove ", "purge ", "restore "+uid)
+			if got := r.j.count("retire " + uid); got != retired {
+				t.Fatalf("%d retirements, want %d; events %q", got, retired, r.j.all())
+			}
+		}
+	}
+	for _, tc := range []struct {
+		name, id string
+		spoil    func(r *managerRig, err error)
+		err      error
+		then     func(t *testing.T, r *managerRig, spoil func(*managerRig, error))
+	}{
+		{"the kind is denied, then read with the same ID", "agent_a1", kind, errDenied, mended(0)},
+		{"the kind is not answered, then read with the same ID", "agent_a1", kind, errAway, mended(0)},
+		{"the kind is denied, then read with another ID", "agent_x1", kind, errDenied, mended(1)},
+		{"the claims are not read, then are, with another ID", "agent_x1", func(r *managerRig, err error) { r.claims.fail(err, err) }, errStore, mended(1)},
+		{"the kind is denied, and the object deleted", "agent_a1", kind, errDenied, func(t *testing.T, r *managerRig, _ func(*managerRig, error)) {
+			r.delete(t, GVR, "team-a", "one")
+			r.waitFor(t, "the agent removed", func() bool { return r.j.count("remove "+uid) == 1 })
+			r.unwanted(t, "close team-a/one routed=true")
+		}},
+		{"the kind is denied, and the object made again", "agent_a1", kind, errDenied, func(t *testing.T, r *managerRig, _ func(*managerRig, error)) {
+			again := object("team-a", "one", t0, refSpec("supervisor", "env_a"))
+			again.SetUID("uid-again")
+			r.apply(t, GVR, again)
+			r.waitFor(t, "the agent removed", func() bool { return r.j.count("remove "+uid) == 1 })
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newStandbyRigWith(t, rigOptions{allowlist: referencesAllowlist}, object("team-a", "one", t0, spec("agent_a1", "env_a")),
+				managed("Agent", "team-a", "supervisor", tc.id, true))
+			tc.spoil(r, tc.err)
+			r.apply(t, crdGVR, crd(agentsCRD))
+			r.apply(t, crdGVR, crd(environmentsCRD))
+			r.takeOver(t)
+			r.waitFor(t, "the kinds looked for", func() bool {
+				s := r.m.provider.agents.view().state
+				return s != kindUnknown && s != kindAbsent && s != kindSyncing
+			})
+			edited := object("team-a", "one", t0, refSpec("supervisor", "env_a"))
+			edited.SetGeneration(2)
+			r.apply(t, GVR, edited)
+			r.waitReason(t, "team-a/one", ReasonReferenceNotReady)
+			r.passed(t)
+			if r.routed("team-a/one") {
+				t.Fatal("the agent is routed on a reference that was not read")
+			}
+			r.unwanted(t, "close ", "remove ", "purge ", "retire ")
+			tc.then(t, r, tc.spoil)
+		})
+	}
+}
+
+// A standby keeps nothing of an agent whose spec changes to a reference that it cannot read, so its takeover does not
+// serve the agent as it was, and keeps its sessions.
+func TestAStandbyDropsAnAgentWhoseReferenceCannotBeRead(t *testing.T) {
+	r := newStandbyRigWith(t, rigOptions{allowlist: referencesAllowlist}, object("team-a", "one", t0, spec("agent_a1", "env_a")))
+	r.waitFor(t, "one routed", func() bool { return r.routed("team-a/one") })
+	r.reads.set(agentsGVR, errDenied)
+	r.apply(t, crdGVR, crd(agentsCRD))
+	r.waitFor(t, "the kind found denied", func() bool { return r.m.provider.agents.view().state == kindDenied })
+	edited := object("team-a", "one", t0, refSpec("supervisor", "env_a"))
+	edited.SetGeneration(2)
+	r.apply(t, GVR, edited)
+	r.waitReason(t, "team-a/one", ReasonReferenceNotReady)
+	r.takeOver(t)
+	if r.routed("team-a/one") {
+		t.Fatal("the agent is routed on a reference that was not read")
+	}
+	r.unwanted(t, "serve ", "remove ", "purge ", "restore")
+}
+
+// An agent not restored yet when its reference cannot be read is restored before it is routed.
+func TestAnAgentNotRestoredIsNotRoutedOnceItsReferenceIsRead(t *testing.T) {
+	r := newManagerRigWith(t, rigOptions{allowlist: referencesAllowlist})
+	r.reads.set(agentsGVR, errDenied)
+	r.apply(t, crdGVR, crd(agentsCRD))
+	r.waitFor(t, "the kind found denied", func() bool { return r.m.provider.agents.view().state == kindDenied })
+	r.owners.failRestores(errors.New("the workspace is away"))
+	r.apply(t, agentsGVR, managed("Agent", "team-a", "supervisor", "agent_a1", true))
+	r.apply(t, GVR, object("team-a", "one", t0, spec("agent_a1", "env_a")))
+	r.waitFor(t, "a restore that fails", func() bool { return r.index("restore team-a/one uid-team-a-one") >= 0 })
+	edited := object("team-a", "one", t0, refSpec("supervisor", "env_a"))
+	edited.SetGeneration(2)
+	r.apply(t, GVR, edited)
+	r.waitReason(t, "team-a/one", ReasonReferenceNotReady)
+	r.reads.set(agentsGVR, nil)
+	r.waitReason(t, "team-a/one", "")
+	r.passed(t)
+	if r.routed("team-a/one") {
+		t.Fatal("the agent is routed, and its sessions were never restored")
+	}
+	r.owners.failRestores(nil)
+	r.waitFor(t, "the agent routed", func() bool { return r.routed("team-a/one") })
+}
+
+// At the cap, an agent whose ID is replaced by one that is not Ready yet keeps its place, and is served in it once the
+// object is Ready with the new ID, ahead of an older agent that waits.
+func TestAReplacedIDKeepsThePlaceAtTheCap(t *testing.T) {
+	o := provided()
+	o.maxAgents = 1
+	r := newManagerRigWith(t, o, object("team-a", "one", t0.Add(time.Hour), refSpec("supervisor", "env_a")), managed("Agent", "team-a", "supervisor", "agent_x1", true))
+	r.waitFor(t, "one routed", func() bool { return r.routed("team-a/one") })
+	r.apply(t, GVR, object("team-a", "older", t0, spec("agent_a1", "env_a")))
+	r.waitReason(t, "team-a/older", ReasonAgentLimitReached)
+	r.apply(t, agentsGVR, managed("Agent", "team-a", "supervisor", "agent_x2", false))
+	r.waitReason(t, "team-a/one", ReasonReferenceNotReady)
+	r.passed(t)
+	if got := r.reason("team-a/older"); got != ReasonAgentLimitReached || r.routed("team-a/one") {
+		t.Fatalf("while the new ID is not Ready the older agent's reason is %q, and the agent routed %v; want %s, and not routed", got, r.routed("team-a/one"), ReasonAgentLimitReached)
+	}
+	r.apply(t, agentsGVR, managed("Agent", "team-a", "supervisor", "agent_x2", true))
+	r.waitFor(t, "one routed again", func() bool { return r.routed("team-a/one") })
+	if got := r.servedOn("team-a/one"); got != "agent_x2 env_a" || r.reason("team-a/older") != ReasonAgentLimitReached {
+		t.Fatalf("served on %q, and the older agent's reason is %q; want agent_x2 env_a, and %s", got, r.reason("team-a/older"), ReasonAgentLimitReached)
 	}
 }
 
@@ -662,7 +1009,7 @@ func TestTheProvidersKindsComeAndGo(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cluster := newStandbyRigWith(t, rigOptions{provider: tc.provider}, objs...)
-			cluster.lists.set(agentsGVR, tc.failure)
+			cluster.reads.set(agentsGVR, tc.failure)
 			r := newStandbyRigWith(t, rigOptions{allowlist: referencesAllowlist, syncWait: time.Hour, after: cluster})
 			r.takeOver(t)
 			v := r.m.snap.Load().verdicts["team-a/one"]
@@ -672,7 +1019,7 @@ func TestTheProvidersKindsComeAndGo(t *testing.T) {
 			if reads, writes := r.claims.counts(); !tc.provider && reads+writes > 0 {
 				t.Fatalf("%d reads and %d writes of the claims without the kinds, want none", reads, writes)
 			}
-			cluster.lists.set(agentsGVR, nil)
+			cluster.reads.set(agentsGVR, nil)
 			if !tc.provider {
 				r.apply(t, crdGVR, crd(agentsCRD))
 			}
@@ -710,7 +1057,7 @@ func TestAStandbyReadsTheClaimsAndWritesNone(t *testing.T) {
 	r.waitReason(t, "team-a/one", ReasonReferenceNotReady)
 	r.waitFor(t, "the kinds read", r.m.provider.settled)
 	r.passed(t)
-	time.Sleep(100 * time.Millisecond) // for the passes of the informers' last events
+	r.passed(t) // the pass that follows one that read the kinds and the claims
 	if got := r.reason("team-a/one"); got != ReasonReferenceNotReady {
 		t.Fatalf("with no claim the reason is %q, want %s", got, ReasonReferenceNotReady)
 	}

@@ -31,8 +31,12 @@ func (r references) views() []kindView { return []kindView{r.agents, r.environme
 type refusal struct {
 	reason, message string
 	// held is set when nothing but what the add-on could not read is in the way: a kind it has not read, or the claims.
-	// The object may have been served until now, so the sessions it has are kept (Manager.takeOver), and so is its place.
+	// The object may have been served until now, so the sessions it has are kept, at a takeover (Manager.takeOver) as in a
+	// lead (Manager.apply).
 	held bool
+	// waits is set when nothing is in the way but that, or an ID that the object named has not been Ready with yet, as
+	// while Crossplane replaces what it stands for: the object keeps the place it holds at the cap.
+	waits bool
 }
 
 // The messages of a reference that does not resolve: each is put after the field and the object it names. None quotes an
@@ -49,7 +53,8 @@ const (
 	unclaimedText = "which has not been Ready with the ID it has now"
 	uncheckedText = "and the add-on cannot read which namespace holds its ID; it keeps trying"
 
-	claimedText = "This namespace does not hold the ID of the object named by %s: another namespace does, or several carried it when the add-on first saw it. " +
+	claimedText = "This namespace does not hold the ID of the object named by %s: another namespace does, " +
+		"or several carry it and the add-on cannot tell which was the first. " +
 		"The operator can let this namespace use the ID by listing it in the allowlist."
 )
 
@@ -69,6 +74,7 @@ type found struct {
 	claimed  bool   // the ID is another namespace's, or a tie
 	notReady string // why the object gives no ID
 	held     bool
+	waits    bool // held, or the object has not been Ready with the ID it has
 }
 
 // resolve are the IDs of the agent and the environment that a, whose namespace and spec allow lets in, is served on:
@@ -79,7 +85,7 @@ func (r references) resolve(a v1alpha1.ClaudeManagedAgent, allow config.Entries)
 	ns, _ := allow.Namespace(a.Namespace)
 	agentID, environmentID = a.Spec.AgentID, a.Spec.EnvironmentID
 	var claimed, notReady []string
-	held := true
+	held, waits := true, true
 	take := func(q lookup) string {
 		f := r.find(q, allow)
 		switch {
@@ -90,7 +96,7 @@ func (r references) resolve(a v1alpha1.ClaudeManagedAgent, allow config.Entries)
 		default:
 			return f.id
 		}
-		held = held && f.held
+		held, waits = held && f.held, waits && f.waits
 		return ""
 	}
 	if ref := a.Spec.AgentRef; ref != nil {
@@ -103,9 +109,9 @@ func (r references) resolve(a v1alpha1.ClaudeManagedAgent, allow config.Entries)
 	}
 	switch {
 	case len(claimed) > 0:
-		refused = &refusal{reason: ReasonIDClaimed, message: fmt.Sprintf(claimedText, strings.Join(claimed, ", ")), held: held}
+		refused = &refusal{reason: ReasonIDClaimed, message: fmt.Sprintf(claimedText, strings.Join(claimed, ", ")), held: held, waits: waits}
 	case len(notReady) > 0:
-		refused = &refusal{reason: ReasonReferenceNotReady, message: strings.Join(notReady, ". ") + ".", held: held}
+		refused = &refusal{reason: ReasonReferenceNotReady, message: strings.Join(notReady, ". ") + ".", held: held, waits: waits}
 	}
 	return agentID, environmentID, refused
 }
@@ -120,7 +126,7 @@ func (r references) find(q lookup, allow config.Entries) found {
 	if q.namespace != q.own {
 		at += " in the namespace " + q.namespace
 	}
-	not := func(held bool, why string) found { return found{notReady: at + ", " + why, held: held} }
+	not := func(held bool, why string) found { return found{notReady: at + ", " + why, held: held, waits: held} }
 	switch v.state {
 	case kindAbsent:
 		return not(false, fmt.Sprintf(absentText, v.kind.crd()))
@@ -150,11 +156,13 @@ func (r references) find(q lookup, allow config.Entries) found {
 	case claimed && c.Namespace == q.own:
 		return found{id: obj.id}
 	case claimed || r.ties[key]:
-		return found{claimed: true, held: !r.current}
+		return found{claimed: true, held: !r.current, waits: !r.current}
 	case !r.current:
 		return not(true, uncheckedText)
 	}
-	return not(false, unclaimedText)
+	unclaimed := not(false, unclaimedText)
+	unclaimed.waits = true
+	return unclaimed
 }
 
 // digest writes to w everything resolve reads, so that a change of any of it moves the fingerprint.

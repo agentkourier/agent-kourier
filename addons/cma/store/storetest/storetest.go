@@ -7,6 +7,7 @@ package storetest
 import (
 	"context"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -357,6 +358,8 @@ func testClaimRefusals(t *testing.T, h Harness) {
 	} {
 		if got, err := s.Claim(context.Background(), tc.kind, tc.id, tc.namespace, clk.Now()); err == nil {
 			t.Errorf("Claim(%q, %q, %q) = %q, want a refusal", tc.kind, tc.id, tc.namespace, got)
+		} else if strings.Contains(err.Error(), "_1") || strings.Contains(err.Error(), "team-a") {
+			t.Errorf("Claim(%q, %q, %q) fails with %q, which quotes the ID or the namespace", tc.kind, tc.id, tc.namespace, err)
 		}
 	}
 	if got := claims(t, s); len(got) != 0 {

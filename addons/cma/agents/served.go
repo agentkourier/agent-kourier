@@ -29,7 +29,7 @@ const (
 	// another namespace.
 	ReasonIDNotAllowed = "IDNotAllowed"
 	// ReasonIDClaimed: the object that spec.agentRef or spec.environmentRef names carries an ID that is not the
-	// namespace's: another namespace holds it, or two carried it when it was first seen (claims.go).
+	// namespace's: another namespace holds it, or it is a tie (claims.go).
 	ReasonIDClaimed = "IDClaimed"
 	// ReasonReferenceNotReady: spec.agentRef or spec.environmentRef gives no ID to serve: the provider's kind, or the
 	// object, is not there or cannot be read, or the object carries no ID yet, or has never been Ready with it.
@@ -88,9 +88,9 @@ type verdict struct {
 	agent           *Agent // nil when the object is not valid
 	// reason is "" for an agent served, else the Accepted condition's reason, with message.
 	reason, message string
-	// held is set for an object refused only since its references cannot be read now (refusal.held); placed, for one
-	// that holds its place in the served set meanwhile.
-	held, placed bool
+	// held and waits are the refusal's of a reference (refusal); placed is set for an object that waits and holds its
+	// place in the served set meanwhile.
+	held, waits, placed bool
 }
 
 func (v verdict) key() string { return v.namespace + "/" + v.name }
@@ -106,10 +106,10 @@ type selection struct {
 // IDNotAllowed), and its references, if any, must resolve with refs (else IDClaimed or ReferenceNotReady). Of those,
 // maxAgents in all with the single agent, which takes the first place when legacy is set, are served, and the rest are
 // AgentLimitReached. An agent served keeps its place: holding are the agents served now, by key and uid, and each of
-// them still accepted is served first; one whose references cannot be read now keeps its place too, unserved. The places
-// left go to the oldest by creationTimestamp (then namespace and name, as creationTimestamp has a resolution of a
-// second). One object's refusal changes nothing for another. An object being deleted is left out, as if it were gone: it
-// has no verdict, and no status is written to it.
+// them still accepted is served first; one whose references cannot be read now, or give an ID that is not Ready yet,
+// keeps its place too, unserved. The places left go to the oldest by creationTimestamp (then namespace and name, as
+// creationTimestamp has a resolution of a second). One object's refusal changes nothing for another. An
+// object being deleted is left out, as if it were gone: it has no verdict, and no status is written to it.
 func selectServed(objs []*unstructured.Unstructured, allow config.Entries, refs references, legacy bool, maxAgents int, holding map[string]types.UID) selection {
 	sel := selection{served: map[string]Agent{}, verdicts: make(map[string]verdict, len(objs))}
 	held := func(v verdict) bool { uid, ok := holding[v.key()]; return ok && uid == v.uid }
@@ -127,7 +127,7 @@ func selectServed(objs []*unstructured.Unstructured, allow config.Entries, refs 
 			accepted = append(accepted, v)
 			continue
 		}
-		if v.held && held(v) {
+		if v.waits && held(v) {
 			v.placed = true
 			places--
 		}
@@ -183,7 +183,7 @@ func decide(obj *unstructured.Unstructured, allow config.Entries, refs reference
 	}
 	agentID, environmentID, refused := refs.resolve(cma, allow)
 	if refused != nil {
-		v.reason, v.message, v.held = refused.reason, refused.message, refused.held
+		v.reason, v.message, v.held, v.waits = refused.reason, refused.message, refused.held, refused.waits
 		return v
 	}
 	digests := slices.Clone(cma.Spec.CallerTokenDigests)
