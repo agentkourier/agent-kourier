@@ -602,8 +602,9 @@ agent's new version, and `Synced` comes back to `True` with the new `observedGen
 - **A refused edit** keeps the agent served on the version it has, with `Synced=False` and the reason `AgentRefused`.
   Fix the resource and apply.
 - **Moving from `agent` to `agentId` or `agentRef`, or back**, changes the agent the resource is served on, and so
-  archives its sessions, each once its running turns end, as a new agent ID does. A defined agent left behind is
-  archived as a deleted resource's is.
+  archives its sessions, each once its running turns end, as a new agent ID does. Move to an `agentRef` only once its
+  `Agent` is `Ready`: until then the resource is refused, and its running turns fail at once. A defined agent left
+  behind is archived as a deleted resource's is.
 
 ### 7. Delete it
 
@@ -631,13 +632,17 @@ References have been tested against a fake Managed Agents API, and not yet with 
 
 ### 1. Check what must be there
 
+- **A release whose [release notes](../release-notes.md) list `agentRef`.** With `crds.install: false`, apply that
+  release's `ClaudeManagedAgent` CRD before you upgrade
+  ([Turn the add-on on, with managed agents](#2-turn-the-add-on-on-with-managed-agents) has the command).
 - **The provider, installed in the cluster.** Its README says how. The order does not matter: the add-on starts without
   the provider, and looks for its two kinds every minute.
+- **A `ClusterProviderConfig` named `default`**, which the examples below use. The provider's quickstart makes a
+  `ProviderConfig` instead, which serves one namespace. Create the other as the README says under
+  [ClusterProviderConfig](https://github.com/agentkourier/provider-claude-managed-agents#clusterproviderconfig).
 - **One workspace.** The provider's API key and the add-on's `anthropicApiKeySecret` must be of the same workspace. The
   add-on reads the agent and creates its sessions with its own key.
-- **A self-hosted environment whose worker runs in your cluster**, as for any agent of the add-on. An `Environment` you
-  declare makes a new one, which needs a worker of its own. To declare the one you run already, adopt it, as the
-  provider's README says.
+- **A self-hosted environment whose worker runs in your cluster**, as for any agent of the add-on.
 - **Your caller token, its Secret, the broker's Role and the token's digest**: steps 1 and 2 of
   [A team: connect its agent](#a-team-connect-its-agent).
 
@@ -665,14 +670,24 @@ addons:
    on, 1 to 64 of them. `mcpServerHosts` lists the hosts of its MCP servers, up to 64, matched as those of
    `agentDefinitions` are: left out, an agent with an MCP server is refused. The agent needs no entry in `agentIds`,
    unless it is [multiagent](#7-a-multiagent-agent).
-2. Only for an `Environment` of another namespace, up to 64 of them. One in the team's own namespace needs no entry, and
+2. Only for an `Environment` of another namespace, up to 64 of them. One in the team's own namespace needs no key, and
    the chart refuses an entry that names it.
+
+!!! warning "Who may write the provider's objects can act on the whole workspace"
+
+    The provider's README says that whoever may create its objects with a `ClusterProviderConfig` can act on that
+    configuration's workspace. They can adopt any agent or environment in it by its ID, another team's or the add-on's
+    own included, change it, and archive the agent or delete the environment by deleting the object. The add-on does
+    not prevent this: its allowlist decides only what it serves. Give the right to write `Agent` and `Environment`
+    objects as you would give the API key, or have the platform team write them.
+
+A team in the allowlist that may write `Environment` objects can also run its agents in any environment of the workspace
+whose ID no namespace holds and the allowlist does not list. To keep an environment to one team, list its ID in that
+team's `environmentIds`.
 
 The allowlist does not bound everything the agent can do, and an edit made in the workspace is found only at the next
 check: read [The check of a referenced agent](../reference/claude-managed-agents.md#the-check-of-a-referenced-agent)
-before you let a team reference. Read also
-[who decides which IDs a namespace holds](../reference/claude-managed-agents.md#references) before you let it write
-`Agent` objects.
+before you let a team reference.
 
 ### 3. Declare the environment and the agent
 
@@ -686,16 +701,19 @@ metadata:
   namespace: platform
 spec:
   providerConfigRef: {kind: ClusterProviderConfig, name: default} # (1)!
-  forProvider:
+  forProvider: # (2)!
     name: shared
     config:
       selfHosted: {}
 ```
 
-1. The provider's credentials: here one configuration for every namespace. A `ProviderConfig` is one of the object's own
-   namespace.
+1. The provider's credentials, from [step 1](#1-check-what-must-be-there).
+2. This makes a new environment, which has no worker: run one for it. To declare the environment you run already, give
+   the object the annotation `crossplane.io/external-name` with that environment's ID before you apply it. The
+   provider's README says that it then manages that environment: it writes to it what the spec says differently, and
+   deletes it when the object is deleted.
 
-The team's agent is in the team's namespace, the only one `agentRef` reaches:
+The agent is in the team's namespace, the only one `agentRef` reaches:
 
 ```yaml
 apiVersion: managedagents.anthropic.m.agentkourier.dev/v1alpha1
@@ -746,7 +764,7 @@ spec:
     namespace: platform
     name: shared
   callerTokenDigests:
-    - sha256:<the 64 hex digits from step 2>
+    - sha256:<the 64 hex digits of your token's digest>
 ```
 
 1. The name of the `Agent`. It takes no `namespace`.
@@ -790,23 +808,32 @@ cause:
 |---|---|
 | the provider's kinds are not installed | Install the provider. The add-on finds it within about a minute. |
 | the API server denies the add-on the right to read the provider's kinds | Grant the rules of the chart's ClusterRole. |
+| the API server does not serve the provider's kinds at the version the add-on reads, v1alpha1 | If you have just installed the provider, wait. If it lasts, install a release of the provider that serves `v1alpha1`. |
 | which does not exist, or which is being deleted | Check the name. `agentRef` looks in the resource's own namespace only, and `environmentRef` there too when it has no `namespace`. |
 | whose external name is not an agent ID (or an environment ID) yet, or which has not been Ready with the ID it has now | Wait for the provider. If it lasts, read the object's own conditions. |
 | whose agent does not exist in the workspace | Check that the provider and the add-on use the same workspace. |
-| whose agent is archived in the workspace | Have the provider make it again, or reference another `Agent`. |
+| whose agent is archived in the workspace | Wait: the provider's README says that it makes another at its next check, every 5 minutes by default. |
 | it keeps trying | Nothing: the add-on has not been able to read something yet. If it lasts, read its log. |
 
-**`IDClaimed`**: your namespace does not hold the ID. Another namespace was the first to carry it on a `Ready` object, or
-several carry it and the add-on cannot tell which was the first. The message does not name the other namespace. The
-platform team finds it:
+**`IDClaimed`**: your namespace may not use the ID that the object carries. The message does not say which of these it
+is, nor name another namespace:
+
+- The allowlist lists the ID for another namespace, and not for yours.
+- Another namespace holds it: the first whose object was `Ready` with it. It holds the ID for about a day after its last
+  object with that ID is gone.
+- Several namespaces carry it, and the add-on cannot tell which was the first.
+
+The platform team looks for the ID in the allowlist, and then for the objects that carry it. A namespace that holds the
+ID and no longer carries it is not in this list:
 
 ```sh
 kubectl get agents.managedagents.anthropic.m.agentkourier.dev -A # EXTERNAL-NAME is the ID
 kubectl get environments.managedagents.anthropic.m.agentkourier.dev -A
 ```
 
-It then lists the ID in the `agentIds` or `environmentIds` of the namespace the ID belongs to. For an environment that
-teams share, declare one `Environment`, list it in each team's `environmentRefs`, and reference it from each.
+It then lists the ID in the `agentIds` or `environmentIds` of each namespace that should use it. From then on the ID is
+refused to a namespace that does not list it, one that is served on it now included. For an environment that teams share,
+declare one `Environment`, list it in each team's `environmentRefs`, and reference it from each: that needs no ID listed.
 [References](../reference/claude-managed-agents.md#references) has the other way, and when an ID is free again.
 
 **`IDNotAllowed`**: the allowlist does not let your namespace do this. Change the agent, or ask the platform team:
@@ -818,12 +845,12 @@ teams share, declare one `Environment`, list it in each team's `environmentRefs`
 | its model is not in agentReferences.models | The agent's model in that list |
 | the host of one of its MCP servers is not in agentReferences.mcpServerHosts | The host in that list |
 | one of its MCP servers is of a type, or has a URL, that the add-on does not recognize | Nothing the platform team can list: change the agent |
-| it is multiagent, the add-on made it for another namespace, or it is the add-on's single agent | The agent's ID in `agentIds`, beside `agentReferences` |
+| it is multiagent, the add-on made it for another namespace, or it is the add-on's single agent | The agent's ID in `agentIds`, beside `agentReferences`: [read first what that allows](#7-a-multiagent-agent) |
 
 ### 7. A multiagent agent
 
-An agent with a `multiagent` setting is served only when the platform team lists its ID in `agentIds`, beside the
-`agentReferences` that bound its model and MCP server hosts:
+An agent with a `multiagent` setting is served only when the platform team lists its ID, the `EXTERNAL-NAME` of the
+`Agent`, in `agentIds`, beside `agentReferences`:
 
 ```yaml
 addons:
@@ -831,27 +858,33 @@ addons:
     managedAgents:
       allowlist:
         team-a:
-          agentIds: [agent_0123456789]
+          agentIds: [agent_01HXYZ]
           agentReferences:
             models: [claude-sonnet-5-5]
           environmentRefs:
             - {namespace: platform, name: shared}
 ```
 
+List an ID only for a team that you trust with any model and any MCP server on that agent. `agentReferences` bounds the
+agent only while the resource uses `agentRef`, and the team may name a listed ID in `spec.agentId` instead, where the
+add-on does not read the agent.
+
 When the provider makes the agent again, it has a new ID, and the resource is refused with `IDNotAllowed` until that ID
 is listed.
 
 ### 8. When the provider replaces the agent
 
-The external name of the `Agent` then changes, for instance when the agent was archived in the workspace and the
-provider makes another. The resource moves to the new ID with no edit, once the add-on has checked the new agent. Its
-threads go on in new sessions, without the old history. What happens to the old sessions depends on what the add-on sees first:
+When an agent was archived in the workspace, the provider makes another, and the external name of the `Agent` becomes the
+new ID. The resource moves to it with no edit, once the add-on has checked the new agent. Its threads go on in new
+sessions, without the old history.
 
-- **The object is `Ready` with the new ID.** The path answers 404 until the check has ended. Running turns finish, and
-  then the old sessions are archived.
-- **The object has the new ID and is not `Ready` with it.** The resource is refused with `ReferenceNotReady` until it is:
-  the path answers 404, the running turns fail and the sessions are archived. The resource keeps its place under
-  `maxAgents`.
+Do not count on running turns surviving this. It depends on what the add-on sees first:
+
+- **The old agent, archived**, at its own check. The resource is refused with `ReferenceNotReady`: its path answers 404,
+  its running turns fail, its sessions are archived, and it gives up its place under `maxAgents`.
+- **The new ID, on an object that is not `Ready` with it.** The same, but the resource keeps its place.
+- **The new ID, on a `Ready` object.** The path answers 404 until the check has ended. If the new agent passes, running
+  turns finish, and each old session is archived once its turns have. If not, they fail and the sessions are archived.
 
 !!! warning "Do not point an `Agent` at an agent that the add-on defines"
 

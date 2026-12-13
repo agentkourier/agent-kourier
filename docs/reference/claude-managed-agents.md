@@ -364,10 +364,15 @@ two things of each: its ID, the annotation `crossplane.io/external-name`, and it
 - **How the refusal of several ends.** The operator lists the ID in the `agentIds` or `environmentIds` of the namespace
   it belongs to, which is then served on it. Or every other namespace lets go of the ID, by an object deleted or an
   annotation changed: the one left holds it once its object is `Ready`.
-- **What the operator lists comes first.** An ID in an entry's `agentIds` or `environmentIds` is that namespace's, and is
-  refused to a namespace that does not list it, whatever the add-on saw. An `Environment` in another namespace is
-  served when `environmentRefs` names it, on whatever environment ID its annotation has, so the entry trusts whoever
-  may write that object. Neither needs the object to be `Ready`.
+- **What the operator lists comes first.** An ID in `agentIds` or `environmentIds` belongs to the namespaces whose
+  entries list it. A reference to it from any other is refused with `IDClaimed`, whatever the add-on saw, and one that
+  is served on it when the operator lists it is refused from then on. An `Environment` in another namespace is served
+  when `environmentRefs` names it, on whatever environment ID its annotation has, so the entry trusts whoever may write
+  that object. Neither needs the object to be `Ready`.
+- **An `Environment` in the resource's own namespace needs no key of the allowlist**, only an ID that the namespace
+  holds. So a namespace that the allowlist names, and that may write `Environment` objects, can have its agents run in
+  any environment of the workspace whose ID nobody holds and the allowlist does not list. List an environment's ID in
+  the `environmentIds` of the namespace it belongs to, to keep it from the others.
 - **When an ID is free again.** Once nothing in its namespace has carried an ID for
   `24h`<!--addon-limit:cma.claim-lapse-->, the leader lets it go, at most about an hour later. It lets nothing go while it
   cannot read the kind, nor in the first `1h`<!--addon-limit:cma.claim-touch--> that it reads it.
@@ -413,7 +418,14 @@ message names `spec.agentRef` and each that does:
 It checks nothing else of the agent: not its system prompt, its built-in tools, its skills, its execution identity or
 its speed. Of a multiagent agent whose ID is listed it checks the agent's own model and MCP servers, and reads none of
 its sub-agents. It reads nothing of an environment in the workspace. An agent that `spec.agentId` names is not read: the
-operator listed its ID.
+operator listed its ID. So the bounds hold only while the resource uses `agentRef`: a namespace may name an ID of its
+`agentIds` in `spec.agentId` instead, whatever the agent's model and MCP servers.
+
+Nor does the check protect the workspace. The provider's README says that whoever may create its objects with a
+ClusterProviderConfig can act on that configuration's workspace: they can adopt any agent by its ID, change it, and
+archive it by deleting the object. That includes the agents the add-on made, and their tags: the provider sends the
+metadata that an `Agent` declares (read in its source, not tested here), so the tag is no protection against whoever may
+write one ([Let the team reference](../how-to/connect-claude-managed-agents.md#2-let-the-team-reference)).
 
 The tag tells one namespace from another by its name alone, not one cluster from another. An agent that an add-on in
 another cluster on the same workspace made for a namespace of the same name passes as this namespace's own. Nor does an
@@ -428,8 +440,9 @@ add-on know which IDs the namespaces of another cluster hold: each add-on keeps 
   `5m`<!--addon-limit:cma.agent-resync--> ago or more, is read again before it is served, with `ReferenceNotReady` until
   a read succeeds.
 - **A new external name.** Once the namespace holds the new ID, the new agent is read before it is served. Until then
-  the resource is refused with `ReferenceNotReady` and its path answers 404, and its sessions, its running turns and its
-  place are kept.
+  the resource is refused with `ReferenceNotReady` and its path answers 404. It keeps its place, and it keeps its
+  sessions and its running turns while the allowlist still lets it use the old agent and the check does not refuse that
+  one. When the leader has already read the old agent as archived, they have ended.
 - **A workspace that does not answer.** A read that fails, for any answer but the API's own 404 (the error type
   `not_found_error`; another 404, such as a proxy's, is a failed read), says nothing of the agent. An agent that is
   served stays served on what was last read, however long ago. One that was never read by this leader is not served,
@@ -700,8 +713,9 @@ names, a JSON object of namespaces:
 - **`agentReferences`** lets the namespace's `ClaudeManagedAgent`s reference an `Agent` of their own namespace
   (`spec.agentRef`). It has the keys of `agentDefinitions`, with the same rules, for the agent as the workspace holds it
   ([The check of a referenced agent](#the-check-of-a-referenced-agent)). A referenced agent needs no entry in `agentIds`;
-  one that is listed there may be multiagent, made for another namespace or the single agent, and is held to `models` and
-  `mcpServerHosts` all the same.
+  one that is listed there may be multiagent, made for another namespace or the single agent. It is held to `models` and
+  `mcpServerHosts` all the same, but only while the resource uses `agentRef`: list an ID only for a namespace that you
+  trust with any model and MCP server on that agent.
 - **`environmentRefs`** lists the `Environment`s of other namespaces, each by its `namespace` and `name`, that the
   namespace's `ClaudeManagedAgent`s may reference (`spec.environmentRef`). One in their own namespace needs no entry, and
   its ID must be one the namespace [holds](#references).
