@@ -25,8 +25,8 @@ const (
 	ReasonInvalidSpec = "InvalidSpec"
 	// ReasonIDNotAllowed: the operator's allowlist does not name the namespace, or does not let it name an ID the spec
 	// names, or, for an agent the spec defines, does not let it define agents, or use the model or an MCP server host
-	// the definition names, or, for one that references, does not let it reference agents, or the Environment it names in
-	// another namespace.
+	// the definition names, or, for one that references, does not let it reference agents, or its own Environments, or the
+	// Environment it names in another namespace.
 	ReasonIDNotAllowed = "IDNotAllowed"
 	// ReasonIDClaimed: the object that spec.agentRef or spec.environmentRef names carries an ID that is not the
 	// namespace's: another namespace holds it, or it is a tie (claims.go).
@@ -285,10 +285,11 @@ func turnLimitsOf(l *v1alpha1.TurnLimits) TurnLimits {
 // notAllowed names each field of a's spec that the allowlist does not let a's namespace name, or says that it does not
 // name the namespace; "" when everything is allowed. An agent the spec names needs its agentId listed; one the spec
 // defines needs the namespace's agentDefinitions, with its model and the host of each MCP server's URL listed there; one
-// it references needs the namespace's agentReferences. An environment the spec names needs its environmentId listed, and
-// one it references in another namespace its namespace and name listed in environmentRefs; the IDs that references resolve
-// to are references.resolve's to check, and the agent behind one is references.check's. The vaults are checked as the
-// agentId is. It names fields, never a value.
+// it references needs the namespace's agentReferences. An environment the spec names needs its environmentId listed; one it
+// references in its own namespace needs the namespace's ownEnvironmentRefs, whether or not its ID is listed, and one in
+// another namespace its namespace and name listed in environmentRefs. The IDs that references resolve to are
+// references.resolve's to check, and the agent behind one is references.check's. The vaults are checked as the agentId is.
+// It names fields, never a value.
 func notAllowed(a v1alpha1.ClaudeManagedAgent, allow config.Entries) string {
 	ns, ok := allow.Namespace(a.Namespace)
 	if !ok {
@@ -317,8 +318,12 @@ func notAllowed(a v1alpha1.ClaudeManagedAgent, allow config.Entries) string {
 		}
 	}
 	switch ref := a.Spec.EnvironmentRef; {
+	case ref != nil && cmp.Or(ref.Namespace, a.Namespace) == a.Namespace:
+		if !ns.AllowsOwnEnvironmentRefs() {
+			clauses = append(clauses, "reference its own Environments (spec.environmentRef)")
+		}
 	case ref != nil:
-		if other := ref.Namespace != "" && ref.Namespace != a.Namespace; other && !ns.AllowsEnvironmentRef(ref.Namespace, ref.Name) {
+		if !ns.AllowsEnvironmentRef(ref.Namespace, ref.Name) {
 			refs = append(refs, "spec.environmentRef")
 		}
 	case !ns.AllowsEnvironment(a.Spec.EnvironmentID):

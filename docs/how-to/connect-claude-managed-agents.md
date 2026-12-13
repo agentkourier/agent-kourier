@@ -670,8 +670,9 @@ addons:
    on, 1 to 64 of them. `mcpServerHosts` lists the hosts of its MCP servers, up to 64, matched as those of
    `agentDefinitions` are: left out, an agent with an MCP server is refused. The agent needs no entry in `agentIds`,
    unless it is [multiagent](#7-a-multiagent-agent).
-2. Only for an `Environment` of another namespace, up to 64 of them. One in the team's own namespace needs no key, and
-   the chart refuses an entry that names it.
+2. Only for an `Environment` of another namespace, up to 64 of them. One in the team's own namespace needs
+   `ownEnvironmentRefs` instead, [below](#let-the-team-reference-its-own-environments), and the chart refuses an entry
+   that names it here.
 
 !!! warning "Who may write the provider's objects can act on the whole workspace"
 
@@ -681,13 +682,28 @@ addons:
     not prevent this: its allowlist decides only what it serves. Give the right to write `Agent` and `Environment`
     objects as you would give the API key, or have the platform team write them.
 
-A team in the allowlist that may write `Environment` objects can also run its agents in any environment of the workspace
-whose ID no namespace holds and the allowlist does not list. To keep an environment to one team, list its ID in that
-team's `environmentIds`.
-
 The allowlist does not bound everything the agent can do, and an edit made in the workspace is found only at the next
 check: read [The check of a referenced agent](../reference/claude-managed-agents.md#the-check-of-a-referenced-agent)
 before you let a team reference.
+
+#### Let the team reference its own environments
+
+The entry above lets `team-a` run its agents in the platform team's environment, and in no `Environment` of its own
+namespace. A third key allows those:
+
+```yaml
+addons:
+  cma:
+    managedAgents:
+      allowlist:
+        team-a:
+          ownEnvironmentRefs: true
+```
+
+Left out, or `false`, the add-on refuses `team-a`'s references to the `Environment`s of its own namespace, also when
+`environmentIds` lists the ID behind one. Set it only where you accept what it leaves open: a team that has it, and that may write `Environment`
+objects, can run its agents in any environment of the workspace whose ID no namespace holds and the allowlist does not
+list. To keep an environment to one team, list its ID in that team's `environmentIds`.
 
 ### 3. Declare the environment and the agent
 
@@ -768,8 +784,9 @@ spec:
 ```
 
 1. The name of the `Agent`. It takes no `namespace`.
-2. Without `namespace`, an `Environment` of the resource's own namespace. `environmentId` works with `agentRef` too, and
-   `environmentRef` with `agentId` or `agent`.
+2. Without `namespace`, an `Environment` of the resource's own namespace, which the allowlist must
+   [allow with `ownEnvironmentRefs`](#let-the-team-reference-its-own-environments). `environmentId` works with `agentRef`
+   too, and `environmentRef` with `agentId` or `agent`.
 
 `vaultIds` and `turnLimits` are as for any other agent.
 
@@ -841,7 +858,8 @@ declare one `Environment`, list it in each team's `environmentRefs`, and referen
 | The message says | What is missing |
 |---|---|
 | use agent references (spec.agentRef) | `agentReferences` in your namespace's entry |
-| reference the object named by spec.environmentRef | The `Environment` in `environmentRefs` |
+| reference its own Environments (spec.environmentRef) | `ownEnvironmentRefs: true` in your namespace's entry: [read first what that allows](#let-the-team-reference-its-own-environments) |
+| reference the object named by spec.environmentRef | The `Environment` of the other namespace in `environmentRefs` |
 | its model is not in agentReferences.models | The agent's model in that list |
 | the host of one of its MCP servers is not in agentReferences.mcpServerHosts | The host in that list |
 | one of its MCP servers is of a type, or has a URL, that the add-on does not recognize | Nothing the platform team can list: change the agent |

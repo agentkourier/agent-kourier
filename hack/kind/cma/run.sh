@@ -34,8 +34,9 @@
 #      between two looks for the CRDs and the first read, and answers (probe.sh reference);
 #   13. the Agent's external name changes: oncall is served on the new ID, its session on the old one is archived, and its
 #      context goes on in a new session;
-#   14. team-b puts that ID on a Ready Agent of its own: its copycat gets IDClaimed and no route, and oncall keeps answering
-#      (probe.sh reference-claimed), before a restart of the add-on and after it;
+#   14. team-b, whose entry has no ownEnvironmentRefs, applies copycat, which references an Environment of its own namespace:
+#      IDNotAllowed. In an environment its entry lists, and with that ID on a Ready Agent of its own, copycat gets IDClaimed
+#      and no route, and oncall keeps answering (probe.sh reference-claimed), before a restart of the add-on and after it;
 #   15. team-a's analyst references an agent on a model its agentReferences do not list: IDNotAllowed (probe.sh
 #      reference-unlisted); a helm upgrade lists the model (widen-references-values.yaml), and it answers (probe.sh
 #      reference-listed);
@@ -510,6 +511,9 @@ assert "the add-on's pod is still the same one" [ "$(addon_pod)" = "${pod_before
 
 echo "==> 14. team-b puts team-a's agent ID on an Agent of its own; the ID stays team-a's, across a restart of the add-on too"
 managed team-b Agent copycat "${second_id}"
+referencing team-b copycat 'environmentRef: {name: copycat}' "$(digest "${CALLER_TOKEN_B}")"
+within "${STATUS_WAIT_SECONDS}" "copycat is refused with IDNotAllowed for an Environment of its own namespace" \
+  refused team-b copycat IDNotAllowed "does not let this namespace reference its own Environments (spec.environmentRef)."
 referencing team-b copycat 'environmentId: env_kindTeamB' "$(digest "${CALLER_TOKEN_B}")"
 within "${STATUS_WAIT_SECONDS}" "copycat is refused with IDClaimed" refused team-b copycat IDClaimed "does not hold the ID of the object named by spec.agentRef"
 message=$(condition team-b copycat message)

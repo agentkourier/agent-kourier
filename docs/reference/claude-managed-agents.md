@@ -309,7 +309,7 @@ A tool of any other `type`, `custom` included, is refused. The schema has no fie
 |---|---|---|---|
 | `Accepted` | `True` | `Accepted` | The spec is valid, the namespace may use each ID it names or references, and the agent holds a place. |
 | `Accepted` | `False` | `InvalidSpec` | The object does not decode, or breaks a rule of the spec above. The message names each field and its problem. |
-| `Accepted` | `False` | `IDNotAllowed` | The [allowlist](#the-allowlist) does not name the namespace, or does not let it name the ID in a field, or, for a defined agent, does not let it define agents or use its model or the host of an MCP server's URL; or, for a reference, does not let it reference agents, or the `Environment` of another namespace. The message names the fields (`spec.agentId`, `spec.environmentId`, `spec.vaultIds[<i>]`, `spec.agent.model.id`, `spec.agent.mcpServers[<i>].url`, `spec.environmentRef`) or says `define agents (spec.agent)` or `use agent references (spec.agentRef)`, never an ID, a model or a host. Or the agent behind `spec.agentRef` is outside the namespace's bounds ([The check of a referenced agent](#the-check-of-a-referenced-agent)): the message names `spec.agentRef` and each bound, and nothing of the agent. A defined agent needs no entry in `agentIds`. |
+| `Accepted` | `False` | `IDNotAllowed` | The [allowlist](#the-allowlist) does not name the namespace, or does not let it name the ID in a field, or, for a defined agent, does not let it define agents or use its model or the host of an MCP server's URL; or, for a reference, does not let it reference agents, the `Environment`s of its own namespace, or the one named in another namespace. The message names the fields (`spec.agentId`, `spec.environmentId`, `spec.vaultIds[<i>]`, `spec.agent.model.id`, `spec.agent.mcpServers[<i>].url`, `spec.environmentRef`) or says `define agents (spec.agent)`, `use agent references (spec.agentRef)` or `reference its own Environments (spec.environmentRef)`, never an ID, a model or a host. Or the agent behind `spec.agentRef` is outside the namespace's bounds ([The check of a referenced agent](#the-check-of-a-referenced-agent)): the message names `spec.agentRef` and each bound, and nothing of the agent. A defined agent needs no entry in `agentIds`. |
 | `Accepted` | `False` | `IDClaimed` | The object that `spec.agentRef` or `spec.environmentRef` names carries an ID that the namespace does not hold: another namespace holds it, or several carry it and the add-on cannot tell which was the first ([References](#references)). The message names the field, and never the ID or who holds it. |
 | `Accepted` | `False` | `ReferenceNotReady` | `spec.agentRef` or `spec.environmentRef` gives no ID to serve: the provider's kind is not installed or cannot be read, or the object does not exist, is being deleted, has no external name of an ID's shape, or has not been `Ready` with the ID it has now. Or `spec.agentRef` gives an ID, and the leader has not read that agent in the workspace yet, or the workspace does not hold it, or holds it archived ([The check of a referenced agent](#the-check-of-a-referenced-agent)). The message names the field, the object and the cause. |
 | `Accepted` | `False` | `AgentLimitReached` | Every place under `CMA_MAX_AGENTS` is held ([Places at the cap](#places-at-the-cap)). |
@@ -369,10 +369,12 @@ two things of each: its ID, the annotation `crossplane.io/external-name`, and it
   is served on it when the operator lists it is refused from then on. An `Environment` in another namespace is served
   when `environmentRefs` names it, on whatever environment ID its annotation has, so the entry trusts whoever may write
   that object. Neither needs the object to be `Ready`.
-- **An `Environment` in the resource's own namespace needs no key of the allowlist**, only an ID that the namespace
-  holds. So a namespace that the allowlist names, and that may write `Environment` objects, can have its agents run in
-  any environment of the workspace whose ID nobody holds and the allowlist does not list. List an environment's ID in
-  the `environmentIds` of the namespace it belongs to, to keep it from the others.
+- **An `Environment` in the resource's own namespace** needs [`ownEnvironmentRefs: true`](#the-allowlist) in the
+  namespace's entry, also when `environmentIds` lists its ID, and an ID that the namespace holds. The key says nothing of
+  which IDs: a namespace that has it, and that may write `Environment` objects, can have its agents run in any
+  environment of the workspace whose ID nobody holds and the allowlist does not list. List an environment's ID in the
+  `environmentIds` of the namespace it belongs to, to keep it from the others. A namespace comes to hold the
+  IDs of its `Environment`s in the same way whether or not the key is set.
 - **When an ID is free again.** Once nothing in its namespace has carried an ID for
   `24h`<!--addon-limit:cma.claim-lapse-->, the leader lets it go, at most about an hour later. It lets nothing go while it
   cannot read the kind, nor in the first `1h`<!--addon-limit:cma.claim-touch--> that it reads it.
@@ -389,8 +391,10 @@ two things of each: its ID, the annotation `crossplane.io/external-name`, and it
   the store cannot be read and its last reading shows that another namespace holds the ID, or that several carry it. Once
   the reference is read the resource is served again, or refused for what was read, which is a removal. It is a removal
   too when the allowlist no longer lets the namespace use what the resource was last served on: an ID it neither lists nor
-  the namespace holds, an `Environment` it no longer names in `environmentRefs`, a vault, or what its definition uses;
-  or when the agent it was last served on, if that was a referenced one, is one the check refuses.
+  the namespace holds, an ID that the namespace holds and it does not list, once the entry has no `agentReferences` (an
+  agent's ID) or no `ownEnvironmentRefs` (an environment's), an `Environment` it no longer names in `environmentRefs`, a
+  vault, or what its definition uses; or when the agent it was last served on, if that was a referenced one, is one the
+  check refuses.
 - **Without the provider.** The add-on starts without the provider's CRDs, or the right to read them, and looks for them
   every `1m`<!--addon-limit:cma.provider-probe-->. It starts to read a kind that appears, with no restart. When a CRD is
   deleted, its references are refused with `ReferenceNotReady`.
@@ -689,15 +693,15 @@ names, a JSON object of namespaces:
 {"team-a": {"agentIds": ["agent_0123456789"], "environmentIds": ["env_0123456789"], "vaultIds": ["vlt_0123456789"],
             "agentDefinitions": {"models": ["claude-sonnet-5-5"], "mcpServerHosts": ["mcp.github.example.com"]}},
  "team-b": {"agentReferences": {"models": ["claude-sonnet-5-5"], "mcpServerHosts": ["mcp.github.example.com"]},
-            "environmentRefs": [{"namespace": "platform", "name": "shared"}]}}
+            "environmentRefs": [{"namespace": "platform", "name": "shared"}], "ownEnvironmentRefs": true}}
 ```
 
 - A `ClaudeManagedAgent` is accepted only when its namespace is a key and its `agentId`, its `environmentId` and every
   one of its `vaultIds`, as far as it names them, are in that namespace's lists. Any namespace may create one; one the
   allowlist does not name gets `IDNotAllowed`. There are no wildcards.
 - A key is a namespace name. Each list is optional, names an ID once, and holds IDs of the shape and length a
-  `ClaudeManagedAgent` may name. The other keys allowed are `agentDefinitions`, `agentReferences` and
-  `environmentRefs`.
+  `ClaudeManagedAgent` may name. The other keys allowed are `agentDefinitions`, `agentReferences`,
+  `environmentRefs` and `ownEnvironmentRefs`.
 - **`agentDefinitions`** lets the namespace's `ClaudeManagedAgent`s define their agent (`spec.agent`); without it they may
   not. It has two keys, and no other:
     - `models`, required: the model IDs a defined agent may run on, `1` to `64`<!--addon-limit:cma.allowlist-models-->,
@@ -717,8 +721,12 @@ names, a JSON object of namespaces:
   `mcpServerHosts` all the same, but only while the resource uses `agentRef`: list an ID only for a namespace that you
   trust with any model and MCP server on that agent.
 - **`environmentRefs`** lists the `Environment`s of other namespaces, each by its `namespace` and `name`, that the
-  namespace's `ClaudeManagedAgent`s may reference (`spec.environmentRef`). One in their own namespace needs no entry, and
-  its ID must be one the namespace [holds](#references).
+  namespace's `ClaudeManagedAgent`s may reference (`spec.environmentRef`). An entry that names the namespace's own
+  namespace is refused.
+- **`ownEnvironmentRefs`**, `true`, lets the namespace's `ClaudeManagedAgent`s reference the `Environment`s of their own
+  namespace, each on an ID that the namespace [holds](#references), which also says what this leaves open. Left out, or
+  `false`, they may not. Any other value is refused, `null` and the string `"true"` included. Taking it away stops serving
+  the agents that need it, as any refusal does.
 - The add-on reads the file again every `5s`<!--addon-limit:cma.allowlist-reload-->. A mounted ConfigMap changes in
   place, so an edit needs no restart, but the kubelet updates the file only after a sync delay of its own, and the
   add-on's next read picks the change up after that. On the repository's kind tier the two took about a minute (67 to

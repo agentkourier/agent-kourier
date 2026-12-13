@@ -902,6 +902,31 @@ func TestAnAgentKeptOutlivesItsEnvironmentsID(t *testing.T) {
 	}
 }
 
+// An agent whose sessions are kept while its new reference cannot be read, and that was last served in an Environment of
+// its own namespace, is removed once the operator lets the namespace reference its own no more, though the resource has
+// since turned to an environment that is listed.
+func TestAnAgentKeptIsRemovedWithTheRightToItsOwnEnvironment(t *testing.T) {
+	r := newManagerRigWith(t, rigOptions{provider: true, allowlist: ownEnvironments(checkAllowlist)}, object("team-a", "one", t0, refSpec("mine", "sandbox")),
+		managed("Agent", "team-a", "mine", "agent_x1", true), managed("Environment", "team-a", "sandbox", "env_x1", true))
+	r.waitFor(t, "one routed", func() bool { return r.routed("team-a/one") })
+	r.ws.set(func(w *fakeWorkspace) { w.getErr = errWorkspace })
+	r.apply(t, agentsGVR, managed("Agent", "team-a", "mine", "agent_x2", true))
+	r.waitReason(t, "team-a/one", ReasonReferenceNotReady) // before the edit, so that it is never served in env_a
+	edited := object("team-a", "one", t0, refSpec("mine", "env_a"))
+	edited.SetGeneration(2)
+	r.apply(t, GVR, edited)
+	r.waitFor(t, "the new spec refused", func() bool {
+		v := r.m.snap.Load().verdicts["team-a/one"]
+		return v.generation == 2 && v.reason == ReasonReferenceNotReady
+	})
+	r.passed(t)
+	r.unwanted(t, "remove ", "close ")
+	r.relist(t, checkAllowlist)
+	if got := r.reason("team-a/one"); r.j.count("remove "+oneUID) != 1 || got != ReasonReferenceNotReady {
+		t.Fatalf("the reason is %q, and the events %q; want %s, and the agent removed", got, r.j.all(), ReasonReferenceNotReady)
+	}
+}
+
 // An agent whose sessions are kept while its new reference cannot be read is held to the allowlist by what was last read
 // of the agent it was served on: it is removed once that agent is refused, whether the allowlist changed or the agent,
 // which is read on meanwhile. One that names its agent by an ID the operator listed is not held to agentReferences.

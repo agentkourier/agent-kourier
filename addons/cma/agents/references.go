@@ -173,17 +173,18 @@ func (r references) find(q lookup, allow config.Entries) found {
 }
 
 // mayKeep reports whether allow still lets a's namespace use what a was last served on, so that a may keep its sessions
-// and running turns while its references cannot be read (Manager.apply): each of its IDs is listed for the namespace,
-// claimed by it, or an Environment's that the operator lets it reference, whatever ID that Environment has now; the
-// agent it defines, if any, is one it may define; and the agent it references, if any, is one that check allows, or
-// cannot tell of.
+// and running turns while its references cannot be read (Manager.apply): each of its IDs is listed for the namespace, or
+// claimed by it while the operator lets it reference its own objects of the kind, or an Environment's of another namespace
+// that the operator lets it reference, whatever ID that Environment has now; the agent it defines, if any, is one it may
+// define; and the agent it references, if any, is one that check allows, or cannot tell of.
 func (r references) mayKeep(a Agent, allow config.Entries) bool {
 	ns, _ := allow.Namespace(a.Namespace)
 	claims := func(v kindView, id string) bool {
 		c, held := r.held[claimKey{v.kind.claim, id}]
 		return held && c.Namespace == a.Namespace && !v.kind.othersAlone(allow, a.Namespace, id)
 	}
-	granted := ns.AllowsEnvironmentRef(a.EnvironmentRef.Namespace, a.EnvironmentRef.Name)
+	environment := ns.AllowsEnvironment(a.EnvironmentID) || ns.AllowsOwnEnvironmentRefs() && claims(r.environments, a.EnvironmentID) ||
+		ns.AllowsEnvironmentRef(a.EnvironmentRef.Namespace, a.EnvironmentRef.Name)
 	agent := ns.AllowsAgent(a.AgentID) || ns.AllowsReferences() && claims(r.agents, a.AgentID)
 	if d := a.Definition; d != nil {
 		agent = ns.AllowsModel(d.Model.ID) && !slices.ContainsFunc(d.MCPServers, func(s MCPServer) bool {
@@ -195,8 +196,7 @@ func (r references) mayKeep(a Agent, allow config.Entries) bool {
 		_, refused := r.check(a.AgentID, "", a.Namespace, allow)
 		agent = refused == nil || refused.held
 	}
-	return agent && (ns.AllowsEnvironment(a.EnvironmentID) || claims(r.environments, a.EnvironmentID) || granted) &&
-		!slices.ContainsFunc(a.VaultIDs, func(id string) bool { return !ns.AllowsVault(id) })
+	return agent && environment && !slices.ContainsFunc(a.VaultIDs, func(id string) bool { return !ns.AllowsVault(id) })
 }
 
 // digest writes to w everything resolve and check read, so that a change of any of it moves the fingerprint.
