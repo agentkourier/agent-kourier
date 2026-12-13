@@ -423,7 +423,8 @@ that `spec.agentId` names is not read: the operator listed its ID.
   with `ReferenceNotReady`, and nothing is let go of: its sessions and its [place](#places-at-the-cap) are kept, across
   a change of the leader too. The read is tried again after `10s`<!--addon-limit:cma.agent-write-backoff-->, then twice
   as long each time, up to `5m`<!--addon-limit:cma.agent-write-backoff-cap-->, and each is cut at
-  `10s`<!--addon-limit:cma.workspace-timeout-->.
+  `10s`<!--addon-limit:cma.workspace-timeout-->. An ID that the API rejects as not valid (400) is such a failed
+  read too: a resource on one stays `ReferenceNotReady` until its reference gives an ID that the API knows.
 - **An agent that is gone.** One such 404 changes nothing for an agent served. A second one, at least
   `60s`<!--addon-limit:cma.agent-sweep-gap--> after the first and with no answer in between that has the agent, is
   believed, as is one answer that says the agent is archived: the resource is refused with `ReferenceNotReady`, which is
