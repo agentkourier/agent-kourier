@@ -114,7 +114,7 @@ type definitionsSchema struct {
 // an entry's agentDefinitions and agentReferences: no key but models, required with 1 to maxAllowlistModels model IDs, and
 // mcpServerHosts, with at most maxAllowlistMCPHosts hosts, each list unique and each entry of the parser's shape and length; and its
 // environmentRefs: at most maxAllowlistEnvironmentRefs, unique, each of a namespace and a name, both required, of the parser's
-// shapes and lengths. The allowlist file's
+// shapes and lengths; and its ownEnvironmentRefs: a boolean. The allowlist file's
 // size, 1 MiB, is not a rule the schema can state; the chart's values comment says it. It also holds the defaults that
 // values.yaml writes for the two integer settings to the add-on's.
 func TestChartManagedAgentsLimits(t *testing.T) {
@@ -185,12 +185,18 @@ func TestChartManagedAgentsLimits(t *testing.T) {
 			t.Errorf("values.schema.json addons.cma.managedAgents.allowlist.*.%s.items.maxLength = %v, want %d (v1alpha1.MaxIDLength)", key, deref(got), v1alpha1.MaxIDLength)
 		}
 	}
-	if len(entry) != 6 {
-		t.Errorf("values.schema.json addons.cma.managedAgents.allowlist entries have %d keys, want the six the add-on reads", len(entry))
+	if len(entry) != len(entryKeys) {
+		t.Errorf("values.schema.json addons.cma.managedAgents.allowlist entries have %d keys, want the %d the add-on reads", len(entry), len(entryKeys))
 	}
 	chartDefinitionsLimits(t, agentDefinitionsKey, entry[agentDefinitionsKey])
 	chartDefinitionsLimits(t, agentReferencesKey, entry[agentReferencesKey])
 	chartEnvironmentRefsLimits(t, entry[environmentRefsKey], m.Allowlist.PropertyNames.Pattern)
+	var own struct {
+		Type string `json:"type"`
+	}
+	if err := json.Unmarshal(entry[ownEnvironmentRefsKey], &own); err != nil || own.Type != "boolean" {
+		t.Errorf("values.schema.json addons.cma.managedAgents.allowlist.*.%s is type %q (%v), want a boolean", ownEnvironmentRefsKey, own.Type, err)
+	}
 
 	c, err := parse(env(nil))
 	if err != nil {
