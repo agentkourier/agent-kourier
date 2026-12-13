@@ -349,12 +349,12 @@ two things of each: its ID, the annotation `crossplane.io/external-name`, and it
   namespace is served whether or not the object is `Ready`, and one from another is refused with `IDClaimed`.
 - **When several carry an ID that none holds.** The add-on gives the ID to none of them, and refuses each reference to
   it with `IDClaimed`, when it cannot tell which namespace was the first. That is so when several carry the ID on `Ready`
-  objects at the same reading. It is also so when several carry it, `Ready` or not, the first time a replica reads the
-  kind, which is after the replica starts, or after the kind's CRD was gone. The store keeps no record of such a refusal,
-  so a replica that starts cannot know of an earlier one, and the object that is `Ready` by then may not have been the
-  first. The refusal lasts while more than one namespace carries the ID.
+  objects at the same reading. It is also so when several carry it, `Ready` or not, at the first reading after the
+  replica starts, after it starts to lead, after the add-on could not read or write the store, or after the kind's CRD
+  was gone. The store keeps no record of such a refusal, so the add-on cannot know then of an earlier one, or of which
+  object was `Ready` first. The refusal lasts while more than one namespace carries the ID.
 - **An ID written early by another namespace.** An object that carries another team's ID need not be `Ready` to have this
-  effect: if no namespace holds the ID yet when a replica starts, the team it belongs to is refused too. An ID that a
+  effect: if no namespace holds the ID yet at such a first reading, the team it belongs to is refused too. An ID that a
   namespace already holds stays that namespace's.
 - **How the refusal of several ends.** The operator lists the ID in the `agentIds` or `environmentIds` of the namespace
   it belongs to, which is then served on it. Or every other namespace lets go of the ID, by an object deleted or an
@@ -372,9 +372,12 @@ two things of each: its ID, the annotation `crossplane.io/external-name`, and it
   [place](#places-at-the-cap).
 - **A reference that cannot be read.** A resource that is served, and whose spec changes to a reference that the add-on
   cannot read (the API server denies the kind, does not answer or does not serve it, its objects are not all read yet,
-  or the store does not say who holds the ID), is refused with `ReferenceNotReady` and its path answers 404, but
-  nothing is let go of: its sessions and its place are kept, and its running turns go on. Once the reference is read it
-  is served again, or refused for what was read, which is a removal.
+  or the store does not say who holds the ID), is refused and its path answers 404, but nothing is let go of: its
+  sessions and its place are kept, and its running turns go on. The reason is `ReferenceNotReady`, or `IDClaimed` when
+  the store cannot be read and its last reading shows that another namespace holds the ID, or that several carry it. Once
+  the reference is read the resource is served again, or refused for what was read, which is a removal. It is a removal
+  too when the allowlist no longer lets the namespace use what the resource was last served on: an ID it neither lists nor
+  the namespace holds, an `Environment` it no longer names in `environmentRefs`, a vault, or what its definition uses.
 - **Without the provider.** The add-on starts without the provider's CRDs, or the right to read them, and looks for them
   every `1m`<!--addon-limit:cma.provider-probe-->. It starts to read a kind that appears, with no restart. When a CRD is
   deleted, its references are refused with `ReferenceNotReady`.

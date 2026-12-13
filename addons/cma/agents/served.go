@@ -99,6 +99,8 @@ func (v verdict) key() string { return v.namespace + "/" + v.name }
 type selection struct {
 	served   map[string]Agent
 	verdicts map[string]verdict
+	// mayKeep is references.mayKeep, by the references and the allowlist the selection was made with.
+	mayKeep func(Agent) bool
 }
 
 // selectServed decides which of objs, the ClaudeManagedAgents of the cluster, are served: each must decode, pass Default
@@ -111,7 +113,8 @@ type selection struct {
 // creationTimestamp has a resolution of a second). One object's refusal changes nothing for another. An
 // object being deleted is left out, as if it were gone: it has no verdict, and no status is written to it.
 func selectServed(objs []*unstructured.Unstructured, allow config.Entries, refs references, legacy bool, maxAgents int, holding map[string]types.UID) selection {
-	sel := selection{served: map[string]Agent{}, verdicts: make(map[string]verdict, len(objs))}
+	sel := selection{served: map[string]Agent{}, verdicts: make(map[string]verdict, len(objs)),
+		mayKeep: func(a Agent) bool { return refs.mayKeep(a, allow) }}
 	held := func(v verdict) bool { uid, ok := holding[v.key()]; return ok && uid == v.uid }
 	places := maxAgents
 	if legacy {

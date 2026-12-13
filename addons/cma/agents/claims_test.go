@@ -4,6 +4,9 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -772,6 +775,68 @@ func TestTwoReadyInOnePassAreATie(t *testing.T) {
 	r.refusesBoth(t, "with one not Ready")
 }
 
+// A namespace that becomes Ready with an ID, and then another, while nothing can be claimed contend for it, though one
+// alone is Ready once something can: while the store fails, and while a standby watches with no leader.
+func TestWhatWasReadyWhileNothingCouldBeClaimedIsATie(t *testing.T) {
+	objs := []*unstructured.Unstructured{object("team-a", "one", t0, refSpec("mine", "env_a")), object("team-b", "two", t0, refSpec("mine", "env_b"))}
+	inTurn := func(t *testing.T, r *managerRig) {
+		t.Helper()
+		r.ready(t, "team-a", true)
+		r.passed(t)
+		r.ready(t, "team-a", false)
+		r.passed(t)
+		r.ready(t, "team-b", true)
+		r.passed(t)
+	}
+	for _, tc := range []struct {
+		name        string
+		read, write error
+	}{
+		{"the store fails", errStore, errStore},
+		{"the writes alone fail", nil, errStore},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newManagerRigWith(t, provided(), objs...)
+			r.passed(t)
+			r.claims.fail(tc.read, tc.write)
+			inTurn(t, r)
+			r.claims.fail(nil, nil)
+			r.hours(t, 3)
+			r.refusesBoth(t, "once the store answers")
+		})
+	}
+	t.Run("no leader", func(t *testing.T) {
+		r := newStandbyRigWith(t, provided(), objs...)
+		r.passed(t)
+		inTurn(t, r)
+		r.takeOver(t)
+		r.hours(t, 3)
+		r.refusesBoth(t, "after the takeover")
+	})
+}
+
+// What a namespace holds stays its own across a takeover and a failure of the store, though another carries it on a
+// Ready resource and its own is not Ready.
+func TestAHeldIDIsNoTieAtAFirstPass(t *testing.T) {
+	r := newStandbyRigWith(t, provided(), tied(false, true)...)
+	r.claims.seed(t, store.ClaimAgent, "agent_x1", "team-a", r.clock.Now())
+	r.passed(t)
+	check := func(when string) {
+		t.Helper()
+		r.passed(t)
+		if !r.routed("team-a/one") || r.reason("team-b/two") != ReasonIDClaimed || r.claims.holder(t, "agent_x1") != "team-a" {
+			t.Fatalf("%s the holder is routed %v, and the other's reason is %q; want the holder served alone", when, r.routed("team-a/one"), r.reason("team-b/two"))
+		}
+	}
+	r.takeOver(t)
+	check("after the takeover")
+	r.claims.fail(errStore, errStore)
+	check("while the store fails")
+	r.claims.fail(nil, nil)
+	check("once the store answers")
+	r.unwanted(t, "remove ", "purge ", "retire ")
+}
+
 // After the first pass an ID is the one namespace's that carries it on a Ready resource, though another carries it on
 // one that is not: only Ready resources contend.
 func TestAnIDIsTheReadyNamespacesAfterTheFirstPass(t *testing.T) {
@@ -912,6 +977,64 @@ func TestAChangeToAReferenceThatCannotBeReadKeepsTheSessions(t *testing.T) {
 			}
 			r.unwanted(t, "close ", "remove ", "purge ", "retire ")
 			tc.then(t, r, tc.spoil)
+		})
+	}
+}
+
+// relist makes content the rig's allowlist, and passes with it.
+func (r *managerRig) relist(t *testing.T, content string) {
+	t.Helper()
+	changed := r.m.opts.Allowlist.Changed()
+	if err := os.WriteFile(r.allowFile, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	go r.m.opts.Allowlist.Watch(ctx, 10*time.Millisecond, slog.New(slog.DiscardHandler))
+	select {
+	case <-changed:
+	case <-ctx.Done():
+		t.Fatal("the allowlist was not reloaded")
+	}
+	r.passed(t)
+}
+
+// An agent whose reference cannot be read keeps its sessions and running turns only while the allowlist lets the
+// namespace use what it was served on: one whose old agent, environment or vault the operator takes away is removed.
+func TestAnAgentKeptForAReferenceIsRemovedOnceItsIDsAreNotAllowed(t *testing.T) {
+	const uid = "team-a/one uid-team-a-one"
+	entry := func(agent, env, vault string) string {
+		return fmt.Sprintf(`{"team-a": {"agentIds": [%q], "environmentIds": [%q], "vaultIds": [%q], "agentReferences": {"models": ["claude-opus-5-5"]}}}`, agent, env, vault)
+	}
+	for _, tc := range []struct {
+		name, allowlist string
+		removed         int
+	}{
+		{"the agent", entry("agent_a2", "env_a", "vlt_a1"), 1},
+		{"the environment", entry("agent_a1", "env_b", "vlt_a1"), 1},
+		{"the vault", entry("agent_a1", "env_a", "vlt_b"), 1},
+		{"nothing it uses", entry("agent_a1", "env_a", "vlt_a1"), 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newManagerRigWith(t, rigOptions{allowlist: referencesAllowlist}, object("team-a", "one", t0, spec("agent_a1", "env_a", "vlt_a1")))
+			r.waitFor(t, "one routed", func() bool { return r.routed("team-a/one") })
+			for gvr, name := range map[schema.GroupVersionResource]string{agentsGVR: agentsCRD, environmentsGVR: environmentsCRD} {
+				r.reads.set(gvr, errDenied)
+				r.apply(t, crdGVR, crd(name))
+			}
+			r.waitFor(t, "the kinds found denied", func() bool {
+				return r.m.provider.agents.view().state == kindDenied && r.m.provider.environments.view().state == kindDenied
+			})
+			edited := object("team-a", "one", t0, refSpec("supervisor", "sandbox"))
+			edited.SetGeneration(2)
+			r.apply(t, GVR, edited)
+			r.waitReason(t, "team-a/one", ReasonReferenceNotReady)
+			r.passed(t)
+			r.unwanted(t, "close ", "remove ")
+			r.relist(t, tc.allowlist)
+			if got := r.j.count("remove " + uid); got != tc.removed || r.reason("team-a/one") != ReasonReferenceNotReady {
+				t.Fatalf("%d removals, want %d; the reason is %q; events %q", got, tc.removed, r.reason("team-a/one"), r.j.all())
+			}
 		})
 	}
 }

@@ -228,6 +228,54 @@ func TestAnAgentHeldBackKeepsItsPlace(t *testing.T) {
 	}
 }
 
+// What an agent was last served on may be kept while the allowlist lists its IDs, or the namespace claims them, or the
+// operator grants the Environment, and, for a defined agent, while it may be defined.
+func TestWhatAnAgentMayKeep(t *testing.T) {
+	kinds := newProvider(nil, nil, nil)
+	refs := references{
+		agents: readView(kinds.agents),
+		environments: readView(kinds.environments, managedObject{namespace: "platform", name: "shared", id: "env_platform"},
+			managedObject{namespace: "platform", name: "private", id: "env_private"}),
+		held: map[claimKey]store.Claim{
+			{store.ClaimAgent, "agent_mine"}:     {Namespace: "team-a"},
+			{store.ClaimAgent, "agent_theirs"}:   {Namespace: "team-b"},
+			{store.ClaimAgent, "agent_b"}:        {Namespace: "team-a"},
+			{store.ClaimEnvironment, "env_mine"}: {Namespace: "team-a"},
+		},
+	}
+	defined := func(model, server string) *Definition {
+		return &Definition{Model: Model{ID: model}, MCPServers: []MCPServer{{Name: "x", URL: server}}}
+	}
+	noReferences := strings.Replace(referencesAllowlist, `"agentReferences"`, `"agentDefinitions"`, 1)
+	for _, tc := range []struct {
+		name, allow string
+		agent       Agent
+		want        bool
+	}{
+		{"IDs listed", referencesAllowlist, Agent{AgentID: "agent_a1", EnvironmentID: "env_a", VaultIDs: []string{"vlt_a1"}}, true},
+		{"an agent not listed", referencesAllowlist, Agent{AgentID: "agent_x", EnvironmentID: "env_a"}, false},
+		{"an environment not listed", referencesAllowlist, Agent{AgentID: "agent_a1", EnvironmentID: "env_x"}, false},
+		{"a vault not listed", referencesAllowlist, Agent{AgentID: "agent_a1", EnvironmentID: "env_a", VaultIDs: []string{"vlt_a1", "vlt_x"}}, false},
+		{"IDs claimed", referencesAllowlist, Agent{AgentID: "agent_mine", EnvironmentID: "env_mine"}, true},
+		{"an agent claimed, and no more agentReferences", noReferences, Agent{AgentID: "agent_mine", EnvironmentID: "env_a"}, false},
+		{"an agent another claims", referencesAllowlist, Agent{AgentID: "agent_theirs", EnvironmentID: "env_a"}, false},
+		{"an agent claimed, and listed for another alone", referencesAllowlist, Agent{AgentID: "agent_b", EnvironmentID: "env_a"}, false},
+		{"an Environment granted", referencesAllowlist, Agent{AgentID: "agent_a1", EnvironmentID: "env_platform"}, true},
+		{"an Environment not granted", referencesAllowlist, Agent{AgentID: "agent_a1", EnvironmentID: "env_private"}, false},
+		{"a defined agent", teamAAllowlist, Agent{EnvironmentID: "env_a", Definition: defined("claude-opus-5-5", "https://mcp.example.com/x")}, true},
+		{"a model not listed", teamAAllowlist, Agent{EnvironmentID: "env_a", Definition: defined("claude-haiku-4-5", "https://mcp.example.com/x")}, false},
+		{"a host not listed", teamAAllowlist, Agent{EnvironmentID: "env_a", Definition: defined("claude-opus-5-5", "https://mcp.example.org/x")}, false},
+		{"a namespace not named", `{"team-b": {"agentIds": ["agent_b"]}}`, Agent{AgentID: "agent_a1", EnvironmentID: "env_a"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.agent.Namespace = "team-a"
+			if got := refs.mayKeep(tc.agent, allowlist(t, tc.allow).Current()); got != tc.want {
+				t.Fatalf("mayKeep = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 // What the provider's informers keep of an object is what the add-on reads, and no more: its spec and the rest of its
 // status and metadata are dropped, and a second pass changes nothing.
 func TestSlimManagedKeepsWhatIsRead(t *testing.T) {

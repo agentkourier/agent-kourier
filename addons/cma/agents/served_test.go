@@ -55,6 +55,13 @@ func spec(agent, environment string, vaults ...string) map[string]any {
 // allowlist writes content as an allowlist file and loads it.
 func allowlist(t *testing.T, content string) *config.Allowlist {
 	t.Helper()
+	a, _ := allowlistFile(t, content)
+	return a
+}
+
+// allowlistFile is allowlist, with the file's path.
+func allowlistFile(t *testing.T, content string) (*config.Allowlist, string) {
+	t.Helper()
 	path := filepath.Join(t.TempDir(), "allowlist.json")
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
@@ -63,7 +70,7 @@ func allowlist(t *testing.T, content string) *config.Allowlist {
 	if err != nil {
 		t.Fatalf("LoadAllowlist: %v", err)
 	}
-	return a
+	return a, path
 }
 
 const teamAAllowlist = `{"team-a": {"agentIds": ["agent_a1", "agent_a2"], "environmentIds": ["env_a"], "vaultIds": ["vlt_a1"],

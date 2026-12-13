@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net/url"
 	"slices"
 	"strings"
 
@@ -163,6 +164,35 @@ func (r references) find(q lookup, allow config.Entries) found {
 	unclaimed := not(false, unclaimedText)
 	unclaimed.waits = true
 	return unclaimed
+}
+
+// mayKeep reports whether allow still lets a's namespace use what a was last served on, so that a may keep its sessions
+// and running turns while its references cannot be read (Manager.apply): each of its IDs is listed for the namespace,
+// claimed by it, or an Environment's that the operator lets it reference, and the agent it defines, if any, is one it
+// may define.
+func (r references) mayKeep(a Agent, allow config.Entries) bool {
+	ns, _ := allow.Namespace(a.Namespace)
+	claims := func(v kindView, id string) bool {
+		c, held := r.held[claimKey{v.kind.claim, id}]
+		return held && c.Namespace == a.Namespace && !v.kind.othersAlone(allow, a.Namespace, id)
+	}
+	granted := func() bool {
+		for _, obj := range r.environments.objects {
+			if obj.id == a.EnvironmentID && ns.AllowsEnvironmentRef(obj.namespace, obj.name) {
+				return true
+			}
+		}
+		return false
+	}
+	agent := ns.AllowsAgent(a.AgentID) || ns.AllowsReferences() && claims(r.agents, a.AgentID)
+	if d := a.Definition; d != nil {
+		agent = ns.AllowsModel(d.Model.ID) && !slices.ContainsFunc(d.MCPServers, func(s MCPServer) bool {
+			u, err := url.Parse(s.URL)
+			return err != nil || !ns.AllowsMCPHost(u.Hostname())
+		})
+	}
+	return agent && (ns.AllowsEnvironment(a.EnvironmentID) || claims(r.environments, a.EnvironmentID) || granted()) &&
+		!slices.ContainsFunc(a.VaultIDs, func(id string) bool { return !ns.AllowsVault(id) })
 }
 
 // digest writes to w everything resolve reads, so that a change of any of it moves the fingerprint.

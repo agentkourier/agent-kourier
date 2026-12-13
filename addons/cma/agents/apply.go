@@ -621,9 +621,10 @@ func (m *Manager) holding(objs []*unstructured.Unstructured, leading bool) map[s
 // it removes each agent no longer served, or re-made under its name (another uid), then it updates each one still
 // served and adds each new one. An agent that the leader serves, and whose object is refused only since its references
 // cannot be read now (verdict.held), is not removed but parked (park), until it is accepted again or refused for another
-// reason. The leader restores the agents it adds, in one listing, before it routes them; one accepted again after its
-// removal during the lead, with the same uid, is purged before it is served. So the path of an object made again under
-// its name never routes to the old one's owner: the old one is unrouted and removed before the new one is served.
+// reason, or the allowlist no longer lets its namespace use what it was served on (references.mayKeep). The leader
+// restores the agents it adds, in one listing, before it routes them; one accepted again after its removal during the
+// lead, with the same uid, is purged before it is served. So the path of an object made again under its name never
+// routes to the old one's owner: the old one is unrouted and removed before the new one is served.
 func (m *Manager) apply(sel selection) {
 	for key, e := range m.entries {
 		if a, ok := sel.served[key]; ok && a.UID == e.agent.UID && !slices.Equal(a.Digests, e.agent.Digests) {
@@ -637,7 +638,7 @@ func (m *Manager) apply(sel selection) {
 		if a, ok := sel.served[key]; ok && a.UID == e.agent.UID {
 			continue
 		}
-		if v := sel.verdicts[key]; v.held && v.uid == e.agent.UID && e.owned {
+		if v := sel.verdicts[key]; v.held && v.uid == e.agent.UID && e.owned && sel.mayKeep(e.agent) {
 			m.park(e)
 			continue
 		}

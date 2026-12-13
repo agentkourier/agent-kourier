@@ -204,6 +204,7 @@ type managerRig struct {
 	watches    *watchCounts
 	claims     *rigClaims
 	log        *logBuffer
+	allowFile  string // the allowlist's file
 	owners     *fakeOwners
 	ws         *fakeWorkspace
 	clock      *fakeClock
@@ -297,8 +298,9 @@ func newStandbyRigWith(t *testing.T, o rigOptions, objs ...*unstructured.Unstruc
 	}
 	r.ws = newFakeWorkspace(r.j, r.clock, o.seed...)
 	r.owners = &fakeOwners{j: r.j}
-	content := cmp.Or(o.allowlist, teamAAllowlist)
-	m, err := New(Options{Client: r.dyn, Allowlist: allowlist(t, content), Claims: r.claims, MaxAgents: cmp.Or(o.maxAgents, 100), PublicBase: "http://kourier.test",
+	allow, path := allowlistFile(t, cmp.Or(o.allowlist, teamAAllowlist))
+	r.allowFile = path
+	m, err := New(Options{Client: r.dyn, Allowlist: allow, Claims: r.claims, MaxAgents: cmp.Or(o.maxAgents, 100), PublicBase: "http://kourier.test",
 		Owners: r.owners, OwnerOf: func(a Agent) string { return a.Key() + "/" + string(a.UID) }, Workspace: r.ws,
 		Wrote: func(op, outcome string) { r.j.add("wrote %s %s", op, outcome) }, Foreign: func(n int) { r.ws.setForeign(n) },
 		Log: slog.New(slog.NewTextHandler(r.log, nil)), Timings: Timings{Retry: cmp.Or(o.retry, 20*time.Millisecond), SyncWait: cmp.Or(o.syncWait, 5*time.Second),

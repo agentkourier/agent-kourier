@@ -24,10 +24,11 @@ import (
 //     the ID would be its own once the operator lists it no longer.
 //   - An ID that no namespace holds is a tie, and stays nobody's, when the add-on cannot tell which was the first: two
 //     that the allowlist does not bar carry it on Ready managed resources in one pass, or two carry it at all in the
-//     first pass that has read the kind and the claims. The store does not hold a tie, so that first pass cannot know of
-//     one that this replica, before it restarted, or an earlier leader saw; that one of the two is Ready then does not
-//     say that it was the first. A tie lasts for as long as two namespaces carry the ID, Ready or not. While the
-//     allowlist bars all but one of them, that one may claim the ID as any other.
+//     first pass that has read the kind and the claims: the first since the replica started, its lead started, a call to
+//     the store failed, or the kind was not read. What came before that pass was not seen, or no leader could claim for
+//     it, and the store holds no tie that an earlier leader saw; so that one of the two is Ready then does not say that
+//     it was the first. An ID that a namespace holds is never a tie. A tie lasts for as long as two namespaces carry the
+//     ID, Ready or not. While the allowlist bars all but one of them, that one may claim the ID as any other.
 //   - The leader writes that a claim's holder still carries the ID, Ready or not, when the last such write is
 //     claimTouch old. A claim whose last is older than claimLapse and claimTouch together lapses: its ID has had no
 //     carrier in the holder's namespace for at least claimLapse.
@@ -79,16 +80,19 @@ type registry struct {
 	failing bool              // a failure was logged, and no pass has ended without one since
 	next    time.Time         // when the claims are read again
 	ties    map[claimKey]bool // the IDs that are ties (see the top of the file)
-	// seen is set for each kind that a pass has read, with the claims current, since the kind was last not read.
+	// seen is set for each kind that a pass has read, with the claims current, since the lead started, a call to the
+	// store last failed, and the kind was last not read: while it is not set, the next such pass is a first one (tie).
 	seen map[store.ClaimKind]bool
 	// since is when each kind was first read, its informer's calls succeeding, in an unbroken run of passes of this lead.
 	since map[store.ClaimKind]time.Time
 }
 
-// startLead makes the next pass read the claims, which another leader may have written since, and no claim lapse before
-// this lead has read its kind for claimTouch.
+// startLead makes the next pass read the claims, which another leader may have written since, and take each kind as read
+// for the first time, since no leader may have claimed what the replica saw as a standby; and no claim lapse before this
+// lead has read its kind for claimTouch.
 func (r *registry) startLead() {
 	r.next = time.Time{}
+	clear(r.seen)
 	clear(r.since)
 }
 
@@ -149,12 +153,14 @@ func (m *Manager) readClaims(ctx context.Context, now time.Time) {
 }
 
 // claimsFailed records a call to the store that failed: the next tick reads the claims again, and then writes what is
-// due. It is logged once until a pass ends without a failure.
+// due, taking each kind as read for the first time, since nothing was claimed meanwhile. It is logged once until a pass
+// ends without a failure.
 func (m *Manager) claimsFailed(now time.Time, what string, err error) {
 	if !m.claims.failing {
 		m.log.Warn(what, "retry", m.opts.Timings.Retry, "error", err)
 	}
 	m.claims.failing, m.claims.current, m.claims.next = true, false, now
+	clear(m.claims.seen)
 }
 
 // carriage is how a namespace's objects carry an ID: ready when one that is not being deleted is Ready, and barred when
