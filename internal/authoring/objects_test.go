@@ -210,8 +210,9 @@ func TestObjectsOfSeveralFiles(t *testing.T) {
 }
 
 // A namespace or a name is read as the loader reads it, in YAML 1.1: a plain scalar the loader reads as a boolean, a number,
-// a list or a mapping is no string, and a quoted or tagged one is, and so is a timestamp, plain or tagged. Each value is checked against LoadFiles with the same
-// document: the identity its Set holds or its problem names, and "" when the loader refuses the field's type.
+// a list or a mapping is no string, and a quoted or tagged one is, and so is a valid timestamp, plain or tagged. Each value
+// is checked against LoadFiles with the same document: the identity its Set holds or its problem names, and "" when the
+// loader refuses the field's type or, for a tagged timestamp that is not valid, the whole document.
 func TestObjectsReadAStringAsTheLoaderDoes(t *testing.T) {
 	identityRE := regexp.MustCompile(`^f\.yaml#1 AgentBackend ([^/ ]+)/(\S+?): `)
 	values := []string{
@@ -219,6 +220,7 @@ func TestObjectsReadAStringAsTheLoaderDoes(t *testing.T) {
 		"n", "N", "no", "No", "NO", "false", "False", "FALSE", "off", "Off", "OFF",
 		"'n'", `"yes"`, "!!str on", "yES", "oN", "nope", "7", "[x]", "{x: y}",
 		"2001-12-14", "!!timestamp 2001-12-14", "!!timestamp '2001-12-14'", "2001-12-14t21:59:43.10-05:00",
+		"!!timestamp foo", "!!timestamp 7", "!!timestamp 2001-12-14 21:59:43.10 -5",
 	}
 	for _, field := range []string{"namespace", "name"} {
 		for _, v := range values {
@@ -234,7 +236,7 @@ func TestObjectsReadAStringAsTheLoaderDoes(t *testing.T) {
 				namespace, name = set.AgentBackends[0].Namespace, set.AgentBackends[0].Name
 			} else if m := identityRE.FindStringSubmatch(err.Error()); m != nil {
 				namespace, name = m[1], m[2] // a string the loader refuses to validate is still its identity
-			} else if !strings.Contains(err.Error(), "metadata."+field+" of type string") {
+			} else if !strings.Contains(err.Error(), "metadata."+field+" of type string") && !strings.Contains(err.Error(), "as a !!timestamp") {
 				t.Errorf("%s %s: LoadFiles refuses something else: %v", field, v, err)
 			}
 			want := namespace

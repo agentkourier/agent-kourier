@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"go.yaml.in/yaml/v3"
 
@@ -173,8 +174,9 @@ func value(n *yaml.Node, key string) *yaml.Node {
 	return v
 }
 
-// text returns the value of key in the mapping n when the loader reads it as a string, else "". A timestamp is one: the
-// loader reads "2001-12-14", plain or tagged !!timestamp, as its text.
+// text returns the value of key in the mapping n when the loader reads it as a string, else "". A valid timestamp is one: the
+// loader reads "2001-12-14", plain or tagged !!timestamp, as its text. A scalar tagged !!timestamp that is not a valid
+// timestamp ("!!timestamp foo") is not: the loader refuses the whole document, and the decode below refuses it too.
 func text(n *yaml.Node, key string) string {
 	v := value(n, key)
 	if v == nil {
@@ -185,7 +187,9 @@ func text(n *yaml.Node, key string) string {
 	}
 	switch v.ShortTag() {
 	case "!!timestamp":
-		return v.Value
+		if v.Decode(new(time.Time)) == nil {
+			return v.Value
+		}
 	case "!!str":
 		if _, isBool := yaml11Bool(v); !isBool {
 			return v.Value
