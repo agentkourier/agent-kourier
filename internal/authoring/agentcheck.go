@@ -26,6 +26,10 @@ const MaxAgentChecks = 4
 // width try gives a value.
 const AgentTextWidth = 80
 
+// AgentCauseWidth is the most bytes of the cause of a failed agent check that its answer carries: the cause is redacted, put on one
+// line and cut there, as AgentTextWidth's name is. It is the width the log gives an error's text, where the engine cut the cause first.
+const AgentCauseWidth = 300
+
 // The errors of an agent check (Session.CheckAgent) that are no refusal of the request: the check is not run, and the one that runs
 // goes on.
 var (
@@ -75,17 +79,23 @@ type AgentPlan struct {
 }
 
 // AgentCheck is the answer of an agent check: the revision of the set it checked, the Binding whose credentials were sent, and the
-// engine's report, which names the files of the Secrets it read and never what they hold. The texts of the report that the agent chose
-// are cleared of the values the check read (readSecrets.clear) and redacted as free text: the card's name is put on one line and cut at
-// AgentTextWidth, and the cause of a failure, which can quote the card and which the engine has cut already, is put on one line.
+// engine's report, which names the files of the Secrets it read and never what they hold.
+//
+// The card's name is the agent's own text, and an agent that was sent a token can put it there in any shape: the name is cleared of
+// every value the check read (readSecrets.clear), redacted as free text, put on one line and cut at AgentTextWidth. Nothing else is
+// cleared of those values, because the rest holds text the set chose, and the page writes the set: the cause of a failure names the
+// Binding, a Secret or a header, and clearing it would tell the page whether a name it chose is a Secret's value, a guess at a time.
+// The cause is redacted by the shape of a credential, as the log has it, put on one line and cut at AgentCauseWidth. The Binding, the
+// URLs, the files and the message are the engine's words and the set's names, and are shown as they are.
 type AgentCheck struct {
 	Revision int64               `json:"revision"`
 	Binding  string              `json:"binding"`
 	Report   *tryout.AgentReport `json:"report"`
 }
 
-// chooseBinding returns the Binding of inspection that the agent check of the AgentBackend whose "namespace/name" is backend uses: the
-// first, by name and then by namespace, of those whose backend it is. ok is false when none is.
+// chooseBinding returns the Binding of inspection that the agent check of the AgentBackend whose "namespace/name" is backend uses, and
+// whose plan the page shows: the first, by name and then by namespace, of those whose backend it is and that the broker takes (no
+// Rejections), or the first of them all when it takes none, so that the check says why. ok is false when no Binding uses the backend.
 func chooseBinding(inspection *tryout.Inspection, backend string) (b tryout.BindingInfo, ok bool) {
 	var users []tryout.BindingInfo
 	for _, info := range inspection.Bindings {
@@ -96,10 +106,11 @@ func chooseBinding(inspection *tryout.Inspection, backend string) (b tryout.Bind
 	if len(users) == 0 {
 		return tryout.BindingInfo{}, false
 	}
+	rejected := func(b tryout.BindingInfo) int { return min(len(b.Rejections), 1) }
 	return slices.MinFunc(users, func(a, b tryout.BindingInfo) int {
 		aNS, aName, _ := strings.Cut(a.Name, "/")
 		bNS, bName, _ := strings.Cut(b.Name, "/")
-		return cmp.Or(cmp.Compare(aName, bName), cmp.Compare(aNS, bNS))
+		return cmp.Or(cmp.Compare(rejected(a), rejected(b)), cmp.Compare(aName, bName), cmp.Compare(aNS, bNS))
 	}), true
 }
 
@@ -165,9 +176,10 @@ func (s *Session) CheckAgent(ctx context.Context, backend string) (*AgentCheck, 
 	case err != nil:
 		return nil, fmt.Errorf("check the agent: %w", err)
 	}
-	report.Cause = redact.FreeTextLine(secrets.clear(report.Cause))
+	report.Cause = redact.FreeTextCutLine(report.Cause, AgentCauseWidth)
 	if report.Card != nil {
-		report.Card.Name = redact.FreeTextCutLine(secrets.clear(report.Card.Name), AgentTextWidth)
+		// Cleared again once normalized: normalizing deletes characters, such as a zero-width space, that can split a value.
+		report.Card.Name = redact.FreeTextCutLine(secrets.clear(redact.Normalize(secrets.clear(report.Card.Name))), AgentTextWidth)
 	}
 	return &AgentCheck{Revision: revision, Binding: b.Name, Report: report}, nil
 }
@@ -178,8 +190,8 @@ func objectName(s string) bool {
 	return ok && len(validation.IsDNS1123Label(ns)) == 0 && len(validation.IsDNS1123Subdomain(name)) == 0
 }
 
-// readSecrets is a SecretReader that keeps the values it read, so that a text the agent chose can be cleared of them, whatever their
-// shape: an agent that was sent a token can put it, bare, in its card.
+// readSecrets is a SecretReader that keeps the distinct values it read, so that a text the agent chose can be cleared of them, whatever
+// their shape: an agent that was sent a token can put it, bare, in its card.
 type readSecrets struct {
 	identity.SecretReader
 	mu   sync.Mutex
@@ -191,21 +203,30 @@ func (r *readSecrets) Value(ctx context.Context, namespace, name, key string) (s
 	v, err := r.SecretReader.Value(ctx, namespace, name, key)
 	if err == nil && !v.IsEmpty() {
 		r.mu.Lock()
-		r.read = append(r.read, v)
+		if !slices.ContainsFunc(r.read, func(w secret.Value) bool { return w.Reveal() == v.Reveal() }) {
+			r.read = append(r.read, v)
+		}
 		r.mu.Unlock()
 	}
 	return v, err
 }
 
-// clear is s, a text the agent chose, with every value r read replaced with "[redacted]", before the rules of redact, which find a
-// credential by its shape, read it.
+// clear is s with every value r read replaced with "[redacted]", in one pass that tries the longest value first, so that a value inside
+// another is not left beside the other's mark and no mark is rewritten. It is only for text the agent chose: run over text the set chose,
+// it would tell whether that text is a Secret's value (AgentCheck).
 func (r *readSecrets) clear(s string) string {
 	r.mu.Lock()
-	defer r.mu.Unlock()
+	values := make([]string, 0, len(r.read))
 	for _, v := range r.read {
-		s = strings.ReplaceAll(s, v.Reveal(), "[redacted]")
+		values = append(values, v.Reveal())
 	}
-	return s
+	r.mu.Unlock()
+	slices.SortStableFunc(values, func(a, b string) int { return cmp.Compare(len(b), len(a)) })
+	pairs := make([]string, 0, 2*len(values))
+	for _, v := range values {
+		pairs = append(pairs, v, "[redacted]")
+	}
+	return strings.NewReplacer(pairs...).Replace(s)
 }
 
 // claimAgentCheck makes backend's agent one being checked, and returns the function that ends that. A backend being checked already is

@@ -3,7 +3,7 @@
 // backend's own URL), the Binding whose credentials it sends and the files of the Secrets it reads (State.open.agent), and the report
 // (the engine's, in the words agent-kourier try --agent prints). The page sends the backend's name and nothing else. A check of each
 // backend runs at a time; its answer stays shown, by backend, until the next check of that backend. An answer carries the revision of
-// the files it checked: once the files change, it is kept and labelled as of an earlier version of them, since what it says of the
+// the files it checked: once the files change past it, it is kept and labelled as of an earlier version of them, since what it says of the
 // agent and the credentials often still holds, and a result that vanished at each pause in typing could not be read.
 
 import * as api from './api.js';
@@ -88,7 +88,7 @@ export function create() {
     const running = c !== undefined && c.running;
     setAttr(button, 'aria-disabled', running ? 'true' : 'false');
     setText(button.lastChild, running ? 'Checking the agent…' : 'Check the agent');
-    const earlier = ready && c !== undefined && c.answer !== null && c.answer.revision !== st.revision;
+    const earlier = ready && c !== undefined && c.answer !== null && c.answer.revision < st.revision;
     stale.hidden = !earlier;
     if (c === undefined || !ready) {
       setText(status, '');

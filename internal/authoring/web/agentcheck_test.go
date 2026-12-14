@@ -253,7 +253,7 @@ func arrive(t *testing.T, arrived, served <-chan struct{}, w *httptest.ResponseR
 }
 
 // What the agent puts in its card reaches neither the answer nor the log as it was sent: an agent that names itself after the header
-// it was sent, or puts the bare token in a protocol version nothing speaks, which the cause of the failure quotes, gets back
+// it was sent, or puts that header in a protocol version nothing speaks, which the cause of the failure quotes, gets back
 // "[redacted]".
 func TestAgentCheckEchoesNoCredentials(t *testing.T) {
 	for _, tc := range []struct {
@@ -267,7 +267,7 @@ func TestAgentCheckEchoesNoCredentials(t *testing.T) {
 		}, "OK"},
 		{"in the cause", func(token string) string {
 			return `{"name":"agent","version":"1","capabilities":{"streaming":true},` +
-				`"supportedInterfaces":[{"url":"http://card.invalid/","protocolBinding":"JSONRPC","protocolVersion":"` + token + `"}]}`
+				`"supportedInterfaces":[{"url":"http://card.invalid/","protocolBinding":"JSONRPC","protocolVersion":"Bearer ` + token + `"}]}`
 		}, "InvalidAgentCard"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

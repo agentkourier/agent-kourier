@@ -8,7 +8,7 @@
 //	POST /api/change {revision, open, event, change}   the State after the change; 409 with the current State for an old revision
 //	                 change is {replaceFile: {name, text}}, {useRecipe: name} or {edit: {object, op, path, key, value, quoted}}
 //	POST /api/event  {kind, body, headers}   the person's own event, for the run: {"name": "own"}
-//	POST /api/agent-check {backend}   the agent check of an AgentBackend: {binding, report}; only when the session offers it
+//	POST /api/agent-check {backend}   the agent check of an AgentBackend: {revision, binding, report}; only when the session offers it
 package web
 
 import (

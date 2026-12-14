@@ -38,6 +38,7 @@ const (
 func TestAgentCheckLimitsPage(t *testing.T) {
 	limitsdoc.Count(t, "uiAgentChecks", MaxAgentChecks)
 	limitsdoc.Bytes(t, "uiAgentText", AgentTextWidth)
+	limitsdoc.Bytes(t, "uiAgentCause", AgentCauseWidth)
 }
 
 // mapSecrets is a SecretReader of values by "namespace/name/key". A missing one is config.ErrSecretNotFound, as the mounted reader says.
@@ -160,6 +161,17 @@ func TestChooseBinding(t *testing.T) {
 	}
 	if b, ok := chooseBinding(in, "a/none"); ok {
 		t.Errorf("chooseBinding of a backend no Binding uses = %+v", b)
+	}
+
+	// A Binding the broker rejects is passed over for the first, by name, that it takes; when it rejects them all, the first by name.
+	rejected := []tryout.Problem{{Message: "rejected"}}
+	in.Bindings[2].Rejections = rejected // b/alpha
+	if b, ok := chooseBinding(in, "a/agent"); !ok || b.Name != "z/alpha" {
+		t.Errorf("chooseBinding with b/alpha rejected = %+v, %v; want z/alpha", b, ok)
+	}
+	in.Bindings[0].Rejections, in.Bindings[1].Rejections = rejected, rejected
+	if b, ok := chooseBinding(in, "a/agent"); !ok || b.Name != "b/alpha" {
+		t.Errorf("chooseBinding with all rejected = %+v, %v; want b/alpha", b, ok)
 	}
 }
 
@@ -490,8 +502,8 @@ func TestCheckAgentShapesWhatTheAgentSays(t *testing.T) {
 		{"the token in the endpoint", hexToken, func(c *a2a.AgentCard, r *http.Request) {
 			c.SupportedInterfaces[0] = a2a.NewAgentInterface("http://card.invalid/"+bare(r), a2a.TransportProtocolJSONRPC)
 		}},
-		{"the token in a protocol version nothing speaks", hexToken, func(c *a2a.AgentCard, r *http.Request) {
-			c.SupportedInterfaces[0].ProtocolVersion = a2a.ProtocolVersion(bare(r))
+		{"the header in a protocol version nothing speaks", hexToken, func(c *a2a.AgentCard, r *http.Request) {
+			c.SupportedInterfaces[0].ProtocolVersion = a2a.ProtocolVersion(bearer(r)) // the cause quotes it
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -507,6 +519,20 @@ func TestCheckAgentShapesWhatTheAgentSays(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("a long cause", func(t *testing.T) {
+		agent := cardAgent(t, func(c *a2a.AgentCard, _ *http.Request) {
+			c.SupportedInterfaces[0].ProtocolVersion = a2a.ProtocolVersion(strings.Repeat("version ", AgentCauseWidth))
+		})
+		s := checkingSession(t, recipeFiles(t, "webhook-github"), agent.URL, mapSecrets{githubTokenFile: fakeAgentToken})
+		got, err := s.CheckAgent(t.Context(), githubBackend)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c := got.Report.Cause; len(c) > AgentCauseWidth+len(redact.Truncated) || !strings.HasSuffix(c, redact.Truncated) {
+			t.Errorf("a cause of %d bytes: %q; want it cut at %d bytes and marked", len(c), c, AgentCauseWidth)
+		}
+	})
 
 	// A name is cut at AgentTextWidth and back to its last white space, so that a secret that straddles the cut goes whole; one with no
 	// white space before the cut leaves only the mark.
@@ -541,6 +567,24 @@ func TestCheckAgentAnswersItsRevision(t *testing.T) {
 	if err != nil || got.Revision != 2 || got.Report.Reason != "OK" {
 		t.Errorf("CheckAgent = %+v, %v; want revision 2 and OK", got, err)
 	}
+
+	// A change applied while a check starts: the answer's revision is that of the files it checked, whichever came first. The Binding is
+	// renamed, so the answer says which files the check read; the race detector sees a revision read without the session's lock.
+	files := recipeFiles(t, "webhook-github")
+	renamed := replace(t, files, "binding.yaml", "name: github-reviews,", "name: renamed-reviews,")
+	applied := make(chan error, 1)
+	go func() {
+		_, err := s.Apply(t.Context(), 2, Change{ReplaceFile: &ReplaceFile{Name: "binding.yaml", Text: renamed}})
+		applied <- err
+	}()
+	got, err = s.CheckAgent(t.Context(), githubBackend)
+	if err := <-applied; err != nil {
+		t.Fatal(err)
+	}
+	want := map[int64]string{2: "acme-webhooks/github-reviews", 3: "acme-webhooks/renamed-reviews"}
+	if err != nil || want[got.Revision] != got.Binding {
+		t.Errorf("CheckAgent = %+v, %v; want revision 2 with github-reviews or 3 with renamed-reviews", got, err)
+	}
 }
 
 // A backend that is not "namespace/name" is refused before it takes a place among the checks at once, and asks nothing of the set.
@@ -558,4 +602,102 @@ func TestCheckAgentRefusesABackendThatIsNoName(t *testing.T) {
 			t.Errorf("CheckAgent(%q) = %v; want ErrRefused before the bound on checks at once", backend, err)
 		}
 	}
+}
+
+// closedURL is a loopback URL where nothing listens: a connection to it is refused.
+func closedURL(t *testing.T) string {
+	t.Helper()
+	l, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	u := "http://" + l.Addr().String()
+	_ = l.Close()
+	return u
+}
+
+// clear replaces each value read once, in one pass, the longest first: a short value does not rewrite the mark a longer one left, nor
+// the mark of its own, and a value read twice is kept once.
+func TestClearReplacesEachValueOnce(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		values []string
+		in     string
+		want   string
+	}{
+		{"a one-byte value", []string{"e"}, "review agent here", "r[redacted]vi[redacted]w ag[redacted]nt h[redacted]r[redacted]"},
+		{"a value that starts another", []string{"abc", "abcdef"}, "name abcdef and abc", "name [redacted] and [redacted]"},
+		{"a value inside another", []string{"abc", "xxabcyy"}, "xxabcyy abc", "[redacted] [redacted]"},
+		{"a value read twice", []string{"abc", "abc"}, "abc", "[redacted]"},
+		{"a value of the mark's own letters", []string{"d", "redacted"}, "redacted d", "[redacted] [redacted]"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			secrets := mapSecrets{}
+			r := &readSecrets{SecretReader: secrets}
+			for i, v := range tc.values {
+				secrets[fmt.Sprintf("ns/s%d/token", i)] = v
+				if _, err := r.Value(t.Context(), "ns", fmt.Sprintf("s%d", i), "token"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := r.clear(tc.in); got != tc.want {
+				t.Errorf("clear(%q) = %q; want %q", tc.in, got, tc.want)
+			}
+		})
+	}
+}
+
+// A value split by a character that normalizing deletes, such as a zero-width space, is cleared once the name is normalized, and is not
+// shown joined.
+func TestCheckAgentClearsANameNormalized(t *testing.T) {
+	const value = "probe-value-41"
+	agent := cardAgent(t, func(c *a2a.AgentCard, _ *http.Request) { c.Name = "agent " + value[:5] + "\u200b" + value[5:] })
+	s := checkingSession(t, recipeFiles(t, "webhook-github"), agent.URL, mapSecrets{githubTokenFile: value})
+	got, err := s.CheckAgent(t.Context(), githubBackend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Report.Card == nil || got.Report.Card.Name != "agent [redacted]" {
+		t.Errorf("the card %+v; want the name \"agent [redacted]\"", got.Report.Card)
+	}
+}
+
+// The answer never tells whether a string the set chose equals a value the check read from a Secret: a Binding, or the Secret behind a
+// header, named after the token's value is answered as one named anything else of the same length, but for the name itself. The page
+// writes the set, and the Secrets are not the page's to learn, a guess at a time.
+func TestCheckAgentIsNoOracleForASecret(t *testing.T) {
+	const value, other = "probe-value-41", "other-value-41" // a fake token that is also a name Kubernetes takes
+	notACard := newAgentServer(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("<html>")) })
+	closed := closedURL(t)
+	for _, tc := range []struct {
+		name     string
+		agentURL string
+		files    func(t *testing.T, guess string) []config.File
+	}{
+		{"a Binding named after it, at a closed port", closed, bindingNamed},
+		{"a Binding named after it, with an answer that is no card", notACard.URL, bindingNamed},
+		{"a header's Secret named after it", closed, func(t *testing.T, guess string) []config.File {
+			files := recipeFiles(t, "webhook-github")
+			return withText(files, "agentbackend.yaml", fileText(t, files, "agentbackend.yaml")+
+				"  headers:\n  - name: X-Probe\n    valueSecretRef: {name: "+guess+"}\n")
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			answer := func(guess string) string {
+				s := checkingSession(t, tc.files(t, guess), tc.agentURL, mapSecrets{githubTokenFile: value})
+				got, err := s.CheckAgent(t.Context(), githubBackend)
+				return strings.ReplaceAll(fmt.Sprint(err)+asJSON(t, got), guess, "<guess>")
+			}
+			if hit, miss := answer(value), answer(other); hit != miss {
+				t.Errorf("the answer for a name that is the token's value differs from one for another name:\n%s\n%s", hit, miss)
+			}
+		})
+	}
+}
+
+// bindingNamed is the webhook-github recipe with its Binding named name.
+func bindingNamed(t *testing.T, name string) []config.File {
+	t.Helper()
+	files := recipeFiles(t, "webhook-github")
+	return withText(files, "binding.yaml", replace(t, files, "binding.yaml", "name: github-reviews,", "name: "+name+","))
 }
