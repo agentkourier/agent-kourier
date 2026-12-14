@@ -15,7 +15,7 @@ not have them; link them in from the main checkout (`ln -s <main checkout>/tasks
 Directories appear when the work package that owns them lands; do not create empty ones.
 
 ```
-cmd/agent-kourier/      entrypoint: the broker, the dry-run, init and try subcommands, --version
+cmd/agent-kourier/      entrypoint: the broker, the dry-run, init, try and ui subcommands, --version
 api/v1alpha1/           resource types (Binding, AgentBackend, ChatConnection) and their validation
 internal/config         the config sources' shared core: the file loader, Binding resolution (all or nothing, or one object at a time), reload and its report
 internal/config/crsource   the custom resource source (AGENTKOURIER_CONFIG_SOURCE=crds): informers of the three kinds, the last good generation of each object
@@ -32,7 +32,8 @@ internal/chat/teams     Microsoft Teams adapter (http mode): Bot Framework token
 internal/chat/lanes     the per-channel lanes in which the Slack and Teams adapters hold what they took on, and their bounds; it reports a shed, and what a shed means stays in each adapter (a leaf: imports nothing of the module)
 internal/trigger        message intake: chat.triggers matched (spec 8.2), trigger threads and limits, bot mentions, Submit to the session manager, the dry run's Replay
 internal/samples        the inputs built into agent-kourier try (embedded message cases and webhook bodies, and their index) and the message case format
-internal/authoring      the local authoring page's editing and checking, with no HTTP: the objects of its config files and the line of a path in their YAML
+internal/authoring      the local authoring page's editing and checking, with no HTTP: the objects of its config files and the line of a path in their YAML; the Session, which holds the set in memory with its revisions, checks it through try's engine (tryout) and gives the State the page draws, with each Binding's example events (the built-in samples) and the person's own event
+internal/authoring/web  the page's server for agent-kourier ui: the handler of its private API over a Session, the guards (Host, Origin, the run's token, JSON bodies and their bound), the headers of every response, and the page's files, embedded; no logic about Bindings, and of this module it imports internal/authoring alone
 internal/store          SQLite and Postgres persistence, leader fencing
 internal/outbox         durable outbound posting (the versioned neutral message)
 internal/queue          durable work queue worker

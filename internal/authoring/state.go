@@ -5,11 +5,16 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/agentkourier/agent-kourier/examples/recipes"
 	"github.com/agentkourier/agent-kourier/internal/broker/tryout"
 	"github.com/agentkourier/agent-kourier/internal/config"
 )
+
+// CheckPause is how long the page is to wait after a change in the text before it asks for a check, so that typing does not ask for
+// one on every key. The page reads it from State.PauseMS.
+const CheckPause = 300 * time.Millisecond
 
 // State is what the page shows of a session's set after a check. Every problem, verdict and report in it is the engine's
 // (tryout.Inspect, tryout.Run); it holds the text of the files, the names of the objects and those reports, and no Secret value.
@@ -24,6 +29,8 @@ type State struct {
 	Experimental bool `json:"experimental"`
 	// AgentCheck says the agent check can be offered (Options.AgentCheck).
 	AgentCheck bool `json:"agentCheck"`
+	// PauseMS is CheckPause in milliseconds.
+	PauseMS int64 `json:"pauseMs"`
 	// Files are the set's files, sorted by name.
 	Files []FileState `json:"files"`
 	// Objects are the documents of the files, in the order of the files and then of the documents.
@@ -185,7 +192,7 @@ type check struct {
 // state checks the set and builds its State.
 func (c *check) state(ctx context.Context, open, event string) (*State, error) {
 	st := &State{Revision: c.revision, Empty: len(c.files) == 0, Experimental: true, AgentCheck: c.opts.AgentCheck,
-		Files: make([]FileState, 0, len(c.files)), Problems: []Problem{}}
+		PauseMS: CheckPause.Milliseconds(), Files: make([]FileState, 0, len(c.files)), Problems: []Problem{}}
 	c.docs = map[string][]parsedDocument{}
 	c.objects = []ObjectState{}
 	for _, f := range c.files {

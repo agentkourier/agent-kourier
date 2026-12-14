@@ -319,6 +319,23 @@ and its check of the agent to these bounds.
 | A file under `--secrets`, which holds one key of a Secret | `64 KiB`<!--limit:trySecretFile-->, the bound of the dry run's `--token-file` too | The run is refused (exit code 2) before the agent is asked anything, and the error names the file under `<secrets>`, never its content. | None |
 | A value in the text report | `80`<!--limit:tryTextValue--> characters | Cut, and an ellipsis put in its place. `--json` reports every value whole, and the text prints the first turn whole. | None |
 
+## Author in the browser
+
+`agent-kourier ui`, which is experimental, serves a page on `127.0.0.1` for writing the files of one directory, and checks them
+with the code of `agent-kourier try`. The directory it reads at start is held to the bounds on
+[the config of try](#try-an-input-before-you-go-live), and past them the command exits with code 2; a change sent to the page's
+server that would take the set past them is refused. An event of your own is held to try's bounds on the input. The page's
+server is the broker's own HTTP
+server, with its bounds: 5 s to read a request's headers and 10 s to read the whole request, 30 s to write an answer, and 60 s
+for a kept-alive connection to wait for its next request. Past a bound on reading, the request changes nothing and its
+connection is closed; past the bound on writing, the answer is cut off; an idle connection is closed. When the command
+stops, it waits up to 10 s for the requests in flight and then cuts them. The page's server adds these.
+
+| Limit | Value | Past it | Setting |
+|---|---|---|---|
+| A request to the page's server | A body of up to `17 MiB`<!--limit:uiRequest-->: the files of a set and room for the JSON around them | The request is refused with status 413, and nothing changes. | None |
+| The token in the address the command prints | `32`<!--limit:uiToken--> random bytes, written as 64 hexadecimal digits, new on every run | A request to the page's API without it, or with another value, is refused with status 403. The page's own files are served without it. | None |
+
 ## What has no limit
 
 The broker does not bound these, and the code confirms it. Where the number can hurt, the row says what to do.

@@ -210,10 +210,10 @@ func TestStartSaysItRunsOnlyInACluster(t *testing.T) {
 // Flag parsing stops at the first argument that is no flag, so a mistyped subcommand must be refused and not start the
 // broker, which in a pod would be a second one. The argument is not echoed: it may be a token typed in its place.
 func TestRunRefusesAnUnknownCommand(t *testing.T) {
-	for _, args := range [][]string{{"dryrun"}, {"dry_run", "--config", "/c"}, {"dry-run-all"}, {"--version", "extra"}, {"xoxb-CANARY-0123456789"}} {
+	for _, args := range [][]string{{"dryrun"}, {"dry_run", "--config", "/c"}, {"dry-run-all"}, {"UI"}, {"ui-server"}, {"--version", "extra"}, {"xoxb-CANARY-0123456789"}} {
 		var stdout, stderr bytes.Buffer
 		code := run(args, "dev", &stdout, &stderr, env{"AGENTKOURIER_LISTEN": "127.0.0.1:0"}.get)
-		if code != exitUsage || stdout.Len() != 0 || !strings.Contains(stderr.String(), "unknown command") || !strings.Contains(stderr.String(), "dry-run, init or try") {
+		if code != exitUsage || stdout.Len() != 0 || !strings.Contains(stderr.String(), "unknown command") || !strings.Contains(stderr.String(), "dry-run, init, try or ui") {
 			t.Errorf("run(%q) = %d, stdout %q, stderr %q; want %d and an unknown command that names the subcommands", args, code, stdout.String(), stderr.String(), exitUsage)
 		}
 		if strings.Contains(stderr.String(), "CANARY") || strings.Contains(stderr.String(), args[0]+"\n") {
