@@ -38,7 +38,7 @@ translates. Claude Managed Agents owns the agent: the model loop, its tools and 
 | A2A (what Agent Kourier sees) | Claude Managed Agents (what the add-on does) |
 |---|---|
 | A context (one thread) | One session of the agent whose path the request reached, created on the context's first message, with the context ID in its `a2a_context_id` metadata and the title `A2A context <id>`. A `ClaudeManagedAgent`'s session also carries its owner in `a2a_owner` ([Caller check](#caller-check)). Sessions run the agent's latest version in its environment, with its [vaults](#vaults). Two agents' contexts with the same ID are two sessions. |
-| A task | One turn of that session. A turn that sends a message translates only what the session sends after it takes that message (the message's `user.message` echo on the event stream): an idle, or the output of earlier work, that comes before it is not the turn's. |
+| A task | One turn of that session. A turn that sends a message translates only what the session sends after it takes that message (the message's `user.message` echo on the event stream): the output of earlier work that comes before it is not the turn's, and only some stops of the session before it end the turn ([When earlier work stops first](#when-earlier-work-stops-first)). |
 | A message's text and data parts | One `user.message`. Data parts are sent as JSON text, and the parts are joined with newlines. A message with any other part, or with no text, is refused as invalid. |
 | Artifact text | `agent.message` text. Content blocks that are not text are not shown. |
 | ADK `function_call` and `function_response` data parts, which Agent Kourier renders as tool calls | `agent.tool_use` and `agent.mcp_tool_use`, and their results (`agent.tool_result`, `user.tool_result`, `agent.mcp_tool_result`). A result's text is cut to 4000 characters and marked with `…`. |
@@ -111,6 +111,31 @@ tool, so neither is timed.
 
 The add-on also sends a `working` update after each `60s`<!--addon-limit:cma.keepalive--> without a session event, so
 that Agent Kourier, which cuts a stream silent for 5 minutes, keeps a slow turn's stream open.
+
+## When earlier work stops first
+
+A session can have work left from an earlier turn. After a turn that ended with `retries_exhausted`, for a billing error
+for instance, the next message can make Claude Managed Agents try the old work again before it takes the message. If that
+work fails again, the session goes idle and the message stays in its queue.
+
+So a turn whose message the session has not taken ends on a `session.status_idle` with one of these stop reasons, once
+the session has run (`session.status_running`) on the turn's event stream:
+
+| Stop reason | The task fails with |
+|---|---|
+| `retries_exhausted` | "The agent stopped: retries_exhausted." |
+| `budget_reached` | "The agent stopped: budget_reached." and `code: budget`. The add-on sets the budget again before the context's next turn ([Spend](#spend)). |
+| `refusal`, or one the add-on does not know | "The agent stopped: " and the reason. |
+
+An `end_turn` does not end the turn: earlier work ended, and the turn waits for the session to take the message. Neither
+does a stop on a tool call (`requires_action`), whoever the call waits on. The turn goes on waiting until the session
+goes on, the turn's [time limit](#time) passes, or the event stream closes, which fails the task with "The connection to
+the agent's session was lost." An idle before the session has run on the turn's event stream does not end the turn
+either, since it may be from before the message.
+
+After `retries_exhausted`, the context's next message is sent to the same session at once; after a stop at the budget,
+[Spend](#spend) says what comes first. The session may still read the message that the failed turn left in its queue. The add-on takes the first message the session reads as the turn's own, so if the session
+answers the two apart, the thread gets the answer to the earlier one.
 
 ## Turn limits
 

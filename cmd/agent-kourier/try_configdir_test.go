@@ -72,7 +72,7 @@ func TestReadConfigDirReadsRegularFilesAlone(t *testing.T) {
 				err   error
 			}
 			got := within(t, "readConfigDir", func() result {
-				files, err := readConfigDir(t.Context(), dir)
+				files, err := readConfigDir(t.Context(), dir, "try")
 				var r result
 				for _, f := range files {
 					r.names, r.data = append(r.names, f.Name), r.data+string(f.Data)
