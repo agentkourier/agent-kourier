@@ -282,3 +282,44 @@ func TestConcurrentChangesAndChecks(t *testing.T) {
 		t.Errorf("the last state: revision %d, counts %+v, blocked %v", st.Revision, st.Counts, st.Blocked)
 	}
 }
+
+// A check that a newer one replaced gives no state, even when it had finished: its answer is dropped.
+func TestASupersededCheckGivesNoState(t *testing.T) {
+	ctx, cancel := context.WithCancelCause(t.Context())
+	whole := &State{Revision: 1}
+	if st, err := answer(ctx, whole, nil); st != whole || err != nil {
+		t.Errorf("answer of a check in flight = %v, %v; want its state", st, err)
+	}
+	cancel(ErrSuperseded)
+	if st, err := answer(ctx, whole, nil); st != nil || !errors.Is(err, ErrSuperseded) {
+		t.Errorf("answer of a finished check that a newer one replaced = %v, %v; want ErrSuperseded", st, err)
+	}
+	if st, err := answer(ctx, nil, context.Canceled); st != nil || !errors.Is(err, ErrSuperseded) {
+		t.Errorf("answer of a failed check that a newer one replaced = %v, %v; want ErrSuperseded", st, err)
+	}
+}
+
+// A State whose context is already done fails at once, and leaves the check in flight alone.
+func TestACancelledCheckLeavesTheOneInFlight(t *testing.T) {
+	s := newSession(t, recipeFiles(t, "webhook-github"))
+	inFlight, done := s.begin(t.Context())
+	defer done()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	answered := make(chan error, 1)
+	go func() {
+		_, err := s.State(ctx, githubBindingID, "")
+		answered <- err
+	}()
+	select {
+	case err := <-answered:
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("State = %v; want context.Canceled", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("State with a cancelled context waits for the check in flight")
+	}
+	if inFlight.Err() != nil {
+		t.Errorf("the check in flight was cancelled: %v", context.Cause(inFlight))
+	}
+}

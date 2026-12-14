@@ -29,7 +29,9 @@ type State struct {
 	// Objects are the documents of the files, in the order of the files and then of the documents.
 	Objects []ObjectState `json:"objects"`
 	// Problems are every problem the broker's loader finds in the set or, when it loads, every rejection its reference check gives a
-	// Binding, in the engine's order.
+	// Binding, in the engine's order. That includes the rejection of the report of a Binding the broker serves without its report
+	// (spec.chat.report): the Binding is marked ObjectProblem, while its events run and count as any served Binding's, and their
+	// reports carry the note that agent-kourier try prints for it.
 	Problems []Problem `json:"problems"`
 	// Blocked says the set does not load: its problems are the loader's, and no event runs until they are fixed.
 	Blocked bool `json:"blocked"`
@@ -55,15 +57,17 @@ const (
 	// ObjectProblem is an object that a problem is about.
 	ObjectProblem = "problem"
 	// ObjectUnused is a ChatConnection or AgentBackend with no problem that no Binding of the set names, by the engine's reading.
-	// While the set does not load it is not known, and no object is unused.
+	// While the set does not load it is not known, and no object is unused; nor is one whose kind, namespace or name the node tree
+	// does not give (one that comes through a merge key), since it cannot be matched with what the engine read.
 	ObjectUnused = "unused"
 )
 
 // ObjectState is one document of a file of the set, with its state.
 type ObjectState struct {
 	Object
-	// Platform is a ChatConnection's spec.platform as its file writes it, and a Binding's connection's as the engine reads it (empty
-	// while the set does not load); empty for an AgentBackend.
+	// Platform is the platform of a ChatConnection, and of a Binding's connection, as the engine reads it when the set loads and a
+	// Binding names the connection; else a ChatConnection's spec.platform as its file writes it (empty when it comes through a merge
+	// key, "<<", which the node tree is not read through), and a Binding's is empty. Empty for an AgentBackend.
 	Platform string `json:"platform"`
 	// State is ObjectOK, ObjectProblem or ObjectUnused.
 	State string `json:"state"`
@@ -272,21 +276,30 @@ func (c *check) place(p tryout.Problem) Problem {
 }
 
 // states sets the state of each object: a problem when one is about it, else unused when it is a ChatConnection or AgentBackend that
-// no Binding names, as the engine reads the set.
+// no Binding names, as the engine reads the set. A ChatConnection that a Binding names takes the platform the engine read.
 func (c *check) states() {
-	used := map[string]bool{}
+	used, platforms := map[string]bool{}, map[string]string{}
 	if c.inspection != nil {
 		for _, b := range c.inspection.Bindings {
-			used[kindChatConnection+"/"+b.Connection] = true
-			used[kindAgentBackend+"/"+b.Backend] = true
+			if b.Connection != "" {
+				used[kindChatConnection+"/"+b.Connection] = true
+				platforms[kindChatConnection+"/"+b.Connection] = b.Platform
+			}
+			if b.Backend != "" {
+				used[kindAgentBackend+"/"+b.Backend] = true
+			}
 		}
 	}
 	for i := range c.objects {
 		o := &c.objects[i]
+		if p, ok := platforms[o.ID]; ok && o.Kind == kindChatConnection {
+			o.Platform = p
+		}
+		read := o.Kind != "" && o.Namespace != "" && o.Name != ""
 		switch {
 		case o.Problems > 0:
 			o.State = ObjectProblem
-		case c.inspection != nil && (o.Kind == kindChatConnection || o.Kind == kindAgentBackend) && !used[o.ID]:
+		case c.inspection != nil && read && (o.Kind == kindChatConnection || o.Kind == kindAgentBackend) && !used[o.ID]:
 			o.State = ObjectUnused
 		}
 	}

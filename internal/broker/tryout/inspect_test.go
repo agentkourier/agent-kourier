@@ -175,6 +175,46 @@ func TestSamples(t *testing.T) {
 	if again := one.Input(); again.Body[0] != '{' || again.Expect.Outcome != "matched" {
 		t.Errorf("an input shares its bytes or its expect with the sample")
 	}
+	// Nor its expect's trigger and fields, nor its headers, in any sample: the expect of a report is the input's. want is read before
+	// anything is changed.
+	want, err := tryout.Samples()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, s := range all {
+		in := s.Input()
+		if in.Expect.Trigger != nil {
+			*in.Expect.Trigger = 99
+		}
+		for k := range in.Expect.Fields {
+			in.Expect.Fields[k] = "changed"
+		}
+		if in.Expect.Fields != nil {
+			in.Expect.Fields["added"] = "x"
+		}
+		for i := range in.Headers {
+			in.Headers[i].Value = "changed"
+		}
+		if again := s.Input(); !reflect.DeepEqual(*again.Expect, want[i].Expect) || !reflect.DeepEqual(again.Headers, want[i].Headers) {
+			t.Errorf("sample %s: a change to one input's expect or headers is in the next: %+v, %+v", s.Name, *again.Expect, again.Headers)
+		}
+	}
+	// Two calls of Samples share nothing either.
+	for _, s := range all {
+		if s.Expect.Fields != nil {
+			s.Expect.Fields["added"] = "x"
+		}
+		if s.Expect.Trigger != nil {
+			*s.Expect.Trigger = 99
+		}
+	}
+	again, err := tryout.Samples()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(again, want) {
+		t.Error("a change to one call's samples is in the next call's")
+	}
 	if _, err := tryout.Sample("github/nope"); !errors.Is(err, samples.ErrNotFound) {
 		t.Errorf("Sample of no sample = %v; want samples.ErrNotFound", err)
 	}

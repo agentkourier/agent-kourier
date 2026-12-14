@@ -225,9 +225,13 @@ func (e Event) input() tryout.Input {
 // those that always run: a sample's name, or OwnEvent.
 //
 // One check runs at a time. State cancels the check in flight, with the cause ErrSuperseded, and waits for it to stop before it
-// begins. A check that is cancelled returns an error that wraps the cause: ErrSuperseded when a newer check replaced it, else the
-// error of ctx.
+// begins; a State whose ctx is already done returns its error and leaves the check in flight alone. A check that is cancelled
+// returns no state, even one it had finished, and an error that wraps the cause: ErrSuperseded when a newer check replaced it, else
+// the error of ctx.
 func (s *Session) State(ctx context.Context, open, event string) (*State, error) {
+	if err := ctx.Err(); err != nil { // before it takes the place of the check in flight
+		return nil, fmt.Errorf("check the set: %w", err)
+	}
 	ctx, done := s.begin(ctx)
 	defer done()
 	if err := ctx.Err(); err != nil {
@@ -237,10 +241,16 @@ func (s *Session) State(ctx context.Context, open, event string) (*State, error)
 	c := &check{opts: s.opts, samples: s.samples, files: s.files, revision: s.revision, disk: s.disk, own: s.own}
 	s.mu.Unlock()
 	st, err := c.state(ctx, open, event)
-	if err != nil {
-		if ctx.Err() != nil {
-			return nil, fmt.Errorf("check the set: %w", context.Cause(ctx))
-		}
+	return answer(ctx, st, err)
+}
+
+// answer is the answer of a check whose context is ctx, and which gave st or err: the cause of ctx when it is cancelled, even when the
+// check gave a state, since the answer of a check that a newer one replaced is dropped; else st, or err.
+func answer(ctx context.Context, st *State, err error) (*State, error) {
+	switch {
+	case ctx.Err() != nil:
+		return nil, fmt.Errorf("check the set: %w", context.Cause(ctx))
+	case err != nil:
 		return nil, fmt.Errorf("check the set: %w", err)
 	}
 	return st, nil

@@ -221,3 +221,116 @@ func TestRecipesWhileEmpty(t *testing.T) {
 		t.Errorf("platforms %v", platforms)
 	}
 }
+
+// The chosen event of a webhook ChatConnection runs against the first Binding on it that the broker serves, not one before it by name
+// that it refuses.
+func TestOpenConnectionTriesAServedBinding(t *testing.T) {
+	files := recipeFiles(t, "webhook-github")
+	refused := strings.Replace(replace(t, files, "binding.yaml", "backendRef: {name: github-agent}", "backendRef: {name: nope}"),
+		"name: github-reviews", "name: aaa-reviews", 1)
+	files = append(files, config.File{Name: "aaa-binding.yaml", Data: []byte(refused)})
+	st := stateOf(t, newSession(t, files), githubConnection, "github/pull_request.opened")
+	if !slices.Equal(st.Open.Summary.UsedBy, []string{"acme-webhooks/aaa-reviews", githubBinding}) {
+		t.Fatalf("used by %q; want both Bindings, the refused one first", st.Open.Summary.UsedBy)
+	}
+	if r := eventOf(t, st, "github/pull_request.opened").Report; r == nil || r.Binding != githubBinding || r.Decode == nil {
+		t.Errorf("report %+v; want the decode against %s", r, githubBinding)
+	}
+}
+
+// An expected sample that the engine does not run, since it refuses the Binding, comes back as the engine's problem report and is
+// counted as missed.
+func TestAnExpectedSampleTheEngineDoesNotRunIsMissed(t *testing.T) {
+	files := recipeFiles(t, "webhook-github")
+	text := replace(t, files, "binding.yaml", "backendRef: {name: github-agent}", "backendRef: {name: nope}")
+	s := newSession(t, files)
+	if _, err := s.Apply(t.Context(), 1, Change{ReplaceFile: &ReplaceFile{Name: "binding.yaml", Text: text}}); err != nil {
+		t.Fatal(err)
+	}
+	st := stateOf(t, s, githubBindingID, "")
+	if st.Blocked || st.Counts != (Counts{Problems: 1, EventsExpected: 3, EventsMissed: 3}) {
+		t.Errorf("blocked %v, counts %+v; want every expected sample missed", st.Blocked, st.Counts)
+	}
+	for _, e := range st.Open.Events {
+		if !e.Expected {
+			continue
+		}
+		if r := e.Report; !e.Ran || r == nil || r.Outcome != nil || r.Expect != nil ||
+			!slices.ContainsFunc(r.Problems, func(p tryout.Problem) bool { return p.Reason == "BackendNotFound" }) {
+			t.Errorf("%s: %+v; want the engine's problem report of the refused Binding", e.Name, r)
+		}
+	}
+}
+
+// A Binding the broker serves without its report has that rejection among the problems, and is marked a problem, while its events
+// run and count as any served Binding's, with the note try prints.
+func TestABindingServedWithoutItsReport(t *testing.T) {
+	var files []config.File
+	for _, r := range []string{"webhook-github", "sre-triage"} {
+		for _, f := range recipeFiles(t, r) {
+			files = append(files, config.File{Name: r + "-" + f.Name, Data: f.Data})
+		}
+	}
+	edit := func(name, from, to string) {
+		i := slices.IndexFunc(files, func(f config.File) bool { return f.Name == name })
+		files[i].Data = []byte(replace(t, files, name, from, to))
+	}
+	edit("webhook-github-binding.yaml", "    output: none\n", "    output: none\n    report: {connectionRef: {namespace: agent-kourier, name: slack}, channel: CREPLACESRE}\n")
+	edit("sre-triage-chatconnection.yaml", "  platform: slack\n", "  platform: slack\n  allowedNamespaces: [acme-webhooks]\n")
+	st := stateOf(t, newSession(t, files), githubBindingID, "")
+	if len(st.Problems) != 1 || st.Problems[0].Reason != "ChannelConflict" || st.Problems[0].Path != "spec.chat.report.channel" ||
+		st.Problems[0].Object != githubBindingID {
+		t.Fatalf("problems %+v; want the rejection of the Binding's report", st.Problems)
+	}
+	if o := st.Objects[slices.IndexFunc(st.Objects, func(o ObjectState) bool { return o.ID == githubBindingID })]; o.State != ObjectProblem {
+		t.Errorf("the Binding is %s; want problem", o.State)
+	}
+	if st.Counts != (Counts{Problems: 1, EventsExpected: 3, EventsMissed: 0}) {
+		t.Errorf("counts %+v; want the expected samples to run and hold", st.Counts)
+	}
+	for _, e := range st.Open.Events {
+		if e.Expected && (!e.Ran || e.Report.Outcome == nil ||
+			!slices.ContainsFunc(e.Report.Notes, func(n string) bool { return strings.HasPrefix(n, "the Binding's reports would not be posted: ") })) {
+			t.Errorf("%s: %+v; want it run, with the note of the withheld report", e.Name, e.Report)
+		}
+	}
+}
+
+// A ChatConnection whose identity or platform comes through a merge key, which the node tree is not read through, is not called
+// unused, and takes the platform the engine read when a Binding names it.
+func TestAConnectionThroughAMergeKey(t *testing.T) {
+	files := recipeFiles(t, "webhook-github")
+	const meta = "metadata: {name: github, namespace: acme-webhooks}"
+	for _, tc := range []struct {
+		name, text, id string
+	}{
+		{"its identity", replace(t, files, "chatconnection.yaml", meta, "metadata: {labels: &l {name: github, namespace: acme-webhooks}, <<: *l}"),
+			"ChatConnection//"},
+		{"its platform", strings.Replace(replace(t, files, "chatconnection.yaml", meta,
+			"metadata: {name: github, namespace: acme-webhooks, annotations: &p {platform: webhook}}"), "  platform: webhook\n", "  <<: *p\n", 1),
+			githubConnection},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newSession(t, files)
+			if _, err := s.Apply(t.Context(), 1, Change{ReplaceFile: &ReplaceFile{Name: "chatconnection.yaml", Text: tc.text}}); err != nil {
+				t.Fatal(err)
+			}
+			st := stateOf(t, s, tc.id, "github/pull_request.opened")
+			if st.Blocked || len(st.Problems) != 0 || st.Counts.EventsMissed != 0 {
+				t.Fatalf("the set does not load as the recipe does: %+v", st.Problems)
+			}
+			o := st.Objects[slices.IndexFunc(st.Objects, func(o ObjectState) bool { return o.File == "chatconnection.yaml" })]
+			if o.State != ObjectOK {
+				t.Errorf("the connection is %s; want ok", o.State)
+			}
+			if tc.id == githubConnection {
+				if o.Platform != "webhook" {
+					t.Errorf("the connection's platform is %q; want the engine's, webhook", o.Platform)
+				}
+				if r := eventOf(t, st, "github/pull_request.opened").Report; r == nil || r.Decode == nil {
+					t.Errorf("the open connection does not decode the chosen event: %+v", r)
+				}
+			}
+		})
+	}
+}

@@ -190,13 +190,10 @@ func (e Event) summary() string {
 }
 
 // run runs in against the Binding binding as agent-kourier try runs an input, and sets ev's report: the engine's, or its report of
-// the problems of a request it does not run. An event that does not carry an expect for the Binding runs with none: a message case
-// carries its own, which Run compares, and leaving that comparison out of the report (Report.Expect, the only part it fills) is
-// running with none. The error is a cancellation.
+// the problems of a request it does not run. A sample that does not carry an expect for the Binding runs with none: its report's
+// expect is left out. Run compares the expect a sample's input or its message case carries, and that comparison fills Report.Expect
+// alone, so leaving it out is running with none. The error is a cancellation.
 func (c *check) run(ctx context.Context, ev *EventState, binding string, in tryout.Input) error {
-	if !ev.Expected && ev.Source == SourceSample {
-		in.Expect = nil
-	}
 	r, err := tryout.Run(ctx, tryout.RunRequest{Config: c.files, Binding: binding, Input: in})
 	var ie *tryout.InputError
 	switch {

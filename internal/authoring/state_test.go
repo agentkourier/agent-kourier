@@ -367,3 +367,39 @@ func atoi(t *testing.T, s string) int {
 	}
 	return n
 }
+
+// A State is the caller's: changing what it holds, the expect of a report included, changes no later State.
+func TestAStateSharesNothingWithTheNext(t *testing.T) {
+	s := newSession(t, recipeFiles(t, "webhook-github"))
+	first := stateOf(t, s, githubBindingID, "")
+	want := asJSON(t, first)
+	for _, e := range first.Open.Events {
+		if e.Report == nil || e.Report.Expect == nil {
+			continue
+		}
+		w := &e.Report.Expect.Want
+		for k := range w.Fields {
+			w.Fields[k] = "changed"
+		}
+		if w.Fields != nil {
+			w.Fields["added"] = "x"
+		}
+		if w.Trigger != nil {
+			*w.Trigger = 99
+		}
+		if e.Report.Verdict != nil {
+			for k := range e.Report.Verdict.Fields {
+				e.Report.Verdict.Fields[k] = "changed"
+			}
+		}
+	}
+	first.Open.Summary.Binding.Fields[0], first.Open.Summary.Binding.Name = "changed", "changed"
+	first.Files[0].Text, first.Objects[0].ID, first.Open.Notes = "changed", "changed", append(first.Open.Notes, "changed")
+	again := stateOf(t, s, githubBindingID, "")
+	if again.Counts != (Counts{Problems: 0, EventsExpected: 3, EventsMissed: 0}) {
+		t.Errorf("counts %+v after a change to the state before", again.Counts)
+	}
+	if got := asJSON(t, again); got != want {
+		t.Errorf("a change to one state is in the next:\n got %s\nwant %s", got, want)
+	}
+}

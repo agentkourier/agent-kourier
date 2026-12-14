@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 
 	"github.com/agentkourier/agent-kourier/api/v1alpha1"
@@ -118,9 +119,15 @@ type BuiltinSample struct {
 	data []byte
 }
 
-// Input is the sample as the input of a RunRequest, with its Binding and expect.
+// Input is the sample as the input of a RunRequest, with its Binding and expect. It shares no memory with s or with another input:
+// a report's expect is its input's, so a caller that keeps samples and changes a report changes neither.
 func (s BuiltinSample) Input() Input {
-	in := Input{Source: s.Name, Binding: s.Binding, Expect: new(s.Expect)}
+	want := s.Expect
+	want.Fields = maps.Clone(want.Fields)
+	if want.Trigger != nil {
+		want.Trigger = new(*want.Trigger)
+	}
+	in := Input{Source: s.Name, Binding: s.Binding, Expect: &want}
 	if s.Case != nil {
 		in.Case = slices.Clone(s.data)
 	} else {
