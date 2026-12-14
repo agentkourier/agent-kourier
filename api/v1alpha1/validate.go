@@ -129,11 +129,11 @@ func IsReservedHeader(name string) bool {
 	return false
 }
 
-// problems collects validation failures, each prefixed with the path of the field.
+// problems collects validation failures, each a *FieldError, so that its text is prefixed with the path of the field.
 type problems []error
 
 func (p *problems) add(path, format string, args ...any) {
-	*p = append(*p, fmt.Errorf("%s: %s", path, fmt.Sprintf(format, args...)))
+	*p = append(*p, &FieldError{Path: path, Message: fmt.Sprintf(format, args...)})
 }
 
 func (p *problems) required(path, v string) {

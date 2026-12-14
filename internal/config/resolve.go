@@ -170,6 +170,9 @@ type Rejection struct {
 	// Message names the field and what is wrong with it, as a problem that Resolve returns does after the object's
 	// location, for example "spec.chat.channel: C0123456789 on ChatConnection ns/conn is already bound by Binding ns/other".
 	Message string
+	// Path is the field that Message starts with, followed by ": ", as a value ("spec.chat.channel"). It is empty for a
+	// Rejection whose maker did not name the field, whose Message then says it all.
+	Path string
 	// Generation is the metadata.generation of the rejected Binding, and Served the generation of it that the Snapshot
 	// serves, zero when it is left out. ResolvePartial leaves both zero, since it knows no generation: a Reloader of a source
 	// that fails one object at a time fills them in (Report). A Rejection with Served set means the Binding runs, from an
@@ -307,7 +310,7 @@ func (r *resolver) reject(from identity, reason RejectionReason, path string, er
 	}
 	r.fail(from, path, err)
 	r.problems[len(r.problems)-1].rejection = &Rejection{
-		Namespace: from.namespace, Name: from.name, Reason: reason, Message: path + ": " + err.Error(),
+		Namespace: from.namespace, Name: from.name, Reason: reason, Message: path + ": " + err.Error(), Path: path,
 	}
 }
 

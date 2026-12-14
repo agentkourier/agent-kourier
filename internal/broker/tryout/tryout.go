@@ -17,7 +17,6 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -294,7 +293,7 @@ func resolveBinding(set *config.Set, named string) (config.ResolvedBinding, *con
 		case served: // a Binding that is served has a Rejection of its report alone
 			notes = append(notes, noteWithheld+rej.Message)
 		default:
-			problems = append(problems, splitPath(Problem{Part: PartBinding, Reason: string(rej.Reason), Message: rej.Message}))
+			problems = append(problems, rejectionProblem(rej))
 		}
 	}
 	if served {
@@ -556,13 +555,8 @@ func (r *Report) firstTurn(m trigger.Match, link string, notEvaluated []string) 
 	r.Verdict.NotEvaluated = notEvaluated
 }
 
-// locationRE splits a problem of the loader into its file, its document and the rest: "<file>#<n> <kind> <namespace>/<name>: ...".
-var locationRE = regexp.MustCompile(`(?s)^([^#\s:]+)(?:#(\d+))?(?: [^\s:]+(?: [^\s:]+)?)?: (.*)$`)
-
-// pathRE splits the field a problem is about from what it says of it: "spec.chat.channel: ...".
-var pathRE = regexp.MustCompile(`(?s)^([A-Za-z][A-Za-z0-9_.\[\]]*): (.*)$`)
-
-// problemsOf is a Problem for each of the joined errors of err, in part. A config problem is split into its file and document.
+// problemsOf is a Problem for each of the joined errors of err, in part. A problem the loader places (a *config.Located) gives its
+// file and document, and a problem with one field (a *v1alpha1.FieldError) gives its path; the message is what is left.
 func problemsOf(part string, err error) []Problem {
 	var errs []error
 	var j interface{ Unwrap() []error }
@@ -574,21 +568,31 @@ func problemsOf(part string, err error) []Problem {
 	out := make([]Problem, 0, len(errs))
 	for _, e := range errs {
 		p := Problem{Part: part, Message: e.Error()}
-		if part == PartConfig {
-			if m := locationRE.FindStringSubmatch(p.Message); m != nil {
-				p.File, p.Message = m[1], m[3]
-				p.Document, _ = strconv.Atoi(m[2])
-			}
+		if loc, ok := whole[*config.Located](e); ok {
+			p.File, p.Document, p.Message = loc.File, loc.Document, loc.Err.Error()
+			e = loc.Err
 		}
-		out = append(out, splitPath(p))
+		if fe, ok := whole[*v1alpha1.FieldError](e); ok {
+			p.Path, p.Message = fe.Path, fe.Message
+		}
+		out = append(out, p)
 	}
 	return out
 }
 
-// splitPath moves the field that p's message starts with into p.Path.
-func splitPath(p Problem) Problem {
-	if m := pathRE.FindStringSubmatch(p.Message); m != nil {
-		p.Path, p.Message = m[1], m[2]
+// whole is the T in err's chain when the T's text is all of err's: a wrapper that adds words of its own would lose them if its
+// T were read in its place.
+func whole[T error](err error) (T, bool) {
+	var t T
+	return t, errors.As(err, &t) && t.Error() == err.Error()
+}
+
+// rejectionProblem is the Problem of the broker's refusal of a Binding: the field that the rejection names, and its message less
+// that field.
+func rejectionProblem(r config.Rejection) Problem {
+	p := Problem{Part: PartBinding, Reason: string(r.Reason), Message: r.Message}
+	if r.Path != "" {
+		p.Path, p.Message = r.Path, strings.TrimPrefix(r.Message, r.Path+": ")
 	}
 	return p
 }

@@ -19,9 +19,16 @@ func served(snap *Snapshot) []string {
 	return out
 }
 
-// rejected is a Rejection of the Binding sre/name.
+// rejected is a Rejection of the Binding sre/name. Its Path is the field that message starts with.
 func rejected(name string, reason RejectionReason, message string) Rejection {
-	return Rejection{Namespace: "sre", Name: name, Reason: reason, Message: message}
+	return Rejection{Namespace: "sre", Name: name, Reason: reason, Message: message, Path: leadingField(message)}
+}
+
+// leadingField is the field that a rejection's message starts with: the text before its first ": ". No field that resolution
+// names holds ": ".
+func leadingField(message string) string {
+	path, _, _ := strings.Cut(message, ": ")
+	return path
 }
 
 // TestResolvePartialRejections has a case for each reason a Binding is left out of the snapshot. The Bindings that are
@@ -169,7 +176,7 @@ func TestResolvePartialChannelTieBreakIsNamespaceThenName(t *testing.T) {
 			}
 			snap, got := ResolvePartial(set)
 			want := []Rejection{{Namespace: "zzz", Name: "abc", Reason: ReasonChannelConflict,
-				Message: "spec.chat.channel: C0123456789 on ChatConnection agent-kourier-system/slack-main is already bound by Binding aaa/zed"}}
+				Message: "spec.chat.channel: C0123456789 on ChatConnection agent-kourier-system/slack-main is already bound by Binding aaa/zed", Path: "spec.chat.channel"}}
 			if !slices.Equal(got, want) {
 				t.Errorf("rejections:\n%+v\nwant:\n%+v", got, want)
 			}
@@ -217,7 +224,7 @@ func TestResolvePartialMessySet(t *testing.T) {
 		bound = "spec.chat.channel: C0123456789 on ChatConnection agent-kourier-system/slack-main is already bound by Binding sre/zz-early"
 	)
 	other := func(reason RejectionReason, message string) Rejection {
-		return Rejection{Namespace: "other", Name: "outsider", Reason: reason, Message: message}
+		return Rejection{Namespace: "other", Name: "outsider", Reason: reason, Message: message, Path: leadingField(message)}
 	}
 	want := []Rejection{
 		other(ReasonNamespaceNotAllowed, "spec.agent.backendRef: AgentBackend agent-kourier-system/kagent-pilot"+allow),

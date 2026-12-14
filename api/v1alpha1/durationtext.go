@@ -40,9 +40,9 @@ type durationText struct {
 	} `json:"spec"`
 }
 
-// DurationTextProblems returns a problem, as "path: message", for each duration of the Binding in j, a JSON document, whose
-// text is longer than maxDurationTextLen characters. A Duration is decoded before Validate sees it and its text is gone
-// by then, so the decoders of both routes call this on the document first. The problem shows no value.
+// DurationTextProblems returns a problem, a *FieldError that reads "path: message", for each duration of the Binding in j, a JSON
+// document, whose text is longer than maxDurationTextLen characters. A Duration is decoded before Validate sees it and its text is
+// gone by then, so the decoders of both routes call this on the document first. The problem shows no value.
 //
 // It reads only what is there to read: a field of the wrong type, a value that is not a string and a document that is not
 // a Binding give no problem here, since the decode reports them. Field names are matched by case, as the decode matches
@@ -57,7 +57,7 @@ func DurationTextProblems(j []byte) []error {
 			return
 		}
 		if n := utf8.RuneCountInString(*text); n > maxDurationTextLen {
-			out = append(out, fmt.Errorf("%s: is %d characters, longer than the %d character limit", path, n, maxDurationTextLen))
+			out = append(out, &FieldError{Path: path, Message: fmt.Sprintf("is %d characters, longer than the %d character limit", n, maxDurationTextLen)})
 		}
 	}
 	check("spec.interactions.timeout", d.Spec.Interactions.Timeout)

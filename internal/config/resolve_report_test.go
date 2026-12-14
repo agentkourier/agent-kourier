@@ -207,7 +207,7 @@ func TestAReportIntoAChannelThatNoOtherNamespaceHoldsIsServed(t *testing.T) {
 		}, nil},
 		{"the Binding that names it is itself refused", func(s *Set) { s.Bindings[3].Spec.Agent.BackendRef.Name = "nope" },
 			[]Rejection{{Namespace: "payments", Name: "runs", Reason: ReasonBackendNotFound,
-				Message: "spec.agent.backendRef: AgentBackend agent-kourier-system/nope not found"}}},
+				Path: "spec.agent.backendRef", Message: "spec.agent.backendRef: AgentBackend agent-kourier-system/nope not found"}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			set := heldSet(t)
@@ -240,7 +240,10 @@ func TestABindingWhoseReportIsWithheldKeepsItsOwnChannel(t *testing.T) {
 // What a source that fails one object at a time says of a report: of the holder of its channel when that Binding is deleted and held,
 // and of its connection when that is refused, which is never what is wrong with the Binding's own connection.
 func TestResolvePerObjectSaysWhatIsWrongWithAReport(t *testing.T) {
-	const path = "spec.chat.report.connectionRef: ChatConnection agent-kourier-system/"
+	const (
+		field = "spec.chat.report.connectionRef"
+		path  = field + ": ChatConnection agent-kourier-system/"
+	)
 	prReview := func(r Rejection) bool { return r.Name != "pr-review" }
 	bad := func(name string, served int64) Invalid {
 		return Invalid{Kind: KindChatConnection, Namespace: "agent-kourier-system", Name: name, Generation: 7, Served: served,
@@ -255,35 +258,35 @@ func TestResolvePerObjectSaysWhatIsWrongWithAReport(t *testing.T) {
 		want   []Rejection // of sre/pr-review
 		served bool
 	}{
-		{"another namespace holds the report's channel", func(*Set) {}, []Rejection{{Reason: ReasonChannelConflict, Served: 3, Message: heldByAnother + withheldText}}, true},
+		{"another namespace holds the report's channel", func(*Set) {}, []Rejection{{Reason: ReasonChannelConflict, Served: 3, Path: "spec.chat.report.channel", Message: heldByAnother + withheldText}}, true},
 		{"the holder of the channel is deleted and held", func(s *Set) {
 			s.Invalid = []Invalid{{Kind: KindBinding, Namespace: "payments", Name: "runs", Served: 2, Deleted: true}}
-		}, []Rejection{{Reason: ReasonChannelConflict, Served: 3, Message: heldByAnother + " (that Binding is deleted, and held until its connection is back)" + withheldText}}, true},
+		}, []Rejection{{Reason: ReasonChannelConflict, Served: 3, Path: "spec.chat.report.channel", Message: heldByAnother + " (that Binding is deleted, and held until its connection is back)" + withheldText}}, true},
 		{"the Binding itself is deleted and held", func(s *Set) {
 			s.Invalid = []Invalid{{Kind: KindBinding, Namespace: "sre", Name: "pr-review", Served: 3, Deleted: true}}
 		}, nil, true},
 		{"the Binding is served from its last good generation", func(s *Set) {
 			s.Invalid = []Invalid{{Kind: KindBinding, Namespace: "sre", Name: "pr-review", Generation: 4, Served: 3, Message: "spec.chat.channel: required"}}
 		}, []Rejection{
-			{Reason: ReasonChannelConflict, Served: 3, Message: heldByAnother + withheldText},
-			{Reason: ReasonInvalidSpec, Generation: 4, Served: 3, Message: "spec: Binding sre/pr-review generation 4 is invalid, serving generation 3: spec.chat.channel: required"},
+			{Reason: ReasonChannelConflict, Served: 3, Path: "spec.chat.report.channel", Message: heldByAnother + withheldText},
+			{Reason: ReasonInvalidSpec, Generation: 4, Served: 3, Path: "spec", Message: "spec: Binding sre/pr-review generation 4 is invalid, serving generation 3: spec.chat.channel: required"},
 		}, true},
 		{"the report's connection is refused and has no good generation", func(s *Set) {
 			without(s, "slack-main")
 			s.Invalid = []Invalid{bad("slack-main", 0)}
-		}, []Rejection{{Reason: ReasonConnectionRejected, Message: path + "slack-main generation 7 is invalid, with no earlier generation to serve"}}, false},
+		}, []Rejection{{Reason: ReasonConnectionRejected, Path: field, Message: path + "slack-main generation 7 is invalid, with no earlier generation to serve"}}, false},
 		{"the report's connection is not there and the Binding's own is refused", func(s *Set) {
 			s.Bindings[2].Spec.Chat.Report = reportTo("agent-kourier-system", "nope")
 			without(s, "github")
 			s.Invalid = []Invalid{bad("github", 0)}
 		}, []Rejection{
-			{Reason: ReasonConnectionRejected, Message: "spec.chat.connectionRef: ChatConnection agent-kourier-system/github generation 7 is invalid, with no earlier generation to serve"},
-			{Reason: ReasonConnectionNotFound, Message: path + "nope not found"},
+			{Reason: ReasonConnectionRejected, Path: "spec.chat.connectionRef", Message: "spec.chat.connectionRef: ChatConnection agent-kourier-system/github generation 7 is invalid, with no earlier generation to serve"},
+			{Reason: ReasonConnectionNotFound, Path: field, Message: path + "nope not found"},
 		}, false},
 		{"the report's connection is served from its last good generation", func(s *Set) {
 			s.Bindings = drop(s.Bindings, func(b v1alpha1.Binding) bool { return b.Name != "runs" })
 			s.Invalid = []Invalid{bad("slack-main", 6)}
-		}, []Rejection{{Reason: ReasonConnectionRejected, Served: 3, Message: path + "slack-main generation 7 is invalid, serving generation 6"}}, true},
+		}, []Rejection{{Reason: ReasonConnectionRejected, Served: 3, Path: field, Message: path + "slack-main generation 7 is invalid, serving generation 6"}}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			set := heldSet(t, onWebhook(t, "younger", "acme/widgets", 5, nil))

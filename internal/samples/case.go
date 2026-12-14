@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/agentkourier/agent-kourier/api/v1alpha1"
 	"github.com/agentkourier/agent-kourier/internal/config"
 )
 
@@ -101,27 +102,32 @@ func (e Expect) Flag() string {
 	return string(e.Outcome) + ":" + strconv.Itoa(*e.Trigger)
 }
 
-// problems lists what is wrong with e, each as "path: message", with the path under expect. A message's expect may name
+// problems lists what is wrong with e, each a *v1alpha1.FieldError that reads "path: message", with the path under expect. A message's expect may name
 // only a message's outcomes, and its fields only when a trigger takes it; a webhook event's may name any outcome but closed, which
 // is a message's, and fields with any outcome, since the connection decodes them before any trigger runs.
-func (e Expect) problems(message bool) []string {
+func (e Expect) problems(message bool) []error {
 	allowed := slices.DeleteFunc(Outcomes(), func(o Outcome) bool { return o == OutcomeClosed })
 	if message {
 		allowed = messageOutcomes()
 	}
-	var out []string
+	var out []error
 	if !slices.Contains(allowed, e.Outcome) {
-		out = append(out, fmt.Sprintf("expect.outcome: %q must be one of %s", e.Outcome, outcomeList(allowed)))
+		out = append(out, fieldProblem("expect.outcome", "%q must be one of %s", e.Outcome, outcomeList(allowed)))
 	}
 	switch {
 	case message && !e.Outcome.TriggerTook() && (e.Trigger != nil || e.Fields != nil):
-		out = append(out, "expect: trigger and fields apply only to a message a trigger takes (matched, closed or refused)")
+		out = append(out, fieldProblem("expect", "trigger and fields apply only to a message a trigger takes (matched, closed or refused)"))
 	case !e.Outcome.TriggerTook() && e.Trigger != nil:
-		out = append(out, "expect: a trigger goes only with matched, closed or refused")
+		out = append(out, fieldProblem("expect", "a trigger goes only with matched, closed or refused"))
 	case e.Trigger != nil && *e.Trigger < 0:
-		out = append(out, fmt.Sprintf("expect.trigger: %d must be 0 or more", *e.Trigger))
+		out = append(out, fieldProblem("expect.trigger", "%d must be 0 or more", *e.Trigger))
 	}
 	return out
+}
+
+// fieldProblem is a problem with the field at path: a *v1alpha1.FieldError, which reads "path: message".
+func fieldProblem(path, format string, args ...any) error {
+	return &v1alpha1.FieldError{Path: path, Message: fmt.Sprintf(format, args...)}
 }
 
 func outcomeList(list []Outcome) string {
@@ -164,38 +170,35 @@ type Message struct {
 
 // ParseCase decodes a message case strictly, as the loader decodes a resource: a duplicate key and a key the case does
 // not have (a webhook key among them) are errors. message is required, and must be a bot's message with something a
-// trigger can read; a person's message (user) is refused. Every problem is reported, joined, each as "path: message".
+// trigger can read; a person's message (user) is refused. Every problem is reported, joined; each that is about one field (an
+// unknown one among them) is a *v1alpha1.FieldError, which reads "path: message".
 func ParseCase(data []byte) (*Case, error) {
 	var c Case
 	if err := config.DecodeStrict(data, &c); err != nil {
 		return nil, err
 	}
 	if p := c.problems(); len(p) > 0 {
-		errs := make([]error, len(p))
-		for i, s := range p {
-			errs[i] = errors.New(s)
-		}
-		return nil, errors.Join(errs...)
+		return nil, errors.Join(p...)
 	}
 	return &c, nil
 }
 
 // problems lists what is inconsistent in the case itself, without the Binding it names: the rules of a recipe's evals,
 // less the person's message, which try does not take.
-func (c Case) problems() []string {
-	var out []string
+func (c Case) problems() []error {
+	var out []error
 	if c.Binding != "" && !namespacedName(c.Binding) {
-		out = append(out, fmt.Sprintf("binding: %q must be namespace/name", c.Binding))
+		out = append(out, fieldProblem("binding", "%q must be namespace/name", c.Binding))
 	}
 	switch m := c.Message; {
 	case m == nil:
-		out = append(out, "message: is required")
+		out = append(out, fieldProblem("message", "is required"))
 	case m.User != "":
-		out = append(out, "message.user: a person's message is not an input try takes; a case holds a bot's message")
+		out = append(out, fieldProblem("message.user", "a person's message is not an input try takes; a case holds a bot's message"))
 	case m.Bot == "":
-		out = append(out, "message.bot: is required: a case holds a bot's message")
+		out = append(out, fieldProblem("message.bot", "is required: a case holds a bot's message"))
 	case m.Text == "" && m.Title == "" && m.Link == "" && m.Fallback == "" && m.Footer == "" && m.Body == "":
-		out = append(out, "message: a bot's message needs text or an attachment field; one with neither is dropped before any trigger sees it")
+		out = append(out, fieldProblem("message", "a bot's message needs text or an attachment field; one with neither is dropped before any trigger sees it"))
 	}
 	if c.Expect != nil {
 		out = append(out, c.Expect.problems(true)...)

@@ -117,7 +117,7 @@ func (r *refusals) overlay(rep config.Report) config.Report {
 			}
 			rejections = append(rejections, config.Rejection{
 				Namespace: rb.Binding.Namespace, Name: rb.Binding.Name, Reason: config.ReasonConnectionNotServed,
-				Message:    fmt.Sprintf("%s: ChatConnection %s is not served by this broker: %s", ref.path, conn, why),
+				Message: fmt.Sprintf("%s: ChatConnection %s is not served by this broker: %s", ref.path, conn, why), Path: ref.path,
 				Generation: rb.Binding.Generation, Served: rb.Binding.Generation,
 			})
 		}

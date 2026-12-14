@@ -249,7 +249,8 @@ func resolvePerObject(set *Set) (*Snapshot, []Rejection) {
 			rej.Generation = inv.Generation
 			if !said[id] {
 				said[id] = true
-				out = append(out, Rejection{Namespace: id.namespace, Name: id.name, Reason: inv.bindingReason(), Message: "spec: " + inv.describe(true, false), Generation: inv.Generation})
+				out = append(out, Rejection{Namespace: id.namespace, Name: id.name, Reason: inv.bindingReason(), Message: "spec: " + inv.describe(true, false), Path: "spec",
+					Generation: inv.Generation})
 			}
 		}
 		switch rej.Reason {
@@ -284,12 +285,12 @@ func resolvePerObject(set *Set) (*Snapshot, []Rejection) {
 		}
 		flag := func(reason RejectionReason, path string, inv Invalid) {
 			out = append(out, Rejection{Namespace: id.namespace, Name: id.name, Reason: reason, Message: path + ": " + inv.describedTo(id.namespace),
-				Generation: rb.Binding.Generation, Served: rb.Binding.Generation})
+				Path: path, Generation: rb.Binding.Generation, Served: rb.Binding.Generation})
 		}
 		refs := bindings[id]
 		if inv, ok := invalid[id]; ok {
 			out = append(out, Rejection{Namespace: id.namespace, Name: id.name, Reason: inv.bindingReason(), Message: "spec: " + inv.describe(true, true),
-				Generation: inv.Generation, Served: inv.Served})
+				Path: "spec", Generation: inv.Generation, Served: inv.Served})
 		}
 		if inv, ok := invalid[refs.backend]; ok {
 			flag(ReasonBackendRejected, "spec.agent.backendRef", inv)
@@ -304,7 +305,8 @@ func resolvePerObject(set *Set) (*Snapshot, []Rejection) {
 	// A refused Binding that has no good generation is not in the Set at all, and so is nowhere above.
 	for _, inv := range set.Invalid {
 		if inv.Kind == KindBinding && inv.Served == 0 {
-			out = append(out, Rejection{Namespace: inv.Namespace, Name: inv.Name, Reason: inv.bindingReason(), Message: "spec: " + inv.describe(true, true), Generation: inv.Generation})
+			out = append(out, Rejection{Namespace: inv.Namespace, Name: inv.Name, Reason: inv.bindingReason(), Message: "spec: " + inv.describe(true, true), Path: "spec",
+				Generation: inv.Generation})
 		}
 	}
 	slices.SortStableFunc(out, func(a, b Rejection) int {
