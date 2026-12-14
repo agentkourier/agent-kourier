@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -127,22 +128,22 @@ func TestObjectsOfADocumentThatDoesNotParse(t *testing.T) {
 	}{
 		{
 			name: "a problem after the identity",
-			text: "apiVersion: agentkourier.dev/v1alpha1\nkind: Binding\nmetadata: {name: b, namespace: n}\nspec:\n  chat:\n    channel: x\n   other: [\n",
-			want: Object{ID: "Binding/n/b", Kind: "Binding", Namespace: "n", Name: "b", File: "f.yaml", Document: 1, Line: 1, EndLine: 7},
+			text: "apiVersion: agentkourier.dev/v1alpha1\nkind: Binding\nmetadata: {name: b, namespace: ns}\nspec:\n  chat:\n    channel: x\n   other: [\n",
+			want: Object{ID: "Binding/ns/b", Kind: "Binding", Namespace: "ns", Name: "b", File: "f.yaml", Document: 1, Line: 1, EndLine: 7},
 		},
 		{
 			name: "a problem in metadata",
-			text: "kind: Binding\nmetadata:\n  name: b\n   namespace: n\n",
+			text: "kind: Binding\nmetadata:\n  name: b\n   namespace: ns\n",
 			want: Object{ID: "Binding//b", Kind: "Binding", Name: "b", File: "f.yaml", Document: 1, Line: 1, EndLine: 4},
 		},
 		{
 			name: "a problem on the first line",
-			text: "\tkind: Binding\nmetadata: {name: b, namespace: n}\n",
+			text: "\tkind: Binding\nmetadata: {name: b, namespace: ns}\n",
 			want: Object{ID: "//", File: "f.yaml", Document: 1, Line: 1, EndLine: 2},
 		},
 		{
 			name: "no line named",
-			text: "kind: Binding\nmetadata: {name: b, namespace: n}\nspec: *nowhere\n",
+			text: "kind: Binding\nmetadata: {name: b, namespace: ns}\nspec: *nowhere\n",
 			want: Object{ID: "//", File: "f.yaml", Document: 1, Line: 1, EndLine: 3},
 		},
 		{
@@ -151,7 +152,17 @@ func TestObjectsOfADocumentThatDoesNotParse(t *testing.T) {
 			want: Object{ID: "//", File: "f.yaml", Document: 1, Line: 1, EndLine: 1},
 		},
 		{
-			// The loader reads no identity from these either: only a string is a kind, a name or a namespace.
+			name: "a repeated key after the identity",
+			text: "kind: AgentBackend\nmetadata: {name: a, namespace: ns}\nspec: {url: a}\nspec: {url: b}\n",
+			want: Object{ID: "AgentBackend/ns/a", Kind: "AgentBackend", Namespace: "ns", Name: "a", File: "f.yaml", Document: 1, Line: 1, EndLine: 4},
+		},
+		{
+			name: "a repeated key in the identity",
+			text: "kind: AgentBackend\nmetadata: {name: a, name: b, namespace: ns}\n",
+			want: Object{ID: "AgentBackend//", Kind: "AgentBackend", File: "f.yaml", Document: 1, Line: 1, EndLine: 2},
+		},
+		{
+			// Only a string is a kind, a name or a namespace. TestObjectsReadAStringAsTheLoaderDoes holds this to the loader.
 			name: "values that are not strings",
 			text: "kind: [Binding]\nmetadata: {name: {a: b}, namespace: 7}\n---\nkind: ~\nmetadata: {name: null, namespace: true}\n",
 			want: Object{ID: "//", File: "f.yaml", Document: 1, Line: 1, EndLine: 2},
@@ -174,16 +185,59 @@ func TestObjectsOfADocumentThatDoesNotParse(t *testing.T) {
 // Objects lists the files in the order given, each from document 1, and lists nothing for a file with no document.
 func TestObjectsOfSeveralFiles(t *testing.T) {
 	got := Objects([]config.File{
-		{Name: "b.yaml", Data: []byte("kind: Binding\nmetadata: {name: x, namespace: n}\n---\nkind: Binding\nmetadata: {name: y, namespace: n}\n")},
+		{Name: "b.yaml", Data: []byte("kind: Binding\nmetadata: {name: x, namespace: ns}\n---\nkind: Binding\nmetadata: {name: v, namespace: ns}\n")},
 		{Name: "empty.yaml", Data: []byte("# nothing\n")},
-		{Name: "a.yaml", Data: []byte("kind: AgentBackend\nmetadata: {name: z, namespace: n}\n")},
+		{Name: "a.yaml", Data: []byte("kind: AgentBackend\nmetadata: {name: z, namespace: ns}\n")},
 	})
 	var ids []string
 	for _, o := range got {
 		ids = append(ids, fmt.Sprintf("%s %s#%d %d-%d", o.ID, o.File, o.Document, o.Line, o.EndLine))
 	}
-	want := []string{"Binding/n/x b.yaml#1 1-2", "Binding/n/y b.yaml#2 4-5", "AgentBackend/n/z a.yaml#1 1-2"}
+	want := []string{"Binding/ns/x b.yaml#1 1-2", "Binding/ns/v b.yaml#2 4-5", "AgentBackend/ns/z a.yaml#1 1-2"}
 	if !reflect.DeepEqual(ids, want) {
 		t.Errorf("Objects = %q, want %q", ids, want)
+	}
+}
+
+// A namespace or a name is read as the loader reads it, in YAML 1.1: a plain scalar the loader reads as a boolean, a number,
+// a list or a mapping is no string, and a quoted or tagged one is. Each value is checked against LoadFiles with the same
+// document: the identity its Set holds or its problem names, and "" when the loader refuses the field's type.
+func TestObjectsReadAStringAsTheLoaderDoes(t *testing.T) {
+	identityRE := regexp.MustCompile(`^f\.yaml#1 AgentBackend ([^/ ]+)/([^/ :]+): `)
+	values := []string{
+		"y", "Y", "yes", "Yes", "YES", "true", "True", "TRUE", "on", "On", "ON",
+		"n", "N", "no", "No", "NO", "false", "False", "FALSE", "off", "Off", "OFF",
+		"'n'", `"yes"`, "!!str on", "yES", "oN", "nope", "7", "[x]", "{x: y}",
+	}
+	for _, field := range []string{"namespace", "name"} {
+		for _, v := range values {
+			meta := "{name: a, namespace: " + v + "}"
+			if field == "name" {
+				meta = "{name: " + v + ", namespace: ns}"
+			}
+			doc := "apiVersion: agentkourier.dev/v1alpha1\nkind: AgentBackend\nmetadata: " + meta + "\nspec: {dialect: a2a, url: \"http://a.example\"}\n"
+			files := []config.File{{Name: "f.yaml", Data: []byte(doc)}}
+			var namespace, name string
+			set, err := config.LoadFiles(context.Background(), files)
+			if err == nil {
+				namespace, name = set.AgentBackends[0].Namespace, set.AgentBackends[0].Name
+			} else if m := identityRE.FindStringSubmatch(err.Error()); m != nil {
+				namespace, name = m[1], m[2] // a string the loader refuses to validate is still its identity
+			} else if !strings.Contains(err.Error(), "metadata."+field+" of type string") {
+				t.Errorf("%s %s: LoadFiles refuses something else: %v", field, v, err)
+			}
+			want := namespace
+			if field == "name" {
+				want = name
+			}
+			o := Objects(files)[0]
+			got := o.Namespace
+			if field == "name" {
+				got = o.Name
+			}
+			if got != want {
+				t.Errorf("%s %s: Objects reads %q, the loader %q (%v)", field, v, got, want, err)
+			}
+		}
 	}
 }

@@ -7,7 +7,9 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -221,6 +223,7 @@ func TestLocate(t *testing.T) {
 		{2, "spec.chat.triggers[7].type", 21},
 		{2, "spec.chat.connectionRef.name", 20},
 		{2, "spec.agent", 19},
+		{2, "spec.chat.nope.triggers", 20},
 		{2, "status", 14},
 		{1, "spec.webhook.fields[1].from[2]", 11},
 		// A part below a scalar, and parts that are not a key or an index of what they are under.
@@ -243,7 +246,7 @@ func TestLocate(t *testing.T) {
 // A document that does not parse locates every path to the line the parser names, made absolute in the file, kept within the
 // document; when the parser names none, to the document's first line. A document after it locates as usual.
 func TestLocateInADocumentThatDoesNotParse(t *testing.T) {
-	const good = "apiVersion: agentkourier.dev/v1alpha1\nkind: AgentBackend\nmetadata: {name: a, namespace: n}\nspec: {url: \"http://a.example\"}\n"
+	const good = "apiVersion: agentkourier.dev/v1alpha1\nkind: AgentBackend\nmetadata: {name: a, namespace: ns}\nspec: {url: \"http://a.example\"}\n"
 	for _, tc := range []struct {
 		name   string
 		text   string
@@ -254,7 +257,7 @@ func TestLocateInADocumentThatDoesNotParse(t *testing.T) {
 	}{
 		{
 			name:   "a key indented under a scalar",
-			text:   good + "---\nkind: Binding\nmetadata:\n  name: b\n   namespace: n\n---\n" + good,
+			text:   good + "---\nkind: Binding\nmetadata:\n  name: b\n   namespace: ns\n---\n" + good,
 			doc:    2,
 			want:   9,
 			next:   13,
@@ -321,6 +324,63 @@ func TestLocateInADocumentThatDoesNotParse(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// repeatRE reads the line of the first repeated key from LoadFiles' problem, and startRE the line its document starts on.
+var (
+	repeatRE = regexp.MustCompile(`line (\d+): key .* already set in map`)
+	startRE  = regexp.MustCompile(`document starting at line (\d+): `)
+)
+
+// A key written twice in one mapping is a problem the loader names with the line of its second occurrence, and Locate gives
+// that line for any path in the document, as for a document that does not parse.
+func TestLocateARepeatedKey(t *testing.T) {
+	const (
+		head = "apiVersion: agentkourier.dev/v1alpha1\nkind: AgentBackend\nmetadata: {name: a, namespace: ns}\n"
+		good = head + "spec: {url: \"http://a.example\"}\n"
+	)
+	for _, tc := range []struct {
+		name string
+		text string
+		doc  int
+		want int
+	}{
+		{"at the top", head + "spec: {url: \"http://a.example\"}\nspec: {url: \"http://b.example\"}\n", 1, 5},
+		{"nested", head + "spec:\n  url: \"http://a.example\"\n  dialect: a2a\n  url: \"http://b.example\"\n", 1, 7},
+		{"in a flow mapping", head + "spec: {url: \"http://a.example\", url: \"http://b.example\"}\n", 1, 4},
+		{"quoted and plain", head + "spec:\n  url: \"http://a.example\"\n  \"url\": \"http://b.example\"\n", 1, 6},
+		{"two booleans of YAML 1.1", head + "spec:\n  url: \"http://a.example\"\n  x: {y: a, true: b}\n", 1, 6},
+		{"the first of two", head + "spec:\n  url: \"http://a.example\"\n  dialect: a\n  dialect: b\n  url: c\n", 1, 7},
+		{"in a later document", good + "---\n# the second\n" + head + "spec: {url: \"http://a.example\"}\nspec: {url: x}\n", 2, 11},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			text := []byte(tc.text)
+			_, err := config.LoadFiles(context.Background(), []config.File{{Name: "f.yaml", Data: text}})
+			repeat, start := repeatRE.FindStringSubmatch(fmt.Sprint(err)), startRE.FindStringSubmatch(fmt.Sprint(err))
+			if repeat == nil || start == nil {
+				t.Fatalf("LoadFiles names no repeated key: %v", err)
+			}
+			n, _ := strconv.Atoi(repeat[1])
+			s, _ := strconv.Atoi(start[1])
+			if s-1+n != tc.want {
+				t.Fatalf("LoadFiles names line %d of the document starting at line %d, want line %d of the file", n, s, tc.want)
+			}
+			for _, path := range []string{"", "kind", "metadata.name", "spec.url"} {
+				if got := Locate(text, tc.doc, path); got != tc.want {
+					t.Errorf("Locate(#%d, %q) = %d (%q), want %d (%q)", tc.doc, path, got, lineOf(text, got), tc.want, lineOf(text, tc.want))
+				}
+			}
+		})
+	}
+	// Keys the loader reads as different values are not repeated: a number and a string, and a case of "yes" that YAML 1.1
+	// does not read as a boolean.
+	text := []byte(head + "spec:\n  url: \"http://a.example\"\n  x: {1: a, \"1\": b, yES: c, yes: d}\n")
+	if _, err := config.LoadFiles(context.Background(), []config.File{{Name: "f.yaml", Data: text}}); repeatRE.MatchString(fmt.Sprint(err)) {
+		t.Errorf("LoadFiles names a repeated key: %v", err)
+	}
+	if got := Locate(text, 1, "spec.url"); got != 5 {
+		t.Errorf("Locate(spec.url) = %d, want 5", got)
 	}
 }
 

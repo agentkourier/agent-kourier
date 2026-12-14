@@ -58,7 +58,8 @@ func Objects(files []config.File) []Object {
 //
 // A document that does not parse gives, whatever the path, the line the parser names, kept within the document, else the
 // document's first line. The parser names the line of the problem or, for some problems, the line before it. A document
-// the file does not have gives line 1.
+// that repeats a key in a mapping does not parse either, since the loader refuses it: it gives the repeated key's line. A
+// document the file does not have gives line 1.
 func Locate(text []byte, document int, path string) int {
 	for _, d := range config.Documents(text) {
 		if d.N == document {
@@ -76,10 +77,10 @@ func locate(d config.Document, path string) int {
 	if d.Err != nil {
 		return d.Line
 	}
-	root, err := parse(d.Data)
-	if err != nil {
-		if n := parserLine(err.Error()); n > 0 {
-			return d.Line - 1 + min(n, bytes.Count(d.Data, []byte("\n")))
+	root, problem := parse(d.Data)
+	if root == nil {
+		if problem > 0 {
+			return d.Line - 1 + min(problem, bytes.Count(d.Data, []byte("\n")))
 		}
 		return d.Line
 	}
@@ -172,42 +173,103 @@ func value(n *yaml.Node, key string) *yaml.Node {
 	return v
 }
 
-// text returns the value of key in the mapping n when it is a string, else "".
+// text returns the value of key in the mapping n when the loader reads it as a string, else "".
 func text(n *yaml.Node, key string) string {
 	if v := value(n, key); v != nil {
 		if v = deref(v); v.Kind == yaml.ScalarNode && v.ShortTag() == "!!str" {
-			return v.Value
+			if _, isBool := yaml11Bool(v); !isBool {
+				return v.Value
+			}
 		}
 	}
 	return ""
 }
 
-// parse returns the root node of the one document in doc; the node of an empty document is a null scalar.
-func parse(doc []byte) (*yaml.Node, error) {
-	var d yaml.Node
-	if err := yaml.Unmarshal(doc, &d); err != nil {
-		return nil, err
-	}
-	if len(d.Content) == 0 {
-		return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!null"}, nil
-	}
-	return d.Content[0], nil
+// yaml11Bools are the plain scalars that YAML 1.1 reads as booleans, with their values. The loader reads YAML 1.1 (through
+// sigs.k8s.io/yaml, which uses go.yaml.in/yaml/v2), and this parser reads most of them as strings. The list is the booleans
+// of resolveMapList in go.yaml.in/yaml/v2's resolve.go (v2.4.4): only these case forms, so "yES" is a string to both.
+var yaml11Bools = map[string]bool{
+	"y": true, "Y": true, "yes": true, "Yes": true, "YES": true,
+	"true": true, "True": true, "TRUE": true,
+	"on": true, "On": true, "ON": true,
+	"n": false, "N": false, "no": false, "No": false, "NO": false,
+	"false": false, "False": false, "FALSE": false,
+	"off": false, "Off": false, "OFF": false,
 }
 
-// readable returns the root node of doc or, when doc does not parse, of the most of it that does from the lines before the
-// line the parser names: its first n lines, or its first n-1, since the parser names the line of the problem or the line
+// yaml11Bool returns the boolean that the loader reads n as, and whether it reads it as one: n is a plain scalar, with no
+// quotes and no tag, that yaml11Bools holds.
+func yaml11Bool(n *yaml.Node) (value, ok bool) {
+	if n.Kind != yaml.ScalarNode || n.Style != 0 {
+		return false, false
+	}
+	value, ok = yaml11Bools[n.Value]
+	return value, ok
+}
+
+// parse returns the root node of the one document in doc; the node of an empty document is a null scalar. When doc does not
+// parse, or a mapping in it repeats a key, which the loader refuses, it returns nil and the line of doc, from 1, that the
+// problem is on: the line the parser names, or the repeated key's; 0 when the parser names none.
+func parse(doc []byte) (root *yaml.Node, problem int) {
+	var d yaml.Node
+	if err := yaml.Unmarshal(doc, &d); err != nil {
+		return nil, parserLine(err.Error())
+	}
+	if line := repeatedKey(&d); line > 0 {
+		return nil, line
+	}
+	if len(d.Content) == 0 {
+		return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!null"}, 0
+	}
+	return d.Content[0], 0
+}
+
+// repeatedKey returns the line of the first key, in the order of the text, that repeats a key before it in its mapping, or 0
+// when no key does: the line the loader names for it. Two keys are the same when the loader reads them as the same value: the
+// same tag and text, with a YAML 1.1 boolean read as its value ("y" and "true" are one key). An alias is not followed, so
+// each node is visited once, and a merge key ("<<") is not compared.
+func repeatedKey(n *yaml.Node) int {
+	switch n.Kind {
+	case yaml.DocumentNode, yaml.SequenceNode:
+		for _, c := range n.Content {
+			if line := repeatedKey(c); line > 0 {
+				return line
+			}
+		}
+	case yaml.MappingNode:
+		seen := map[[2]string]bool{}
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			if k := n.Content[i]; k.Kind == yaml.ScalarNode && k.ShortTag() != "!!merge" {
+				key := [2]string{k.ShortTag(), k.Value}
+				if b, isBool := yaml11Bool(k); isBool {
+					key = [2]string{"!!bool", strconv.FormatBool(b)}
+				}
+				if seen[key] {
+					return k.Line
+				}
+				seen[key] = true
+			}
+			if line := repeatedKey(n.Content[i+1]); line > 0 {
+				return line
+			}
+		}
+	}
+	return 0
+}
+
+// readable returns the root node of doc or, when doc does not parse, of the most of it that does from the lines up to the
+// line of its problem: its first n lines, or its first n-1, since the parser names the line of the problem or the line
 // before it. It returns nil when neither parses.
 func readable(doc []byte) *yaml.Node {
-	root, err := parse(doc)
-	if err == nil {
+	root, n := parse(doc)
+	if root != nil {
 		return root
 	}
-	n := parserLine(err.Error())
 	for _, lines := range []int{n, n - 1} {
 		if lines < 1 {
 			break
 		}
-		if root, err := parse(firstLines(doc, lines)); err == nil {
+		if root, _ := parse(firstLines(doc, lines)); root != nil {
 			return root
 		}
 	}
