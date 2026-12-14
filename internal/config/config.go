@@ -346,9 +346,7 @@ func decode[T any, PT interface {
 }
 
 // errStatusInFile is the problem with a Binding file that has a status key.
-func errStatusInFile() error {
-	return &v1alpha1.FieldError{Path: "status", Message: "a file may not set it, remove it"}
-}
+var errStatusInFile error = &v1alpha1.FieldError{Path: "status", Message: "a file may not set it, remove it"}
 
 // decodeBindingFile is decode for the Binding in a file, which may not set a status. The Binding type has the field,
 // so strict decoding accepts it and this refuses it. The refusal is here, not in decode or Validate, because a custom
@@ -364,7 +362,7 @@ func decodeBindingFile(j []byte, dst *[]v1alpha1.Binding) []error {
 		return append(errs, err)
 	}
 	if _, ok := top["status"]; ok {
-		errs = append(errs, errStatusInFile())
+		errs = append(errs, errStatusInFile)
 	}
 	return errs
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -168,5 +169,38 @@ func TestDecodeStrictUnknownFieldIsAFieldError(t *testing.T) {
 	var fe *v1alpha1.FieldError
 	if !errors.As(err, &fe) || fe.Path != "b" || fe.Message != "unknown field" || err.Error() != "b: unknown field" {
 		t.Errorf("DecodeStrict = %v, want one *FieldError at b", err)
+	}
+}
+
+// leadingPath is a field path at the start of a problem's text, followed by ": ", as every problem with one field reads.
+var leadingPath = regexp.MustCompile(`^([A-Za-z0-9_.\[\]]+): `)
+
+// Every problem of every config that TestLoadRejects refuses is a *Located, and every one whose text after the location starts with a
+// field path is a whole *v1alpha1.FieldError with exactly that path: a check that formats its own "path: message" in place of a
+// FieldError fails here. The one exception is the decoder's type error, which starts with "json: ", the name of its package and
+// not a field.
+func TestLoadRejectsPlacesEveryProblem(t *testing.T) {
+	for _, tc := range loadRejects {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := Load(context.Background(), write(t, tc.files))
+			if err == nil {
+				t.Fatal("Load succeeded, want problems")
+			}
+			for _, e := range flatten(err) {
+				var loc *Located
+				if !errors.As(e, &loc) || loc.Error() != e.Error() {
+					t.Errorf("problem %q is not a *Located", e)
+					continue
+				}
+				m := leadingPath.FindStringSubmatch(loc.Err.Error())
+				if m == nil || m[1] == "json" {
+					continue
+				}
+				var fe *v1alpha1.FieldError
+				if !errors.As(loc.Err, &fe) || fe.Error() != loc.Err.Error() || fe.Path != m[1] {
+					t.Errorf("problem %q names the field %s and is not a *v1alpha1.FieldError with that path", e, m[1])
+				}
+			}
+		})
 	}
 }
