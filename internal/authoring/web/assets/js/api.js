@@ -49,9 +49,10 @@ export function readToken() {
 //   build()              the request to send now: {kind: 'state' | 'event', method, path, body}, and whatever else the page
 //                        keeps on it to know the request again when it fails
 //   revision(n)          the revision an answer carries, drawn or not
-//   state(st)            a State to draw (200)
+//   state(st)            a State to draw (200); dropped when a fresher answer is wanted, except an add's (req.add)
 //   conflict(st)         a State after a change made against an old revision (409): never dropped, the change was not applied
-//   refused(text, req)   the server's reason for refusing req, a change or an event (422)
+//   refused(text, req, input)  the server's reason for refusing req, a change or an event (422), and for an add the input the
+//                        reason is about ('' for none)
 //   eventTaken(name)     the name of the person's own event, once the server holds it
 //   failed(text, req)    req failed: not answered, or answered with an error; text says which, with the server's own words
 export function connect(h) {
@@ -121,8 +122,8 @@ async function exchange(req) {
       return;
     case status === 200:
       handlers.revision(body.revision);
-      if (!wanted) {
-        handlers.state(body);
+      if (!wanted || req.add) {
+        handlers.state(body); // an add's State is drawn even when another answer is wanted: it alone opens the added object
       }
       return;
     case status === 409:
@@ -130,16 +131,17 @@ async function exchange(req) {
       handlers.conflict(body);
       return;
     case status === 422:
-      handlers.refused(refusal(String(body.error)), req);
+      handlers.refused(refusal(String(body.error)), req, typeof body.input === 'string' ? body.input : '');
       return;
   }
   handlers.failed(failure(status, raw), req);
 }
 
 // refusal is the reason in the server's error for a refused change or event: the error wraps the session's word "refused", and
-// what follows it is the reason ("apply a change: refused: the set has no file x.yaml" is "the set has no file x.yaml").
+// what follows its first "refused: " is the reason ("apply a change: refused: the set has no file x.yaml" is "the set has no file
+// x.yaml"), which may itself hold the word.
 function refusal(error) {
-  const at = error.lastIndexOf('refused: ');
+  const at = error.indexOf('refused: ');
   return at < 0 ? error : error.slice(at + 'refused: '.length);
 }
 

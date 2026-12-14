@@ -38,14 +38,16 @@ export function title(o) {
   return (o.kind || 'Document') + ' ' + (o.name || '(no name)');
 }
 
-// render draws the objects of st as buttons; choose(o) opens one. openKey says which is open: "<file>#<document>".
-export function render(st, openKey, choose) {
+// render draws the objects of st as buttons; choose(o) opens one. openKey says which is open: "<file>#<document>". beside(o) is
+// what is drawn under the button of o, or null.
+export function render(st, openKey, choose, beside) {
   return el('nav', { className: 'objects', attrs: { 'aria-label': 'Objects' } },
     el('h2', { className: 'eyebrow', text: 'Objects' }),
+    st.objects.length === 0 ? el('p', { className: 'muted', text: 'No object yet: add one below.' }) : null,
     el('ul', { className: 'object-list' }, st.objects.map((o) => {
       const open = o.file + '#' + o.document === openKey;
       const sub = [o.namespace, o.file + (o.document > 1 ? ', document ' + o.document : ''), o.platform].filter((x) => x !== '');
-      return el('li', {}, el('button', {
+      return el('li', { className: 'object-item' }, el('button', {
         type: 'button',
         className: open ? 'object open' : 'object',
         attrs: { 'aria-current': open ? 'true' : false, 'data-key': 'object:' + o.file + '#' + o.document },
@@ -55,7 +57,7 @@ export function render(st, openKey, choose) {
       el('span', { className: 'object-text' },
         el('span', { className: 'object-top' }, el('span', { className: 'object-kind', text: o.kind || 'Document' }), pill(stateOf(o))),
         el('span', { className: 'object-name' }, soft(o.name || '(no name)')),
-        el('span', { className: 'object-sub' }, soft(sub.join(' · '))))));
+        el('span', { className: 'object-sub' }, soft(sub.join(' · '))))), beside(o));
     })));
 }
 

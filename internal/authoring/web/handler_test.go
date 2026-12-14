@@ -266,6 +266,12 @@ func TestStrictJSON(t *testing.T) {
 		{`{"revision": 1, "revision": 2}`, false},
 		{`{"revision": 1, "change": {"useRecipe": "x", "edit": {}}}`, false},
 		{`{"revision": 1, "change": {"replaceFile": {"name": "a.yaml", "text": "", "mode": 1}}}`, false},
+		{`{"revision": 1, "change": {"add": {"kind": "AgentBackend", "variant": "a2a", "name": "x", "namespace": "y"}}}`, true},
+		{`{"revision": 1, "change": {"add": {"kind": "AgentBackend", "file": "x.yaml"}}}`, false},
+		{`{"revision": 1, "change": {"add": {"Kind": "AgentBackend"}}}`, false},
+		{`{"revision": 1, "change": {"add": {"kind": 1}}}`, false},
+		{`{"revision": 1, "change": {"add": {"kind": "AgentBackend", "kind": "Binding"}}}`, false},
+		{`{"revision": 1, "change": {"add": "AgentBackend"}}`, false},
 		{`{"revision": 1} {"revision": 2}`, false},
 		{`{"revision": 1}x`, false},
 		{`{"revision": 1}]`, false},
@@ -361,6 +367,48 @@ func TestChange(t *testing.T) {
 	if after.Revision != before.Revision+1 || after.Files[0].Text != text || !after.Files[0].Changed || !after.Dirty {
 		t.Errorf("a change: revision %d, file changed %v, dirty %v; want revision %d with the new text", after.Revision,
 			after.Files[0].Changed, after.Dirty, before.Revision+1)
+	}
+}
+
+// An add is answered with the State after it, which opens the added object; a refused add is answered 422 with the session's reason,
+// and changes nothing.
+func TestAddChange(t *testing.T) {
+	h := newHandler(t, githubSession(t))
+	before := stateOf(t, serve(h, request(http.MethodGet, "/api/state", nil)), http.StatusOK)
+	body := func(add string) io.Reader {
+		return strings.NewReader(fmt.Sprintf(`{"revision": %d, "open": %q, "event": "", "change": {"add": %s}}`, before.Revision, githubBindingID, add))
+	}
+
+	w := serve(h, request(http.MethodPost, "/api/change", body(`{"kind": "ChatConnection", "variant": "webhook-github", "name": "github", "namespace": "acme-webhooks"}`)))
+	var ref refusal
+	if w.Code != http.StatusUnprocessableEntity || json.Unmarshal(w.Body.Bytes(), &ref) != nil ||
+		!strings.Contains(ref.Error, "the set has a ChatConnection acme-webhooks/github already") || ref.Input != "name" || ref.Reason != "" {
+		t.Errorf("a refused add: %d %q, want 422, the reason and the input it is about", w.Code, w.Body.String())
+	}
+	// An add beside an edit is not one change: refused as any change is, about no input.
+	w = serve(h, request(http.MethodPost, "/api/change", strings.NewReader(fmt.Sprintf(`{"revision": %d, "open": "", "event": "", "change": {
+		"add": {"kind": "AgentBackend", "variant": "a2a", "name": "x", "namespace": "y"},
+		"edit": {"object": %q, "op": "set", "path": "spec.chat.channel", "value": "x"}}}`, before.Revision, githubBindingID))))
+	ref = refusal{}
+	if w.Code != http.StatusUnprocessableEntity || json.Unmarshal(w.Body.Bytes(), &ref) != nil ||
+		!strings.Contains(ref.Error, "exactly one change") || ref.Input != "" || ref.Reason != "" {
+		t.Errorf("an add and an edit: %d %q, want 422 and one change", w.Code, w.Body.String())
+	}
+	// An add against an old revision is answered 409 with the State of the object that was open: nothing was added.
+	old := strings.NewReader(fmt.Sprintf(`{"revision": %d, "open": %q, "event": "", "change": {"add":
+		{"kind": "AgentBackend", "variant": "a2a", "name": "x", "namespace": "y"}}}`, before.Revision-1, githubBindingID))
+	if st := stateOf(t, serve(h, request(http.MethodPost, "/api/change", old)), http.StatusConflict); st.Open == nil || st.Open.Object != githubBindingID {
+		t.Errorf("a stale add opens %+v, want %s", st.Open, githubBindingID)
+	}
+	if st := stateOf(t, serve(h, request(http.MethodGet, "/api/state", nil)), http.StatusOK); st.Revision != before.Revision || len(st.Files) != 3 {
+		t.Errorf("a refused add changed the set: revision %d, %d files", st.Revision, len(st.Files))
+	}
+
+	add := `{"kind": "Binding", "variant": "a2a", "name": "more", "connection": "ChatConnection/acme-webhooks/github",
+		"backend": "AgentBackend/acme-webhooks/github-agent", "channel": "acme/gadgets"}`
+	st := stateOf(t, serve(h, request(http.MethodPost, "/api/change", body(add))), http.StatusOK)
+	if st.Revision != before.Revision+1 || st.Open == nil || st.Open.Object != "Binding/acme-webhooks/more" || len(st.Files) != 4 || len(st.Problems) != 0 {
+		t.Errorf("an add: revision %d, open %+v, %d files, problems %+v; want the new Binding open", st.Revision, st.Open, len(st.Files), st.Problems)
 	}
 }
 

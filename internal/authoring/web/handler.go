@@ -408,13 +408,17 @@ func (h *Handler) change(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnprocessableEntity, refusal{Error: err.Error(), Reason: reasonBadEdit})
 		return
 	case errors.Is(err, authoring.ErrRefused):
-		writeJSON(w, http.StatusUnprocessableEntity, refusal{Error: err.Error()})
+		writeJSON(w, http.StatusUnprocessableEntity, refusal{Error: err.Error(), Input: authoring.RefusedInput(err)})
 		return
 	case err != nil:
 		h.fail(w, r, err)
 		return
 	}
-	st, err := h.session.State(r.Context(), req.Open, req.Event)
+	open := req.Open
+	if status == http.StatusOK {
+		open = c.Opens(open) // an added object is the one open after it
+	}
+	st, err := h.session.State(r.Context(), open, req.Event)
 	h.writeState(w, r, status, st, err)
 }
 
@@ -423,6 +427,8 @@ type refusal struct {
 	Error string `json:"error"`
 	// Reason is reasonNotLocal or reasonBadEdit for a refused edit, and left out for any other refusal.
 	Reason string `json:"reason,omitempty"`
+	// Input is the input of a refused add that the refusal is about (authoring.RefusedInput), and left out for any other.
+	Input string `json:"input,omitempty"`
 }
 
 // eventAnswer is the body of the answer to POST /api/event: the name of the event among the events of a State.
