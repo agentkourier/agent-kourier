@@ -2,6 +2,7 @@
 # time), which hack/ci/test-shard.sh balances the test-testhooks-shard legs by. A package not listed weighs 10.
 # test-shard.sh says how to refresh this file from a push run on main.
 
+35 github.com/agentkourier/agent-kourier/internal/authoring
 111 github.com/agentkourier/agent-kourier/internal/broker
 92 github.com/agentkourier/agent-kourier/internal/chat/slack
 46 github.com/agentkourier/agent-kourier/internal/config/crsource
