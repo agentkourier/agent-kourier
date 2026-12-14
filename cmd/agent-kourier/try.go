@@ -379,7 +379,8 @@ func readInputFile(name string, stdin io.Reader, limit int) ([]byte, string, err
 
 // readConfigDir reads the config files of dir, the files the broker's load reads (*.yaml and *.yml whose names do not start with a
 // dot), into files for the engine, following links as the load does. It reads no more than the engine takes: past
-// tryout.MaxConfigFiles files, or tryout.MaxConfigBytes in all, it stops and says so.
+// tryout.MaxConfigFiles files, or tryout.MaxConfigBytes in all, it stops and says so. An error that names a file names it as
+// cleanText gives it, since the name is whatever the directory holds and the error goes to a terminal.
 func readConfigDir(ctx context.Context, dir string) ([]config.File, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -400,7 +401,7 @@ func readConfigDir(ctx context.Context, dir string) ([]config.File, error) {
 		}
 		data, err := readBounded(filepath.Join(dir, e.Name()), tryout.MaxConfigBytes-total)
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", e.Name(), err)
+			return nil, fmt.Errorf("%s: %w", cleanText(e.Name()), err)
 		}
 		if total += len(data); total > tryout.MaxConfigBytes {
 			return nil, fmt.Errorf("its config files hold more than %d MiB, the most try reads", tryout.MaxConfigBytes>>20)
@@ -410,9 +411,17 @@ func readConfigDir(ctx context.Context, dir string) ([]config.File, error) {
 	return files, nil
 }
 
-// readBounded reads the regular file at path, following a link, to at most limit+1 bytes.
+// readBounded reads the regular file at path, following a link, to at most limit+1 bytes. Anything else (a directory, a FIFO, a
+// socket, a device) is an error, as it is to the broker's load, and is not read.
 func readBounded(path string, limit int) ([]byte, error) {
-	f, err := os.Open(path) //nolint:gosec // an entry of the config directory the person running the command names
+	if fi, err := os.Stat(path); err != nil {
+		return nil, pathless(err)
+	} else if !fi.Mode().IsRegular() { // before the open: a FIFO with no writer would block it for ever
+		return nil, errors.New("not a regular file")
+	}
+	// O_NONBLOCK: a FIFO put in its place after the Stat must not block the open either; the check of the open file below then
+	// refuses it. It has no effect on reading a regular file.
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0) //nolint:gosec // an entry of the config directory the person running the command names
 	if err != nil {
 		return nil, pathless(err)
 	}
@@ -459,7 +468,7 @@ func (o tryOptions) engineFail(err error, stdout, stderr io.Writer) int {
 func (o tryOptions) problemText(p tryout.Problem, binding string) string {
 	var where string
 	if p.File != "" {
-		where = p.File
+		where = cleanText(p.File)
 		if p.Document > 0 {
 			where += fmt.Sprintf("#%d", p.Document)
 		}
