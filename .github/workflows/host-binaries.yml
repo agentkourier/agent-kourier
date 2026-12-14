@@ -1,0 +1,105 @@
+# The release's host binaries, tried before a tag: release.yml builds them only on a tag, after its build job has pushed
+# the images, and runs them on macOS and Linux runners that nothing else in the repository uses. This builds the same
+# four archives with hack/release/binaries.sh at a version no release uses, checks them with
+# hack/release/check-binaries.sh, and runs each binary's --version on the runner label of its platform that release.yml's
+# binary-versions job uses (hack/ci/hostbinaries holds the two matrices equal). It signs, uploads to a Release and
+# publishes nothing.
+#
+# It runs on a pull request that changes one of the pieces it tries, or go.mod or go.sum (a Go or dependency bump is
+# when a cross-build most likely breaks), and is started by hand (workflow_dispatch) on the release commit before its
+# tag, as RELEASING.md's "Cut a release" says. It is a workflow of its own, not a job of ci.yml, security.yml or codeql.yml: the release gate
+# (hack/release/check-ci.sh) requires every job of those to succeed on main's push run, and this one runs on neither a
+# push nor every pull request. It is not a required check.
+name: host-binaries
+
+on:
+  pull_request:
+    paths:
+      - go.mod
+      - go.sum
+      - hack/release/binaries.sh
+      - hack/release/check-binaries.sh
+      - .github/workflows/release.yml
+      - .github/workflows/host-binaries.yml
+  workflow_dispatch:
+
+# Nothing by default; each job asks for what it uses.
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # A fixed version for the binaries this workflow builds, which are never published.
+  VERSION: v0.0.0-check
+
+jobs:
+  binaries:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    permissions:
+      contents: read # checkout
+    steps:
+      # binaries.sh and check-binaries.sh read BINARIES_TEST_* only in their tests, to build and accept a stand-in for
+      # the broker; set here, they could ship the stand-in. hack/ci/hostbinaries runs this step on its own.
+      - name: Refuse the test-only variables of the binaries scripts
+        run: |
+          if names=$(compgen -e | grep '^BINARIES_TEST_'); then
+            echo "error: set, but only for the tests of hack/release: $(tr '\n' ' ' <<<"${names}")" >&2
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build and pack the host binaries
+        run: hack/release/binaries.sh "${VERSION}" "${RUNNER_TEMP}/binaries"
+      - name: Check the host binaries' build information
+        run: hack/release/check-binaries.sh "${VERSION}" "${RUNNER_TEMP}/binaries"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: binaries
+          path: ${{ runner.temp }}/binaries
+          if-no-files-found: error
+          retention-days: 1
+
+  binary-versions:
+    needs: binaries
+    name: binary-version (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: darwin_amd64
+            runner: macos-26-intel
+          - platform: darwin_arm64
+            runner: macos-26
+          - platform: linux_amd64
+            runner: ubuntu-26.04
+          - platform: linux_arm64
+            runner: ubuntu-26.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    permissions:
+      contents: read # nothing is read from the repository; the artifact actions use the run's own token
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: binaries
+          path: ${{ runner.temp }}/binaries
+      - name: Run the binary's --version
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          dir="${RUNNER_TEMP}/binary"
+          mkdir -p "${dir}"
+          tar -xzf "${RUNNER_TEMP}/binaries/agent-kourier_${VERSION}_${PLATFORM}.tar.gz" -C "${dir}" agent-kourier
+          got=$("${dir}/agent-kourier" --version)
+          [ "${got}" = "${VERSION}" ] ||
+            { printf 'error: the %s binary prints [%s], want [%s]\n' "${PLATFORM}" "${got}" "${VERSION}" >&2; exit 1; }
+          echo "the ${PLATFORM} binary prints ${got}"
