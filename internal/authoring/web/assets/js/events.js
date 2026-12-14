@@ -40,7 +40,7 @@ export function parseHeaders(text) {
 // create makes the events pane. Its own-event form is made once and kept across draws, as the YAML view is, so that what is typed
 // in it keeps its undo history and its scroll, and a standing error in it is announced once; the rest is drawn anew from each State.
 // act holds what to call on the person's acts:
-//   choose(name), toggleBody(name), toggleOthers(), showProblem(problem), toggleOwn(), ownKind(kind),
+//   choose(name), toggleBody(name), toggleOthers(), showProblem(problem), showMiss(name, miss), toggleOwn(), ownKind(kind),
 //   sendOwn(kind, headers, body)
 // and draw(st, open, ui) draws the pane for open, the open object of st, or says the page is waiting when open is null. ui holds
 // the page's choices: chosen, closed, othersOpen, waiting, bodyOpen, own: {open, kind, error}.
@@ -190,7 +190,7 @@ function shownPart(e, decodeOnly, ui, act) {
     wrap.appendChild(el('p', { className: 'muted', text: 'Loading the event…' }));
   }
   if (e.report !== null) {
-    wrap.appendChild(renderReport(e.report, decodeOnly));
+    wrap.appendChild(renderReport(e.report, decodeOnly, decodeOnly ? null : (m) => act.showMiss(e.name, m)));
   } else if (!e.ran) {
     wrap.appendChild(el('p', { className: 'muted', text: ui.waiting ? 'Running it…' : 'Not run in this check.' }));
   }

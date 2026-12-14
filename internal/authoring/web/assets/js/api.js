@@ -54,12 +54,14 @@ export function readToken() {
 //                        view, such as whether the set is saved, until the newer answer is drawn
 //   conflict(st, req)    a State after req, a change, a preview or a save, was made against an old revision (409): never dropped, req
 //                        was not applied
-//   superseded(req)      req, a preview or a save of an old revision, was answered 204: the State that came with it was dropped
+//   superseded(req)      a newer check replaced the check of req (204): a change it carried was applied, at a revision not given,
+//                        and a preview or a save was of an old revision, its State the one that came with the 409
 //   previewed(p, req)    the server's preview of a save (200)
 //   saved(written)       the names of the files a save wrote (200)
 //   saveConflicts(list)  the files that changed on disk, so the save wrote nothing (412)
-//   refused(text, req, input)  the server's reason for refusing req, a change, an event, a preview or a save (422), and for an add
-//                        the input the reason is about ('' for none)
+//   refused(text, req, about)  the server's reason for refusing req, a change, an event, a preview or a save (422), and about:
+//                        {input, reason}, for an add the input the reason is about and for a refused edit its reason code
+//                        (notLocal, badEdit), each '' for none
 //   eventTaken(name)     the name of the person's own event, once the server holds it
 //   failed(text, req, status)   req failed: not answered (status 0), or answered with an error; text says which, with the server's
 //                        own words
@@ -106,11 +108,10 @@ async function exchange(req) {
   }
   const status = response.status;
   if (status === 204) {
-    // A newer check replaced this one: its answer has no body, and the newer one's is drawn. For a preview or a save of an old
-    // revision, the 204 is the State that came with the 409, and the page must still learn that nothing was done.
-    if (req.kind === 'preview' || req.kind === 'save') {
-      handlers.superseded(req);
-    }
+    // A newer check replaced this one: its answer has no body, and the newer one's is drawn. A change it carried was applied, at a
+    // revision the page has not learnt; for a preview or a save of an old revision, the 204 is the State that came with the 409, and
+    // the page must still learn that nothing was done.
+    handlers.superseded(req);
     return;
   }
   if (status === 403) {
@@ -158,7 +159,10 @@ async function exchange(req) {
       handlers.conflict(body, req);
       return;
     case status === 422:
-      handlers.refused(refusal(String(body.error)), req, typeof body.input === 'string' ? body.input : '');
+      handlers.refused(refusal(String(body.error)), req, {
+        input: typeof body.input === 'string' ? body.input : '',
+        reason: typeof body.reason === 'string' ? body.reason : '',
+      });
       return;
   }
   handlers.failed(failure(status, raw, req), req, status);

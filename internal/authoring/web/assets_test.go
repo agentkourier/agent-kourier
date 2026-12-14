@@ -13,6 +13,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -22,6 +23,7 @@ import (
 
 	"github.com/agentkourier/agent-kourier/internal/broker/tryout"
 	chatwebhook "github.com/agentkourier/agent-kourier/internal/chat/webhook"
+	"github.com/agentkourier/agent-kourier/internal/limitsdoc"
 )
 
 // embedded returns each file of the page by its path under assets.
@@ -573,5 +575,212 @@ func TestStyleKeepsHiddenHidden(t *testing.T) {
 	rule := regexp.MustCompile(`(?m)^\[hidden\]\s*\{\s*display:\s*none\s*!important;\s*\}`)
 	if !rule.Match(embedded(t)["app.css"]) {
 		t.Error("app.css has no rule [hidden] { display: none !important; }: a part the scripts hide would show")
+	}
+}
+
+// jsonNames are the JSON names of the fields of a struct of type t, as its tags give them.
+func jsonNames(t reflect.Type) []string {
+	var out []string
+	for i := range t.NumField() {
+		if name, _, _ := strings.Cut(t.Field(i).Tag.Get("json"), ","); name != "" && name != "-" {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// The form sends edits the handler takes: every operation it names is one of the handler's ops, the edit it builds has only the
+// fields of an editRequest, the page sends it as the change's edit, and the reasons it tells a refusal by are the handler's.
+func TestFormSendsEditsTheHandlerTakes(t *testing.T) {
+	files := embedded(t)
+	form := string(files["js/form.js"])
+
+	// Every op the form writes or compares is a string literal, in either quote, except editBody's copy of the edit's own op.
+	named := 0
+	for _, m := range regexp.MustCompile(`\bop\s*(?::|===|!==|==|!=)\s*([^\s,;)}]+)`).FindAllStringSubmatch(form, -1) {
+		lit := regexp.MustCompile(`^(['"])([A-Za-z]+)(['"])$`).FindStringSubmatch(m[1])
+		switch {
+		case lit != nil && lit[1] == lit[3]:
+			named++
+			if _, ok := ops[lit[2]]; !ok {
+				t.Errorf("js/form.js sends the operation %q, which the handler does not take (ops)", lit[2])
+			}
+		case m[1] != "e.op":
+			t.Errorf("js/form.js names an operation the test cannot read: %q", m[0])
+		}
+	}
+	if named == 0 {
+		t.Fatal("js/form.js names no operation: the test reads it wrongly")
+	}
+
+	body := regexp.MustCompile(`(?s)\nfunction editBody\([^)]*\) \{\n(.*?)\n\}\n`).FindStringSubmatch(form)
+	if body == nil {
+		t.Fatal("js/form.js has no function editBody")
+	}
+	sent := map[string]bool{}
+	if lit := regexp.MustCompile(`const body = \{ ([^}]*) \};`).FindStringSubmatch(body[1]); lit != nil {
+		for _, field := range strings.Split(lit[1], ",") {
+			name, _, _ := strings.Cut(field, ":")
+			sent[strings.TrimSpace(name)] = true
+		}
+	}
+	for _, m := range regexp.MustCompile(`\bbody\.(\w+) =`).FindAllStringSubmatch(body[1], -1) {
+		sent[m[1]] = true
+	}
+	want := jsonNames(reflect.TypeFor[editRequest]())
+	if got := slices.Sorted(maps.Keys(sent)); !slices.Equal(got, slices.Sorted(slices.Values(want))) {
+		t.Errorf("js/form.js editBody sends the fields %q; an editRequest has %q", got, want)
+	}
+
+	edit, ok := reflect.TypeFor[changeBody]().FieldByName("Edit")
+	if name, _, _ := strings.Cut(edit.Tag.Get("json"), ","); !ok || !strings.Contains(string(files["js/main.js"]), "change: { "+name+": ") {
+		t.Errorf("js/main.js does not send the form's edit as the change's %q", name)
+	}
+
+	for _, reason := range []string{reasonNotLocal, reasonBadEdit} {
+		if !regexp.MustCompile(`(?m)^const reason\w+ = '` + regexp.QuoteMeta(reason) + `';$`).MatchString(form) {
+			t.Errorf("js/form.js does not tell the refusal reason %q", reason)
+		}
+	}
+}
+
+// Every icon a script draws by name is one the icons module has: icon() throws on any other, which would stop the page drawing.
+func TestScriptsDrawOnlyIconsTheyHave(t *testing.T) {
+	files := embedded(t)
+	have := map[string]bool{}
+	for _, m := range regexp.MustCompile(`(?m)^  '([a-z0-9-]+)': '`).FindAllStringSubmatch(string(files["js/icons.js"]), -1) {
+		have[m[1]] = true
+	}
+	// The first argument of each call, up to the comma or bracket that ends it, and every quoted name in it: a call may choose its
+	// icon with a condition.
+	call := regexp.MustCompile(`\bicon\(([^,()]*)`)
+	quoted := regexp.MustCompile(`'([^']*)'|"([^"]*)"`)
+	found := 0
+	for name, data := range files {
+		if path.Ext(name) != ".js" {
+			continue
+		}
+		for _, c := range call.FindAllStringSubmatch(string(data), -1) {
+			for _, m := range quoted.FindAllStringSubmatch(c[1], -1) {
+				found++
+				if icon := m[1] + m[2]; !have[icon] {
+					t.Errorf("%s draws the icon %q, which js/icons.js does not have", name, icon)
+				}
+			}
+		}
+	}
+	if found == 0 || len(have) == 0 {
+		t.Fatalf("found %d icons drawn and %d in js/icons.js: the test reads the scripts wrongly", found, len(have))
+	}
+}
+
+// The form cuts a server's sentence it shows at the bound the limits page states.
+func TestFormSentenceCapIsOnTheLimitsPage(t *testing.T) {
+	m := regexp.MustCompile(`(?m)^const sentenceCap = ([0-9]+);$`).FindStringSubmatch(string(embedded(t)["js/form.js"]))
+	if m == nil {
+		t.Fatal("js/form.js has no const sentenceCap")
+	}
+	n, err := strconv.Atoi(m[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	limitsdoc.Count(t, "uiFormSentence", n)
+}
+
+// What the server says of a form edit reaches the form: api.js reads a 422's reason, and main.js gives it to the form, so that a
+// notLocal refusal is told as one. A 204 to any change is handed on, and the page learns the revision it made before the next change.
+func TestFormHearsWhatTheServerSaidOfItsEdit(t *testing.T) {
+	files := embedded(t)
+	api, main, form := string(files["js/api.js"]), string(files["js/main.js"]), string(files["js/form.js"])
+
+	if !regexp.MustCompile(`(?s)handlers\.refused\([^;]*\breason: typeof body\.reason === 'string' \? body\.reason : ''`).MatchString(api) {
+		t.Error("js/api.js does not hand a 422's reason to handlers.refused")
+	}
+	if !regexp.MustCompile(`status === 204\) \{\n(?:\s*//[^\n]*\n)*\s*handlers\.superseded\(req\);`).MatchString(api) {
+		t.Error("js/api.js does not hand every 204 to handlers.superseded")
+	}
+
+	m := regexp.MustCompile(`\n  refused\((\w+), (\w+), (\w+)\) \{\n    if \((\w+)\.form !== undefined\) \{\n      bindingForm\.refused\((\w+)\.form, (\w+), (\w+)\.reason\);`).FindStringSubmatch(main)
+	if m == nil || m[1] != m[6] || m[2] != m[4] || m[2] != m[5] || m[3] != m[7] {
+		t.Errorf("js/main.js refused does not give a form edit's refusal, with its reason, to bindingForm.refused first: %q", m)
+	}
+	if n := strings.Count(main, "\n  superseded("); n != 1 {
+		t.Errorf("js/main.js has %d superseded handlers, want one", n)
+	}
+	sup := regexp.MustCompile(`(?s)\n  superseded\(req\) \{\n(.*?)\n  \},\n`).FindStringSubmatch(main)
+	if sup == nil || !regexp.MustCompile(`(?s)req\.kind === 'state' && req\.method === 'POST'\) \{.*view\.revisionUnknown = true;\s*api\.ask\(\);`).MatchString(sup[1]) {
+		t.Error("js/main.js superseded does not mark the revision unknown after a 204 to a change and ask again")
+	}
+	build := buildOf(t, main)
+	unknown := strings.Index(build, "if (view.revisionUnknown) {")
+	if unknown < 0 || unknown > strings.Index(build, "typedText.take()") || unknown > strings.Index(build, "bindingForm.take(") ||
+		unknown > strings.Index(build, "view.add.pending !== null) {") {
+		t.Error("js/main.js build sends a change before a check while the revision is unknown")
+	}
+	if !strings.Contains(main, "    view.revision = n;\n    view.revisionUnknown = false;") {
+		t.Error("js/main.js does not learn the revision from the next answer")
+	}
+
+	m = regexp.MustCompile(`(?s)\n    refused\(\w+, \w+, (\w+)\) \{\n(.*?)\n    \},\n`).FindStringSubmatch(form)
+	if m == nil || !strings.Contains(m[2], m[1]+" === reasonNotLocal") || !strings.Contains(m[2], m[1]+" === reasonBadEdit") {
+		t.Error("js/form.js refused does not tell a refusal by its reason")
+	}
+}
+
+// The YAML view of a file takes no typing while a form edit of that file waits or is unanswered, however the view was reached:
+// drawYAML, the one place that puts a file's text in the view, makes it read-only then.
+func TestYAMLViewWaitsForTheFormsEdits(t *testing.T) {
+	files := embedded(t)
+	main := string(files["js/main.js"])
+	fn := regexp.MustCompile(`(?s)\nfunction drawYAML\([^)]*\) \{\n(.*?)\n\}\n`).FindStringSubmatch(main)
+	if fn == nil {
+		t.Fatal("js/main.js has no function drawYAML")
+	}
+	if !strings.Contains(fn[1], "yaml.setReadOnly(bindingForm.busy(file.name)") {
+		t.Error("js/main.js drawYAML does not make the YAML view read-only while the form's edits of its file are not answered")
+	}
+	if n := strings.Count(main, "yaml.setText("); n == 0 || n != strings.Count(fn[1], "yaml.setText(") {
+		t.Errorf("js/main.js puts text in the YAML view %d times, outside drawYAML too", n)
+	}
+	if !regexp.MustCompile(`(?m)^    setReadOnly\(`).MatchString(string(files["js/yamlview.js"])) {
+		t.Error("js/yamlview.js has no setReadOnly")
+	}
+}
+
+// buildOf is the body of main.js's build, the page's one request builder.
+func buildOf(t *testing.T, main string) string {
+	t.Helper()
+	m := regexp.MustCompile(`(?s)\nfunction build\(\) \{\n(.*?)\n\}\n`).FindStringSubmatch(main)
+	if m == nil {
+		t.Fatal("js/main.js has no function build")
+	}
+	return m[1]
+}
+
+// A save is never previewed or written without a form edit the person made: build sends the form's edits after the text typed and
+// before the save's step, which waits while the form holds an edit back. And the leave-the-page warning counts a form edit that is
+// not sent or not answered.
+func TestSaveWaitsForTheFormsEdits(t *testing.T) {
+	files := embedded(t)
+	main, form := string(files["js/main.js"]), string(files["js/form.js"])
+	build := buildOf(t, main)
+	typed, edit := strings.Index(build, "typedText.take()"), strings.Index(build, "bindingForm.take(view.revision)")
+	step := strings.Index(build, "if (view.saveStep !== '' && !bindingForm.waiting()) {")
+	if typed < 0 || edit < typed || step < edit {
+		t.Errorf("js/main.js build does not send typed text, then the form's edits, then a save step that waits for them (at %d, %d, %d)", typed, edit, step)
+	}
+	if strings.Count(build, "const step = view.saveStep;") != 1 {
+		t.Error("js/main.js build takes the save's step in more than one place")
+	}
+	leaving := regexp.MustCompile(`(?s)\nfunction guardLeaving\(\) \{\n(.*?)\n\}\n`).FindStringSubmatch(main)
+	if leaving == nil || !regexp.MustCompile(`const unsaved = [^;]*\bbindingForm\.unsent\(\)`).MatchString(leaving[1]) {
+		t.Error("js/main.js guardLeaving does not count the form's edits not sent or not answered")
+	}
+	if !strings.Contains(main, "edited: () => guardLeaving(),") {
+		t.Error("js/main.js does not check the leave-the-page warning when the form makes an edit")
+	}
+	enqueue := regexp.MustCompile(`(?s)\n  function enqueue\([^)]*\) \{\n(.*?)\n  \}\n`).FindStringSubmatch(form)
+	if enqueue == nil || !strings.Contains(enqueue[1], "act.edited();") {
+		t.Error("js/form.js enqueue does not tell the page an edit was made")
 	}
 }
