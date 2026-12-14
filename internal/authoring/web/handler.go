@@ -8,6 +8,7 @@
 //	POST /api/change {revision, open, event, change}   the State after the change; 409 with the current State for an old revision
 //	                 change is {replaceFile: {name, text}}, {useRecipe: name} or {edit: {object, op, path, key, value, quoted}}
 //	POST /api/event  {kind, body, headers}   the person's own event, for the run: {"name": "own"}
+//	POST /api/agent-check {backend}   the agent check of an AgentBackend: {binding, report}; only when the session offers it
 package web
 
 import (
@@ -33,6 +34,8 @@ type Session interface {
 	Apply(ctx context.Context, revision int64, c authoring.Change) (int64, error)
 	SetEvent(e authoring.Event) error
 	State(ctx context.Context, open, event string) (*authoring.State, error)
+	AgentCheckOffered() bool
+	CheckAgent(ctx context.Context, backend string) (*authoring.AgentCheck, error)
 }
 
 // Options are what the handler is told of the server it runs in.
@@ -51,6 +54,8 @@ type Handler struct {
 	guard   guard
 	assets  map[string]asset
 	log     *slog.Logger
+	// agentCheck says the session offers the agent check: without it, its call is no call.
+	agentCheck bool
 }
 
 // New returns the handler of session. A port or token that New cannot guard with is an error, as is a file of the page it cannot serve.
@@ -67,7 +72,9 @@ func New(session Session, o Options) (*Handler, error) {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	return &Handler{session: session, guard: g, assets: assets, log: log}, nil
+	h := &Handler{session: session, guard: g, assets: assets, log: log}
+	h.agentCheck = session.AgentCheckOffered()
+	return h, nil
 }
 
 // ServeHTTP serves r after the guards, in this order: the headers of every response are set; a Host that is not the server's own is
@@ -121,6 +128,8 @@ func routeOf(path string) (route, bool) {
 		return route{http.MethodPost, (*Handler).change}, true
 	case "/api/event":
 		return route{http.MethodPost, (*Handler).event}, true
+	case agentCheckPath:
+		return route{http.MethodPost, (*Handler).checkAgent}, true
 	}
 	return route{}, false
 }
@@ -133,6 +142,9 @@ func (h *Handler) api(w http.ResponseWriter, r *http.Request) {
 	}
 	rt, ok := routeOf(r.URL.Path)
 	switch {
+	case ok && r.URL.Path == agentCheckPath && !h.agentCheck:
+		refuse(w, http.StatusNotFound, textNotFound) // a path that is no call: the session does not offer the check
+		return
 	case !ok:
 		refuse(w, http.StatusNotFound, textNotFound)
 		return
@@ -445,6 +457,42 @@ func (h *Handler) event(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, eventAnswer{Name: authoring.OwnEvent})
+}
+
+// agentCheckPath is the path of the agent check's call.
+const agentCheckPath = "/api/agent-check"
+
+// agentCheckRequest is the body of POST /api/agent-check: the AgentBackend whose agent is checked, "namespace/name". It names nothing
+// else: the address called, the Binding and its Secrets are the session's to choose.
+type agentCheckRequest struct {
+	Backend string `json:"backend"`
+}
+
+// checkAgent serves POST /api/agent-check: the session's check of the backend's agent, answered with its AgentCheck. A check of a
+// backend whose check runs already is answered 409 at once: it conflicts with the one in flight, whose answer is on its way to the
+// request that asked for it, and asking again later would not change that. A check past the session's bound on checks at once is
+// answered 429: the server is busy with others, and the same request will be taken once one ends. A check the session refuses is
+// answered 422 with its reason. Each of the three carries {"error"}, and none of them runs a check.
+func (h *Handler) checkAgent(w http.ResponseWriter, r *http.Request) {
+	var req agentCheckRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	answer, err := h.session.CheckAgent(r.Context(), req.Backend)
+	switch {
+	case err == nil:
+		writeJSON(w, http.StatusOK, answer)
+	case errors.Is(err, authoring.ErrNoAgentCheck):
+		refuse(w, http.StatusNotFound, textNotFound)
+	case errors.Is(err, authoring.ErrAgentCheckRunning):
+		writeJSON(w, http.StatusConflict, refusal{Error: err.Error()})
+	case errors.Is(err, authoring.ErrTooManyAgentChecks):
+		writeJSON(w, http.StatusTooManyRequests, refusal{Error: err.Error()})
+	case errors.Is(err, authoring.ErrRefused):
+		writeJSON(w, http.StatusUnprocessableEntity, refusal{Error: err.Error()})
+	default:
+		h.fail(w, r, err)
+	}
 }
 
 // writeState writes the answer of a check that gave st or err, with status when it gave st. A check that a newer one replaced

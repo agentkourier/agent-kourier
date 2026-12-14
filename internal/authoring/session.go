@@ -29,8 +29,9 @@ var (
 
 // Options are what a Session is told of the command that runs it.
 type Options struct {
-	// AgentCheck says the agent check can be offered (State.AgentCheck): the command was given the Secrets it reads.
-	AgentCheck bool
+	// Agent is what the agent check (Session.CheckAgent) reads and calls. Nil when the command was not given both, and the check is
+	// not offered (State.AgentCheck).
+	Agent *AgentOptions
 }
 
 // Session is the set of config files a person is writing, held in memory, with the checks of it: the broker's own, through the
@@ -55,6 +56,8 @@ type Session struct {
 	own  *Event
 	// check is the check in flight, nil when there is none.
 	check *inFlight
+	// agentChecks are the AgentBackends, by ID, whose agent is being checked: at most MaxAgentChecks.
+	agentChecks map[string]bool
 }
 
 // inFlight is a check that is running: how to cancel it, and a channel closed when it has stopped.
@@ -65,13 +68,17 @@ type inFlight struct {
 
 // New returns a session over files, the config files as they were read from the directory (nil for a directory with none), at
 // revision 1. It keeps copies of them. Two files of one name, and files past the engine's bounds (tryout.MaxConfigFiles and
-// tryout.MaxConfigBytes), are refused with an error that wraps ErrRefused.
+// tryout.MaxConfigBytes), are refused with an error that wraps ErrRefused. Agent options with no reader, or whose URL is not a loopback
+// URL (tryout.LoopbackProblem), are an error.
 func New(files []config.File, opts Options) (*Session, error) {
+	if err := opts.Agent.valid(); err != nil {
+		return nil, fmt.Errorf("start a session: %w", err)
+	}
 	all, err := tryout.Samples()
 	if err != nil {
 		return nil, fmt.Errorf("start a session: %w", err)
 	}
-	s := &Session{opts: opts, samples: all, revision: 1, disk: map[string][sha256.Size]byte{}}
+	s := &Session{opts: opts, samples: all, revision: 1, disk: map[string][sha256.Size]byte{}, agentChecks: map[string]bool{}}
 	for _, f := range files {
 		if _, dup := s.disk[f.Name]; dup {
 			return nil, fmt.Errorf("start a session: %w: file %s is given more than once", ErrRefused, f.Name)

@@ -3,6 +3,7 @@
 // first Binding of the set until the person picks one), the event shown, the line in sight. Text typed in the YAML view waits in
 // edits, for each file, until it is sent: one file a request, the file typed in first going first.
 
+import * as agent from './agent.js';
 import * as api from './api.js';
 import * as edits from './edits.js';
 import { code, el, fill, plural, setText } from './dom.js';
@@ -44,6 +45,7 @@ const typedText = edits.create();
 let pause = 0;
 
 let skeleton = null;
+const agentCheck = agent.create(); // placed after the summary, and drawn with it
 let yaml = null;
 let eventsPane = null;
 let screen = ''; // 'start' or 'main'
@@ -289,6 +291,7 @@ function drawMain(st) {
       el('main', { className: 'editor', attrs: { 'aria-labelledby': 'editor-title' } },
         skeleton.head, skeleton.problems, skeleton.summary, yaml.element),
       skeleton.events));
+    skeleton.summary.after(agentCheck.element);
   }
   if (!st.files.some((f) => f.name === view.file)) {
     view.file = st.files.length > 0 ? st.files[0].name : '';
@@ -310,6 +313,7 @@ function drawMain(st) {
       again.scrollTop = scrolled; // set once the box is in the page, where its height is known
     }
     fill(skeleton.summary, open !== null ? objects.summary(open) : null);
+    agentCheck.draw(st, open);
     eventsPane.draw(st, open, {
       fileOnly: view.fileOnly, chosen: view.chosen, closed: view.closed, othersOpen: view.othersOpen, waiting: view.waiting,
       bodyOpen: view.bodyOpen, own: view.own,

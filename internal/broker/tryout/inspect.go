@@ -30,6 +30,9 @@ type BindingInfo struct {
 	Channel string `json:"channel"`
 	// Backend is its AgentBackend's "namespace/name": empty when the config does not hold the backend.
 	Backend string `json:"backend"`
+	// SecretFiles are the files of the Secrets that CheckAgent reads for the Binding, laid out as AgentReport.TokenFile is: its token's,
+	// then each header Secret of its AgentBackend, in order, as the config names them. Empty when it reads none.
+	SecretFiles []string `json:"secretFiles"`
 	// Fields are the names of the fields its connection decodes from an event, in order: a webhook connection's. Null for another
 	// platform.
 	Fields []string `json:"fields"`
@@ -60,9 +63,12 @@ func Inspect(ctx context.Context, files []config.File) (*Inspection, error) {
 		info := BindingInfo{Name: nameOf(b.Namespace, b.Name), Channel: b.Spec.Chat.Channel, Rejections: []Problem{}}
 		backend := b.Spec.Agent.BackendRef
 		backendNS := cmp.Or(backend.Namespace, b.Namespace)
-		if slices.ContainsFunc(set.AgentBackends, func(a v1alpha1.AgentBackend) bool { return a.Namespace == backendNS && a.Name == backend.Name }) {
+		var be *v1alpha1.AgentBackend
+		if i := slices.IndexFunc(set.AgentBackends, func(a v1alpha1.AgentBackend) bool { return a.Namespace == backendNS && a.Name == backend.Name }); i >= 0 {
+			be = &set.AgentBackends[i]
 			info.Backend = nameOf(backendNS, backend.Name)
 		}
+		info.SecretFiles = secretFiles(&b, be)
 		connNS := cmp.Or(ref.Namespace, b.Namespace)
 		if i := slices.IndexFunc(set.ChatConnections, func(c v1alpha1.ChatConnection) bool {
 			return c.Namespace == connNS && c.Name == ref.Name
