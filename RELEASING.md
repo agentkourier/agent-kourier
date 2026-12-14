@@ -136,11 +136,25 @@ neither signed with an Apple Developer ID nor notarized.
 
    The three files are mode 600: `probe.env` holds the connection's `botToken=`, and the two others each `SLACK_BOT_TOKEN=`
    of their app. The probe exits non-zero if any check fails, and a failure blocks the tag.
-5. `git tag vX.Y.Z <the release pull request's commit on main>` and `git push origin vX.Y.Z`.
-6. Watch the `release` workflow. Its job summary and the GitHub Release body name the pushed image and chart
+5. Start the `host-binaries` workflow by hand on the release pull request's commit, and go on only when it succeeds.
+   Its `workflow_dispatch` trigger runs on a branch or a tag, not on a commit, so start it on `main` while that commit is
+   `main`'s tip, and check that the run is of that commit:
+
+   ```sh
+   gh workflow run host-binaries.yml --repo agentkourier/agent-kourier --ref main
+   gh run list --repo agentkourier/agent-kourier --workflow host-binaries.yml --event workflow_dispatch \
+     --commit <the release pull request's commit on main> --json status,conclusion,url
+   ```
+
+   It builds the four host binaries from that commit at the version `v0.0.0-check`, checks their build information
+   (`hack/release/check-binaries.sh`), and runs each binary's `--version` on the runner label the release's
+   `binary-versions` job uses. A failure there would otherwise first show on the tag's run, after the images are pushed.
+   It does not see the tag's version string, which only the tag's run checks.
+6. `git tag vX.Y.Z <the release pull request's commit on main>` and `git push origin vX.Y.Z`.
+7. Watch the `release` workflow. Its job summary and the GitHub Release body name the pushed image and chart
    digests. A GitHub Release is created only after every signature verifies and each host binary has printed the
    tag; the `assets` job then attaches the binaries to it.
-7. Re-record the clip, since it types the version: `docs/assets/clip/team-app.gif`, which the README, Install with Helm and
+8. Re-record the clip, since it types the version: `docs/assets/clip/team-app.gif`, which the README, Install with Helm and
    Let a team bring its own Slack app show. `make docs-check` reads the pages, not the GIF, so nothing else
    catches a clip of an old release. `hack/clip/record.sh` says how (`up`, `take` with the published chart, a capture of
    the Slack thread pane with the answer, `stitch`, `down`); open a pull request with the new GIF, and update the
@@ -157,15 +171,18 @@ Once a published or draft GitHub Release exists for the tag, the read-only gate 
 fails, the Release exists without some of its binaries: re-run the failed jobs of that run (not all jobs, which the
 gate refuses). `assets` reads the files the run's earlier jobs built and signed, attaches only those the Release lacks,
 and refuses to attach anything when the Release already has a `checksums.txt` that differs from the run's, or one of the
-files without a `checksums.txt`. It counts a file as attached only when GitHub lists it in the state `uploaded`, and
-replaces one in any other state (`gh release upload --clobber`).
+files without a `checksums.txt`. It counts a file as attached only in the state `uploaded`, and replaces one in the
+state `open` or `starter` (`gh release upload --clobber`): GitHub's REST API reference lists `uploaded` and `open` as a
+release asset's states, and says that an upload that fails can leave an asset in the state `starter`. An asset of the
+Release in any other state, or with none, stops `assets` before it uploads anything.
 
 If a leg of `binary-versions` does not succeed, because its runner label gets no runner or for any other reason,
-`publish` does not run: the images are pushed and signed, and no GitHub Release is published. A re-run runs the tag's own
-workflow file, so a wrong label takes a fix on `main` and a new tag. The `host-binaries` workflow
-(`.github/workflows/host-binaries.yml`) tries the same pieces before a tag: on a pull request that changes
-`hack/release/binaries.sh`, `hack/release/check-binaries.sh`, `release.yml` or itself, and when started by hand
-(`workflow_dispatch`), it builds the four archives at `v0.0.0-check`, checks them, and runs each
+`publish` does not run: the images are pushed and signed, and no GitHub Release is published. GitHub documents that a
+re-run uses the same commit and ref (`GITHUB_SHA`, `GITHUB_REF`) as the run it repeats, so a re-run runs the tagged
+commit's `release.yml` again: a wrong label takes a fix on `main` and a new tag. The `host-binaries` workflow
+(`.github/workflows/host-binaries.yml`) tries the same pieces before a tag: on a pull request that changes `go.mod`,
+`go.sum`, `hack/release/binaries.sh`, `hack/release/check-binaries.sh`, `release.yml` or itself, and when started by
+hand (`workflow_dispatch`, step 5 of "Cut a release"), it builds the four archives at `v0.0.0-check`, checks them, and runs each
 binary's `--version` on the runner label `binary-versions` uses. It signs and publishes nothing, and is not a required
 check.
 
@@ -244,7 +261,9 @@ line's newest and perhaps as latest.
   `hack/release/check-binaries.sh` then reads each archive's binary with `go version -m`, as the Dockerfile's `verify`
   stage checks the image's, and fails the job unless the binary is `github.com/agentkourier/agent-kourier/cmd/agent-kourier`
   built with no build tags, no `GOEXPERIMENT` or `GOFIPS140`, cgo off, `-trimpath`, the operating system and
-  architecture its archive names, and `GOAMD64=v1` or `GOARM64=v8.0`. The job passes the files on as an artifact.
+  architecture its archive names, and `GOAMD64=v1` or `GOARM64=v8.0`. The job passes the files on as an artifact. It
+  stops before it builds anything if a `BINARIES_TEST_*` variable is set: the two scripts read those only in their
+  tests, to build and accept a stand-in for the broker.
 - In a second job that runs no repository code (the only one with `id-token: write`), signs the image digests
   and the chart digest with cosign v3.1.6 keyless (GitHub's OIDC identity; no key, no secret), then signs
   `checksums.txt` the same way (`cosign sign-blob`), which writes the signature, its certificate and its transparency

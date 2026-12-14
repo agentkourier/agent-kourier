@@ -65,6 +65,7 @@ func assets() []string {
 }
 
 type step struct {
+	Name  string         `json:"name"`
 	Uses  string         `json:"uses"`
 	With  map[string]any `json:"with"`
 	Env   map[string]any `json:"env"`
@@ -254,7 +255,7 @@ func TestTryWorkflowCannotRelease(t *testing.T) {
 
 // The fakes of cosign and gh. Each logs its arguments to FAKE_LOG after its name. cosign writes a bundle where sign-blob
 // is told to, and fails when its first argument is FAKE_COSIGN_FAIL. gh answers only the calls of the assets job: each
-// asset of the Release, its name and its state (FAKE_ASSETS, one a line), the checksums.txt attached (FAKE_ATTACHED),
+// asset of the Release, its name, a tab and its state (FAKE_ASSETS, one a line), the checksums.txt attached (FAKE_ATTACHED),
 // and an upload of one file that exists, which it adds to FAKE_ASSETS as uploaded; an upload over an asset of the same
 // name takes --clobber.
 const (
@@ -273,7 +274,7 @@ exit 0
 	fakeGH = `#!/bin/sh
 printf 'gh %s\n' "$*" >>"${FAKE_LOG}"
 case "$*" in
-"release view ${WANT_TAG} --repo ${WANT_REPOSITORY} --json assets --jq .assets[] | \"\\(.name) \\(.state)\"")
+"release view ${WANT_TAG} --repo ${WANT_REPOSITORY} --json assets --jq .assets[] | [.name, .state] | @tsv")
   cat "${FAKE_ASSETS}" ;;
 "release download ${WANT_TAG} --repo ${WANT_REPOSITORY} --pattern checksums.txt --output "*)
   for last; do :; done
@@ -283,12 +284,13 @@ case "$*" in
   [ $# -eq 6 ] || { [ $# -eq 7 ] && [ "$6" = --clobber ]; } || { echo "fake gh: upload one file at a time: $*" >&2; exit 1; }
   [ -f "${last}" ] || { echo "fake gh: no file ${last}" >&2; exit 1; }
   name=$(basename "${last}")
-  if grep -q "^${name} " "${FAKE_ASSETS}"; then
+  tab=$(printf '\t')
+  if grep -q "^${name}${tab}" "${FAKE_ASSETS}"; then
     [ "$6" = --clobber ] || { echo "fake gh: ${name} exists; it takes --clobber" >&2; exit 1; }
-    grep -v "^${name} " "${FAKE_ASSETS}" >"${FAKE_ASSETS}.new" || true
+    grep -v "^${name}${tab}" "${FAKE_ASSETS}" >"${FAKE_ASSETS}.new" || true
     mv "${FAKE_ASSETS}.new" "${FAKE_ASSETS}"
   fi
-  echo "${name} uploaded" >>"${FAKE_ASSETS}" ;;
+  printf '%s\tuploaded\n' "${name}" >>"${FAKE_ASSETS}" ;;
 *)
   echo "fake gh: unexpected arguments: $*" >&2
   exit 1 ;;
@@ -332,7 +334,12 @@ type releaseRun struct {
 	artifacts map[string]artifact
 	// extra is added to the environment of every step: standIn, unless a case changes it.
 	extra []string
+	// guard runs the step named guardStep, which refuses the variables of standIn and is skipped otherwise.
+	guard bool
 }
+
+// guardStep is the name of the step of a binaries job that refuses the test-only variables of the binaries scripts.
+const guardStep = "Refuse the test-only variables of the binaries scripts"
 
 // standIn is the environment that has binaries.sh build the stand-in for the broker's binary, and check-binaries.sh
 // expect its package.
@@ -414,6 +421,9 @@ func (r *releaseRun) run(id string, row map[string]string, env ...string) jobRes
 	logFile := filepath.Join(tmp, "fake.log")
 	var res jobResult
 	for i, s := range j.Steps {
+		if s.Name == guardStep && !r.guard {
+			continue
+		}
 		if s.If != "" {
 			res.err = fmt.Errorf("%s: step %d has an if, which the test does not evaluate", id, i)
 			return res
@@ -669,7 +679,7 @@ func TestReleaseCarriesHostBinaries(t *testing.T) {
 	r.mustRun("assets", nil, "FAKE_ASSETS="+attached)
 	var got []string
 	for line := range strings.Lines(readFile(t, attached)) {
-		got = append(got, strings.TrimSuffix(line, " uploaded\n"))
+		got = append(got, strings.TrimSuffix(line, "\tuploaded\n"))
 	}
 	if !slices.Equal(got, assets()) {
 		t.Errorf("assets attaches %q, want %q, the checksums first", got, assets())
@@ -768,11 +778,14 @@ func TestReleaseCarriesHostBinaries(t *testing.T) {
 		{"a run again after some files were attached", uploaded(checksums, archive("darwin_amd64"), "notes.txt"), sums, true,
 			slices.DeleteFunc(assets(), func(a string) bool { return a == checksums || a == archive("darwin_amd64") })},
 		{"a run again after every file was attached", uploaded(assets()...), sums, true, nil},
-		{"a run again after an upload broke off", uploaded(checksums) + archive("darwin_amd64") + " starter\n", sums, true,
+		{"a run again after an upload broke off", uploaded(checksums) + archive("darwin_amd64") + "\tstarter\n", sums, true,
 			slices.DeleteFunc(assets(), func(a string) bool { return a == checksums })},
-		{"a run again after the checksums' upload broke off", checksums + " starter\n", sums, true, assets()},
+		{"a run again after the checksums' upload broke off", checksums + "\topen\n", sums, true, assets()},
 		{"a Release with the checksums of other binaries", uploaded(checksums), "0000  other.tar.gz\n", false, nil},
 		{"a Release with an archive but no checksums", uploaded(archive("linux_amd64")), "", false, nil},
+		{"a Release with an archive uploaded and the checksums not", checksums + "\topen\n" + uploaded(archive("linux_amd64")), sums, false, nil},
+		{"a Release with an asset in a state the job does not know", uploaded(checksums) + archive("darwin_arm64") + "\tdeleted\n", sums, false, nil},
+		{"a Release with an asset with no state", archive("darwin_arm64") + "\t\n", sums, false, nil},
 	} {
 		t.Run("assets: "+tt.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -801,7 +814,7 @@ func TestReleaseCarriesHostBinaries(t *testing.T) {
 func uploaded(names ...string) string {
 	var b strings.Builder
 	for _, n := range names {
-		b.WriteString(n + " uploaded\n")
+		b.WriteString(n + "\tuploaded\n")
 	}
 	return b.String()
 }
@@ -829,6 +842,43 @@ func TestTryWorkflowBuildsAndRuns(t *testing.T) {
 	delete(c.artifacts, "binaries")
 	if res := c.run("binaries", nil); res.err == nil {
 		t.Error("binaries passes the stand-in where it expects the broker's command")
+	}
+}
+
+// TestBinariesRefuseTestVariables: the binaries job of each workflow stops, before it builds anything, when a variable
+// that has the scripts build or accept the stand-in is set, and its guard passes when none is.
+func TestBinariesRefuseTestVariables(t *testing.T) {
+	for _, file := range []string{releaseFile, tryFile} {
+		t.Run(file, func(t *testing.T) {
+			r := newRun(t, file)
+			j := r.wf.Jobs["binaries"]
+			i := slices.IndexFunc(j.Steps, func(s step) bool { return s.Name == guardStep })
+			if i < 0 {
+				t.Fatalf("job binaries has no step %q", guardStep)
+			}
+			if k := slices.IndexFunc(j.Steps, func(s step) bool { return strings.Contains(s.Run, "binaries.sh") }); k < i {
+				t.Errorf("job binaries runs binaries.sh (step %d) before the guard (step %d)", k, i)
+			}
+			for _, v := range standIn {
+				c := r.clone()
+				c.guard = true
+				c.extra = []string{v}
+				res := c.run("binaries", nil)
+				if res.err == nil || !strings.Contains(res.err.Error(), "only for the tests of hack/release") {
+					t.Errorf("with %s set, binaries does not stop at the guard: %v", v, res.err)
+				}
+				if strings.Contains(res.out, "==> ") || len(c.artifacts) != 0 {
+					t.Errorf("with %s set, binaries built or uploaded something:\n%s", v, res.out)
+				}
+			}
+			c := r.clone()
+			c.extra = nil
+			c.wf.Jobs = map[string]job{"guard": {Steps: []step{j.Steps[i]}}}
+			c.guard = true
+			if res := c.run("guard", nil); res.err != nil {
+				t.Errorf("the guard fails with no test variable set: %v", res.err)
+			}
+		})
 	}
 }
 
