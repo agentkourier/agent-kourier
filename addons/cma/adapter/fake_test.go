@@ -400,7 +400,7 @@ func (f *fakeBackend) Send(_ context.Context, session string, events ...Outbound
 
 // echoed is answer, the events that follow out, with out's echo first when out is a user.message or a user.interrupt
 // and answer holds none: the API publishes each as the session takes it. A script that places the echo itself, after
-// a stale idle for one, keeps its order.
+// a stale idle for one, keeps its order, and one that begins with leftQueued gets none.
 func echoed(out Outbound, answer []Event) []Event {
 	var echo Event
 	switch {
@@ -411,10 +411,25 @@ func echoed(out Outbound, answer []Event) []Event {
 	default:
 		return answer
 	}
+	if len(answer) > 0 && answer[0].Type == leftQueued {
+		return answer[1:]
+	}
 	if slices.ContainsFunc(answer, func(ev Event) bool { return ev.Type == echo.Type }) {
 		return answer
 	}
 	return append([]Event{echo}, answer...)
+}
+
+// leftQueued is the type of the event an answer begins with when the session leaves the event it answers in its queue:
+// the fake publishes the rest, and no echo.
+const leftQueued = "fake.left_queued"
+
+// queued is the events that follow a message the session does not take.
+func queued(events ...Event) []Event { return append([]Event{{Type: leftQueued}}, events...) }
+
+// echoOf is the echo of a user.message of text, where a script places it itself.
+func echoOf(text string) Event {
+	return Event{Type: evUserMessage, ProcessedAt: processed(), Content: []ContentBlock{{Type: "text", Text: text}}}
 }
 
 // publish delivers events to every open stream of the session, giving each an ID if it has none.
@@ -429,6 +444,15 @@ func (f *fakeBackend) publish(session string, events ...Event) {
 		for _, s := range f.streams[session] {
 			s.push(ev)
 		}
+	}
+}
+
+// endStreams ends every open stream of the session, as a lost connection does; the session runs on.
+func (f *fakeBackend) endStreams(session string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, s := range f.streams[session] {
+		_ = s.Close()
 	}
 }
 

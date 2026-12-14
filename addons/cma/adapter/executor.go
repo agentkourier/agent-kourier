@@ -181,6 +181,12 @@ const (
 // cannot tell it from one that reached the budget as it ended: both say budget_reached. The thread-level idle can: it
 // says budget_reached for the first and end_turn for the second (seen live, 2026-12-10).
 //
+// Only a stop at the budget leaves work that a lift resumes. A turn that ended with retries_exhausted may leave work
+// too, which the next message resumed before CMA took that message, the one time it was seen (2026-12-14), but it is
+// marked pendingNone: abandon would wait for the session to run before the message is sent, and nothing is known to make
+// it run then. The session seen ran once more by itself, 0.7 s after it had stopped, and then stayed idle for twelve
+// hours, until a message came. So the next turn sends its message at once.
+//
 // The mark is kept in memory alone. A session restored after a restart has it unknown, and so does one whose last turn
 // did not see the session settle; the next turn takes the safe path (abandon), which waits only when the session's
 // spend shows it at its cap, and interrupts only work that resumes. Keeping the mark in the store would need a
@@ -189,7 +195,7 @@ type pendingState int
 
 const (
 	pendingUnknown pendingState = iota // restored, found in the store, or its last turn ended before the session settled
-	pendingNone                        // created here, or its last turn here ended with nothing left
+	pendingNone                        // created here, or its last turn here ended with nothing left for a lift to resume
 	pendingWork                        // its last turn stopped at the budget in the middle of its work
 )
 
@@ -1437,10 +1443,11 @@ func (e *Executor) follow(ctx context.Context, events *sessionEvents, t *turnSta
 // returns no ID, the IDs of the API's answer to a send have not been checked against the stream's, and only a client
 // sends a user.message; the stream opens before the send and delivers only later events, and Agent Kourier sends a
 // context one message at a time (internal/session/accept.go), which the adapter does not enforce for other clients.
-// Nor is it matched by its text, which the API could normalize: a turn that never saw its echo would never end. A
-// session.error and a session's end pass before the echo too, so that the turn logs the first and ends on the second.
-// A turn that answers a paused task sends no user.message, and is not gated: it resumes a session paused on the call
-// it answers, with nothing before it.
+// Nor is it matched by its text, which the API could normalize: a turn that never saw its echo would wait until
+// its stream closed. A session.error and a session's end pass before the echo too, so that the turn logs the first and
+// ends on the second, and so does an idle that says the session has stopped without taking the message (stopsUntaken),
+// on which the turn ends as it would after the echo. A turn that answers a paused task sends no user.message, and is
+// not gated: it resumes a session paused on the call it answers, with nothing before it.
 func (t *turnState) translate(ev Event) ([]a2a.Event, bool) {
 	if t.awaitEcho {
 		switch ev.Type {
@@ -1448,7 +1455,18 @@ func (t *turnState) translate(ev Event) ([]a2a.Event, bool) {
 			t.awaitEcho = false
 			t.ran() // the session has taken the message: what follows is the turn's
 			return nil, false
-		case evSessionError, evStatusTerminated:
+		case evStatusIdle:
+			if !t.started || ev.StopReason == nil {
+				return nil, false
+			}
+			if t.canceled != nil && t.canceled.Load() {
+				// As after the echo, but the mark stays unknown: the idle may not be the interrupt's.
+				return []a2a.Event{a2a.NewStatusUpdateEvent(t.ec, a2a.TaskStateCanceled, nil)}, true
+			}
+			if !stopsUntaken(ev.StopReason) {
+				return nil, false
+			}
+		case evSessionError, evStatusTerminated, evStatusRunning, evThreadStatusIdle:
 		default:
 			return nil, false
 		}
@@ -1552,7 +1570,25 @@ func (t *turnState) translate(ev Event) ([]a2a.Event, bool) {
 	return nil, false
 }
 
-// ran records that the session runs the turn: a status_running, or the echo of the turn's message.
+// stopsUntaken reports whether an idle before the echo, for reason, ends the turn: whether the session has stopped with
+// the message in its queue. A turn that ignored such an idle would wait until its stream closed, which took about ten
+// minutes the one time it was seen (2026-12-14), and then fail with a text about the connection.
+//
+// translate asks it only for an idle after a status_running on this stream. The stream opens before the send, so an
+// idle with no running before it may be from before the message, and the session then runs and takes the message.
+//
+//   - end_turn does not: earlier work ended, or a raise of the budget brought the idle, and the message comes next.
+//   - requires_action does not, whoever the call is for: the turn cannot tell a call that an earlier turn left to the
+//     sandbox, after whose result the session goes on, from one that waits on a person.
+//   - retries_exhausted does: the session stays idle and keeps the message for a later turn (seen live, 2026-12-14, and
+//     documented by the SDK v2.21.0).
+//   - budget_reached does: the next turn raises the budget.
+//   - refusal, and a reason the adapter does not know, do, as after the echo: they are not known to go on.
+func stopsUntaken(reason *StopReason) bool {
+	return reason.Type != stopEndTurn && reason.Type != stopRequiresAction
+}
+
+// ran records that the session runs: a status_running, or the echo of the turn's message.
 func (t *turnState) ran() {
 	t.started = true
 	t.resuming = false
