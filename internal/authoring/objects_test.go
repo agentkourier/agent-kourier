@@ -3,24 +3,23 @@ package authoring
 import (
 	"context"
 	"fmt"
-	"path"
 	"reflect"
 	"regexp"
 	"strings"
 	"testing"
 
+	"github.com/agentkourier/agent-kourier/examples/recipes"
 	"github.com/agentkourier/agent-kourier/internal/config"
 )
 
 // Objects lists each recipe's three objects, one for each file, with the identity the loader reads and the file's lines.
 func TestObjectsOfEveryRecipe(t *testing.T) {
-	byRecipe := map[string][]config.File{}
-	for name, data := range recipeFiles(t) {
-		recipe := path.Base(path.Dir(path.Dir(name)))
-		byRecipe[recipe] = append(byRecipe[recipe], config.File{Name: path.Base(name), Data: data})
+	if len(recipes.All()) == 0 {
+		t.Fatal("no recipe")
 	}
-	for recipe, files := range byRecipe {
-		t.Run(recipe, func(t *testing.T) {
+	for _, r := range recipes.All() {
+		files := r.Files
+		t.Run(r.Name, func(t *testing.T) {
 			set, err := config.LoadFiles(context.Background(), files)
 			if err != nil {
 				t.Fatal(err)

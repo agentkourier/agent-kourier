@@ -4,40 +4,16 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"maps"
-	"os"
-	"path/filepath"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
 	yaml "go.yaml.in/yaml/v3"
 
+	"github.com/agentkourier/agent-kourier/examples/recipes"
 	"github.com/agentkourier/agent-kourier/internal/config"
 )
-
-// recipeFiles returns every recipe file, examples/recipes/*/kourier/*.yaml, by its path from the repository's root.
-func recipeFiles(t *testing.T) map[string][]byte {
-	t.Helper()
-	paths, err := filepath.Glob(filepath.Join("..", "..", "examples", "recipes", "*", "kourier", "*.yaml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(paths) == 0 {
-		t.Fatal("no recipe file found under examples/recipes")
-	}
-	files := map[string][]byte{}
-	for _, p := range paths {
-		data, err := os.ReadFile(p)
-		if err != nil {
-			t.Fatal(err)
-		}
-		files[filepath.ToSlash(strings.TrimPrefix(p, filepath.Join("..", "..")+string(filepath.Separator)))] = data
-	}
-	return files
-}
 
 // place is a path in a document as validation problems write it, and the line of the file that holds its key or item.
 type place struct {
@@ -120,10 +96,11 @@ func checkEveryPath(t *testing.T, name string, text []byte) int {
 // Every path of every recipe file locates to the line that holds its key or item, in block style and in flow style (the
 // recipes write metadata and a trigger's match on one line).
 func TestLocateEveryPathOfEveryRecipe(t *testing.T) {
-	files := recipeFiles(t)
 	total := 0
-	for _, name := range slices.Sorted(maps.Keys(files)) {
-		total += checkEveryPath(t, name, files[name])
+	for _, r := range recipes.All() {
+		for _, f := range r.Files {
+			total += checkEveryPath(t, r.Name+"/"+f.Name, f.Data)
+		}
 	}
 	if total < 500 {
 		t.Errorf("only %d paths were located: the walk missed the recipes", total)
@@ -133,16 +110,15 @@ func TestLocateEveryPathOfEveryRecipe(t *testing.T) {
 // The same paths locate to their lines when a recipe's three files are one file of several documents: the lines are the
 // whole file's, not the document's, after a leading separator, a document that is only a comment and an empty one.
 func TestLocateEveryPathInAFileOfSeveralDocuments(t *testing.T) {
-	files := recipeFiles(t)
 	for _, recipe := range []string{"webhook-github", "prompt-agent-teams", "sre-triage"} {
+		r, ok := recipes.Lookup(recipe)
+		if !ok {
+			t.Fatalf("no recipe %s", recipe)
+		}
 		var b bytes.Buffer
 		b.WriteString("---\n# the whole recipe in one file\n---\n")
-		for _, f := range []string{"agentbackend.yaml", "chatconnection.yaml", "binding.yaml"} {
-			data := files["examples/recipes/"+recipe+"/kourier/"+f]
-			if data == nil {
-				t.Fatalf("no %s in recipe %s", f, recipe)
-			}
-			b.Write(data)
+		for _, f := range r.Files {
+			b.Write(f.Data)
 			b.WriteString("---\n---\n")
 		}
 		if n := len(config.Documents(b.Bytes())); n != 3 {
