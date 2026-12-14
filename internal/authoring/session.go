@@ -103,6 +103,8 @@ type Change struct {
 	// Edit is an edit of a Binding's form. It is not read from JSON as it stands, since its value is a Go value (Edit.Value): the
 	// page's handler builds it.
 	Edit *EditChange `json:"-"`
+	// Add adds an object to the set, in a new file (Add).
+	Add *Add `json:"add,omitempty"`
 }
 
 // EditChange is the change that makes Edit in the document of the Binding whose ID is Object (Object.ID): the first object of the
@@ -154,6 +156,8 @@ func applied(files []config.File, c Change) ([]config.File, error) {
 		return nil, fmt.Errorf("%w: a change makes exactly one change", ErrRefused)
 	case c.Edit != nil:
 		return edited(files, *c.Edit)
+	case c.Add != nil:
+		return added(files, *c.Add)
 	case c.ReplaceFile != nil:
 		i := slices.IndexFunc(files, func(f config.File) bool { return f.Name == c.ReplaceFile.Name })
 		if i < 0 {
@@ -176,7 +180,7 @@ func applied(files []config.File, c Change) ([]config.File, error) {
 // countSet is how many of c's changes are set.
 func countSet(c Change) int {
 	n := 0
-	for _, set := range []bool{c.ReplaceFile != nil, c.UseRecipe != "", c.Edit != nil} {
+	for _, set := range []bool{c.ReplaceFile != nil, c.UseRecipe != "", c.Edit != nil, c.Add != nil} {
 		if set {
 			n++
 		}

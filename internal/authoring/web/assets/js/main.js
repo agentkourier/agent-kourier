@@ -4,6 +4,7 @@
 // edits, for each file, until it is sent: one file a request, the file typed in first going first. A save sends every file's waiting
 // text before it asks for the preview, so that the diff is of what the person sees.
 
+import * as add from './add.js';
 import * as api from './api.js';
 import * as edits from './edits.js';
 import { code, el, fill, plural, setText } from './dom.js';
@@ -44,6 +45,8 @@ const view = {
   saveNote: '', // a word for the next preview: why it was asked for again
   saved: null, // the names of the files the last save wrote, or null before one
   savedNote: false, // whether the status line is still to say what the last save wrote
+  started: false, // the person chose to start with no file: the main screen is shown for an empty set
+  add: { open: false, offer: '', values: {}, error: '', pending: null, sending: false }, // the add form: addActs says what each holds
 };
 
 // typedText is the text typed in the YAML view that the server does not have yet, and pause the timer that sends it.
@@ -122,6 +125,19 @@ function build() {
     const body = view.own.pending;
     view.own.pending = null;
     return { kind: 'event', method: 'POST', path: '/api/event', body };
+  }
+  if (view.add.pending !== null) {
+    if (typedText.waiting()) {
+      api.ask(); // the text typed goes first, as it does before a save, and the add in the request after it
+    } else {
+      const change = { add: view.add.pending };
+      view.add.pending = null;
+      view.add.sending = true;
+      if (view.saveStep !== '') {
+        api.ask(); // the save's preview, asked for while the add waited, goes in the request after it
+      }
+      return { kind: 'state', method: 'POST', path: '/api/change', add: true, body: { revision: view.revision, open: view.open, event: '', change } };
+    }
   }
   if (view.recipe !== '') {
     const name = view.recipe;
@@ -303,14 +319,14 @@ function draw(st) {
   }
   drawHeader(st);
   guardLeaving();
-  setText(statusLine, st.empty ? 'The set has no file: start from a recipe.' : savedText() + 'Checked: ' + headline(st).text + '.');
-  if (st.empty) {
+  setText(statusLine, emptyStatus(st) || savedText() + 'Checked: ' + headline(st).text + '.');
+  if (st.empty && !view.started) {
     skeleton = null;
     yaml = null;
     keepFocus(() => fill(content, start.render(st, (name) => {
       view.recipe = name;
       api.ask();
-    })));
+    }, startEmpty)));
     enter('start');
     return;
   }
@@ -326,6 +342,36 @@ function draw(st) {
   }
   drawMain(st);
   enter('main');
+}
+
+// emptyStatus is what the status line says of an empty set, and '' for one that is not empty.
+function emptyStatus(st) {
+  if (!st.empty) {
+    return '';
+  }
+  return view.started ? 'The set has no file: add an object.' : 'The set has no file: start from a recipe.';
+}
+
+// startFromRecipe goes back to the start screen from the main screen of an empty set, and gives the focus to its first recipe.
+function startFromRecipe() {
+  view.started = false;
+  view.add.open = false;
+  view.add.error = '';
+  draw(view.st);
+  const first = content.querySelector('button');
+  if (first !== null) {
+    first.focus();
+  }
+}
+
+// startEmpty leaves the start screen for the main screen with no file, where the add form is open and has the focus. The server
+// still says whether the set is empty: this is only where the page looks.
+function startEmpty() {
+  view.started = true;
+  view.fileOnly = true; // no object is open, and the events pane says to choose one
+  view.add.open = true;
+  draw(view.st);
+  adder.focusForm('');
 }
 
 // reopen opens an object when the one the page asked for is not in st: at first, the first Binding of the set; after its name was
@@ -360,13 +406,14 @@ function drawMain(st) {
     yaml = yamlview.create(typed);
     eventsPane = events.create(eventActs);
     skeleton = {
-      objects: el('div', { className: 'objects-wrap' }),
+      objects: el('div', {}),
+      back: el('div', {}),
       head: el('div', { className: 'editor-head' }),
       summary: el('div', {}),
       problems: el('div', {}),
       events: el('div', { className: 'events-wrap' }, eventsPane.element),
     };
-    fill(content, skeleton.objects, el('div', { className: 'work' },
+    fill(content, el('div', { className: 'objects-wrap' }, skeleton.objects, skeleton.back, adder.element), el('div', { className: 'work' },
       el('main', { className: 'editor', attrs: { 'aria-labelledby': 'editor-title' } },
         skeleton.head, skeleton.problems, skeleton.summary, yaml.element),
       skeleton.events));
@@ -378,10 +425,14 @@ function drawMain(st) {
   const o = st.objects.find((x) => keyOf(x) === view.key);
   const open = st.open !== null && st.open.object === view.open && !view.fileOnly ? st.open : null;
   keepFocus(() => {
-    fill(skeleton.objects, objects.render(st, view.key, (x) => openObject(x, x.line, false)));
+    fill(skeleton.objects, objects.render(st, view.key, (x) => openObject(x, x.line, false), (x) => add.besideOf(st, x, addActs)));
+    adder.update(st, view.add);
+    fill(skeleton.back, st.empty ? el('p', { className: 'start-again' }, el('button', {
+      type: 'button', className: 'link-button', text: 'Start from a recipe', attrs: { 'data-key': 'start-from-recipe' }, on: { click: startFromRecipe },
+    })) : null);
     fill(skeleton.head,
-      el('h1', { id: 'editor-title', tabIndex: -1, attrs: { 'data-key': 'editor-title' }, text: o !== undefined && !view.fileOnly ? objects.title(o) : 'File ' + view.file }),
-      el('span', { className: 'file-name' }, icon('code-braces', 18), code(view.file)),
+      el('h1', { id: 'editor-title', tabIndex: -1, attrs: { 'data-key': 'editor-title' }, text: editorTitle(o) }),
+      view.file === '' ? null : el('span', { className: 'file-name' }, icon('code-braces', 18), code(view.file)),
       file && file.changed ? el('span', { className: 'tag', text: 'changed' }) : null);
     const box = byKey('problems');
     const scrolled = box === null ? 0 : box.scrollTop;
@@ -399,7 +450,16 @@ function drawMain(st) {
   drawYAML(st, file);
 }
 
+// editorTitle is the editor's heading: the open object, else the file shown, else that there is none.
+function editorTitle(o) {
+  if (o !== undefined && !view.fileOnly) {
+    return objects.title(o);
+  }
+  return view.file === '' ? 'No file yet' : 'File ' + view.file;
+}
+
 function drawYAML(st, file) {
+  yaml.element.hidden = file === undefined; // a set with no file has no text to edit
   if (file === undefined) {
     return;
   }
@@ -499,6 +559,79 @@ const eventActs = {
   },
 };
 
+// addActs is what the add form calls on the person's acts. view.add holds: open, whether the form is open; offer, the key of the
+// offer chosen ('' for the first); values, what the person gave each input, by offer key and input name; error, why the last add
+// was not made, in the server's words; pending, the add to send; sending, whether one was sent and its answer has not come.
+const addActs = {
+  toggle(open) {
+    view.add.open = open;
+    view.add.error = '';
+    drawMain(view.st);
+    if (open) {
+      adder.focusForm('');
+    }
+  },
+  choose(key) {
+    view.add.offer = key;
+    view.add.error = '';
+    drawMain(view.st);
+  },
+  input(key, name, value) {
+    view.add.values[key] = { ...(view.add.values[key] || {}), [name]: value };
+  },
+  send(change) {
+    view.add.error = '';
+    view.add.pending = change;
+    drawMain(view.st);
+    api.ask();
+  },
+  bindingFor(key, name, id) {
+    view.add.open = true;
+    view.add.offer = key;
+    view.add.error = '';
+    view.add.values[key] = { ...(view.add.values[key] || {}), [name]: id };
+    drawMain(view.st);
+    adder.focusForm('name');
+  },
+};
+
+const adder = add.create(addActs);
+
+// finishAdd ends an add that was sent, once a State answers it: the form closes and is emptied, and the object the State opens, the
+// added one, is opened. It returns that object's key, or '' when the State answers no add or opens nothing new.
+function finishAdd(st) {
+  if (!view.add.sending) {
+    return '';
+  }
+  view.add = { open: false, offer: '', values: {}, error: '', pending: null, sending: false };
+  const o = st.open === null ? undefined : st.objects.find((x) => x.id === st.open.object);
+  if (o === undefined || o.id === view.open) {
+    return '';
+  }
+  view.open = o.id;
+  view.key = keyOf(o);
+  view.file = o.file;
+  view.fileOnly = false;
+  view.chosen = '';
+  view.closed = false;
+  view.othersOpen = false;
+  view.bodyOpen = false;
+  view.line = o.line;
+  view.focusLine = false;
+  return view.key;
+}
+
+// addFailed says why the add was not made, in the form. A refusal gives the focus to the input it is about, else to the name: input
+// is that input's name, '' for none, and undefined when the add had no answer, where the focus stays where it is.
+function addFailed(why, input) {
+  view.add.sending = false;
+  view.add.error = why;
+  drawMain(view.st);
+  if (input !== undefined) {
+    adder.focusForm(input === '' ? 'name' : input);
+  }
+}
+
 // typedChangeFailed holds the text of req, a change of typed text the server did not take, says so with why, and asks for the files
 // again: a change that failed with 500 may have been applied before the check that answers it failed, and the page must learn the
 // revision it is at, or its next change is refused as stale and the newest keystrokes are dropped.
@@ -571,7 +704,12 @@ api.connect({
       showHeldAlert(); // naming only the files still held
     }
     view.waiting = false;
+    const added = finishAdd(st);
     draw(st);
+    const node = added === '' ? null : byKey('object:' + added);
+    if (node !== null) {
+      node.focus(); // the added object, open now
+    }
     view.anchor = '';
   },
   conflict(st, req) {
@@ -590,6 +728,7 @@ api.connect({
     }
     typedText.forget();
     heldWhy.clear();
+    view.add.sending = false;
     draw(st);
     const what = lost.length === 0 ? 'Your change was' : 'Your ' + (lost.length === 1 ? 'change to ' : 'changes to ') + save.names(lost) +
       (lost.length === 1 ? ' was' : ' were');
@@ -623,10 +762,12 @@ api.connect({
       showAlert('Not saved: ' + save.names(list.map((c) => String(c.name))) + ' changed on disk since the page read them. Nothing was written.');
     }
   },
-  refused(reason, req) {
+  refused(reason, req, input) {
     if (req.kind === 'event') {
       view.own.error = 'The event was not taken: ' + sentence(reason);
       drawMain(view.st);
+    } else if (req.add !== undefined) {
+      addFailed('Not added: ' + sentence(reason), input);
     } else if (req.recipe !== undefined) {
       showAlert('The recipe ' + req.recipe + ' was not used: ' + sentence(reason));
     } else if (req.typed !== undefined) {
@@ -653,6 +794,8 @@ api.connect({
     } else if (req.kind === 'event') {
       view.own.error = 'The event was not taken. ' + text;
       drawMain(view.st);
+    } else if (req.add !== undefined) {
+      addFailed('Not added. ' + text);
     } else {
       showAlert(text);
     }

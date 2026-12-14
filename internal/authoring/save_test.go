@@ -1150,3 +1150,38 @@ func TestSaveAfterAFormEdit(t *testing.T) {
 		t.Errorf("binding.yaml on disk is not the edited text:\n%s", got)
 	}
 }
+
+// An object added on the page is a file the directory lacks: the preview lists it as new, and the save writes it with the session's
+// bytes, under the name the add gave it.
+func TestSaveAfterAnAdd(t *testing.T) {
+	dir, s := githubDir(t)
+	add := Add{Kind: kindChatConnection, Variant: "webhook-github", Name: "other", Namespace: "acme-webhooks"}
+	rev, err := s.Apply(t.Context(), revisionOf(t, s), Change{Add: &add})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := entries(t, dir)
+	var name string
+	var data []byte
+	for _, f := range s.files {
+		if _, there := before[f.Name]; !there {
+			name, data = f.Name, f.Data
+		}
+	}
+	if name != "chatconnection-other.yaml" {
+		t.Fatalf("the added file is %q", name)
+	}
+	p, err := s.Preview(t.Context(), rev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Files) != 1 || p.Files[0].Name != name || !p.Files[0].New || p.Files[0].OldLines != 0 || p.Files[0].Conflict != "" {
+		t.Fatalf("the preview after the add: %+v", p.Files)
+	}
+	if written, err := s.Save(t.Context(), rev); err != nil || !slices.Equal(written, []string{name}) {
+		t.Fatalf("Save = %q, %v", written, err)
+	}
+	if got := entries(t, dir)[name]; got != string(data) {
+		t.Errorf("%s on disk is not the session's text:\n%s", name, got)
+	}
+}

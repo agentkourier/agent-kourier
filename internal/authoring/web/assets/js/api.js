@@ -49,16 +49,17 @@ export function readToken() {
 //   build()              the request to send now: {kind: 'state' | 'event' | 'preview' | 'save', method, path, body}, and whatever
 //                        else the page keeps on it to know the request again when it fails
 //   revision(n)          the revision an answer carries, drawn or not
-//   state(st)            a State to draw (200)
-//   passed(st)           a State (200) whose answer is dropped, since a newer one is wanted: the page may draw from it what does
-//                        not move the view, such as whether the set is saved, until the newer answer is drawn
+//   state(st)            a State to draw (200); dropped when a fresher answer is wanted, except an add's (req.add)
+//   passed(st)           a State (200) dropped since a newer answer is wanted: the page may draw from it what does not move the
+//                        view, such as whether the set is saved, until the newer answer is drawn
 //   conflict(st, req)    a State after req, a change, a preview or a save, was made against an old revision (409): never dropped, req
 //                        was not applied
 //   superseded(req)      req, a preview or a save of an old revision, was answered 204: the State that came with it was dropped
 //   previewed(p, req)    the server's preview of a save (200)
 //   saved(written)       the names of the files a save wrote (200)
 //   saveConflicts(list)  the files that changed on disk, so the save wrote nothing (412)
-//   refused(text, req)   the server's reason for refusing req, a change, an event, a preview or a save (422)
+//   refused(text, req, input)  the server's reason for refusing req, a change, an event, a preview or a save (422), and for an add
+//                        the input the reason is about ('' for none)
 //   eventTaken(name)     the name of the person's own event, once the server holds it
 //   failed(text, req, status)   req failed: not answered (status 0), or answered with an error; text says which, with the server's
 //                        own words
@@ -146,8 +147,8 @@ async function exchange(req) {
       break; // not the answer the request takes: a failure, below
     case status === 200:
       handlers.revision(body.revision);
-      if (!wanted) {
-        handlers.state(body);
+      if (!wanted || req.add) {
+        handlers.state(body); // an add's State is drawn even when another answer is wanted: it alone opens the added object
       } else {
         handlers.passed(body);
       }
@@ -157,16 +158,17 @@ async function exchange(req) {
       handlers.conflict(body, req);
       return;
     case status === 422:
-      handlers.refused(refusal(String(body.error)), req);
+      handlers.refused(refusal(String(body.error)), req, typeof body.input === 'string' ? body.input : '');
       return;
   }
   handlers.failed(failure(status, raw, req), req, status);
 }
 
 // refusal is the reason in the server's error for a refused change or event: the error wraps the session's word "refused", and
-// what follows it is the reason ("apply a change: refused: the set has no file x.yaml" is "the set has no file x.yaml").
+// what follows its first "refused: " is the reason ("apply a change: refused: the set has no file x.yaml" is "the set has no file
+// x.yaml"), which may itself hold the word.
 function refusal(error) {
-  const at = error.lastIndexOf('refused: ');
+  const at = error.indexOf('refused: ');
   return at < 0 ? error : error.slice(at + 'refused: '.length);
 }
 
