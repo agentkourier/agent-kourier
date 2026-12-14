@@ -151,7 +151,7 @@ func TestHeadersOnEveryResponse(t *testing.T) {
 		want  int
 	}{
 		{"the page", &fakeSession{}, func() *http.Request { return request(http.MethodGet, "/", nil) }, http.StatusOK},
-		{"its script", &fakeSession{}, func() *http.Request { return request(http.MethodGet, "/app.js", nil) }, http.StatusOK},
+		{"its script", &fakeSession{}, func() *http.Request { return request(http.MethodGet, "/js/main.js", nil) }, http.StatusOK},
 		{"a state", &fakeSession{state: &authoring.State{}}, func() *http.Request { return request(http.MethodGet, "/api/state", nil) }, http.StatusOK},
 		{"a stale change", &fakeSession{state: &authoring.State{}, applyErr: authoring.ErrStale}, func() *http.Request {
 			return request(http.MethodPost, "/api/change", strings.NewReader(`{"revision": 1}`))

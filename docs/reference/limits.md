@@ -335,6 +335,7 @@ stops, it waits up to 10 s for the requests in flight and then cuts them. The pa
 |---|---|---|---|
 | A request to the page's server | A body of up to `17 MiB`<!--limit:uiRequest-->: the files of a set and room for the JSON around them | The request is refused with status 413, and nothing changes. | None |
 | The token in the address the command prints | `32`<!--limit:uiToken--> random bytes, written as 64 hexadecimal digits, new on every run | A request to the page's API without it, or with another value, is refused with status 403. The page's own files are served without it. | None |
+| The pause before a check | The page sends the text typed in a file once typing has paused for `300ms`<!--limit:uiPause-->, so that typing does not ask for a check on every key, or at once when another object or event is opened. It sends one request at a time, one file's text in each. | Nothing is refused. The server runs one check at a time: a check asked for while another runs, from another tab of the page for one, cancels it, and the cancelled check is answered with status 204, which the page drops. | None |
 
 ## What has no limit
 

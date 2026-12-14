@@ -1,0 +1,488 @@
+// The page of agent-kourier ui. It draws what the server's State says and decides nothing about a Binding: every problem, verdict
+// and report is the server's, which runs the broker's own code. What the page does choose is where to look: the object open (the
+// first Binding of the set until the person picks one), the event shown, the line in sight. Text typed in the YAML view waits in
+// edits, for each file, until it is sent: one file a request, the file typed in first going first.
+
+import * as api from './api.js';
+import * as edits from './edits.js';
+import { code, el, fill, plural, setText } from './dom.js';
+import * as events from './events.js';
+import { icon } from './icons.js';
+import * as objects from './objects.js';
+import * as start from './start.js';
+import * as theme from './theme.js';
+import * as yamlview from './yamlview.js';
+
+const content = document.getElementById('content');
+const statusLine = document.getElementById('status');
+const alertLine = document.getElementById('alert');
+const headState = document.getElementById('head-state');
+
+// view is where the page looks, and what it has asked the server for.
+const view = {
+  st: null, // the State drawn last
+  revision: 0, // the revision of the set the last answer carried
+  open: '', // the ID of the object open
+  key: '', // its place, "<file>#<document>": IDs are not unique
+  fileOnly: false, // a file is shown with no object open: a problem of a file was chosen
+  file: '', // the file in the YAML view
+  shownFile: null, // the file whose text the YAML view holds
+  line: 0, // the line to move to once the file is drawn
+  focusLine: false, // whether moving there gives the YAML view the focus
+  chosen: '', // the event chosen
+  closed: false, // the person closed the report shown, so none is
+  othersOpen: false, // whether the samples of the other integrations are listed
+  waiting: false, // an event was chosen and its answer has not come
+  anchor: '', // the key of the control the person acted on last: the page keeps it where it was on the screen
+  bodyOpen: false, // whether the event itself is shown
+  recipe: '', // a recipe to start from, not sent yet
+  own: { open: false, kind: '', error: '', pending: null }, // the own-event form's text is the form's
+};
+
+// typedText is the text typed in the YAML view that the server does not have yet, and pause the timer that sends it.
+const typedText = edits.create();
+let pause = 0;
+
+let skeleton = null;
+let yaml = null;
+let eventsPane = null;
+let screen = ''; // 'start' or 'main'
+
+// keyOf is the place of object o in the set, "<file>#<document>": unlike its ID, it is unique.
+function keyOf(o) {
+  return o.file + '#' + o.document;
+}
+
+function showAlert(text) {
+  alertLine.hidden = false;
+  setText(alertLine, text);
+}
+
+function hideAlert() {
+  alertLine.hidden = true;
+  setText(alertLine, '');
+}
+
+// build is the request to send now: the person's own event, a recipe, the text typed, or else a fresh check of what is open.
+function build() {
+  if (view.own.pending !== null) {
+    const body = view.own.pending;
+    view.own.pending = null;
+    return { kind: 'event', method: 'POST', path: '/api/event', body };
+  }
+  if (view.recipe !== '') {
+    const name = view.recipe;
+    view.recipe = '';
+    return {
+      kind: 'state', method: 'POST', path: '/api/change', recipe: name,
+      body: { revision: view.revision, open: '', event: '', change: { useRecipe: name } },
+    };
+  }
+  const next = typedText.take();
+  if (next !== null) {
+    if (typedText.waiting()) {
+      api.ask(); // another file's text waits: it goes in the request after this one
+    } else {
+      window.clearTimeout(pause);
+    }
+    return {
+      kind: 'state', method: 'POST', path: '/api/change', typed: next,
+      body: { revision: view.revision, open: view.open, event: view.chosen, change: { replaceFile: { name: next.file, text: next.wire } } },
+    };
+  }
+  const query = new URLSearchParams({ open: view.open, event: view.chosen });
+  return { kind: 'state', method: 'GET', path: '/api/state?' + query.toString() };
+}
+
+// typed is called on each change of the YAML view's text: the change is sent once the person has paused for the State's pause.
+function typed(text) {
+  typedText.typed(view.file, text);
+  window.clearTimeout(pause);
+  pause = window.setTimeout(api.ask, view.st.pauseMs);
+}
+
+// openObject opens o, and draws its file at once from the State in hand; the server's answer follows.
+function openObject(o, line, focus) {
+  view.open = o.id;
+  view.key = keyOf(o);
+  view.fileOnly = false;
+  view.file = o.file;
+  view.chosen = '';
+  view.closed = false;
+  view.othersOpen = false;
+  view.bodyOpen = false;
+  view.line = line;
+  view.focusLine = focus;
+  drawMain(view.st);
+  api.ask();
+}
+
+// showProblem opens the object of problem p at its line, or its file when it is of no object.
+function showProblem(p) {
+  const o = view.st.objects.find((x) => x.id === p.object && x.file === p.file);
+  if (o !== undefined) {
+    openObject(o, p.line, true);
+    return;
+  }
+  view.open = '';
+  view.key = '';
+  view.fileOnly = true;
+  view.file = p.file;
+  view.line = p.line;
+  view.focusLine = true;
+  drawMain(view.st);
+  api.ask();
+}
+
+// byKey is the control of the page with data-key key, or null.
+function byKey(key) {
+  for (const node of document.querySelectorAll('[data-key]')) {
+    if (node.dataset.key === key) {
+      return node;
+    }
+  }
+  return null;
+}
+
+// keepFocus runs draw, and gives the focus back to the control that had it, found again by its key, with its selection. The control
+// that had the focus, or with none the one the person acted on last, stays where it was on the screen: a report opened or closed above it
+// scrolls the page by as much, so that what the person looks at does not move.
+function keepFocus(draw) {
+  const had = document.activeElement;
+  const key = had && had.dataset ? had.dataset.key : undefined;
+  const selection = had && typeof had.selectionStart === 'number' ? [had.selectionStart, had.selectionEnd] : null;
+  // A pointer press leaves the focus on the body in some browsers: then the control acted on last is the anchor.
+  const anchorKey = key !== undefined ? key : had === null || had === document.body ? view.anchor : '';
+  const anchor = anchorKey === '' ? null : byKey(anchorKey);
+  const top = anchor === null ? null : anchor.getBoundingClientRect().top;
+  draw();
+  const node = key === undefined || document.activeElement === had ? null : byKey(key);
+  if (node !== null) {
+    node.focus({ preventScroll: true });
+    if (selection !== null && typeof node.setSelectionRange === 'function') {
+      node.setSelectionRange(selection[0], selection[1]);
+    }
+  }
+  const now = top === null ? null : byKey(anchorKey);
+  if (now !== null) {
+    const moved = now.getBoundingClientRect().top - top;
+    if (moved !== 0) {
+      window.scrollBy(0, moved);
+    }
+  }
+}
+
+// headline says what a State came to, for the header and the status line.
+function headline(st) {
+  const c = st.counts;
+  if (st.blocked) {
+    return { tone: 'bad', icon: 'alert-circle-outline', text: 'No verdict: ' + plural(c.problems, 'problem stops', 'problems stop') + ' the files loading' };
+  }
+  const parts = [];
+  if (c.problems > 0) {
+    parts.push(plural(c.problems, 'problem', 'problems'));
+  }
+  if (c.eventsMissed > 0) {
+    parts.push(c.eventsMissed + ' of ' + plural(c.eventsExpected, 'example event', 'example events') + ' not as expected');
+  }
+  if (parts.length > 0) {
+    return { tone: 'bad', icon: 'alert-circle-outline', text: parts.join(', ') };
+  }
+  if (c.eventsExpected > 0) {
+    return { tone: 'ok', icon: 'check-circle-outline', text: 'No problem, ' + plural(c.eventsExpected, 'example event', 'example events') + ' as expected' };
+  }
+  return { tone: 'ok', icon: 'check-circle-outline', text: 'No problem' };
+}
+
+function drawHeader(st) {
+  if (st.empty) {
+    fill(headState);
+    return;
+  }
+  const h = headline(st);
+  const dirty = st.dirty
+    ? el('span', { className: 'tag', title: 'The files differ from the directory as it was read: nothing is written to it.' },
+      icon('pencil-outline', 14), 'Changed, not saved')
+    : null;
+  fill(headState, objects.pill(h), dirty);
+}
+
+// enter notes the screen drawn, and gives the content the focus when it is another, so that the keyboard starts at its top.
+function enter(name) {
+  if (screen !== '' && screen !== name) {
+    content.focus({ preventScroll: true });
+  }
+  screen = name;
+}
+
+// draw draws st.
+function draw(st) {
+  view.st = st;
+  for (const f of st.files) {
+    typedText.server(f.name, f.text);
+  }
+  drawHeader(st);
+  setText(statusLine, st.empty ? 'The set has no file: start from a recipe.' : 'Checked: ' + headline(st).text + '.');
+  if (st.empty) {
+    skeleton = null;
+    yaml = null;
+    keepFocus(() => fill(content, start.render(st, (name) => {
+      view.recipe = name;
+      api.ask();
+    })));
+    enter('start');
+    return;
+  }
+  if (!view.fileOnly && st.open === null && st.objects.length > 0) {
+    reopen(st);
+  } else if (st.open !== null && st.open.object === view.open) {
+    // The object open may have moved (a document added above it): follow it by its ID, in its file first.
+    const here = st.objects.find((x) => keyOf(x) === view.key);
+    if (here === undefined || here.id !== view.open) {
+      const o = st.objects.find((x) => x.id === view.open && x.file === view.file) || st.objects.find((x) => x.id === view.open);
+      view.key = o === undefined ? view.key : keyOf(o);
+    }
+  }
+  drawMain(st);
+  enter('main');
+}
+
+// reopen opens an object when the one the page asked for is not in st: at first, the first Binding of the set; after its name was
+// changed, the object now at its place; when its document is gone, the first object of its file. A file left with no object stays
+// in view, with none open, so that the text being typed does not leave it.
+function reopen(st) {
+  let o;
+  if (view.key === '') {
+    o = st.objects.find((x) => x.kind === 'Binding') || st.objects[0];
+    view.line = o.line;
+  } else {
+    o = st.objects.find((x) => keyOf(x) === view.key) || st.objects.find((x) => x.file === view.file);
+  }
+  if (o === undefined) {
+    view.open = '';
+    view.key = '';
+    view.fileOnly = true;
+    return;
+  }
+  if (o.id === view.open && keyOf(o) === view.key) {
+    return; // asked for already: its answer is on its way, or the server has no object of this ID to open
+  }
+  view.open = o.id;
+  view.key = keyOf(o);
+  view.file = o.file;
+  api.ask();
+}
+
+// drawMain draws the main screen: the objects row, the problems, the editor and the events pane.
+function drawMain(st) {
+  if (skeleton === null) {
+    yaml = yamlview.create(typed);
+    eventsPane = events.create(eventActs);
+    skeleton = {
+      objects: el('div', { className: 'objects-wrap' }),
+      head: el('div', { className: 'editor-head' }),
+      summary: el('div', {}),
+      problems: el('div', {}),
+      events: el('div', { className: 'events-wrap' }, eventsPane.element),
+    };
+    fill(content, skeleton.objects, el('div', { className: 'work' },
+      el('main', { className: 'editor', attrs: { 'aria-labelledby': 'editor-title' } },
+        skeleton.head, skeleton.problems, skeleton.summary, yaml.element),
+      skeleton.events));
+  }
+  if (!st.files.some((f) => f.name === view.file)) {
+    view.file = st.files.length > 0 ? st.files[0].name : '';
+  }
+  const file = st.files.find((f) => f.name === view.file);
+  const o = st.objects.find((x) => keyOf(x) === view.key);
+  const open = st.open !== null && st.open.object === view.open && !view.fileOnly ? st.open : null;
+  keepFocus(() => {
+    fill(skeleton.objects, objects.render(st, view.key, (x) => openObject(x, x.line, false)));
+    fill(skeleton.head,
+      el('h1', { id: 'editor-title', text: o !== undefined && !view.fileOnly ? objects.title(o) : 'File ' + view.file }),
+      el('span', { className: 'file-name' }, icon('code-braces', 18), code(view.file)),
+      file && file.changed ? el('span', { className: 'tag', text: 'changed' }) : null);
+    const box = byKey('problems');
+    const scrolled = box === null ? 0 : box.scrollTop;
+    fill(skeleton.problems, problemList(st));
+    const again = byKey('problems');
+    if (again !== null) {
+      again.scrollTop = scrolled; // set once the box is in the page, where its height is known
+    }
+    fill(skeleton.summary, open !== null ? objects.summary(open) : null);
+    eventsPane.draw(st, open, {
+      fileOnly: view.fileOnly, chosen: view.chosen, closed: view.closed, othersOpen: view.othersOpen, waiting: view.waiting,
+      bodyOpen: view.bodyOpen, own: view.own,
+    });
+  });
+  drawYAML(st, file);
+}
+
+function drawYAML(st, file) {
+  if (file === undefined) {
+    return;
+  }
+  yaml.label('YAML of ' + file.name);
+  const local = typedText.local(file.name); // typed and not sent, or not taken by the server
+  if (view.shownFile !== file.name) {
+    yaml.setText(local !== null ? local : file.text, false);
+    view.shownFile = file.name;
+  } else if (local === null) {
+    yaml.setText(file.text, true);
+  }
+  yaml.setMarks(st.problems.filter((p) => p.file === file.name));
+  if (view.line > 0) {
+    yaml.moveTo(view.line, view.focusLine);
+    view.line = 0;
+  }
+}
+
+// problemList is the problems of st, in a box of its own that scrolls.
+function problemList(st) {
+  if (st.problems.length === 0) {
+    return el('p', { className: 'ok-text problems-none' }, icon('check-circle-outline', 16), 'No problem in the files.');
+  }
+  const items = st.problems.map((p, i) => {
+    const text = [code(events.place(p)), ' ', p.message, p.reason ? el('span', { className: 'muted', text: ' (' + p.reason + ')' }) : null];
+    return el('li', {}, p.file === ''
+      ? el('span', { className: 'problem' }, icon('alert-circle-outline', 16), el('span', {}, text))
+      : el('button', { type: 'button', className: 'problem', attrs: { 'data-key': 'problem:' + i }, on: { click: () => showProblem(p) } },
+        icon('alert-circle-outline', 16), el('span', {}, text)));
+  });
+  const box = el('div', {
+    className: 'problem-scroll', tabIndex: 0, attrs: { role: 'region', 'aria-labelledby': 'problems-title', 'data-key': 'problems' },
+  }, el('ul', { className: 'problem-list' }, items));
+  return el('section', { className: 'problems' },
+    el('h2', { id: 'problems-title', className: 'eyebrow bad-text', text: plural(st.problems.length, 'problem', 'problems') + (st.blocked ? ': the files do not load' : '') }),
+    box);
+}
+
+// eventActs is what the events pane calls on the person's acts.
+const eventActs = {
+  choose(name) {
+    view.anchor = 'event:' + name;
+    const open = view.st.open;
+    const shown = view.closed || open === null ? null : events.shownEvent(open, view.chosen);
+    if (shown !== null && shown.name === name) {
+      view.closed = true; // the report shown is closed: nothing to ask the server
+      drawMain(view.st);
+      return;
+    }
+    view.chosen = name;
+    view.closed = false;
+    view.waiting = true;
+    drawMain(view.st);
+    api.ask();
+  },
+  toggleOthers() {
+    // The list is open while one of its events is shown: closing it closes that report too.
+    view.anchor = 'toggle-others';
+    const open = view.st.open;
+    const shown = view.closed || open === null ? null : events.shownEvent(open, view.chosen);
+    const showsOne = shown !== null && !shown.expected && shown.source !== 'own';
+    if (view.othersOpen || showsOne) {
+      view.othersOpen = false;
+      view.closed = view.closed || showsOne;
+    } else {
+      view.othersOpen = true;
+    }
+    drawMain(view.st);
+  },
+  toggleBody(name) {
+    view.anchor = 'toggle-body';
+    view.bodyOpen = !view.bodyOpen;
+    if (view.bodyOpen && view.chosen !== name) {
+      view.chosen = name; // the server sends the event itself for the event chosen
+      api.ask();
+    }
+    drawMain(view.st);
+  },
+  showProblem,
+  toggleOwn() {
+    view.own.open = !view.own.open;
+    drawMain(view.st);
+  },
+  ownKind(kind) {
+    view.own.kind = kind;
+  },
+  sendOwn(kind, headerText, body) {
+    const parsed = events.parseHeaders(headerText);
+    if (parsed.error) {
+      view.own.error = parsed.error;
+      drawMain(view.st);
+      return;
+    }
+    view.own.error = '';
+    view.own.pending = { kind, body, headers: parsed.headers };
+    api.ask();
+  },
+};
+
+// typedChangeFailed holds the text of req, a change of typed text the server did not apply, and says so with why.
+function typedChangeFailed(req, why) {
+  typedText.hold(req.typed.file, req.typed.text);
+  showAlert('Your change to ' + req.typed.file + ' was not applied: ' + why + ' What you typed stays in the view: change it to send it again.');
+}
+
+// sentence is text as the end of a sentence: with a full stop.
+function sentence(text) {
+  return /[.!?]$/.test(text) ? text : text + '.';
+}
+
+api.connect({
+  build,
+  revision(n) {
+    view.revision = n;
+  },
+  state(st) {
+    if (!typedText.holding()) {
+      hideAlert(); // an alert about text the server did not take stays while that text is held
+    }
+    view.waiting = false;
+    draw(st);
+    view.anchor = '';
+  },
+  conflict(st) {
+    window.clearTimeout(pause);
+    typedText.forget();
+    draw(st);
+    showAlert('Your change was not applied: the files changed since the page last had them, in another tab perhaps. The page now shows them as they are.');
+  },
+  refused(reason, req) {
+    if (req.kind === 'event') {
+      view.own.error = 'The event was not taken: ' + sentence(reason);
+      drawMain(view.st);
+    } else if (req.recipe !== undefined) {
+      showAlert('The recipe ' + req.recipe + ' was not used: ' + sentence(reason));
+    } else if (req.typed !== undefined) {
+      typedChangeFailed(req, sentence(reason));
+    } else {
+      showAlert('The server refused the request: ' + sentence(reason));
+    }
+  },
+  eventTaken(name) {
+    view.chosen = name;
+    view.closed = false;
+    view.waiting = true;
+    view.anchor = 'event:' + name;
+    view.own.error = '';
+    api.ask();
+  },
+  failed(text, req) {
+    if (req.typed !== undefined) {
+      typedChangeFailed(req, text);
+    } else if (req.kind === 'event') {
+      view.own.error = 'The event was not taken. ' + text;
+      drawMain(view.st);
+    } else {
+      showAlert(text);
+    }
+  },
+});
+
+theme.setUp(document.getElementById('theme'));
+if (api.readToken()) {
+  api.ask();
+} else {
+  fill(content, el('p', { className: 'alert-box', text: 'This page has no token. Open the address that agent-kourier ui printed when it started.' }));
+}

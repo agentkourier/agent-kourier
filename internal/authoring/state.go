@@ -10,6 +10,7 @@ import (
 	"github.com/agentkourier/agent-kourier/examples/recipes"
 	"github.com/agentkourier/agent-kourier/internal/broker/tryout"
 	"github.com/agentkourier/agent-kourier/internal/config"
+	"github.com/agentkourier/agent-kourier/internal/samples"
 )
 
 // CheckPause is how long the page is to wait after a change in the text before it asks for a check, so that typing does not ask for
@@ -160,6 +161,20 @@ type EventState struct {
 	Report *tryout.Report `json:"report"`
 	// Ran says the event ran in this check: it is expected, or it was chosen, and the set loads.
 	Ran bool `json:"ran"`
+	// Input is what the event is, for the page to show beside its report: set for the event chosen (State's event), whether or not it
+	// ran, and null for every other.
+	Input *EventInput `json:"input"`
+}
+
+// EventInput is an event as it is given to the engine: a webhook sample's body and headers, a message sample's case, or the person's
+// own event.
+type EventInput struct {
+	// Kind is EventWebhook for a webhook sample and EventCase for a message sample; the person's own event's Kind for it.
+	Kind string `json:"kind"`
+	// Body is the body, the case or the message's JSON, as text.
+	Body string `json:"body"`
+	// Headers are a webhook event's headers: [] for an event that has none.
+	Headers []samples.Header `json:"headers"`
 }
 
 // Counts are the numbers the page's header shows.
