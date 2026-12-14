@@ -333,8 +333,8 @@ var (
 	startRE  = regexp.MustCompile(`document starting at line (\d+): `)
 )
 
-// A key written twice in one mapping is a problem the loader names with the line of its second occurrence, and Locate gives
-// that line for any path in the document, as for a document that does not parse.
+// A key written twice in one mapping is a problem the loader names with the line its second value starts on, and Locate
+// gives that line for any path in the document, as for a document that does not parse. Each line is the loader's own.
 func TestLocateARepeatedKey(t *testing.T) {
 	const (
 		head = "apiVersion: agentkourier.dev/v1alpha1\nkind: AgentBackend\nmetadata: {name: a, namespace: ns}\n"
@@ -353,6 +353,22 @@ func TestLocateARepeatedKey(t *testing.T) {
 		{"two booleans of YAML 1.1", head + "spec:\n  url: \"http://a.example\"\n  x: {y: a, true: b}\n", 1, 6},
 		{"the first of two", head + "spec:\n  url: \"http://a.example\"\n  dialect: a\n  dialect: b\n  url: c\n", 1, 7},
 		{"in a later document", good + "---\n# the second\n" + head + "spec: {url: \"http://a.example\"}\nspec: {url: x}\n", 2, 11},
+		{"a block mapping below the key", head + "spec:\n  url: \"http://a.example\"\nspec:\n  url: x\n", 1, 7},
+		{"a blank line and a comment before the value", head + "spec:\n  url: \"http://a.example\"\nspec:\n\n  # c\n  url: x\n", 1, 9},
+		{"a block sequence below the key", head + "spec:\n  url: \"http://a.example\"\nspec:\n- a\n", 1, 7},
+		{"a scalar below the key", head + "spec:\n  url: \"http://a.example\"\n  url:\n    \"http://b.example\"\n", 1, 7},
+		{"an empty value", head + "spec:\n  url: \"http://a.example\"\n  url:\n", 1, 6},
+		{"a literal block", head + "spec:\n  url: \"http://a.example\"\n  url: |\n    x\n", 1, 6},
+		{"an anchored block", head + "spec:\n  url: \"http://a.example\"\n  url: &x\n    a: 1\n", 1, 6},
+		{"an alias below the key", head + "spec:\n  url: &u \"http://a.example\"\n  url:\n    *u\n", 1, 7},
+		{"a flow sequence below the key", head + "spec:\n  url: \"http://a.example\"\n  url:\n    [a]\n", 1, 7},
+		{"the kind", head + "kind:\n  AgentBackend\nspec: {url: \"http://a.example\"}\n", 1, 5},
+		{
+			"in a sequence item",
+			"apiVersion: agentkourier.dev/v1alpha1\nkind: Binding\nmetadata: {name: a, namespace: ns}\nspec:\n  chat:\n" +
+				"    triggers:\n      - type: a\n        type: b\n",
+			1, 8,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			text := []byte(tc.text)
@@ -373,14 +389,21 @@ func TestLocateARepeatedKey(t *testing.T) {
 			}
 		})
 	}
-	// Keys the loader reads as different values are not repeated: a number and a string, and a case of "yes" that YAML 1.1
-	// does not read as a boolean.
-	text := []byte(head + "spec:\n  url: \"http://a.example\"\n  x: {1: a, \"1\": b, yES: c, yes: d}\n")
-	if _, err := config.LoadFiles(context.Background(), []config.File{{Name: "f.yaml", Data: text}}); repeatRE.MatchString(fmt.Sprint(err)) {
-		t.Errorf("LoadFiles names a repeated key: %v", err)
-	}
-	if got := Locate(text, 1, "spec.url"); got != 5 {
-		t.Errorf("Locate(spec.url) = %d, want 5", got)
+	// Keys the loader does not read as a repeat are not one: a number and a string, a case of "yes" that YAML 1.1 does not
+	// read as a boolean, and two merges of different keys.
+	for _, text := range []string{
+		head + "spec:\n  url: \"http://a.example\"\n  x: {1: a, \"1\": b, yES: c, yes: d}\n",
+		head + "b: &b {x: 1}\nc: &c {z: 2}\nspec:\n  url: \"http://a.example\"\n  <<: *b\n  <<: *c\n",
+	} {
+		_, err := config.LoadFiles(context.Background(), []config.File{{Name: "f.yaml", Data: []byte(text)}})
+		if repeatRE.MatchString(fmt.Sprint(err)) {
+			t.Errorf("LoadFiles names a repeated key: %v", err)
+		}
+		before, _, _ := strings.Cut(text, "  url:")
+		want := strings.Count(before, "\n") + 1
+		if got := Locate([]byte(text), 1, "spec.url"); got != want {
+			t.Errorf("Locate(spec.url) = %d, want %d in\n%s", got, want, text)
+		}
 	}
 }
 

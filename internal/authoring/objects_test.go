@@ -157,6 +157,16 @@ func TestObjectsOfADocumentThatDoesNotParse(t *testing.T) {
 			want: Object{ID: "AgentBackend/ns/a", Kind: "AgentBackend", Namespace: "ns", Name: "a", File: "f.yaml", Document: 1, Line: 1, EndLine: 4},
 		},
 		{
+			name: "a block-style repeated key after the identity",
+			text: "kind: AgentBackend\nmetadata: {name: a, namespace: ns}\nspec:\n  url: a\nspec:\n  url: b\n",
+			want: Object{ID: "AgentBackend/ns/a", Kind: "AgentBackend", Namespace: "ns", Name: "a", File: "f.yaml", Document: 1, Line: 1, EndLine: 6},
+		},
+		{
+			name: "a block-style repeated key in the identity",
+			text: "kind: AgentBackend\nmetadata:\n  name: a\n  namespace: ns\n  name:\n    b\n",
+			want: Object{ID: "AgentBackend/ns/a", Kind: "AgentBackend", Namespace: "ns", Name: "a", File: "f.yaml", Document: 1, Line: 1, EndLine: 6},
+		},
+		{
 			name: "a repeated key in the identity",
 			text: "kind: AgentBackend\nmetadata: {name: a, name: b, namespace: ns}\n",
 			want: Object{ID: "AgentBackend//", Kind: "AgentBackend", File: "f.yaml", Document: 1, Line: 1, EndLine: 2},
@@ -200,14 +210,15 @@ func TestObjectsOfSeveralFiles(t *testing.T) {
 }
 
 // A namespace or a name is read as the loader reads it, in YAML 1.1: a plain scalar the loader reads as a boolean, a number,
-// a list or a mapping is no string, and a quoted or tagged one is. Each value is checked against LoadFiles with the same
+// a list or a mapping is no string, and a quoted or tagged one is, and so is a timestamp, plain or tagged. Each value is checked against LoadFiles with the same
 // document: the identity its Set holds or its problem names, and "" when the loader refuses the field's type.
 func TestObjectsReadAStringAsTheLoaderDoes(t *testing.T) {
-	identityRE := regexp.MustCompile(`^f\.yaml#1 AgentBackend ([^/ ]+)/([^/ :]+): `)
+	identityRE := regexp.MustCompile(`^f\.yaml#1 AgentBackend ([^/ ]+)/(\S+?): `)
 	values := []string{
 		"y", "Y", "yes", "Yes", "YES", "true", "True", "TRUE", "on", "On", "ON",
 		"n", "N", "no", "No", "NO", "false", "False", "FALSE", "off", "Off", "OFF",
 		"'n'", `"yes"`, "!!str on", "yES", "oN", "nope", "7", "[x]", "{x: y}",
+		"2001-12-14", "!!timestamp 2001-12-14", "!!timestamp '2001-12-14'", "2001-12-14t21:59:43.10-05:00",
 	}
 	for _, field := range []string{"namespace", "name"} {
 		for _, v := range values {
