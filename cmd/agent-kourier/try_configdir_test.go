@@ -1,12 +1,20 @@
 package main
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
+)
+
+// unsafeName is a config file's name that holds an escape sequence, a right-to-left override and a bell, and unsafeNameShown is the
+// name as a problem shows it.
+const (
+	unsafeName      = "a\x1b[2J\u202eb\x07.yaml"
+	unsafeNameShown = "a [2J b .yaml"
 )
 
 // configDirFIFO makes a FIFO at path, and skips the test where the file system makes none. A reader that the code under test left
@@ -109,30 +117,62 @@ func TestTryRefusesAFIFOInTheConfigDirWithoutHanging(t *testing.T) {
 // cursor, clear the screen or reorder the line: in the problem with a file that cannot be read, and in a problem with what a file
 // holds. An ordinary name is printed as it is.
 func TestTryPrintsAConfigFileNameWithoutItsControlCharacters(t *testing.T) {
-	const (
-		name  = "a\x1b[2J\u202eb\x07.yaml" // an escape sequence, a right-to-left override and a bell
-		shown = "a [2J b .yaml"
-	)
 	for _, tc := range []struct {
 		name string
 		make func(path string) error
 		want string
 	}{
-		{"a name that cannot be read", func(path string) error { return os.Mkdir(path, 0o700) }, shown + ": not a regular file\n"},
-		{"a file that is no config", func(path string) error { return os.WriteFile(path, []byte("kind: Nope\n"), 0o600) }, shown + "#1: "},
+		{"a name that cannot be read", func(path string) error { return os.Mkdir(path, 0o700) }, unsafeNameShown + ": not a regular file\n"},
+		{"a file that is no config", func(path string) error { return os.WriteFile(path, []byte("kind: Nope\n"), 0o600) }, unsafeNameShown + "#1: "},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			if err := tc.make(filepath.Join(dir, name)); err != nil {
+			if err := tc.make(filepath.Join(dir, unsafeName)); err != nil {
 				t.Skipf("no such file name here: %v", err)
 			}
 			got := tryRun(t, "--config", dir, "--sample", "github/pull_request.opened")
 			if got.code != exitUsage || !strings.Contains(got.stderr, "agent-kourier try: config "+dir+": "+tc.want) || got.stdout != "" {
-				t.Errorf("try = %d, stdout %q, stderr %q; want %d and a problem that names the file %q", got.code, got.stdout, got.stderr, exitUsage, shown)
+				t.Errorf("try = %d, stdout %q, stderr %q; want %d and a problem that names the file %q", got.code, got.stdout, got.stderr, exitUsage, unsafeNameShown)
 			}
-			if i := strings.IndexFunc(got.stderr, func(r rune) bool { return r != '\n' && cleanText(string(r)) != string(r) }); i >= 0 {
-				t.Errorf("stderr %q holds a control or format character at byte %d", got.stderr, i)
-			}
+			noControlCharacters(t, got.stderr)
 		})
+	}
+}
+
+// agent-kourier ui reads its directory through the same read and says the same of it: a FIFO named as a config file is refused
+// without a wait for a writer, a name is printed without its control and format characters, and nothing is served or opened.
+func TestUIReadsItsDirectoryAsTryDoes(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		make func(t *testing.T, dir string) error
+		want string
+	}{
+		{"a FIFO", func(t *testing.T, dir string) error { configDirFIFO(t, filepath.Join(dir, "x.yaml")); return nil }, "x.yaml: not a regular file\n"},
+		{"a name that cannot be read", func(_ *testing.T, dir string) error { return os.Mkdir(filepath.Join(dir, unsafeName), 0o700) }, unsafeNameShown + ": not a regular file\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := tc.make(t, dir); err != nil {
+				t.Skipf("no such file name here: %v", err)
+			}
+			var stdout, stderr bytes.Buffer
+			open := &fakeOpener{}
+			code := within(t, "agent-kourier ui", func() int {
+				return serveUI(t.Context(), uiOptions{configDir: dir}, &stdout, &stderr, open.open)
+			})
+			if want := "agent-kourier ui: config " + dir + ": " + tc.want; code != exitUsage || stdout.Len() != 0 || stderr.String() != want || len(open.paths) != 0 {
+				t.Errorf("ui = %d, stdout %q, stderr %q; want %d and %q", code, stdout.String(), stderr.String(), exitUsage, want)
+			}
+			noControlCharacters(t, stderr.String())
+		})
+	}
+}
+
+// noControlCharacters fails the test when output, which goes to a terminal, holds a control or format character other than the
+// ends of its lines.
+func noControlCharacters(t *testing.T, output string) {
+	t.Helper()
+	if i := strings.IndexFunc(output, func(r rune) bool { return r != '\n' && cleanText(string(r)) != string(r) }); i >= 0 {
+		t.Errorf("the output %q holds a control or format character at byte %d", output, i)
 	}
 }
