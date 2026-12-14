@@ -6,6 +6,7 @@
 //
 //	GET  /api/state?open=<object>&event=<name>   the session's State
 //	POST /api/change {revision, open, event, change}   the State after the change; 409 with the current State for an old revision
+//	                 change is {replaceFile: {name, text}}, {useRecipe: name} or {edit: {object, op, path, key, value, quoted}}
 //	POST /api/event  {kind, body, headers}   the person's own event, for the run: {"name": "own"}
 package web
 
@@ -19,6 +20,8 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	kjson "sigs.k8s.io/json"
 
@@ -198,24 +201,212 @@ func (h *Handler) state(w http.ResponseWriter, r *http.Request) {
 // changeRequest is the body of POST /api/change: the change, the revision of the set it was made against, and the object open and
 // the event chosen for the State that answers it.
 type changeRequest struct {
-	Revision int64            `json:"revision"`
-	Open     string           `json:"open"`
-	Event    string           `json:"event"`
-	Change   authoring.Change `json:"change"`
+	Revision int64      `json:"revision"`
+	Open     string     `json:"open"`
+	Event    string     `json:"event"`
+	Change   changeBody `json:"change"`
 }
 
+// changeBody is the change of a changeRequest: one of the session's changes as JSON writes them, or an edit, an editRequest as JSON,
+// which the handler turns into the session's (editOf).
+type changeBody struct {
+	authoring.Change
+	Edit json.RawMessage `json:"edit,omitempty"`
+}
+
+// editRequest is an edit of a Binding's form as the page sends it: the object's ID, the operation (ops), the path, the key, and the
+// value as JSON, whose strings are written quoted when Quoted is set (editValue).
+type editRequest struct {
+	Object string          `json:"object"`
+	Op     string          `json:"op"`
+	Path   string          `json:"path"`
+	Key    string          `json:"key"`
+	Value  json.RawMessage `json:"value"`
+	Quoted bool            `json:"quoted"`
+}
+
+// ops are the operations of an edit, by the name the page gives them.
+var ops = map[string]authoring.Op{
+	"set":         authoring.SetScalar,
+	"addEntry":    authoring.AddEntry,
+	"renameEntry": authoring.RenameEntry,
+	"removeEntry": authoring.RemoveEntry,
+	"appendItem":  authoring.AppendItem,
+	"removeItem":  authoring.RemoveItem,
+}
+
+// editOf returns the session's change of raw, an editRequest as JSON that the request's decoder took, or false when raw is not one:
+// JSON that is not wellFormed, a field the request does not have or has twice, an operation that is not one of ops, or a value that
+// editValue does not take.
+func editOf(raw json.RawMessage) (*authoring.EditChange, bool) {
+	var e editRequest
+	if !wellFormed(raw) {
+		return nil, false
+	}
+	if strict, err := kjson.UnmarshalStrict(raw, &e); err != nil || len(strict) > 0 {
+		return nil, false
+	}
+	op, ok := ops[e.Op]
+	if !ok {
+		return nil, false
+	}
+	v, ok := editValue(e.Value, e.Quoted)
+	if !ok {
+		return nil, false
+	}
+	return &authoring.EditChange{Object: e.Object, Edit: authoring.Edit{Op: op, Path: e.Path, Key: e.Key, Value: v}}, true
+}
+
+// wellFormed says raw, JSON that the decoder took, holds no text that the decoder would read as U+FFFD without a word: it is UTF-8,
+// and escapes no lone surrogate (a \ud800 to \udfff that is not the first and then the second of a pair). U+FFFD written as such,
+// or escaped as \ufffd, is well formed: a file may hold it.
+func wellFormed(raw []byte) bool {
+	if !utf8.Valid(raw) {
+		return false
+	}
+	// A backslash is only ever inside a string, where the decoder took each escape; a \u is followed by four hex digits.
+	for i := 0; i < len(raw); i++ {
+		if raw[i] != '\\' {
+			continue
+		}
+		i++
+		if raw[i] != 'u' {
+			continue
+		}
+		r := escaped(raw[i+1 : i+5])
+		i += 4
+		switch {
+		case utf16.IsSurrogate(r) && r >= 0xdc00: // a second half with no first
+			return false
+		case utf16.IsSurrogate(r):
+			if i+6 >= len(raw) || raw[i+1] != '\\' || raw[i+2] != 'u' {
+				return false
+			}
+			if second := escaped(raw[i+3 : i+7]); !utf16.IsSurrogate(second) || second < 0xdc00 {
+				return false
+			}
+			i += 6
+		}
+	}
+	return true
+}
+
+// escaped returns the code unit that hex, the four hex digits of a \u escape, writes.
+func escaped(hex []byte) rune {
+	n, err := strconv.ParseUint(string(hex), 16, 16)
+	if err != nil {
+		return utf8.RuneError
+	}
+	return rune(n)
+}
+
+// editValue returns the value of an edit, raw, as authoring.Edit takes it: nil when it is left out; a string as a string, or as an
+// authoring.Quoted when quoted is set, with each "\r\n" in it made "\n"; an integer as an int64; a boolean as itself; an array as
+// an []any; and an object as an authoring.Map in its order. It returns false for anything else: a null, a number that is not an
+// integer that an int64 holds, and an object with a key twice. quoted applies to every string of the value, at any depth, and to no
+// key. raw has passed the JSON decoder, whose bound on nesting bounds the depth here, and wellFormed.
+func editValue(raw json.RawMessage, quoted bool) (any, bool) {
+	if raw == nil {
+		return nil, true
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	v, ok := jsonValue(dec, quoted)
+	if _, err := dec.Token(); !ok || err != io.EOF {
+		return nil, false
+	}
+	return v, true
+}
+
+// jsonValue reads the next value of dec, as editValue returns it.
+func jsonValue(dec *json.Decoder, quoted bool) (any, bool) {
+	tok, err := dec.Token()
+	if err != nil {
+		return nil, false
+	}
+	switch t := tok.(type) {
+	case string:
+		s := strings.ReplaceAll(t, "\r\n", "\n")
+		if quoted {
+			return authoring.Quoted(s), true
+		}
+		return s, true
+	case json.Number:
+		n, err := strconv.ParseInt(t.String(), 10, 64)
+		return n, err == nil
+	case bool:
+		return t, true
+	case json.Delim:
+		switch t {
+		case '[':
+			items := []any{}
+			for dec.More() {
+				v, ok := jsonValue(dec, quoted)
+				if !ok {
+					return nil, false
+				}
+				items = append(items, v)
+			}
+			_, err := dec.Token() // ]
+			return items, err == nil
+		case '{':
+			m, seen := authoring.Map{}, map[string]bool{}
+			for dec.More() {
+				k, err := dec.Token()
+				key, isKey := k.(string)
+				if err != nil || !isKey || seen[key] {
+					return nil, false
+				}
+				seen[key] = true
+				v, ok := jsonValue(dec, quoted)
+				if !ok {
+					return nil, false
+				}
+				m = append(m, authoring.Pair{Key: key, Value: v})
+			}
+			_, err := dec.Token() // }
+			return m, err == nil
+		}
+	}
+	return nil, false // null
+}
+
+// The reasons of a refused edit, refusal.Reason, by which the page tells them apart.
+const (
+	// reasonNotLocal is an edit that cannot be made in place (authoring.ErrNotLocal): the page says to make it in the YAML view.
+	reasonNotLocal = "notLocal"
+	// reasonBadEdit is an edit that does not fit the document (authoring.ErrBadEdit): the form is stale or the value is not valid.
+	reasonBadEdit = "badEdit"
+)
+
 // change serves POST /api/change. An old revision is answered 409 with the current State, which the page draws in place of its own,
-// and a change the session does not take 422 with its reason (refusal). Otherwise the answer is the State after the change.
+// and a change the session does not take 422 with its reason (refusal): an edit's with a reason of reasonNotLocal or reasonBadEdit.
+// An edit whose operation or value the handler cannot give the session is answered 400. Otherwise the answer is the State after the
+// change.
 func (h *Handler) change(w http.ResponseWriter, r *http.Request) {
 	var req changeRequest
 	if !decode(w, r, &req) {
 		return
 	}
+	c := req.Change.Change
+	if req.Change.Edit != nil {
+		var ok bool
+		if c.Edit, ok = editOf(req.Change.Edit); !ok {
+			refuse(w, http.StatusBadRequest, textBadRequest)
+			return
+		}
+	}
 	status := http.StatusOK
-	_, err := h.session.Apply(r.Context(), req.Revision, req.Change)
+	_, err := h.session.Apply(r.Context(), req.Revision, c)
 	switch {
 	case errors.Is(err, authoring.ErrStale):
 		status = http.StatusConflict
+	case errors.Is(err, authoring.ErrNotLocal):
+		writeJSON(w, http.StatusUnprocessableEntity, refusal{Error: err.Error(), Reason: reasonNotLocal})
+		return
+	case errors.Is(err, authoring.ErrBadEdit):
+		writeJSON(w, http.StatusUnprocessableEntity, refusal{Error: err.Error(), Reason: reasonBadEdit})
+		return
 	case errors.Is(err, authoring.ErrRefused):
 		writeJSON(w, http.StatusUnprocessableEntity, refusal{Error: err.Error()})
 		return
@@ -230,6 +421,8 @@ func (h *Handler) change(w http.ResponseWriter, r *http.Request) {
 // refusal is the body of a 422: why the session did not take a change or an event. The session's reason is its own text, safe to show.
 type refusal struct {
 	Error string `json:"error"`
+	// Reason is reasonNotLocal or reasonBadEdit for a refused edit, and left out for any other refusal.
+	Reason string `json:"reason,omitempty"`
 }
 
 // eventAnswer is the body of the answer to POST /api/event: the name of the event among the events of a State.
