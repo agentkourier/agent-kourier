@@ -157,7 +157,17 @@ Once a published or draft GitHub Release exists for the tag, the read-only gate 
 fails, the Release exists without some of its binaries: re-run the failed jobs of that run (not all jobs, which the
 gate refuses). `assets` reads the files the run's earlier jobs built and signed, attaches only those the Release lacks,
 and refuses to attach anything when the Release already has a `checksums.txt` that differs from the run's, or one of the
-files without a `checksums.txt`.
+files without a `checksums.txt`. It counts a file as attached only when GitHub lists it in the state `uploaded`, and
+replaces one in any other state (`gh release upload --clobber`).
+
+If a leg of `binary-versions` does not succeed, because its runner label gets no runner or for any other reason,
+`publish` does not run: the images are pushed and signed, and no GitHub Release is published. A re-run runs the tag's own
+workflow file, so a wrong label takes a fix on `main` and a new tag. The `host-binaries` workflow
+(`.github/workflows/host-binaries.yml`) tries the same pieces before a tag: on a pull request that changes
+`hack/release/binaries.sh`, `hack/release/check-binaries.sh`, `release.yml` or itself, and when started by hand
+(`workflow_dispatch`), it builds the four archives at `v0.0.0-check`, checks them, and runs each
+binary's `--version` on the runner label `binary-versions` uses. It signs and publishes nothing, and is not a required
+check.
 
 The documentation site publishes every final tag of a listed release line, whether or not that tag has a GitHub
 Release. A docs deploy from `main` while a failed attempt waits for its rerun publishes that tag's docs early. A final
@@ -226,24 +236,30 @@ line's newest and perhaps as latest.
   for one.
 - In a job of its own (`binaries`, `contents: read`, beside `build`), builds the host binaries with
   `hack/release/binaries.sh`: `./cmd/agent-kourier` for darwin and linux on amd64 and arm64, with the image's flags
-  (`GOFLAGS` cleared, `GOENV=off`, `CGO_ENABLED=0`, `-trimpath`, `main.version` set to the tag; it also unsets
-  `GOAMD64`, `GOARM64` and `GOEXPERIMENT`), with the Go version `go.mod` names and no Go cache, so each platform
-  compiles from cold (the job's timeout is 30 minutes). It packs each binary with `LICENSE` (and
-  `THIRD_PARTY_NOTICES.md` when the repository has one) and writes `checksums.txt`, and passes them on as an artifact.
+  (`CGO_ENABLED=0`, `-trimpath`, `main.version` set to the tag). It sets `GOFLAGS` to empty, `GOENV=off` and
+  `GOWORK=off`, and unsets `GOAMD64`, `GOARM64`, `GOEXPERIMENT`, `GOFIPS140` and `GOTOOLCHAIN`, so no build tag, flag,
+  workspace, CPU level, experiment or toolchain of the environment reaches the build. It uses the Go that setup-go
+  installs from `go.mod` and no Go cache, so each platform compiles from cold (the job's timeout is 30 minutes). It packs
+  each binary with `LICENSE` (and `THIRD_PARTY_NOTICES.md` when the repository has one) and writes `checksums.txt`.
+  `hack/release/check-binaries.sh` then reads each archive's binary with `go version -m`, as the Dockerfile's `verify`
+  stage checks the image's, and fails the job unless the binary is `github.com/agentkourier/agent-kourier/cmd/agent-kourier`
+  built with no build tags, no `GOEXPERIMENT` or `GOFIPS140`, cgo off, `-trimpath`, the operating system and
+  architecture its archive names, and `GOAMD64=v1` or `GOARM64=v8.0`. The job passes the files on as an artifact.
 - In a second job that runs no repository code (the only one with `id-token: write`), signs the image digests
   and the chart digest with cosign v3.1.6 keyless (GitHub's OIDC identity; no key, no secret), then signs
   `checksums.txt` the same way (`cosign sign-blob`), which writes the signature, its certificate and its transparency
   log entry to `checksums.txt.sigstore.json`.
 - In a separate read-only verification job, verifies every signature with the OIDC issuer and the exact identity
   `https://github.com/agentkourier/agent-kourier/.github/workflows/release.yml@refs/tags/<tag>`, the checksums'
-  included (`cosign verify-blob`). It refuses a `checksums.txt` that names anything but the four archives, then checks
-  each archive against it (`sha256sum -c`).
+  included (`cosign verify-blob`). It refuses a `checksums.txt` with a line that is not a SHA-256 in hex, two spaces and
+  a name, or that names anything but the four archives, then checks each archive against it (`sha256sum -c --strict`,
+  which also fails on a line it cannot read).
 - In `binary-versions`, runs each host binary's `--version` on a GitHub-hosted runner of its platform: `macos-26-intel`
   (darwin/amd64), `macos-26` (darwin/arm64), `ubuntu-26.04` (linux/amd64) and `ubuntu-26.04-arm` (linux/arm64), the
-  labels GitHub documents for a public repository's standard runners. Any answer but the tag, or an exit status other
-  than 0, fails the job, and no GitHub Release is created. Each leg has a 10-minute timeout; a macOS runner can take
-  longer to start when demand is high.
-- In a final job with `contents: write` and no checkout, once the signatures verify and every binary printed the
+  labels GitHub's documentation listed for a public repository's standard runners in December 2026. Any answer but
+  the tag, or an exit status other than 0, fails the job, and no GitHub Release is created. The workflow sets each leg's
+  `timeout-minutes` to 10.
+- In `publish`, a job with `contents: write` and no checkout, once the signatures verify and every binary printed the
   tag, creates the GitHub Release with generated notes and the verified digests. `.github/release.yml` groups the notes by the labels `pr-labels.yml` sets from each pull
   request's title, and leaves out release pull requests (`chore(release): ...`). Re-running a completed release leaves matching release information unchanged; conflicting
   tag, prerelease state or digest information fails rather than being overwritten.
@@ -272,7 +288,8 @@ binfmt handlers, register arm64 first with the binfmt image that `.github/workfl
 --privileged --rm <that image> --install arm64`), or the build fails at the first `RUN`.
 
 `hack/release/binaries.sh v0.0.0-rc.1 bin/binaries` builds the host binaries as the workflow does, with Go only, into
-a directory that must be new or empty; it signs nothing.
+a directory that must be new or empty; it signs nothing. `hack/release/check-binaries.sh v0.0.0-rc.1 bin/binaries`
+runs the workflow's check of them.
 
 Set `SCAN_IMAGES=1` to run the same per-platform Trivy policy for a local build. `PUSH=1` always enables these
 scans and requires the pinned scanner from `hack/security/install-trivy.sh` (or an executable `TRIVY_BIN`).

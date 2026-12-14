@@ -111,19 +111,28 @@ type workflow struct {
 	Jobs        map[string]job    `json:"jobs"`
 }
 
-// readRelease returns release.yml.
-func readRelease(t *testing.T) workflow {
+// The workflows these tests read: the release, and the one that tries the host binaries before a tag.
+const (
+	releaseFile = "release.yml"
+	tryFile     = "host-binaries.yml"
+)
+
+// readWorkflow returns the workflow file of .github/workflows.
+func readWorkflow(t *testing.T, file string) workflow {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join(repoRoot, ".github", "workflows", "release.yml"))
+	b, err := os.ReadFile(filepath.Join(repoRoot, ".github", "workflows", file))
 	if err != nil {
 		t.Fatal(err)
 	}
 	var wf workflow
 	if err := yaml.Unmarshal(b, &wf); err != nil {
-		t.Fatalf("release.yml: %v", err)
+		t.Fatalf("%s: %v", file, err)
 	}
 	return wf
 }
+
+// readRelease returns release.yml.
+func readRelease(t *testing.T) workflow { t.Helper(); return readWorkflow(t, releaseFile) }
 
 // closure returns the jobs that the job id needs, directly or through another job.
 func closure(wf workflow, id string) []string {
@@ -202,32 +211,52 @@ func TestJobOrder(t *testing.T) {
 	}
 }
 
-// TestBinaryVersionsRunOnEachPlatform: each host binary is run on a runner of its own platform, and a failing one does
-// not cancel the others' results.
+// TestBinaryVersionsRunOnEachPlatform: in the release and in the workflow that tries it before a tag, each host binary
+// is run on a runner of its own platform, by the same labels, and a failing one does not cancel the others' results.
 func TestBinaryVersionsRunOnEachPlatform(t *testing.T) {
-	j := readRelease(t).Jobs["binary-versions"]
-	got := map[string]string{}
-	for _, row := range j.Strategy.Matrix.Include {
-		if len(row) != 2 {
-			t.Errorf("binary-versions: the row %v has keys besides platform and runner", row)
+	for _, file := range []string{releaseFile, tryFile} {
+		j := readWorkflow(t, file).Jobs["binary-versions"]
+		got := map[string]string{}
+		for _, row := range j.Strategy.Matrix.Include {
+			if len(row) != 2 {
+				t.Errorf("%s: binary-versions: the row %v has keys besides platform and runner", file, row)
+			}
+			got[row["platform"]] = row["runner"]
 		}
-		got[row["platform"]] = row["runner"]
+		if !maps.Equal(got, runners) {
+			t.Errorf("%s: binary-versions runs the platforms on %v, want %v", file, got, runners)
+		}
+		if j.RunsOn != "${{ matrix.runner }}" {
+			t.Errorf("%s: binary-versions runs on %q, want ${{ matrix.runner }}", file, j.RunsOn)
+		}
+		if j.Strategy.FailFast == nil || *j.Strategy.FailFast {
+			t.Errorf("%s: binary-versions: strategy.fail-fast is not false: one failing platform would hide the others' results", file)
+		}
 	}
-	if !maps.Equal(got, runners) {
-		t.Errorf("binary-versions runs the platforms on %v, want %v", got, runners)
+}
+
+// TestTryWorkflowCannotRelease: the workflow that tries the host binaries grants nothing by default, and no job of it
+// can sign or write to the repository.
+func TestTryWorkflowCannotRelease(t *testing.T) {
+	wf := readWorkflow(t, tryFile)
+	if wf.Permissions == nil || len(wf.Permissions) != 0 {
+		t.Errorf("%s's permissions are %v, want {}", tryFile, wf.Permissions)
 	}
-	if j.RunsOn != "${{ matrix.runner }}" {
-		t.Errorf("binary-versions runs on %q, want ${{ matrix.runner }}", j.RunsOn)
+	if len(wf.Jobs) == 0 {
+		t.Fatalf("%s has no jobs", tryFile)
 	}
-	if j.Strategy.FailFast == nil || *j.Strategy.FailFast {
-		t.Error("binary-versions: strategy.fail-fast is not false: one failing platform would hide the others' results")
+	for _, id := range slices.Sorted(maps.Keys(wf.Jobs)) {
+		if p := wf.Jobs[id].Permissions; !maps.Equal(p, map[string]string{"contents": "read"}) {
+			t.Errorf("%s: job %s's permissions are %v, want contents: read alone", tryFile, id, p)
+		}
 	}
 }
 
 // The fakes of cosign and gh. Each logs its arguments to FAKE_LOG after its name. cosign writes a bundle where sign-blob
-// is told to, and fails when its first argument is FAKE_COSIGN_FAIL. gh answers only the calls of the assets job: the
-// names of the assets the Release has (FAKE_ASSETS, one a line), the checksums.txt attached (FAKE_ATTACHED), and an
-// upload of one file that exists, which it adds to FAKE_ASSETS.
+// is told to, and fails when its first argument is FAKE_COSIGN_FAIL. gh answers only the calls of the assets job: each
+// asset of the Release, its name and its state (FAKE_ASSETS, one a line), the checksums.txt attached (FAKE_ATTACHED),
+// and an upload of one file that exists, which it adds to FAKE_ASSETS as uploaded; an upload over an asset of the same
+// name takes --clobber.
 const (
 	fakeCosign = `#!/bin/sh
 [ "$1" = login ] && cat >/dev/null
@@ -244,15 +273,22 @@ exit 0
 	fakeGH = `#!/bin/sh
 printf 'gh %s\n' "$*" >>"${FAKE_LOG}"
 case "$*" in
-"release view ${WANT_TAG} --repo ${WANT_REPOSITORY} --json assets --jq .assets[].name")
+"release view ${WANT_TAG} --repo ${WANT_REPOSITORY} --json assets --jq .assets[] | \"\\(.name) \\(.state)\"")
   cat "${FAKE_ASSETS}" ;;
 "release download ${WANT_TAG} --repo ${WANT_REPOSITORY} --pattern checksums.txt --output "*)
   for last; do :; done
   cp "${FAKE_ATTACHED}" "${last}" ;;
 "release upload ${WANT_TAG} --repo ${WANT_REPOSITORY} "*)
-  [ $# -eq 6 ] || { echo "fake gh: upload one file at a time: $*" >&2; exit 1; }
-  [ -f "$6" ] || { echo "fake gh: no file $6" >&2; exit 1; }
-  basename "$6" >>"${FAKE_ASSETS}" ;;
+  for last; do :; done
+  [ $# -eq 6 ] || { [ $# -eq 7 ] && [ "$6" = --clobber ]; } || { echo "fake gh: upload one file at a time: $*" >&2; exit 1; }
+  [ -f "${last}" ] || { echo "fake gh: no file ${last}" >&2; exit 1; }
+  name=$(basename "${last}")
+  if grep -q "^${name} " "${FAKE_ASSETS}"; then
+    [ "$6" = --clobber ] || { echo "fake gh: ${name} exists; it takes --clobber" >&2; exit 1; }
+    grep -v "^${name} " "${FAKE_ASSETS}" >"${FAKE_ASSETS}.new" || true
+    mv "${FAKE_ASSETS}.new" "${FAKE_ASSETS}"
+  fi
+  echo "${name} uploaded" >>"${FAKE_ASSETS}" ;;
 *)
   echo "fake gh: unexpected arguments: $*" >&2
   exit 1 ;;
@@ -294,15 +330,25 @@ type releaseRun struct {
 	wf        workflow
 	fakes     string
 	artifacts map[string]artifact
-	// extra is added to the environment of every step: PACKAGE builds the stand-in binary in binaries.sh.
+	// extra is added to the environment of every step: standIn, unless a case changes it.
 	extra []string
 }
 
+// standIn is the environment that has binaries.sh build the stand-in for the broker's binary, and check-binaries.sh
+// expect its package.
+var standIn = []string{
+	"BINARIES_TEST_PACKAGE=./hack/release/testdata/hostbin",
+	"BINARIES_TEST_WANT_PATH=github.com/agentkourier/agent-kourier/hack/release/testdata/hostbin",
+}
+
 // newReleaseRun returns a releaseRun of release.yml.
-func newReleaseRun(t *testing.T) *releaseRun {
+func newReleaseRun(t *testing.T) *releaseRun { t.Helper(); return newRun(t, releaseFile) }
+
+// newRun returns a releaseRun of a workflow file, which builds the stand-in.
+func newRun(t *testing.T, file string) *releaseRun {
 	t.Helper()
-	r := &releaseRun{t: t, wf: readRelease(t), fakes: t.TempDir(), artifacts: map[string]artifact{},
-		extra: []string{"PACKAGE=./hack/release/testdata/hostbin"}}
+	r := &releaseRun{t: t, wf: readWorkflow(t, file), fakes: t.TempDir(), artifacts: map[string]artifact{},
+		extra: standIn}
 	for name, content := range map[string]string{"cosign": fakeCosign, "gh": fakeGH} {
 		if err := os.WriteFile(filepath.Join(r.fakes, name), []byte(content), 0o755); err != nil {
 			t.Fatal(err)
@@ -620,10 +666,40 @@ func TestReleaseCarriesHostBinaries(t *testing.T) {
 	if err := os.WriteFile(attached, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	res = r.mustRun("assets", nil, "FAKE_ASSETS="+attached)
-	if got := strings.Fields(readFile(t, attached)); !slices.Equal(got, assets()) {
+	r.mustRun("assets", nil, "FAKE_ASSETS="+attached)
+	var got []string
+	for line := range strings.Lines(readFile(t, attached)) {
+		got = append(got, strings.TrimSuffix(line, " uploaded\n"))
+	}
+	if !slices.Equal(got, assets()) {
 		t.Errorf("assets attaches %q, want %q, the checksums first", got, assets())
 	}
+
+	t.Run("binaries refuses a binary of another package than the broker's command", func(t *testing.T) {
+		c := r.clone()
+		c.extra = standIn[:1]
+		delete(c.artifacts, "binaries")
+		if res := c.run("binaries", nil); res.err == nil || !strings.Contains(res.err.Error(), "are not the ones to ship") {
+			t.Errorf("binaries passes the stand-in, or fails for another reason: %v", res.err)
+		}
+	})
+	t.Run("verify refuses a checksum line that is not a SHA-256", func(t *testing.T) {
+		c := r.clone()
+		var lines []string
+		for line := range strings.Lines(string(c.artifacts["binaries"].files[checksums])) {
+			if name, ok := strings.CutPrefix(line[64:], "  "); ok && name == archive("linux_amd64")+"\n" {
+				line = strings.Repeat("z", 64) + "  " + name
+			}
+			lines = append(lines, line)
+		}
+		c.artifacts["binaries"].files[checksums] = []byte(strings.Join(lines, ""))
+		if !strings.Contains(string(c.artifacts["binaries"].files[checksums]), strings.Repeat("z", 64)) {
+			t.Fatal("the case changed no line")
+		}
+		if res := c.run("verify", nil); res.err == nil {
+			t.Error("verify passes")
+		}
+	})
 
 	t.Run("verify refuses an archive the checksums do not match", func(t *testing.T) {
 		c := r.clone()
@@ -689,11 +765,14 @@ func TestReleaseCarriesHostBinaries(t *testing.T) {
 		ok                      bool
 		uploads                 []string
 	}{
-		{"a run again after some files were attached", checksums + "\n" + archive("darwin_amd64") + "\nnotes.txt\n", sums, true,
+		{"a run again after some files were attached", uploaded(checksums, archive("darwin_amd64"), "notes.txt"), sums, true,
 			slices.DeleteFunc(assets(), func(a string) bool { return a == checksums || a == archive("darwin_amd64") })},
-		{"a run again after every file was attached", strings.Join(assets(), "\n") + "\n", sums, true, nil},
-		{"a Release with the checksums of other binaries", checksums + "\n", "0000  other.tar.gz\n", false, nil},
-		{"a Release with an archive but no checksums", archive("linux_amd64") + "\n", "", false, nil},
+		{"a run again after every file was attached", uploaded(assets()...), sums, true, nil},
+		{"a run again after an upload broke off", uploaded(checksums) + archive("darwin_amd64") + " starter\n", sums, true,
+			slices.DeleteFunc(assets(), func(a string) bool { return a == checksums })},
+		{"a run again after the checksums' upload broke off", checksums + " starter\n", sums, true, assets()},
+		{"a Release with the checksums of other binaries", uploaded(checksums), "0000  other.tar.gz\n", false, nil},
+		{"a Release with an archive but no checksums", uploaded(archive("linux_amd64")), "", false, nil},
 	} {
 		t.Run("assets: "+tt.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -715,6 +794,41 @@ func TestReleaseCarriesHostBinaries(t *testing.T) {
 				t.Errorf("assets uploads %q, want %q", uploads, tt.uploads)
 			}
 		})
+	}
+}
+
+// uploaded returns the fake gh's lines of assets of the names, each uploaded.
+func uploaded(names ...string) string {
+	var b strings.Builder
+	for _, n := range names {
+		b.WriteString(n + " uploaded\n")
+	}
+	return b.String()
+}
+
+// TestTryWorkflowBuildsAndRuns runs the workflow that tries the host binaries: its build of the four archives (with the
+// stand-in for the broker's binary) and its check, then the host's leg of binary-versions; and it refuses the
+// stand-in when told to expect the broker's command, as a release run does.
+func TestTryWorkflowBuildsAndRuns(t *testing.T) {
+	r := newRun(t, tryFile)
+	r.mustRun("binaries", nil)
+	version := fmt.Sprint(r.wf.Env["VERSION"])
+	var want []string
+	for _, p := range slices.Sorted(maps.Keys(runners)) {
+		want = append(want, "agent-kourier_"+version+"_"+p+".tar.gz")
+	}
+	if got := slices.Sorted(maps.Keys(r.artifacts["binaries"].files)); !slices.Equal(got, append(want, checksums)) {
+		t.Errorf("binaries uploads %q, want the four archives of %s and %s", got, version, checksums)
+	}
+	host := runtime.GOOS + "_" + runtime.GOARCH
+	if _, ok := runners[host]; ok {
+		r.mustRun("binary-versions", map[string]string{"platform": host, "runner": runners[host]})
+	}
+	c := r.clone()
+	c.extra = standIn[:1]
+	delete(c.artifacts, "binaries")
+	if res := c.run("binaries", nil); res.err == nil {
+		t.Error("binaries passes the stand-in where it expects the broker's command")
 	}
 }
 
