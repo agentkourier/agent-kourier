@@ -30,8 +30,10 @@ func TestInspect(t *testing.T) {
 	}
 	want := &tryout.Inspection{Bindings: []tryout.BindingInfo{
 		{Name: "acme-webhooks/github-reviews", Connection: "acme-webhooks/github", Platform: "webhook", Channel: "acme/widgets",
-			Fields: []string{"event", "action", "number", "prNumber", "draft", "repo", "headSHA", "baseSHA", "title", "body", "headRef", "url", "comment"}},
-		{Name: "agent-kourier/sre-triage", Connection: "agent-kourier/slack", Platform: "slack", Channel: "CREPLACESRE"},
+			Fields:  []string{"event", "action", "number", "prNumber", "draft", "repo", "headSHA", "baseSHA", "title", "body", "headRef", "url", "comment"},
+			Backend: "acme-webhooks/github-agent", Rejections: []tryout.Problem{}},
+		{Name: "agent-kourier/sre-triage", Connection: "agent-kourier/slack", Platform: "slack", Channel: "CREPLACESRE",
+			Backend: "agent-kourier/agents", Rejections: []tryout.Problem{}},
 	}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Inspect = %+v;\nwant %+v", got, want)
@@ -46,10 +48,47 @@ func TestInspect(t *testing.T) {
 		t.Errorf("Inspect of a refused Binding = %+v", got)
 	}
 
+	if b := got.Bindings[0]; len(b.Rejections) != 1 || !reflect.DeepEqual(b.Rejections[0], *b.Rejected) {
+		t.Errorf("rejections of a refused Binding = %+v; want its one, the same as Rejected", b.Rejections)
+	}
+
 	_, err = tryout.Inspect(t.Context(), []config.File{{Name: "z.yaml", Data: []byte("kind: Nope\n")}})
 	var ie *tryout.InputError
 	if !errors.As(err, &ie) || len(ie.Problems) != 1 || ie.Problems[0].File != "z.yaml" {
 		t.Errorf("Inspect of a config that does not load = %v; want its problem", err)
+	}
+}
+
+// A Binding whose references all fail has every rejection, in the order of its fields, and Rejected is the first; a backend and a
+// connection the config does not hold are empty.
+func TestInspectListsEveryRejection(t *testing.T) {
+	files := prefixed("github-", configFiles(t, githubRecipe))
+	for i, f := range files {
+		if f.Name == "github-binding.yaml" {
+			text := strings.Replace(string(f.Data), "backendRef: {name: github-agent}", "backendRef: {name: nope}", 1)
+			files[i].Data = []byte(strings.Replace(text, "connectionRef: {name: github}", "connectionRef: {name: gone}", 1))
+		}
+	}
+	got, err := tryout.Inspect(t.Context(), files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Bindings) != 1 {
+		t.Fatalf("Inspect = %+v; want one Binding", got)
+	}
+	b := got.Bindings[0]
+	var paths []string
+	for _, r := range b.Rejections {
+		paths = append(paths, r.Reason+" "+r.Path)
+	}
+	if want := []string{"BackendNotFound spec.agent.backendRef", "ConnectionNotFound spec.chat.connectionRef"}; !reflect.DeepEqual(paths, want) {
+		t.Errorf("rejections = %q; want %q", paths, want)
+	}
+	if b.Rejected == nil || !reflect.DeepEqual(*b.Rejected, b.Rejections[0]) {
+		t.Errorf("Rejected = %+v; want the first rejection", b.Rejected)
+	}
+	if b.Backend != "" || b.Connection != "" {
+		t.Errorf("backend %q, connection %q; want both empty for objects the config does not hold", b.Backend, b.Connection)
 	}
 }
 
@@ -75,6 +114,11 @@ func TestABindingWhoseReportIsWithheldCanBeTried(t *testing.T) {
 		if b.Rejected != nil {
 			t.Errorf("Inspect calls %s refused: %+v", b.Name, b.Rejected)
 		}
+	}
+	// The withheld report is still one of the Binding's rejections: the broker's reference check finds it.
+	if b := got.Bindings[0]; b.Name != "acme-webhooks/github-reviews" || len(b.Rejections) != 1 || b.Rejections[0].Reason != "ChannelConflict" ||
+		b.Rejections[0].Path != "spec.chat.report.channel" {
+		t.Errorf("rejections of %s = %+v; want the one of its report", b.Name, b.Rejections)
 	}
 	r, err := tryout.Run(t.Context(), tryout.RunRequest{Config: files, Binding: "acme-webhooks/github-reviews", Input: body(t, "pr.json", eventHeader...)})
 	if err != nil || r.Outcome.Word != "matched" {
