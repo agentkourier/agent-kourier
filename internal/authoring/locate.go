@@ -16,17 +16,20 @@ import (
 type Object struct {
 	// ID is "<Kind>/<Namespace>/<Name>". It is not unique on its own: two documents can name one object, and a document
 	// whose identity cannot be read has the ID "//". File and Document are.
-	ID string
+	ID string `json:"id"`
 	// Kind, Namespace and Name are the document's kind, metadata.namespace and metadata.name, each when the YAML holds it as
 	// a string, else "".
-	Kind, Namespace, Name string
+	Kind      string `json:"kind"`
+	Namespace string `json:"namespace"`
+	Name      string `json:"name"`
 	// File is the name of the file the document is in.
-	File string
+	File string `json:"file"`
 	// Document is the document's number in the file, as config.Documents numbers it and the loader names it.
-	Document int
+	Document int `json:"document"`
 	// Line and EndLine are the file's lines the document starts and ends on, from 1. A document the loader's reader
 	// refused (a bad separator) ends on the line it starts on.
-	Line, EndLine int
+	Line    int `json:"line"`
+	EndLine int `json:"endLine"`
 }
 
 // Objects returns one Object for each document of each of files, in the order of files and then of the documents. A
@@ -35,19 +38,22 @@ type Object struct {
 func Objects(files []config.File) []Object {
 	var out []Object
 	for _, f := range files {
-		for _, d := range config.Documents(f.Data) {
-			o := Object{File: f.Name, Document: d.N, Line: d.Line, EndLine: d.Line + max(bytes.Count(d.Data, []byte("\n")), 1) - 1}
-			if d.Err == nil {
-				if root := readable(d.Data); root != nil {
-					meta := value(root, "metadata")
-					o.Kind, o.Namespace, o.Name = text(root, "kind"), text(meta, "namespace"), text(meta, "name")
-				}
-			}
-			o.ID = o.Kind + "/" + o.Namespace + "/" + o.Name
-			out = append(out, o)
+		for _, d := range parseFile(f.Data) {
+			out = append(out, d.object(f.Name))
 		}
 	}
 	return out
+}
+
+// object is the Object of the document d of the file name, as parseFile gives it.
+func (d parsedDocument) object(name string) Object {
+	o := Object{File: name, Document: d.N, Line: d.Line, EndLine: d.Line + max(bytes.Count(d.Data, []byte("\n")), 1) - 1}
+	if root := d.readable; root != nil {
+		meta := value(root, "metadata")
+		o.Kind, o.Namespace, o.Name = text(root, "kind"), text(meta, "namespace"), text(meta, "name")
+	}
+	o.ID = o.Kind + "/" + o.Namespace + "/" + o.Name
+	return o
 }
 
 // Locate returns the line of text, a config file, from 1, that holds path in its document number document (numbered as
@@ -64,28 +70,57 @@ func Objects(files []config.File) []Object {
 func Locate(text []byte, document int, path string) int {
 	for _, d := range config.Documents(text) {
 		if d.N == document {
-			return locate(d, path)
+			return parseDocument(d).line(path)
 		}
 	}
 	return 1
 }
 
-// locate is Locate in the document d. The document is parsed alone, from the text config.Documents gives it, so the
-// parser's lines count from its first line and d.Line makes them the file's. Parsing the whole file as one stream would
+// parsedDocument is one document of a config file with its node tree, parsed once, so that the lines of many paths and
+// problems can be read from one parse. The document is parsed alone, from the text config.Documents gives it, so the
+// parser's lines count from its first line and Line makes them the file's. Parsing the whole file as one stream would
 // give the file's lines, but the documents would then be split and numbered by the YAML library, not as the loader splits
 // and numbers them ("--- foo" starts a document for the library, and the loader's reader refuses it).
-func locate(d config.Document, path string) int {
+type parsedDocument struct {
+	config.Document
+	// root is the document's root node, nil when the reader refused the document (Err) or it does not parse.
+	root *yaml.Node
+	// problem is where a document that does not parse goes wrong.
+	problem problemAt
+	// readable is what can be read of the document (readablePart), set by parseFile.
+	readable *yaml.Node
+}
+
+// parseFile splits text, a config file, into its documents as config.Documents does, and parses each, with what can be read of
+// one that does not parse.
+func parseFile(text []byte) []parsedDocument {
+	docs := config.Documents(text)
+	out := make([]parsedDocument, len(docs))
+	for i, d := range docs {
+		out[i] = parseDocument(d)
+		out[i].readable = out[i].readablePart()
+	}
+	return out
+}
+
+// parseDocument parses the document d.
+func parseDocument(d config.Document) parsedDocument {
+	p := parsedDocument{Document: d}
+	if d.Err == nil {
+		p.root, p.problem = parse(d.Data)
+	}
+	return p
+}
+
+// line is Locate in the document d: the line of the file that holds path, by Locate's rules.
+func (d parsedDocument) line(path string) int {
 	if d.Err != nil {
 		return d.Line
 	}
-	root, problem := parse(d.Data)
-	if root == nil {
-		if problem.line > 0 {
-			return d.Line - 1 + min(problem.line, bytes.Count(d.Data, []byte("\n")))
-		}
-		return d.Line
+	if d.root == nil {
+		return d.at(d.problem.line)
 	}
-	line := d.Line
+	root, line := d.root, d.Line
 	for _, s := range steps(path) {
 		next, at := child(root, s)
 		if next == nil {
@@ -94,6 +129,28 @@ func locate(d config.Document, path string) int {
 		root, line = next, d.Line-1+at
 	}
 	return line
+}
+
+// at returns the file's line of line n of the document, from 1, kept within the document: a parser can name the line past
+// a document's last. It is the document's first line when n is not a line (0).
+func (d parsedDocument) at(n int) int {
+	if n < 1 {
+		return d.Line
+	}
+	return d.Line - 1 + min(n, max(bytes.Count(d.Data, []byte("\n")), 1))
+}
+
+// problemLine returns the line of the file that a problem of the loader with the document marks: the line of path when
+// the problem has one; else the line that message, the loader's text of the problem, names as a YAML parser's, which the
+// loader counts from the document's first line ("document starting at line 6: yaml: line 4: ..."), so that the mark and the
+// text agree; else, as for an empty path, the line Locate gives: a repeated key's, or the document's first line.
+func (d parsedDocument) problemLine(path, message string) int {
+	if path == "" && d.Err == nil {
+		if n := parserLine(message); n > 0 {
+			return d.at(n)
+		}
+	}
+	return d.line(path)
 }
 
 // step is one part of a path: a mapping's key, or a sequence's index when key is "".
@@ -285,21 +342,20 @@ func repeatedKey(n *yaml.Node) (key, value int) {
 	return 0, 0
 }
 
-// readable returns the root node of doc or, when doc does not parse, of the most of it that does from the lines up to where
-// its problem starts: its first n lines, or its first n-1, since the parser names the line of the problem or the line
-// before it. For a repeated key, the first n lines end in the key, which repeats again, and the first n-1 are read.
-// It returns nil when neither parses.
-func readable(doc []byte) *yaml.Node {
-	root, problem := parse(doc)
-	if root != nil {
-		return root
+// readablePart returns the document's root node or, when it does not parse, the root of the most of it that does from the
+// lines up to where its problem starts: its first n lines, or its first n-1, since the parser names the line of the problem
+// or the line before it. For a repeated key, the first n lines end in the key, which repeats again, and the first n-1 are
+// read. It returns nil when the reader refused the document, or when neither parses.
+func (d parsedDocument) readablePart() *yaml.Node {
+	if d.root != nil || d.Err != nil {
+		return d.root
 	}
-	n := problem.start
+	n := d.problem.start
 	for _, lines := range []int{n, n - 1} {
 		if lines < 1 {
 			break
 		}
-		if root, _ := parse(firstLines(doc, lines)); root != nil {
+		if root, _ := parse(firstLines(d.Data, lines)); root != nil {
 			return root
 		}
 	}

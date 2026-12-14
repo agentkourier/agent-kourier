@@ -1,0 +1,325 @@
+package authoring
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/agentkourier/agent-kourier/examples/recipes"
+	"github.com/agentkourier/agent-kourier/internal/broker/tryout"
+	"github.com/agentkourier/agent-kourier/internal/config"
+)
+
+// textOf returns the text of the file name in st.
+func textOf(t *testing.T, st *State, name string) string {
+	t.Helper()
+	for _, f := range st.Files {
+		if f.Name == name {
+			return f.Text
+		}
+	}
+	t.Fatalf("no file %s in %+v", name, st.Files)
+	return ""
+}
+
+// A change against an older revision is ErrStale and changes nothing; each change advances the revision.
+func TestApplyRefusesAStaleRevision(t *testing.T) {
+	s := newSession(t, recipeFiles(t, "webhook-github"))
+	before := stateOf(t, s, "", "")
+	rev, err := s.Apply(t.Context(), 1, Change{ReplaceFile: &ReplaceFile{Name: "binding.yaml", Text: "# one\n"}})
+	if err != nil || rev != 2 {
+		t.Fatalf("Apply at revision 1 = %d, %v", rev, err)
+	}
+	if _, err := s.Apply(t.Context(), 1, Change{ReplaceFile: &ReplaceFile{Name: "binding.yaml", Text: "# two\n"}}); !errors.Is(err, ErrStale) {
+		t.Errorf("Apply at revision 1 again = %v; want ErrStale", err)
+	}
+	st := stateOf(t, s, "", "")
+	if st.Revision != 2 || textOf(t, st, "binding.yaml") != "# one\n" {
+		t.Errorf("revision %d, binding.yaml %q; want the first change only", st.Revision, textOf(t, st, "binding.yaml"))
+	}
+	if textOf(t, before, "binding.yaml") == "# one\n" {
+		t.Error("a State given before the change sees it")
+	}
+}
+
+// A recipe starts only an empty set; its files become the set, none of them on disk.
+func TestUseRecipe(t *testing.T) {
+	s := newSession(t, nil)
+	st := stateOf(t, s, "", "")
+	if !st.Empty || st.Dirty || len(st.Objects) != 0 || len(st.Problems) != 0 || st.Blocked || len(st.Recipes) != len(recipes.All()) {
+		t.Fatalf("an empty set: %+v", st)
+	}
+	if _, err := s.Apply(t.Context(), 1, Change{UseRecipe: "nope"}); !errors.Is(err, ErrRefused) {
+		t.Errorf("UseRecipe of no recipe = %v; want ErrRefused", err)
+	}
+	if _, err := s.Apply(t.Context(), 1, Change{UseRecipe: "webhook-github"}); err != nil {
+		t.Fatal(err)
+	}
+	st = stateOf(t, s, githubBindingID, "")
+	if st.Empty || !st.Dirty || st.Recipes != nil || len(st.Files) != 3 || st.Counts.EventsExpected != 3 || st.Counts.EventsMissed != 0 {
+		t.Errorf("after UseRecipe: %+v", st)
+	}
+	for _, f := range st.Files {
+		if !f.Changed {
+			t.Errorf("file %s of a recipe is not changed: the directory does not have it", f.Name)
+		}
+	}
+	if _, err := s.Apply(t.Context(), 2, Change{UseRecipe: "sre-triage"}); !errors.Is(err, ErrRefused) {
+		t.Errorf("UseRecipe on a set that is not empty = %v; want ErrRefused", err)
+	}
+	if st := stateOf(t, s, "", ""); st.Revision != 2 || len(st.Files) != 3 || !strings.Contains(textOf(t, st, "binding.yaml"), "github-reviews") {
+		t.Errorf("a refused recipe changed the set: %+v", st.Files)
+	}
+}
+
+// A change that is not exactly one change, or replaces a file the set does not have, is refused.
+func TestApplyRefusesAChangeItCannotMake(t *testing.T) {
+	s := newSession(t, recipeFiles(t, "webhook-github"))
+	for name, c := range map[string]Change{
+		"none":          {},
+		"two":           {ReplaceFile: &ReplaceFile{Name: "binding.yaml"}, UseRecipe: "webhook-github"},
+		"no such file":  {ReplaceFile: &ReplaceFile{Name: "other.yaml", Text: "# x\n"}},
+		"cancelled ctx": {ReplaceFile: &ReplaceFile{Name: "binding.yaml", Text: "# x\n"}},
+	} {
+		ctx := t.Context()
+		want := ErrRefused
+		if name == "cancelled ctx" {
+			c2, cancel := context.WithCancel(ctx)
+			cancel()
+			ctx, want = c2, context.Canceled
+		}
+		if _, err := s.Apply(ctx, 1, c); !errors.Is(err, want) {
+			t.Errorf("%s: Apply = %v; want %v", name, err, want)
+		}
+	}
+	if st := stateOf(t, s, "", ""); st.Revision != 1 || st.Dirty {
+		t.Errorf("a refused change changed the set: revision %d, dirty %v", st.Revision, st.Dirty)
+	}
+}
+
+// A set past the engine's bounds on config files is refused, by New and by a change, with the engine's own constants.
+func TestTheEngineBoundsTheSet(t *testing.T) {
+	files := recipeFiles(t, "webhook-github")
+	s := newSession(t, files)
+	room := tryout.MaxConfigBytes
+	for _, f := range files {
+		room -= len(f.Data)
+	}
+	room += len(files[0].Data) // the file replaced
+	fits := "#" + strings.Repeat("x", room-2) + "\n"
+	rev, err := s.Apply(t.Context(), 1, Change{ReplaceFile: &ReplaceFile{Name: files[0].Name, Text: fits}})
+	if err != nil {
+		t.Fatalf("a set of tryout.MaxConfigBytes is refused: %v", err)
+	}
+	_, err = s.Apply(t.Context(), rev, Change{ReplaceFile: &ReplaceFile{Name: files[0].Name, Text: fits + "x"}})
+	if !errors.Is(err, ErrRefused) {
+		t.Errorf("a set one byte past tryout.MaxConfigBytes: %v; want ErrRefused", err)
+	}
+	if st := stateOf(t, s, "", ""); st.Revision != rev || len(textOf(t, st, files[0].Name)) != len(fits) {
+		t.Error("a refused change changed the set")
+	}
+
+	many := make([]config.File, tryout.MaxConfigFiles+1)
+	for i := range many {
+		many[i] = config.File{Name: fmt.Sprintf("f%03d.yaml", i)}
+	}
+	if _, err := New(many[:tryout.MaxConfigFiles], Options{}); err != nil {
+		t.Errorf("New of tryout.MaxConfigFiles files: %v", err)
+	}
+	if _, err := New(many, Options{}); !errors.Is(err, ErrRefused) {
+		t.Errorf("New of one file past tryout.MaxConfigFiles: %v; want ErrRefused", err)
+	}
+	if _, err := New([]config.File{{Name: "a.yaml"}, {Name: "a.yaml"}}, Options{}); !errors.Is(err, ErrRefused) {
+		t.Errorf("New of a name given twice: %v; want ErrRefused", err)
+	}
+}
+
+// New keeps its own copy of the files, sorted by name, and the hash of each as read: a file is changed once its text differs.
+func TestNewKeepsTheFilesAsRead(t *testing.T) {
+	files := []config.File{{Name: "b.yaml", Data: []byte("# b\n")}, {Name: "a.yaml", Data: []byte("# a\n")}}
+	s, err := New(files, Options{AgentCheck: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	files[0].Data[2] = 'x'
+	st := stateOf(t, s, "", "")
+	if st.Files[0].Name != "a.yaml" || st.Files[1].Text != "# b\n" || st.Dirty || !st.AgentCheck {
+		t.Errorf("files %+v, dirty %v, agent check %v", st.Files, st.Dirty, st.AgentCheck)
+	}
+	if _, err := s.Apply(t.Context(), 1, Change{ReplaceFile: &ReplaceFile{Name: "a.yaml", Text: "# a\n"}}); err != nil {
+		t.Fatal(err)
+	}
+	if st := stateOf(t, s, "", ""); st.Dirty {
+		t.Error("a file given back its own text is changed")
+	}
+	if _, err := s.Apply(t.Context(), 2, Change{ReplaceFile: &ReplaceFile{Name: "a.yaml", Text: "# A\n"}}); err != nil {
+		t.Fatal(err)
+	}
+	if st := stateOf(t, s, "", ""); !st.Dirty || !st.Files[0].Changed || st.Files[1].Changed {
+		t.Errorf("files %+v after a change of a.yaml", st.Files)
+	}
+}
+
+// waitFor waits until cond holds, and fails the test after a while.
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); !cond(); {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting until %s", what)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// inFlightNow is the session's check in flight.
+func (s *Session) inFlightNow() *inFlight {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.check
+}
+
+// A newer check cancels the one in flight with ErrSuperseded, and waits for it to stop: one check runs at a time. The older one
+// returns no state, and the newer one a whole one.
+func TestANewerCheckCancelsTheOlder(t *testing.T) {
+	s := newSession(t, recipeFiles(t, "webhook-github"))
+	first, done := s.begin(t.Context()) // a check in flight that has not stopped
+	held := s.inFlightNow()
+
+	type answer struct {
+		st  *State
+		err error
+	}
+	older, newer := make(chan answer, 1), make(chan answer, 1)
+	go func() {
+		st, err := s.State(t.Context(), githubBindingID, "")
+		older <- answer{st, err}
+	}()
+	waitFor(t, "the older check is in flight", func() bool { return s.inFlightNow() != held })
+	if !errors.Is(context.Cause(first), ErrSuperseded) {
+		t.Errorf("the first check's cause = %v; want ErrSuperseded", context.Cause(first))
+	}
+	olderCheck := s.inFlightNow()
+	go func() {
+		st, err := s.State(t.Context(), githubBindingID, "")
+		newer <- answer{st, err}
+	}()
+	waitFor(t, "the newer check is in flight", func() bool { return s.inFlightNow() != olderCheck })
+	select {
+	case a := <-older:
+		t.Fatalf("the older check ran while the first was in flight: %+v", a)
+	case a := <-newer:
+		t.Fatalf("the newer check ran while the first was in flight: %+v", a)
+	case <-time.After(20 * time.Millisecond):
+	}
+
+	done() // the first stops
+	if a := <-older; !errors.Is(a.err, ErrSuperseded) || a.st != nil {
+		t.Errorf("the older check = %+v, %v; want ErrSuperseded and no state", a.st, a.err)
+	}
+	a := <-newer
+	if a.err != nil || a.st.Counts.EventsExpected != 3 || len(a.st.Open.Events) == 0 {
+		t.Errorf("the newer check = %+v, %v; want a whole state", a.st, a.err)
+	}
+	if s.inFlightNow() != nil {
+		t.Error("a check is left in flight")
+	}
+}
+
+// A check whose context is cancelled returns the context's error.
+func TestACancelledCheck(t *testing.T) {
+	s := newSession(t, recipeFiles(t, "webhook-github"))
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if st, err := s.State(ctx, githubBindingID, ""); !errors.Is(err, context.Canceled) || st != nil {
+		t.Errorf("State of a cancelled context = %+v, %v", st, err)
+	}
+}
+
+// Changes and checks from many goroutines at once: each change is whole, and each state is of one revision, with that revision's
+// text. Run with -race.
+func TestConcurrentChangesAndChecks(t *testing.T) {
+	files := recipeFiles(t, "webhook-github")
+	s := newSession(t, files)
+	base := replace(t, files, "binding.yaml", "x", "x")
+	marked := func(rev int64) string { return fmt.Sprintf("# revision %d\n", rev) }
+	// holdsItsRevision says st's binding.yaml is the text the change to its revision wrote, or the recipe's at revision 1.
+	holdsItsRevision := func(st *State) bool {
+		for _, f := range st.Files {
+			if f.Name == "binding.yaml" {
+				return st.Revision == 1 && f.Text == base || f.Text == marked(st.Revision)+base
+			}
+		}
+		return false
+	}
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			for range 10 {
+				st, err := s.State(t.Context(), githubBindingID, "")
+				if err != nil {
+					if !errors.Is(err, ErrSuperseded) {
+						t.Errorf("State: %v", err)
+					}
+					continue
+				}
+				if !holdsItsRevision(st) {
+					t.Errorf("the state of revision %d holds another revision's text", st.Revision)
+				}
+				change := Change{ReplaceFile: &ReplaceFile{Name: "binding.yaml", Text: marked(st.Revision+1) + base}}
+				if _, err := s.Apply(t.Context(), st.Revision, change); err != nil && !errors.Is(err, ErrStale) {
+					t.Errorf("Apply: %v", err)
+				}
+			}
+		})
+	}
+	wg.Wait()
+	st := stateOf(t, s, githubBindingID, "")
+	if st.Revision < 2 || !holdsItsRevision(st) || st.Counts.EventsMissed != 0 || st.Blocked {
+		t.Errorf("the last state: revision %d, counts %+v, blocked %v", st.Revision, st.Counts, st.Blocked)
+	}
+}
+
+// A check that a newer one replaced gives no state, even when it had finished: its answer is dropped.
+func TestASupersededCheckGivesNoState(t *testing.T) {
+	ctx, cancel := context.WithCancelCause(t.Context())
+	whole := &State{Revision: 1}
+	if st, err := answer(ctx, whole, nil); st != whole || err != nil {
+		t.Errorf("answer of a check in flight = %v, %v; want its state", st, err)
+	}
+	cancel(ErrSuperseded)
+	if st, err := answer(ctx, whole, nil); st != nil || !errors.Is(err, ErrSuperseded) {
+		t.Errorf("answer of a finished check that a newer one replaced = %v, %v; want ErrSuperseded", st, err)
+	}
+	if st, err := answer(ctx, nil, context.Canceled); st != nil || !errors.Is(err, ErrSuperseded) {
+		t.Errorf("answer of a failed check that a newer one replaced = %v, %v; want ErrSuperseded", st, err)
+	}
+}
+
+// A State whose context is already done fails at once, and leaves the check in flight alone.
+func TestACancelledCheckLeavesTheOneInFlight(t *testing.T) {
+	s := newSession(t, recipeFiles(t, "webhook-github"))
+	inFlight, done := s.begin(t.Context())
+	defer done()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	answered := make(chan error, 1)
+	go func() {
+		_, err := s.State(ctx, githubBindingID, "")
+		answered <- err
+	}()
+	select {
+	case err := <-answered:
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("State = %v; want context.Canceled", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("State with a cancelled context waits for the check in flight")
+	}
+	if inFlight.Err() != nil {
+		t.Errorf("the check in flight was cancelled: %v", context.Cause(inFlight))
+	}
+}
