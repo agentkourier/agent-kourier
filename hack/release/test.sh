@@ -492,4 +492,237 @@ contains "pushed-missing-platform: names the platform" "has no linux/arm64 image
 run_pushed_case pushed-single 0 '{"os":"linux","architecture":"arm64","rootfs":{"diff_ids":["sha256:b1","sha256:b2"]}}' '["sha256:b1","sha256:b2"]'
 run_pushed_case pushed-single-other-platform 1 '{"os":"linux","architecture":"amd64","rootfs":{"diff_ids":["sha256:b1","sha256:b2"]}}' '["sha256:b1","sha256:b2"]'
 
+# run_binaries NAME [VAR=VALUE ...] -- ARG...: binaries.sh with the extra variables set and ARGs, building the stand-in
+# binary (testdata/hostbin) rather than the broker; its output goes to TMP/NAME.out. It returns the script's status.
+# run_check_binaries is the same for check-binaries.sh, which then expects the stand-in's package.
+run_binaries() {
+  local name=$1 status
+  shift
+  local vars=()
+  while [ "$1" != -- ]; do
+    vars+=("$1")
+    shift
+  done
+  shift
+  set +e
+  (cd "${TMP}" && env BINARIES_TEST_PACKAGE=./hack/release/testdata/hostbin ${vars[@]+"${vars[@]}"} "${HERE}/binaries.sh" "$@") \
+    >"${TMP}/${name}.out" 2>&1
+  status=$?
+  set -e
+  return "${status}"
+}
+HOSTBIN_PATH=github.com/agentkourier/agent-kourier/hack/release/testdata/hostbin
+run_check_binaries() {
+  local name=$1 status
+  shift
+  local vars=()
+  while [ "$1" != -- ]; do
+    vars+=("$1")
+    shift
+  done
+  shift
+  set +e
+  (cd "${TMP}" && env BINARIES_TEST_WANT_PATH="${HOSTBIN_PATH}" ${vars[@]+"${vars[@]}"} "${HERE}/check-binaries.sh" "$@") \
+    >"${TMP}/${name}.out" 2>&1
+  status=$?
+  set -e
+  return "${status}"
+}
+
+# sha256_check DIR: check DIR/checksums.txt from DIR, as the release's verification does.
+sha256_check() {
+  if command -v sha256sum >/dev/null; then
+    (cd "$1" && sha256sum -c checksums.txt)
+  else
+    (cd "$1" && shasum -a 256 -c checksums.txt)
+  fi
+}
+
+PLATFORMS="darwin_amd64 darwin_arm64 linux_amd64 linux_arm64"
+HOST_PLATFORM="$(go env GOHOSTOS)_$(go env GOHOSTARCH)"
+
+echo "== binaries.sh packs a binary for each host platform with the image's flags, whatever the environment says"
+# Every variable the script shuts out is set to something else: build tags in GOFLAGS and in a go env file, cgo on,
+# other microarchitecture levels, an experiment, FIPS mode, a toolchain that does not exist and a workspace file that
+# does not exist (either of the last two fails the build if it reaches go). The script must build as the Dockerfile
+# does all the same.
+printf 'GOFLAGS=-tags=testhooks\n' >"${TMP}/hostile.goenv"
+if run_binaries binaries GOFLAGS=-tags=testhooks GOENV="${TMP}/hostile.goenv" CGO_ENABLED=1 GOAMD64=v3 GOARM64=v9.0 \
+  GOEXPERIMENT=nosuchexperiment GOFIPS140=latest GOTOOLCHAIN=bogus GOWORK="${TMP}/no-such-dir/go.work" \
+  BINARIES_TEST_NOTICES="${TMP}/no-such-notices" -- v1.2.3 "${TMP}/binaries"; then
+  echo "ok: binaries: exit status"
+else
+  cat "${TMP}/binaries.out" >&2
+  echo "FAIL: binaries: binaries.sh failed" >&2
+  exit 1
+fi
+want_files="agent-kourier_v1.2.3_darwin_amd64.tar.gz
+agent-kourier_v1.2.3_darwin_arm64.tar.gz
+agent-kourier_v1.2.3_linux_amd64.tar.gz
+agent-kourier_v1.2.3_linux_arm64.tar.gz
+checksums.txt"
+check "binaries: four archives and the checksums, nothing else" "${want_files}" "$(ls -A "${TMP}/binaries" | LC_ALL=C sort)"
+check "binaries: a checksum line for each archive, and no other" 4 \
+  "$(grep -c -x -E '[0-9a-f]{64}  agent-kourier_v1\.2\.3_(darwin|linux)_(amd64|arm64)\.tar\.gz' "${TMP}/binaries/checksums.txt")"
+check "binaries: four lines in the checksums" 4 "$(wc -l <"${TMP}/binaries/checksums.txt" | tr -d ' ')"
+if sha256_check "${TMP}/binaries" >"${TMP}/binaries.sums" 2>&1; then
+  echo "ok: binaries: the checksums match the archives"
+else
+  cat "${TMP}/binaries.sums" >&2
+  echo "FAIL: binaries: the checksums do not match the archives" >&2
+  exit 1
+fi
+for p in ${PLATFORMS}; do
+  dir=${TMP}/binaries-${p}
+  mkdir "${dir}"
+  tar -xzf "${TMP}/binaries/agent-kourier_v1.2.3_${p}.tar.gz" -C "${dir}"
+  check "binaries: ${p}: the archive holds the binary and the licence" "$(printf 'LICENSE\nagent-kourier')" "$(ls -A "${dir}" | LC_ALL=C sort)"
+  check "binaries: ${p}: the licence is the repository's" 1 "$(cmp -s "${ROOT}/LICENSE" "${dir}/LICENSE" && echo 1 || echo 0)"
+  check "binaries: ${p}: the binary is executable" 1 "$([ -x "${dir}/agent-kourier" ] && echo 1 || echo 0)"
+  go version -m "${dir}/agent-kourier" >"${dir}.buildinfo"
+  for want in "-trimpath=true" "CGO_ENABLED=0" "GOOS=${p%_*}" "GOARCH=${p#*_}"; do
+    check "binaries: ${p}: built with ${want}" 1 "$(grep -c -x -F -- "$(printf '\tbuild\t%s' "${want}")" "${dir}.buildinfo")"
+  done
+  # The build information leaves -ldflags out under -trimpath, so the version is looked for in the binary itself: the
+  # stand-in holds no other copy of it.
+  check "binaries: ${p}: the version is linked in" 1 "$(LC_ALL=C grep -a -q -F -- v1.2.3 "${dir}/agent-kourier" && echo 1 || echo 0)"
+  case "${p}" in
+    *_amd64) level="GOAMD64=v1" ;;
+    *_arm64) level="GOARM64=v8.0" ;;
+  esac
+  check "binaries: ${p}: built for ${level}, the default" 1 "$(grep -c -x -F -- "$(printf '\tbuild\t%s' "${level}")" "${dir}.buildinfo")"
+  check "binaries: ${p}: built with no tags" 0 "$(grep -c -F -- "-tags" "${dir}.buildinfo" || true)"
+  check "binaries: ${p}: built with no experiment" 0 "$(grep -c -F -- "GOEXPERIMENT" "${dir}.buildinfo" || true)"
+  check "binaries: ${p}: built with no FIPS mode" 0 "$(grep -c -F -- "GOFIPS140" "${dir}.buildinfo" || true)"
+done
+case " ${PLATFORMS} " in
+  *" ${HOST_PLATFORM} "*)
+    check "binaries: the host's binary (${HOST_PLATFORM}) prints the version" v1.2.3 \
+      "$("${TMP}/binaries-${HOST_PLATFORM}/agent-kourier" --version)"
+    ;;
+  *) echo "ok: binaries: no archive for the host (${HOST_PLATFORM}), so none is run" ;;
+esac
+
+echo "== check-binaries.sh passes the archives binaries.sh wrote, whatever the environment says"
+if run_check_binaries check-ok GOFLAGS=-tags=testhooks GOENV="${TMP}/hostile.goenv" GOTOOLCHAIN=bogus \
+  GOWORK="${TMP}/no-such-dir/go.work" -- v1.2.3 "${TMP}/binaries"; then
+  echo "ok: check-ok: exit status"
+else
+  cat "${TMP}/check-ok.out" >&2
+  echo "FAIL: check-ok: check-binaries.sh refused the archives binaries.sh wrote" >&2
+  exit 1
+fi
+check "check-ok: an ok line for each archive" 4 "$(grep -c '^ok: agent-kourier_v1\.2\.3_' "${TMP}/check-ok.out")"
+
+# check_binaries_refuses NAME WANT DIR [VAR=VALUE ...]: check-binaries.sh refuses the archives of v1.2.3 in DIR, saying
+# WANT.
+check_binaries_refuses() {
+  local name=$1 want=$2 dir=$3
+  shift 3
+  if run_check_binaries "${name}" "$@" -- v1.2.3 "${dir}"; then
+    echo "FAIL: ${name}: check-binaries.sh passed" >&2
+    exit 1
+  fi
+  contains "${name}: says why" "${want}" "${TMP}/${name}.out"
+  contains "${name}: refuses the set" "are not the ones to ship" "${TMP}/${name}.out"
+}
+
+# copy_binaries NAME: a copy of the archives binaries.sh wrote, in TMP/NAME, for a case to change.
+copy_binaries() {
+  rm -rf "${TMP:?}/$1"
+  cp -R "${TMP}/binaries" "${TMP}/$1"
+}
+
+# pack_hostbin DIR PLATFORM [GO BUILD FLAG...]: replace PLATFORM's archive in DIR with one of the stand-in built for it
+# with the flags, as binaries.sh builds it otherwise.
+pack_hostbin() {
+  local dir=$1 p=$2 stage
+  shift 2
+  stage=${TMP}/stage-${p}
+  rm -rf "${stage}"
+  mkdir "${stage}"
+  (cd "${ROOT}" && env GOFLAGS= GOENV=off CGO_ENABLED=0 GOOS="${p%_*}" GOARCH="${p#*_}" \
+    go build -trimpath "$@" -o "${stage}/agent-kourier" ./hack/release/testdata/hostbin)
+  tar -C "${stage}" -czf "${dir}/agent-kourier_v1.2.3_${p}.tar.gz" agent-kourier
+}
+
+echo "== check-binaries.sh refuses a binary of another package, so a stand-in never ships"
+check_binaries_refuses check-other-package "its build information has no line 'path	github.com/agentkourier/agent-kourier/cmd/agent-kourier'" \
+  "${TMP}/binaries" BINARIES_TEST_WANT_PATH=github.com/agentkourier/agent-kourier/cmd/agent-kourier
+
+echo "== check-binaries.sh refuses a binary built with a build tag"
+copy_binaries check-tags
+pack_hostbin "${TMP}/check-tags" linux_amd64 -tags testhooks
+check_binaries_refuses check-tags "agent-kourier_v1.2.3_linux_amd64.tar.gz: built with -tags=testhooks" "${TMP}/check-tags"
+
+echo "== check-binaries.sh refuses a binary built without -trimpath, at another level or in FIPS mode"
+copy_binaries check-flags
+(cd "${ROOT}" && env GOFLAGS= GOENV=off CGO_ENABLED=0 GOOS=linux GOARCH=arm64 \
+  go build -o "${TMP}/stage-untrimmed" ./hack/release/testdata/hostbin)
+mkdir -p "${TMP}/stage-untrimmed.d"
+mv "${TMP}/stage-untrimmed" "${TMP}/stage-untrimmed.d/agent-kourier"
+tar -C "${TMP}/stage-untrimmed.d" -czf "${TMP}/check-flags/agent-kourier_v1.2.3_linux_arm64.tar.gz" agent-kourier
+check_binaries_refuses check-flags "agent-kourier_v1.2.3_linux_arm64.tar.gz: its build information has no line 'build	-trimpath=true'" \
+  "${TMP}/check-flags"
+copy_binaries check-level
+GOAMD64=v3 pack_hostbin "${TMP}/check-level" darwin_amd64
+check_binaries_refuses check-level "agent-kourier_v1.2.3_darwin_amd64.tar.gz: its build information has no line 'build	GOAMD64=v1'" \
+  "${TMP}/check-level"
+copy_binaries check-fips
+GOFIPS140=latest pack_hostbin "${TMP}/check-fips" darwin_arm64
+check_binaries_refuses check-fips "agent-kourier_v1.2.3_darwin_arm64.tar.gz: built with GOFIPS140=latest" "${TMP}/check-fips"
+
+echo "== check-binaries.sh refuses a binary of another platform than its archive names"
+copy_binaries check-platform
+cp "${TMP}/binaries/agent-kourier_v1.2.3_darwin_amd64.tar.gz" "${TMP}/check-platform/agent-kourier_v1.2.3_linux_amd64.tar.gz"
+check_binaries_refuses check-platform "agent-kourier_v1.2.3_linux_amd64.tar.gz: its build information has no line 'build	GOOS=linux'" \
+  "${TMP}/check-platform"
+
+echo "== check-binaries.sh refuses a missing archive and an archive without the binary"
+copy_binaries check-missing
+rm "${TMP}/check-missing/agent-kourier_v1.2.3_darwin_arm64.tar.gz"
+check_binaries_refuses check-missing "agent-kourier_v1.2.3_darwin_arm64.tar.gz: missing from" "${TMP}/check-missing"
+copy_binaries check-empty
+tar -C "${ROOT}" -czf "${TMP}/check-empty/agent-kourier_v1.2.3_linux_arm64.tar.gz" LICENSE
+check_binaries_refuses check-empty "agent-kourier_v1.2.3_linux_arm64.tar.gz: holds no agent-kourier" "${TMP}/check-empty"
+
+echo "== binaries.sh packs the third-party notices when the file exists"
+printf 'notices\n' >"${TMP}/notices.md"
+if ! run_binaries notices BINARIES_TEST_NOTICES="${TMP}/notices.md" -- v1.2.3-rc.1 "${TMP}/notices"; then
+  cat "${TMP}/notices.out" >&2
+  echo "FAIL: notices: binaries.sh failed" >&2
+  exit 1
+fi
+for p in ${PLATFORMS}; do
+  dir=${TMP}/notices-${p}
+  mkdir "${dir}"
+  tar -xzf "${TMP}/notices/agent-kourier_v1.2.3-rc.1_${p}.tar.gz" -C "${dir}"
+  check "notices: ${p}: the archive holds the notices too" "$(printf 'LICENSE\nTHIRD_PARTY_NOTICES.md\nagent-kourier')" \
+    "$(ls -A "${dir}" | LC_ALL=C sort)"
+  check "notices: ${p}: the notices are the file's" 1 "$(cmp -s "${TMP}/notices.md" "${dir}/THIRD_PARTY_NOTICES.md" && echo 1 || echo 0)"
+done
+
+echo "== binaries.sh refuses a bad version, a missing argument and an output directory that holds anything"
+for bad in "1.2.3" "v1.2" "v1.2.3/x"; do
+  if run_binaries bad-version -- "${bad}" "${TMP}/bad-version"; then
+    echo "FAIL: bad-version: binaries.sh accepted ${bad}" >&2
+    exit 1
+  fi
+  contains "bad-version: refuses ${bad}" "VERSION must be a version tag such as v1.2.3 (got '${bad}')" "${TMP}/bad-version.out"
+  check "bad-version: ${bad} writes nothing" 0 "$([ -e "${TMP}/bad-version" ] && echo 1 || echo 0)"
+done
+if run_binaries no-out -- v1.2.3; then
+  echo "FAIL: no-out: binaries.sh succeeded with no output directory" >&2
+  exit 1
+fi
+contains "no-out: says how to run it" "usage: binaries.sh VERSION OUT" "${TMP}/no-out.out"
+mkdir "${TMP}/full"
+printf 'old\n' >"${TMP}/full/checksums.txt"
+if run_binaries full -- v1.2.3 "${TMP}/full"; then
+  echo "FAIL: full: binaries.sh wrote into a directory that holds a file" >&2
+  exit 1
+fi
+contains "full: names the directory" "${TMP}/full is not empty" "${TMP}/full.out"
+check "full: the directory is as it was" "checksums.txt old" "$(ls -A "${TMP}/full") $(cat "${TMP}/full/checksums.txt")"
+
 echo "all passed"

@@ -24,9 +24,9 @@ FILE=${ADDONS_FILE:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/addons.txt}
 # and test-*, and govulncheck-*, are taken as families: the test jobs' caches are go-test-<leg>- and
 # go-test-testhooks-<leg>-, and govulncheck's are go-govulncheck-<module>-, which an add-on's cache, go-<name>-, would
 # match.
-TAKEN='addon addons analyze build cache-prune chart codeql-go crd-corpus deploy-preview deploy-production docs
-docs-agent docs-build echo-agent gate gitleaks govulncheck image label links lint prompt-agent publish
-released-image-rescan root secrets sign verify'
+TAKEN='addon addons analyze assets binaries binary-versions build cache-prune chart codeql-go crd-corpus deploy-preview
+deploy-production docs docs-agent docs-build echo-agent gate gitleaks govulncheck image label links lint prompt-agent
+publish released-image-rescan root secrets sign verify'
 
 awk -v file="${FILE}" -v taken="${TAKEN//$'\n'/ }" '
   function refuse(msg) { printf "addons.sh: %s line %d: %s\n", file, FNR, msg >"/dev/stderr"; bad = 1 }
