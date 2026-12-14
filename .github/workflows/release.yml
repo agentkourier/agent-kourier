@@ -3,8 +3,11 @@
 # agent images (prompt-agent, echo-agent) and the add-ons' images (each of hack/addons.txt) the same way, scans every
 # platform image before the first push, pushes them to GHCR with the workflow's own token, attaches SBOM and provenance
 # attestations, packages the Helm chart with Agent Kourier's digest as its default image (and each add-on's as the
-# add-on's) and pushes it, and then signs and verifies every digest with cosign keyless. Only the verified artifacts get
-# a GitHub Release.
+# add-on's) and pushes it, and then signs and verifies every digest with cosign keyless. Beside the images it builds the
+# host binaries, Agent Kourier's binary for macOS and Linux on amd64 and arm64 (hack/release/binaries.sh), signs their
+# checksum file the same way, runs each binary on a runner of its platform, which must print the tag, and attaches the
+# archives, the checksums and their signature to the GitHub Release once it exists. Only the verified artifacts get a
+# GitHub Release.
 # The build, the checks and the pushes are hack/release/release.sh, the script `make release-image` runs, so a
 # human builds the same artifacts. RELEASING.md describes the whole path and the repository settings that
 # decide who can start it.
@@ -157,10 +160,40 @@ jobs:
             echo "Pin the digests in manifests. RELEASING.md says how to verify them."
           } >>"${GITHUB_STEP_SUMMARY}"
 
-  # Signing is its own job so that nothing else in the workflow holds id-token: write: this job runs no
-  # repository code and one action, and takes the digests the build job reported.
+  # The host binaries: the image's binary built for each host platform with the image's flags, packed with the licence,
+  # and a checksum file of the archives, passed to sign, verify, binary-versions and assets as the artifact binaries.
+  # It needs Go only. Like the rest of this workflow it restores no cache (.github/zizmor.yml says why), so each
+  # platform compiles from cold.
+  binaries:
+    needs: gate
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    permissions:
+      contents: read # checkout
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build and pack the host binaries
+        env:
+          VERSION: ${{ github.ref_name }}
+        run: hack/release/binaries.sh "${VERSION}" "${RUNNER_TEMP}/binaries"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: binaries
+          path: ${{ runner.temp }}/binaries
+          if-no-files-found: error
+
+  # Signing is its own job so that nothing else in the workflow holds id-token: write: this job runs no repository
+  # code, only the action that installs cosign and the two that pass artifacts, and takes the digests the build job
+  # reported and the checksum file of the binaries job, which it signs as data and does not run.
   sign:
-    needs: build
+    needs: [build, binaries]
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
@@ -193,15 +226,34 @@ jobs:
           for ref in "${refs[@]}"; do
             cosign sign --yes "${ref}"
           done
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: binaries
+          path: ${{ runner.temp }}/binaries
+      # The bundle holds the signature, the short-lived certificate and the transparency log's entry, for cosign
+      # verify-blob.
+      - name: Sign the host binaries' checksums
+        run: |
+          cd "${RUNNER_TEMP}/binaries"
+          cosign sign-blob --yes --bundle checksums.txt.sigstore.json checksums.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: binaries-signature
+          path: ${{ runner.temp }}/binaries/checksums.txt.sigstore.json
+          if-no-files-found: error
 
   # Verification is separate from signing so a successful sign step cannot by itself publish a release. The
   # identity is the exact tagged workflow, not a repository-wide or branch-wide identity.
   verify:
-    needs: [build, sign]
+    needs: [build, binaries, sign]
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
       packages: read # read the signatures from GHCR
+    # One issuer and one identity for the images, the chart and the binaries' checksums.
+    env:
+      ISSUER: https://token.actions.githubusercontent.com
+      IDENTITY: https://github.com/agentkourier/agent-kourier/.github/workflows/release.yml@refs/tags/${{ github.ref_name }}
     steps:
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
@@ -215,8 +267,6 @@ jobs:
           ECHO_AGENT_REF: ${{ needs.build.outputs.echo-agent }}
           ADDON_REFS: ${{ needs.build.outputs.addons }}
           CHART_REF: ${{ needs.build.outputs.chart }}
-          ISSUER: https://token.actions.githubusercontent.com
-          IDENTITY: https://github.com/agentkourier/agent-kourier/.github/workflows/release.yml@refs/tags/${{ github.ref_name }}
         run: |
           # ADDON_REFS is the build's object of each add-on's name to its image's reference by digest, each a whole
           # value with no space or newline; one that holds none, or any other value, stops the job.
@@ -233,11 +283,74 @@ jobs:
               --certificate-oidc-issuer "${ISSUER}" \
               --certificate-identity "${IDENTITY}"
           done
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: binaries
+          path: ${{ runner.temp }}/binaries
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: binaries-signature
+          path: ${{ runner.temp }}/binaries
+      # checksums.txt must name the four archives and nothing else, its signature must be this workflow's at this tag,
+      # and each archive must match its line.
+      - name: Verify the host binaries' checksums and their signature
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          cd "${RUNNER_TEMP}/binaries"
+          want=$(for p in darwin_amd64 darwin_arm64 linux_amd64 linux_arm64; do echo "agent-kourier_${TAG}_${p}.tar.gz"; done)
+          got=$(awk '{print $2}' checksums.txt)
+          [ "${got}" = "${want}" ] ||
+            { printf 'error: checksums.txt names [%s], want the four archives [%s]\n' "${got}" "${want}" >&2; exit 1; }
+          cosign verify-blob checksums.txt --bundle checksums.txt.sigstore.json \
+            --certificate-oidc-issuer "${ISSUER}" \
+            --certificate-identity "${IDENTITY}"
+          sha256sum -c checksums.txt
 
-  # No checkout is intentional: this job only publishes the already verified digests and generated notes. It
-  # has the only contents:write permission in the workflow; it has no registry or signing permission.
+  # Each host binary run on a runner of its own platform, by the labels GitHub documents for a public repository's
+  # standard runners: it must print the tag and exit 0. A binary that prints anything else fails the release before
+  # publish. No checkout: it runs only the binary it downloads.
+  binary-versions:
+    needs: binaries
+    name: binary-version (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: darwin_amd64
+            runner: macos-26-intel
+          - platform: darwin_arm64
+            runner: macos-26
+          - platform: linux_amd64
+            runner: ubuntu-26.04
+          - platform: linux_arm64
+            runner: ubuntu-26.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    permissions: {} # the artifact actions use the run's own token
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: binaries
+          path: ${{ runner.temp }}/binaries
+      - name: Run the binary's --version
+        env:
+          TAG: ${{ github.ref_name }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          dir="${RUNNER_TEMP}/binary"
+          mkdir -p "${dir}"
+          tar -xzf "${RUNNER_TEMP}/binaries/agent-kourier_${TAG}_${PLATFORM}.tar.gz" -C "${dir}" agent-kourier
+          got=$("${dir}/agent-kourier" --version)
+          [ "${got}" = "${TAG}" ] ||
+            { printf 'error: the %s binary prints [%s], want the tag [%s]\n' "${PLATFORM}" "${got}" "${TAG}" >&2; exit 1; }
+          echo "the ${PLATFORM} binary prints ${got}"
+
+  # No checkout is intentional: this job only publishes the already verified digests and generated notes. It and
+  # assets, which runs after it, are the only jobs with contents:write; neither has a registry or signing permission.
+  # It waits for the binaries' checks too, so a release whose binaries fail publishes nothing.
   publish:
-    needs: [build, verify]
+    needs: [build, verify, binary-versions]
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
@@ -319,11 +432,66 @@ jobs:
           gh api --method POST "repos/${REPOSITORY}/releases" --input "${payload}" >/dev/null
           echo "created release ${TAG} with verified image and chart digests"
 
+  # The host binaries, their checksums and the checksums' signature, attached to the Release publish created. It is a
+  # job of its own so that publish keeps the one job of creating the Release. The Release is public without them for
+  # the minute between the two: the repository leaves release immutability off, so assets can be added after
+  # publication; turning it on would mean attaching them before. Run again, it attaches only the files the Release
+  # lacks, and only when the checksums.txt attached is this run's; it attaches checksums.txt first, so no archive is
+  # attached without the checksums that name it. No checkout.
+  assets:
+    needs: [publish, verify, binary-versions]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: write # attach files to the GitHub Release
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPOSITORY: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: binaries
+          path: ${{ runner.temp }}/binaries
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: binaries-signature
+          path: ${{ runner.temp }}/binaries
+      - name: Attach the host binaries to the Release
+        run: |
+          cd "${RUNNER_TEMP}/binaries"
+          files=(checksums.txt checksums.txt.sigstore.json)
+          for p in darwin_amd64 darwin_arm64 linux_amd64 linux_arm64; do files+=("agent-kourier_${TAG}_${p}.tar.gz"); done
+          for f in "${files[@]}"; do
+            [ -f "${f}" ] || { echo "error: ${f} is missing" >&2; exit 1; }
+          done
+          attached=$(gh release view "${TAG}" --repo "${REPOSITORY}" --json assets --jq '.assets[].name')
+          if grep -F -x -q checksums.txt <<<"${attached}"; then
+            gh release download "${TAG}" --repo "${REPOSITORY}" --pattern checksums.txt --output "${RUNNER_TEMP}/attached-checksums.txt"
+            cmp -s checksums.txt "${RUNNER_TEMP}/attached-checksums.txt" ||
+              { echo "error: release ${TAG} has a checksums.txt of other binaries; leaving its files unchanged" >&2; exit 1; }
+          else
+            for f in "${files[@]}"; do
+              if grep -F -x -q "${f}" <<<"${attached}"; then
+                echo "error: release ${TAG} has ${f} but no checksums.txt; leaving its files unchanged" >&2
+                exit 1
+              fi
+            done
+          fi
+          for f in "${files[@]}"; do
+            if grep -F -x -q "${f}" <<<"${attached}"; then
+              echo "${f} is attached already"
+            else
+              gh release upload "${TAG}" --repo "${REPOSITORY}" "${f}"
+            fi
+          done
+
   # The documentation site publishes every final tag of the release lines in hack/docs/versions.yaml, so a final
   # release changes it, but a tag push does not run docs.yml, which deploys only from main. This starts it there once
-  # the release exists. A prerelease is never published on the site. No checkout: it only asks the Actions API.
+  # the release exists with its files. A prerelease is never published on the site. No checkout: it only asks the
+  # Actions API.
   docs:
-    needs: publish
+    needs: assets
     if: ${{ !contains(github.ref_name, '-') }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
