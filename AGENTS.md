@@ -32,6 +32,7 @@ internal/chat/teams     Microsoft Teams adapter (http mode): Bot Framework token
 internal/chat/lanes     the per-channel lanes in which the Slack and Teams adapters hold what they took on, and their bounds; it reports a shed, and what a shed means stays in each adapter (a leaf: imports nothing of the module)
 internal/trigger        message intake: chat.triggers matched (spec 8.2), trigger threads and limits, bot mentions, Submit to the session manager, the dry run's Replay
 internal/samples        the inputs built into agent-kourier try (embedded message cases and webhook bodies, and their index) and the message case format
+internal/authoring      the local authoring page's editing and checking, with no HTTP: the objects of its config files and the line of a path in their YAML
 internal/store          SQLite and Postgres persistence, leader fencing
 internal/outbox         durable outbound posting (the versioned neutral message)
 internal/queue          durable work queue worker
