@@ -169,6 +169,12 @@ func TestOnStartRefusesAWebhookTemplateThatReadsAnInvalidField(t *testing.T) {
 // database of the test's, in which hooksRepo is bound to startBinding with one webhookEvent trigger of the limits given.
 func webhookWorld(t *testing.T, s *starter, limits v1alpha1.TriggerLimits) *trigger.Intake {
 	t.Helper()
+	return webhookWorldOn(t, s, limits, sqlitetest.Open(t))
+}
+
+// webhookWorldOn is webhookWorld over the store st, whose starts are submitted to what the starter submits them to.
+func webhookWorldOn(t *testing.T, s *starter, limits v1alpha1.TriggerLimits, st store.Store) *trigger.Intake {
+	t.Helper()
 	meta := func(ns, name string) metav1.ObjectMeta { return metav1.ObjectMeta{Namespace: ns, Name: name} }
 	conn := v1alpha1.ChatConnection{ObjectMeta: meta("agent-kourier-system", "hooks"), Spec: webhookConnectionSpec()}
 	conn.Spec.AllowedNamespaces = []string{"sre"}
@@ -195,10 +201,9 @@ func webhookWorld(t *testing.T, s *starter, limits v1alpha1.TriggerLimits) *trig
 	if err != nil {
 		t.Fatal(err)
 	}
-	st := sqlitetest.Open(t)
 	cfg, err := newIntakeConfig(intakeParts{
 		conn: v1alpha1.ObjectRef{Namespace: "agent-kourier-system", Name: "hooks"}, snapshot: func() *config.Snapshot { return snap },
-		submitter: s.sub, interactions: func(context.Context, chat.Interaction) error { return nil }, notice: s.notes.take,
+		submitter: s.submit, interactions: func(context.Context, chat.Interaction) error { return nil }, notice: s.notes.take,
 		decidePress: func(context.Context, chat.Interaction) (chat.PressOutcome, error) { return chat.PressOutcome{}, nil }, starter: s.triggerStarter,
 		threads: st, runs: st, replies: st, log: s.log,
 	})

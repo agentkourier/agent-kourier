@@ -215,6 +215,8 @@ func NoticeText(kind session.NoticeKind) (string, bool) {
 	switch kind {
 	case session.NoticeRetrying:
 		return "I can't reach the agent right now, and I'm trying again.", true
+	case session.NoticeRetryingAfterError:
+		return "The agent answered with an error, and I'm trying again.", true
 	case session.NoticeStillBusy:
 		return "The agent is still busy with an earlier task, so this message is waiting. I'll keep trying.", true
 	case session.NoticeNotReady:
