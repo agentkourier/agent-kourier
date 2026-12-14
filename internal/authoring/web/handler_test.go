@@ -21,6 +21,7 @@ import (
 
 	"github.com/agentkourier/agent-kourier/examples/recipes"
 	"github.com/agentkourier/agent-kourier/internal/authoring"
+	"github.com/agentkourier/agent-kourier/internal/config"
 )
 
 var update = flag.Bool("update", false, "rewrite the golden states under testdata")
@@ -45,7 +46,11 @@ type fakeSession struct {
 	applyErr error
 	eventErr error
 	event    authoring.Event
-	calls    int
+	// preview, written and saveErr are the answers of Preview and Save; saveErr is the error of both.
+	preview *authoring.Preview
+	written []string
+	saveErr error
+	calls   int
 }
 
 func (f *fakeSession) Apply(_ context.Context, _ int64, _ authoring.Change) (int64, error) {
@@ -71,6 +76,29 @@ func (f *fakeSession) State(_ context.Context, _, _ string) (*authoring.State, e
 		return nil, f.stateErr
 	}
 	return f.state, nil
+}
+
+func (f *fakeSession) Preview(_ context.Context, _ int64) (*authoring.Preview, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls++
+	if f.saveErr != nil {
+		return nil, f.saveErr
+	}
+	if f.preview == nil {
+		return &authoring.Preview{Files: []authoring.FileDiff{}, Warnings: []string{}}, nil
+	}
+	return f.preview, nil
+}
+
+func (f *fakeSession) Save(_ context.Context, _ int64) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls++
+	if f.saveErr != nil {
+		return nil, f.saveErr
+	}
+	return append([]string{}, f.written...), nil
 }
 
 // newHandler returns the handler of s on testPort with testToken.
@@ -164,6 +192,15 @@ func TestHeadersOnEveryResponse(t *testing.T) {
 		{"an event", &fakeSession{}, func() *http.Request {
 			return request(http.MethodPost, "/api/event", strings.NewReader(`{"kind": "webhook"}`))
 		}, http.StatusOK},
+		{"a preview", &fakeSession{}, func() *http.Request {
+			return request(http.MethodPost, "/api/save/preview", strings.NewReader(`{"revision": 1}`))
+		}, http.StatusOK},
+		{"a save", &fakeSession{}, func() *http.Request {
+			return request(http.MethodPost, "/api/save", strings.NewReader(`{"revision": 1}`))
+		}, http.StatusOK},
+		{"a save in conflict", &fakeSession{saveErr: &authoring.ConflictError{}}, func() *http.Request {
+			return request(http.MethodPost, "/api/save", strings.NewReader(`{"revision": 1}`))
+		}, http.StatusPreconditionFailed},
 		{"a foreign Host", &fakeSession{}, func() *http.Request {
 			r := request(http.MethodGet, "/", nil)
 			r.Host = "attacker.example"
@@ -305,6 +342,29 @@ func TestStrictJSON(t *testing.T) {
 	}
 }
 
+// The body of a preview and of a save is the revision alone.
+func TestStrictSaveJSON(t *testing.T) {
+	for _, tc := range []struct {
+		body string
+		ok   bool
+	}{
+		{`{"revision": 3}`, true},
+		{`{}`, true},
+		{`{"revision": 3, "open": ""}`, false},
+		{`{"revision": "3"}`, false},
+		{`{"revision": 3, "files": ["a.yaml"]}`, false},
+		{`[]`, false},
+	} {
+		for _, path := range []string{"/api/save/preview", "/api/save"} {
+			s := &fakeSession{}
+			w := serve(newHandler(t, s), request(http.MethodPost, path, strings.NewReader(tc.body)))
+			if got := w.Code == http.StatusOK; got != tc.ok || !tc.ok && s.calls != 0 {
+				t.Errorf("%s %q: %d %q, %d calls; want served %v", path, tc.body, w.Code, w.Body.String(), s.calls, tc.ok)
+			}
+		}
+	}
+}
+
 // The query of a state names the object open and the event chosen, each at most once, and nothing else; a change and an event take none.
 func TestQueries(t *testing.T) {
 	for _, tc := range []struct {
@@ -319,6 +379,8 @@ func TestQueries(t *testing.T) {
 		{http.MethodGet, "/api/state?t=" + testToken, http.StatusBadRequest},
 		{http.MethodPost, "/api/change?open=a", http.StatusBadRequest},
 		{http.MethodPost, "/api/event?x", http.StatusBadRequest},
+		{http.MethodPost, "/api/save/preview?revision=1", http.StatusBadRequest},
+		{http.MethodPost, "/api/save?x", http.StatusBadRequest},
 	} {
 		var body io.Reader
 		if tc.method == http.MethodPost {
@@ -565,6 +627,152 @@ func TestEditRequests(t *testing.T) {
 	}
 }
 
+// githubDirSession writes the webhook-github recipe into a directory of its own, and returns it with a session that read it from there.
+func githubDirSession(t *testing.T) (string, *authoring.Session) {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "kourier")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r, _ := recipes.Lookup("webhook-github")
+	for _, f := range r.Files {
+		if err := os.WriteFile(filepath.Join(dir, f.Name), f.Data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s, err := authoring.New(r.Files, authoring.Options{Dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir, s
+}
+
+// post sends body to path of h as the page does, and returns the answer.
+func post(h http.Handler, path, body string) *httptest.ResponseRecorder {
+	return serve(h, request(http.MethodPost, path, strings.NewReader(body)))
+}
+
+// jsonOf decodes the JSON answer w into v, and fails the test unless it has status.
+func jsonOf(t *testing.T, w *httptest.ResponseRecorder, status int, v any) {
+	t.Helper()
+	if w.Code != status || w.Header().Get("Content-Type") != "application/json; charset=utf-8" {
+		t.Fatalf("%d %s %q, want %d and JSON", w.Code, w.Header().Get("Content-Type"), w.Body.String(), status)
+	}
+	if err := kjsonStrict(w.Body.Bytes(), v); err != nil {
+		t.Fatalf("%v: %s", err, w.Body.String())
+	}
+}
+
+// kjsonStrict decodes data into v, refusing a field v does not have, so that a test sees the answer's whole shape.
+func kjsonStrict(data []byte, v any) error {
+	d := json.NewDecoder(bytes.NewReader(data))
+	d.DisallowUnknownFields()
+	return d.Decode(v)
+}
+
+// A preview answers the files that differ with their diffs and the warnings; a save answers the files written, 412 with the files that
+// changed on disk, 422 with the reason of a refusal, and either 409 with the current State for an old revision.
+func TestSave(t *testing.T) {
+	dir, s := githubDirSession(t)
+	h := newHandler(t, s)
+	before := stateOf(t, serve(h, request(http.MethodGet, "/api/state", nil)), http.StatusOK)
+	binding := before.Files[1]
+	text := strings.Replace(binding.Text, "'^created$'", "'^deleted$'", 1)
+	after := stateOf(t, post(h, "/api/change", fmt.Sprintf(`{"revision": %d, "open": "", "event": "", "change": {"replaceFile": {"name": %q, "text": %q}}}`,
+		before.Revision, binding.Name, text)), http.StatusOK)
+	revision := fmt.Sprintf(`{"revision": %d}`, after.Revision)
+
+	var preview struct {
+		Files    []map[string]any `json:"files"`
+		Warnings []string         `json:"warnings"`
+	}
+	jsonOf(t, post(h, "/api/save/preview", revision), http.StatusOK, &preview)
+	if len(preview.Files) != 1 || preview.Files[0]["name"] != "binding.yaml" || preview.Files[0]["new"] != false ||
+		preview.Files[0]["more"] != float64(0) || !strings.Contains(preview.Files[0]["diff"].(string), "+          action: '^deleted$'") ||
+		preview.Files[0]["conflict"] != "" || preview.Files[0]["tooLarge"] != false ||
+		preview.Files[0]["oldLines"] != preview.Files[0]["newLines"] || len(preview.Warnings) != 1 {
+		t.Errorf("the preview: %+v", preview)
+	}
+
+	stale := stateOf(t, post(h, "/api/save", fmt.Sprintf(`{"revision": %d}`, before.Revision)), http.StatusConflict)
+	if stale.Revision != after.Revision || !stale.Dirty {
+		t.Errorf("a save of an old revision: revision %d, dirty %v; want the current State", stale.Revision, stale.Dirty)
+	}
+	stateOf(t, post(h, "/api/save/preview", fmt.Sprintf(`{"revision": %d}`, before.Revision)), http.StatusConflict)
+
+	if err := os.WriteFile(filepath.Join(dir, "chatconnection.yaml"), []byte("# by hand\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	jsonOf(t, post(h, "/api/save/preview", revision), http.StatusOK, &preview)
+	if len(preview.Files) != 2 || preview.Files[1]["name"] != "chatconnection.yaml" || preview.Files[1]["conflict"] != authoring.ConflictChanged {
+		t.Errorf("the preview of a file changed on disk: %+v", preview.Files)
+	}
+	var conflicts struct {
+		Conflicts []authoring.Conflict `json:"conflicts"`
+	}
+	jsonOf(t, post(h, "/api/save", revision), http.StatusPreconditionFailed, &conflicts)
+	if want := []authoring.Conflict{{Name: "chatconnection.yaml", Reason: authoring.ConflictChanged}}; !reflect.DeepEqual(conflicts.Conflicts, want) {
+		t.Errorf("the conflicts: %+v, want %+v", conflicts.Conflicts, want)
+	}
+	if data, _ := os.ReadFile(filepath.Join(dir, "binding.yaml")); string(data) != binding.Text {
+		t.Error("a save in conflict wrote binding.yaml")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "chatconnection.yaml"), []byte(before.Files[2].Text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if os.Geteuid() != 0 { // root reads a file of mode 0
+		if err := os.Chmod(filepath.Join(dir, "chatconnection.yaml"), 0); err != nil {
+			t.Fatal(err)
+		}
+		for _, path := range []string{"/api/save/preview", "/api/save"} {
+			var ref refusal
+			jsonOf(t, post(h, path, revision), http.StatusUnprocessableEntity, &ref)
+			if !strings.HasSuffix(ref.Error, ": chatconnection.yaml in the directory cannot be read (permission denied)") || strings.Contains(ref.Error, dir) {
+				t.Errorf("%s of a file that cannot be read: %q", path, ref.Error)
+			}
+		}
+		if err := os.Chmod(filepath.Join(dir, "chatconnection.yaml"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var written struct {
+		Written []string `json:"written"`
+	}
+	jsonOf(t, post(h, "/api/save", revision), http.StatusOK, &written)
+	if !reflect.DeepEqual(written.Written, []string{"binding.yaml"}) {
+		t.Errorf("written: %q", written.Written)
+	}
+	if st := stateOf(t, serve(h, request(http.MethodGet, "/api/state", nil)), http.StatusOK); st.Dirty || st.Revision != after.Revision {
+		t.Errorf("after the save: dirty %v, revision %d", st.Dirty, st.Revision)
+	}
+	jsonOf(t, post(h, "/api/save", revision), http.StatusOK, &written)
+	if written.Written == nil || len(written.Written) != 0 {
+		t.Errorf("a second save with nothing changed: %q, want []", written.Written)
+	}
+}
+
+// A refusal of a save is answered 422 with its reason, and a failure 500 with a fixed text and the error in the log.
+func TestSaveRefusedAndFailed(t *testing.T) {
+	w := post(newHandler(t, &fakeSession{saveErr: fmt.Errorf("save: %w: binding.yaml is a symbolic link", authoring.ErrRefused)}), "/api/save", `{"revision": 1}`)
+	var ref refusal
+	if w.Code != http.StatusUnprocessableEntity || json.Unmarshal(w.Body.Bytes(), &ref) != nil || !strings.Contains(ref.Error, "symbolic link") {
+		t.Errorf("a refused save: %d %q", w.Code, w.Body.String())
+	}
+	var log bytes.Buffer
+	h, err := New(&fakeSession{saveErr: errors.New("the disk is full")}, Options{Port: testPort, Token: testToken, Log: slog.New(slog.NewTextHandler(&log, nil))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/api/save/preview", "/api/save"} {
+		log.Reset()
+		w := post(h, path, `{"revision": 1}`)
+		if w.Code != http.StatusInternalServerError || w.Body.String() != textFailed || !strings.Contains(log.String(), "the disk is full") {
+			t.Errorf("%s failed: %d %q, log %q", path, w.Code, w.Body.String(), log.String())
+		}
+	}
+}
+
 // recordingSession is a fakeSession that keeps the change it was given.
 type recordingSession struct {
 	fakeSession
@@ -576,4 +784,70 @@ func (r *recordingSession) Apply(ctx context.Context, revision int64, c authorin
 	r.change = c
 	r.mu.Unlock()
 	return r.fakeSession.Apply(ctx, revision, c)
+}
+
+// From the start screen to a saved directory, through the page's API: a recipe in a directory that does not exist yet, a pattern
+// changed, the preview, the save. The directory then loads as the session's files do, byte for byte.
+func TestSaveEndToEnd(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "kourier")
+	s, err := authoring.New(nil, authoring.Options{Dir: dir, Create: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := newHandler(t, s)
+	st := stateOf(t, post(h, "/api/change", `{"revision": 1, "open": "", "event": "", "change": {"useRecipe": "webhook-github"}}`), http.StatusOK)
+	binding := st.Files[1]
+	text := strings.Replace(binding.Text, "'^created$'", "'^(created|edited)$'", 1)
+	if text == binding.Text {
+		t.Fatal("the recipe's Binding has no '^created$'")
+	}
+	st = stateOf(t, post(h, "/api/change", fmt.Sprintf(`{"revision": %d, "open": %q, "event": "", "change": {"replaceFile": {"name": %q, "text": %q}}}`,
+		st.Revision, githubBindingID, binding.Name, text)), http.StatusOK)
+	if st.Counts.EventsMissed != 0 || st.Counts.Problems != 0 {
+		t.Fatalf("the changed pattern: %+v", st.Counts)
+	}
+	revision := fmt.Sprintf(`{"revision": %d}`, st.Revision)
+	var preview authoring.Preview
+	jsonOf(t, post(h, "/api/save/preview", revision), http.StatusOK, &preview)
+	if len(preview.Files) != 3 || !preview.Files[0].New || len(preview.Warnings) != 0 {
+		t.Errorf("the preview of a new directory: %+v", preview)
+	}
+	var written struct {
+		Written []string `json:"written"`
+	}
+	jsonOf(t, post(h, "/api/save", revision), http.StatusOK, &written)
+	if len(written.Written) != 3 {
+		t.Errorf("written: %q", written.Written)
+	}
+
+	saved := stateOf(t, serve(h, request(http.MethodGet, "/api/state", nil)), http.StatusOK)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var files, inSession []config.File
+	for _, e := range entries {
+		data, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		files = append(files, config.File{Name: e.Name(), Data: data})
+	}
+	for _, f := range saved.Files {
+		inSession = append(inSession, config.File{Name: f.Name, Data: []byte(f.Text)})
+	}
+	if !reflect.DeepEqual(files, inSession) || saved.Dirty {
+		t.Errorf("the directory holds %d files, the session %d, dirty %v: they differ", len(files), len(inSession), saved.Dirty)
+	}
+	fromDir, err := config.LoadFiles(t.Context(), files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fromSession, err := config.LoadFiles(t.Context(), inSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(fromDir, fromSession) {
+		t.Error("the directory loads otherwise than the session's files")
+	}
 }

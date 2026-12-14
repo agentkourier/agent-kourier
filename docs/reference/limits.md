@@ -336,6 +336,24 @@ stops, it waits up to 10 s for the requests in flight and then cuts them. The pa
 | A request to the page's server | A body of up to `17 MiB`<!--limit:uiRequest-->: the files of a set and room for the JSON around them | The request is refused with status 413, and nothing changes. | None |
 | The token in the address the command prints | `32`<!--limit:uiToken--> random bytes, written as 64 hexadecimal digits, new on every run | A request to the page's API without it, or with another value, is refused with status 403. The page's own files are served without it. | None |
 | The pause before a check | The page sends the text typed in a file once typing has paused for `300ms`<!--limit:uiPause-->, so that typing does not ask for a check on every key, or at once when another object or event is opened. It sends one request at a time, one file's text in each. | Nothing is refused. The server runs one check at a time: a check asked for while another runs, from another tab of the page for one, cancels it, and the cancelled check is answered with status 204, which the page drops. | None |
+| The diff shown for one file when you save | The first `2000`<!--limit:uiDiffLines--> lines of each file's diff | The lines past it are counted, not shown. The save still writes the whole file. | None |
+| The work of one file's diff when you save | `1000000`<!--limit:uiDiffWork-->: the lines that differ in the file on disk times those that differ in the page's text, counted from the first line that differs to the last | The preview shows no diff for the file: it says the file differs, gives the lines of each, and says it is too large to compare line by line. The save still writes the whole file. A file whose lines repeat a great deal is the slow case: at the limit one takes about a fifth of a second. | None |
+
+A save first writes, beside each file it replaces, the new text and a copy of the old one, under names that start with a dot and
+end in `.agent-kourier-new` and `.agent-kourier-old`, which the loader does not read. A file it writes keeps the permission bits
+and the group of the file it replaces, and no one else can open it while it is made. When the group cannot be kept, because you
+are not in it, the file gets the group the system gives a new file and no group access, so a save never widens who can read a
+file. A new file is made with 0644, less the umask. If any of those writes fails, it replaces nothing and removes them. It then
+reads the directory again, and writes nothing when a file changed on disk since the command read it or last saved it; a file
+changed after that second read, and before the save renames onto it, is overwritten. Last, it renames each new text onto its
+file's name, so that the name always holds the old file or the new one. If a rename fails, it puts back the files it had already
+replaced from their copies, and its error names any it could not. A save refuses to replace a file that is a symbolic link, or a
+file it cannot read.
+
+Only the command dying, or the computer stopping (a power loss), in the middle of a save can leave the directory between the
+two: some files with the new text and the others with the old, and the dot files beside them. The loader skips those, and they
+can be deleted. When the command was started on a directory that did not exist, a save makes it; a save that fails removes it
+again, but not any parent directory it made.
 
 ## What has no limit
 

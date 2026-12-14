@@ -62,6 +62,14 @@ export function create() {
     holding() {
       return held.size > 0;
     },
+    // heldFiles are the files whose text is held, in the order the server did not take them.
+    heldFiles() {
+      return [...held.keys()];
+    },
+    // files are the files whose typed text waits or is held.
+    files() {
+      return [...new Set([...pending.keys(), ...held.keys()])];
+    },
     // local is the text the view shows for file in place of the server's: typed and not sent, or held; null when there is none.
     local(file) {
       if (pending.has(file)) {

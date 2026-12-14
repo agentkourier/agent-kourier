@@ -46,14 +46,22 @@ export function readToken() {
 }
 
 // connect gives the page's handlers:
-//   build()              the request to send now: {kind: 'state' | 'event', method, path, body}, and whatever else the page
-//                        keeps on it to know the request again when it fails
+//   build()              the request to send now: {kind: 'state' | 'event' | 'preview' | 'save', method, path, body}, and whatever
+//                        else the page keeps on it to know the request again when it fails
 //   revision(n)          the revision an answer carries, drawn or not
 //   state(st)            a State to draw (200)
-//   conflict(st)         a State after a change made against an old revision (409): never dropped, the change was not applied
-//   refused(text, req)   the server's reason for refusing req, a change or an event (422)
+//   passed(st)           a State (200) whose answer is dropped, since a newer one is wanted: the page may draw from it what does
+//                        not move the view, such as whether the set is saved, until the newer answer is drawn
+//   conflict(st, req)    a State after req, a change, a preview or a save, was made against an old revision (409): never dropped, req
+//                        was not applied
+//   superseded(req)      req, a preview or a save of an old revision, was answered 204: the State that came with it was dropped
+//   previewed(p, req)    the server's preview of a save (200)
+//   saved(written)       the names of the files a save wrote (200)
+//   saveConflicts(list)  the files that changed on disk, so the save wrote nothing (412)
+//   refused(text, req)   the server's reason for refusing req, a change, an event, a preview or a save (422)
 //   eventTaken(name)     the name of the person's own event, once the server holds it
-//   failed(text, req)    req failed: not answered, or answered with an error; text says which, with the server's own words
+//   failed(text, req, status)   req failed: not answered (status 0), or answered with an error; text says which, with the server's
+//                        own words
 export function connect(h) {
   handlers = h;
 }
@@ -92,15 +100,20 @@ async function exchange(req) {
   try {
     response = await window.fetch(req.path, init);
   } catch (e) {
-    handlers.failed('The server does not answer. Is agent-kourier ui still running? Start it again and open the address it prints.', req);
+    handlers.failed('The server does not answer. Is agent-kourier ui still running? Start it again and open the address it prints.', req, 0);
     return;
   }
   const status = response.status;
   if (status === 204) {
-    return; // a newer check replaced this one: its answer has no body, and the newer one's is drawn
+    // A newer check replaced this one: its answer has no body, and the newer one's is drawn. For a preview or a save of an old
+    // revision, the 204 is the State that came with the 409, and the page must still learn that nothing was done.
+    if (req.kind === 'preview' || req.kind === 'save') {
+      handlers.superseded(req);
+    }
+    return;
   }
   if (status === 403) {
-    handlers.failed('The server refused this page. Open the address that agent-kourier ui printed when it started.', req);
+    handlers.failed('The server refused this page. Open the address that agent-kourier ui printed when it started.', req, status);
     return;
   }
   let raw = '';
@@ -111,29 +124,43 @@ async function exchange(req) {
   } catch (e) {
     body = null;
   }
-  if (body === null || typeof body !== 'object' || ![200, 409, 422].includes(status)) {
-    handlers.failed(failure(status, body !== null && typeof body === 'object' && typeof body.error === 'string' ? body.error : raw), req);
+  if (body === null || typeof body !== 'object' || ![200, 409, 412, 422].includes(status)) {
+    handlers.failed(failure(status, body !== null && typeof body === 'object' && typeof body.error === 'string' ? body.error : raw, req), req, status);
     return;
   }
   switch (true) {
     case status === 200 && req.kind === 'event':
       handlers.eventTaken(String(body.name));
       return;
+    case status === 200 && req.kind === 'preview' && Array.isArray(body.files) && Array.isArray(body.warnings):
+      handlers.previewed(body, req);
+      return;
+    case status === 200 && req.kind === 'save' && Array.isArray(body.written):
+      handlers.saved(body.written.map(String));
+      return;
+    case status === 412 && req.kind === 'save' && Array.isArray(body.conflicts):
+      handlers.saveConflicts(body.conflicts);
+      return;
+    case status === 200 && (req.kind === 'preview' || req.kind === 'save'):
+    case status === 412:
+      break; // not the answer the request takes: a failure, below
     case status === 200:
       handlers.revision(body.revision);
       if (!wanted) {
         handlers.state(body);
+      } else {
+        handlers.passed(body);
       }
       return;
     case status === 409:
       handlers.revision(body.revision);
-      handlers.conflict(body);
+      handlers.conflict(body, req);
       return;
     case status === 422:
       handlers.refused(refusal(String(body.error)), req);
       return;
   }
-  handlers.failed(failure(status, raw), req);
+  handlers.failed(failure(status, raw, req), req, status);
 }
 
 // refusal is the reason in the server's error for a refused change or event: the error wraps the session's word "refused", and
@@ -143,9 +170,11 @@ function refusal(error) {
   return at < 0 ? error : error.slice(at + 'refused: '.length);
 }
 
-// failure says what an answer that is no State means, with the server's own words when it gave any: a bound the request passed is
-// the server's to state, and the page does not restate it.
-function failure(status, said) {
+// failure says what an answer that is not the one req takes means, with the server's own words when it gave any: a bound the request
+// passed is the server's to state, and the page does not restate it. A 500 is the server's own failure, which its log explains. For a
+// change it may have come after the change was applied (the change is applied, then its check fails), so the page does not say that
+// it was not.
+function failure(status, said, req) {
   const words = String(said).trim();
   const server = words === '' ? '' : ' The server said: ' + words + '.';
   switch (status) {
@@ -155,7 +184,17 @@ function failure(status, said) {
     case 413:
       return 'The request is larger than the server takes (413).' + server;
     case 500:
-      return 'The check failed on the server (500). The command\'s log says why.';
+      switch (req.kind) {
+        case 'preview':
+          return 'The preview failed on the server (500), and nothing was written. The command\'s log says why.';
+        case 'save':
+          return 'The save failed on the server (500). A save that fails puts back the files it had replaced; the command\'s log says why, and names any file it could not put back.';
+        case 'event':
+          return 'The server failed (500). The command\'s log says why.';
+      }
+      return req.method === 'POST'
+        ? 'The server failed (500) after it took the change, or before: it may have been applied. The command\'s log says why.'
+        : 'The check failed on the server (500). The command\'s log says why.';
   }
   return 'The server answered with status ' + status + '.' + server;
 }

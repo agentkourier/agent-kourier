@@ -1030,3 +1030,108 @@ button.problem {
     transition: border-color 120ms ease-out;
   }
 }
+
+/* The save: its control in the header, and the panel that takes the content's place while it is open. An added line and a removed
+   one differ by their first character (+ or -) and their left border (solid or dashed), as well as by their colour. */
+.save-panel {
+  margin: 16px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.save-panel h1 {
+  font-size: 20px;
+  font-weight: 700;
+}
+.save-panel h1:focus {
+  outline: none;
+}
+.save-status {
+  font-weight: 600;
+}
+.save-files {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.save-file {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.save-file-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.diff {
+  padding: 6px 0;
+}
+.diff-line {
+  display: block;
+  padding: 0 10px;
+  border-left: 3px solid transparent;
+}
+.diff-add {
+  background: var(--ok-bg);
+  color: var(--ok);
+  border-left: 3px solid var(--ok);
+}
+.diff-del {
+  background: var(--bad-bg);
+  color: var(--bad);
+  border-left: 3px dashed var(--bad);
+}
+.diff-hunk,
+.diff-note {
+  color: var(--muted);
+}
+.diff-cr {
+  color: var(--muted);
+  font-weight: 600;
+}
+.save-warnings {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-left: 4px solid var(--signal);
+  background: var(--bad-bg);
+  color: var(--bad);
+  font-size: 13px;
+}
+.save-warnings ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.save-warnings li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.save-warnings li > span {
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+.save-warnings .eyebrow {
+  color: var(--bad);
+}
+.save-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+@media (max-width: 479.98px) {
+  .save-panel {
+    margin: 12px;
+  }
+}
