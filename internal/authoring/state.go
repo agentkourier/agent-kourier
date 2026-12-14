@@ -45,6 +45,10 @@ type State struct {
 	Blocked bool `json:"blocked"`
 	// Recipes are the recipes carried in the binary, to start from: only while the set is empty, null otherwise.
 	Recipes []RecipeState `json:"recipes"`
+	// Add is what can be added to the set now (Add), each kind in each variant with the inputs it takes: a ChatConnection and an
+	// AgentBackend always, and a Binding of each dialect that a backend of the set has, while the set has a connection it can be
+	// added on.
+	Add []AddOffer `json:"add"`
 	// Open is the object the check was asked for: null when none was, or the set has no object of that ID.
 	Open   *OpenState `json:"open"`
 	Counts Counts     `json:"counts"`
@@ -259,6 +263,9 @@ func (c *check) state(ctx context.Context, open, event string) (*State, error) {
 	}
 	c.states()
 	st.Objects = c.objects
+	if st.Add, err = c.addOffers(); err != nil {
+		return nil, err
+	}
 
 	if st.Empty {
 		st.Recipes = c.recipes()

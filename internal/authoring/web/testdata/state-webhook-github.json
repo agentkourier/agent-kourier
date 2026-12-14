@@ -66,6 +66,242 @@
   "problems": [],
   "blocked": false,
   "recipes": null,
+  "add": [
+    {
+      "kind": "ChatConnection",
+      "variant": "slack",
+      "label": "Slack",
+      "inputs": [
+        {
+          "name": "name",
+          "label": "Name",
+          "value": "slack",
+          "hint": "Lower-case letters, digits, '-' and '.'. The new file is named after the kind and the name.",
+          "choices": null
+        },
+        {
+          "name": "namespace",
+          "label": "Namespace",
+          "value": "acme-webhooks",
+          "hint": "The namespace the set already uses, else default.",
+          "choices": null
+        }
+      ]
+    },
+    {
+      "kind": "ChatConnection",
+      "variant": "teams",
+      "label": "Microsoft Teams",
+      "inputs": [
+        {
+          "name": "name",
+          "label": "Name",
+          "value": "teams",
+          "hint": "Lower-case letters, digits, '-' and '.'. The new file is named after the kind and the name.",
+          "choices": null
+        },
+        {
+          "name": "namespace",
+          "label": "Namespace",
+          "value": "acme-webhooks",
+          "hint": "The namespace the set already uses, else default.",
+          "choices": null
+        }
+      ]
+    },
+    {
+      "kind": "ChatConnection",
+      "variant": "webhook-bitbucket",
+      "label": "webhook, as in the recipe webhook-bitbucket",
+      "inputs": [
+        {
+          "name": "name",
+          "label": "Name",
+          "value": "bitbucket",
+          "hint": "Lower-case letters, digits, '-' and '.'. The new file is named after the kind and the name.",
+          "choices": null
+        },
+        {
+          "name": "namespace",
+          "label": "Namespace",
+          "value": "acme-webhooks",
+          "hint": "The namespace the set already uses, else default.",
+          "choices": null
+        }
+      ]
+    },
+    {
+      "kind": "ChatConnection",
+      "variant": "webhook-github",
+      "label": "webhook, as in the recipe webhook-github",
+      "inputs": [
+        {
+          "name": "name",
+          "label": "Name",
+          "value": "github-2",
+          "hint": "Lower-case letters, digits, '-' and '.'. The new file is named after the kind and the name.",
+          "choices": null
+        },
+        {
+          "name": "namespace",
+          "label": "Namespace",
+          "value": "acme-webhooks",
+          "hint": "The namespace the set already uses, else default.",
+          "choices": null
+        }
+      ]
+    },
+    {
+      "kind": "ChatConnection",
+      "variant": "webhook-jira",
+      "label": "webhook, as in the recipe webhook-jira",
+      "inputs": [
+        {
+          "name": "name",
+          "label": "Name",
+          "value": "jira",
+          "hint": "Lower-case letters, digits, '-' and '.'. The new file is named after the kind and the name.",
+          "choices": null
+        },
+        {
+          "name": "namespace",
+          "label": "Namespace",
+          "value": "acme-webhooks",
+          "hint": "The namespace the set already uses, else default.",
+          "choices": null
+        }
+      ]
+    },
+    {
+      "kind": "ChatConnection",
+      "variant": "webhook-linear",
+      "label": "webhook, as in the recipe webhook-linear",
+      "inputs": [
+        {
+          "name": "name",
+          "label": "Name",
+          "value": "linear",
+          "hint": "Lower-case letters, digits, '-' and '.'. The new file is named after the kind and the name.",
+          "choices": null
+        },
+        {
+          "name": "namespace",
+          "label": "Namespace",
+          "value": "acme-webhooks",
+          "hint": "The namespace the set already uses, else default.",
+          "choices": null
+        }
+      ]
+    },
+    {
+      "kind": "ChatConnection",
+      "variant": "webhook",
+      "label": "webhook, empty",
+      "inputs": [
+        {
+          "name": "name",
+          "label": "Name",
+          "value": "webhook",
+          "hint": "Lower-case letters, digits, '-' and '.'. The new file is named after the kind and the name.",
+          "choices": null
+        },
+        {
+          "name": "namespace",
+          "label": "Namespace",
+          "value": "acme-webhooks",
+          "hint": "The namespace the set already uses, else default.",
+          "choices": null
+        }
+      ]
+    },
+    {
+      "kind": "AgentBackend",
+      "variant": "a2a",
+      "label": "dialect a2a",
+      "inputs": [
+        {
+          "name": "name",
+          "label": "Name",
+          "value": "agent",
+          "hint": "Lower-case letters, digits, '-' and '.'. The new file is named after the kind and the name.",
+          "choices": null
+        },
+        {
+          "name": "namespace",
+          "label": "Namespace",
+          "value": "acme-webhooks",
+          "hint": "The namespace the set already uses, else default.",
+          "choices": null
+        }
+      ]
+    },
+    {
+      "kind": "AgentBackend",
+      "variant": "kagent-v1",
+      "label": "dialect kagent-v1",
+      "inputs": [
+        {
+          "name": "name",
+          "label": "Name",
+          "value": "kagent",
+          "hint": "Lower-case letters, digits, '-' and '.'. The new file is named after the kind and the name.",
+          "choices": null
+        },
+        {
+          "name": "namespace",
+          "label": "Namespace",
+          "value": "acme-webhooks",
+          "hint": "The namespace the set already uses, else default.",
+          "choices": null
+        }
+      ]
+    },
+    {
+      "kind": "Binding",
+      "variant": "a2a",
+      "label": "on an agent backend of dialect a2a",
+      "inputs": [
+        {
+          "name": "name",
+          "label": "Name",
+          "value": "binding",
+          "hint": "Lower-case letters, digits, '-' and '.'. The new file is named after the kind and the name.",
+          "choices": null
+        },
+        {
+          "name": "connection",
+          "label": "Chat connection",
+          "value": "ChatConnection/acme-webhooks/github",
+          "hint": "The Binding takes its namespace.",
+          "choices": [
+            {
+              "value": "ChatConnection/acme-webhooks/github",
+              "label": "acme-webhooks/github (webhook)"
+            }
+          ]
+        },
+        {
+          "name": "backend",
+          "label": "Agent backend",
+          "value": "AgentBackend/acme-webhooks/github-agent",
+          "hint": "",
+          "choices": [
+            {
+              "value": "AgentBackend/acme-webhooks/github-agent",
+              "label": "acme-webhooks/github-agent"
+            }
+          ]
+        },
+        {
+          "name": "channel",
+          "label": "Channel",
+          "value": "",
+          "hint": "On Slack and Microsoft Teams the channel's ID, not its name; on a webhook connection the channel as the connection reads it from an event. Empty writes a placeholder to replace, one that no Binding on the connection holds yet.",
+          "choices": null
+        }
+      ]
+    }
+  ],
   "open": {
     "object": "Binding/acme-webhooks/github-reviews",
     "summary": {

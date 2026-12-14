@@ -701,3 +701,27 @@ func bindingNamed(t *testing.T, name string) []config.File {
 	files := recipeFiles(t, "webhook-github")
 	return withText(files, "binding.yaml", replace(t, files, "binding.yaml", "name: github-reviews,", "name: "+name+","))
 }
+
+// An AgentBackend added on the page has no Binding: its plan names none, and its check is refused for that, until a Binding added on
+// it makes the plan name that Binding.
+func TestAgentPlanOfAnAddedBackend(t *testing.T) {
+	const added = "AgentBackend/acme-webhooks/second-agent"
+	s := checkingSession(t, recipeFiles(t, "webhook-github"), "http://127.0.0.1:9", mapSecrets{})
+	rev, err := s.Apply(t.Context(), 1, Change{Add: &Add{Kind: kindAgentBackend, Variant: "a2a", Name: "second-agent", Namespace: "acme-webhooks"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st := stateOf(t, s, added, ""); st.Open == nil || st.Open.Agent == nil || st.Open.Agent.Binding != "" || len(st.Open.Agent.SecretFiles) != 0 {
+		t.Fatalf("the added backend's plan: %+v", st.Open)
+	}
+	if _, err := s.CheckAgent(t.Context(), "acme-webhooks/second-agent"); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "no Binding uses this backend") {
+		t.Errorf("the check of the added backend = %v; want ErrRefused, no Binding uses it", err)
+	}
+
+	if _, err := s.Apply(t.Context(), rev, Change{Add: &Add{Kind: kindBinding, Variant: "a2a", Name: "second-reviews", Connection: githubConnection, Backend: added}}); err != nil {
+		t.Fatal(err)
+	}
+	if st := stateOf(t, s, added, ""); st.Open == nil || st.Open.Agent == nil || st.Open.Agent.Binding != "acme-webhooks/second-reviews" {
+		t.Errorf("the plan once a Binding is added on the backend: %+v", st.Open.Agent)
+	}
+}
