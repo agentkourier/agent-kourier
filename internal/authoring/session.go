@@ -92,6 +92,18 @@ type Change struct {
 	ReplaceFile *ReplaceFile `json:"replaceFile,omitempty"`
 	// UseRecipe makes the files of the recipe of this name (recipes.Lookup) the set. Only an empty set takes it.
 	UseRecipe string `json:"useRecipe,omitempty"`
+	// Edit is an edit of a Binding's form. It is not read from JSON as it stands, since its value is a Go value (Edit.Value): the
+	// page's handler builds it.
+	Edit *EditChange `json:"-"`
+}
+
+// EditChange is the change that makes Edit in the document of the Binding whose ID is Object (Object.ID): the first object of the
+// set with that ID, the one whose form State gives. Edit.Document is that document's number, whatever the edit gives. An edit with an
+// empty path is refused with ErrBadEdit: that path is the document's root, which holds no value of the form, and the form gives it to
+// an entry whose key cannot be written in a path.
+type EditChange struct {
+	Object string
+	Edit   Edit
 }
 
 // ReplaceFile is the change that gives the file Name the text Text.
@@ -103,7 +115,9 @@ type ReplaceFile struct {
 // Apply applies c to the set when revision is the set's current one, and returns the new revision. A revision that is not the
 // current one is ErrStale. A change the session does not take is an error that wraps ErrRefused: a change that is not exactly one
 // change, a file the set does not have, a recipe on a set that is not empty or that is no recipe, and a set past the engine's bounds
-// on config files (tryout.MaxConfigFiles, tryout.MaxConfigBytes). On any error the set is as it was.
+// on config files (tryout.MaxConfigFiles, tryout.MaxConfigBytes). An edit that cannot be made in place is an error that wraps
+// ErrNotLocal, and one that does not fit the document, or names an object that is not a Binding of the set, wraps ErrBadEdit. On any
+// error the set and its revision are as they were.
 func (s *Session) Apply(ctx context.Context, revision int64, c Change) (int64, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, fmt.Errorf("apply a change: %w", err)
@@ -128,8 +142,10 @@ func (s *Session) Apply(ctx context.Context, revision int64, c Change) (int64, e
 // applied returns the files that c makes of files, a new slice, sorted by name, which leaves files as they are.
 func applied(files []config.File, c Change) ([]config.File, error) {
 	switch {
-	case c.ReplaceFile != nil && c.UseRecipe != "", c.ReplaceFile == nil && c.UseRecipe == "":
+	case countSet(c) != 1:
 		return nil, fmt.Errorf("%w: a change makes exactly one change", ErrRefused)
+	case c.Edit != nil:
+		return edited(files, *c.Edit)
 	case c.ReplaceFile != nil:
 		i := slices.IndexFunc(files, func(f config.File) bool { return f.Name == c.ReplaceFile.Name })
 		if i < 0 {
@@ -147,6 +163,43 @@ func applied(files []config.File, c Change) ([]config.File, error) {
 		return nil, fmt.Errorf("%w: there is no recipe %s", ErrRefused, c.UseRecipe)
 	}
 	return r.Files, nil // sorted by name, and a copy of their own
+}
+
+// countSet is how many of c's changes are set.
+func countSet(c Change) int {
+	n := 0
+	for _, set := range []bool{c.ReplaceFile != nil, c.UseRecipe != "", c.Edit != nil} {
+		if set {
+			n++
+		}
+	}
+	return n
+}
+
+// edited returns the files that the edit e makes of files, a new slice, which leaves files as they are.
+func edited(files []config.File, e EditChange) ([]config.File, error) {
+	objects := Objects(files)
+	i := slices.IndexFunc(objects, func(o Object) bool { return o.ID == e.Object })
+	switch {
+	case i < 0:
+		return nil, fmt.Errorf("%w: the set has no object %s", ErrBadEdit, e.Object)
+	case objects[i].Kind != kindBinding:
+		return nil, fmt.Errorf("%w: %s is not a Binding, and only a Binding has a form", ErrBadEdit, e.Object)
+	}
+	if e.Edit.Path == "" {
+		return nil, fmt.Errorf("%w: the form names no value at the document's root", ErrBadEdit)
+	}
+	o := objects[i]
+	f := slices.IndexFunc(files, func(f config.File) bool { return f.Name == o.File })
+	edit := e.Edit
+	edit.Document = o.Document
+	data, err := edit.Apply(files[f].Data)
+	if err != nil {
+		return nil, fmt.Errorf("edit %s in %s: %w", e.Object, o.File, err)
+	}
+	out := slices.Clone(files)
+	out[f] = config.File{Name: o.File, Data: data}
+	return out, nil
 }
 
 // withinBounds is an error that wraps ErrRefused when files are past the engine's bounds on the config files of a request, which are

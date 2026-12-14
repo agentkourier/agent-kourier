@@ -2,6 +2,7 @@ package v1alpha1
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -348,5 +349,36 @@ func TestPromptViewFieldsAreKnown(t *testing.T) {
 	}
 	if len(got.View) != rt.NumField()-1 || len(got.Fields) != 1 {
 		t.Errorf("TemplateRefs() = %+v, want every PromptView field but Fields, and one entry", got)
+	}
+}
+
+// PromptViewNames gives every PromptView field but Fields to a message trigger, .Channel alone to a webhookEvent trigger, and none to
+// a mention or a type that is not one; each call has a slice of its own.
+func TestPromptViewNames(t *testing.T) {
+	for _, tc := range []struct {
+		typ  TriggerType
+		want []string
+	}{
+		{TriggerBotMessage, []string{"Channel", "State", "Key", "Link", "Source"}},
+		{TriggerPersonMessage, []string{"Channel", "State", "Key", "Link", "Source"}},
+		{TriggerWebhookEvent, []string{"Channel"}},
+		{TriggerMention, nil},
+		{"fax", nil},
+	} {
+		got := PromptViewNames(tc.typ)
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("%s: %q, want %q", tc.typ, got, tc.want)
+		}
+		if len(got) > 0 {
+			got[0] = "x"
+			if PromptViewNames(tc.typ)[0] != tc.want[0] {
+				t.Errorf("%s: a change to one answer changes the next", tc.typ)
+			}
+		}
+	}
+	fields := MessageFields()
+	fields[0] = "x"
+	if MessageFields()[0] != FieldText {
+		t.Error("MessageFields: a change to one answer changes the next")
 	}
 }

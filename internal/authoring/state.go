@@ -115,6 +115,9 @@ type OpenState struct {
 	// Object is the object's ID.
 	Object  string  `json:"object"`
 	Summary Summary `json:"summary"`
+	// Form is the form of a Binding, null for another kind and for a Binding whose document does not parse. Beside its rules it shows
+	// what the report of the chosen event says of them.
+	Form *Form `json:"form"`
 	// Events are, for a Binding, the built-in samples of its connection's platform, those that carry an expect for it first, and then
 	// the person's own event; for a webhook ChatConnection, the webhook samples and the person's own event, tried on a Binding of the
 	// connection. Empty for any other object.
@@ -260,6 +263,9 @@ func (c *check) state(ctx context.Context, open, event string) (*State, error) {
 	if st.Open, err = c.open(ctx, open, event); err != nil {
 		return nil, err
 	}
+	if o := c.object(open); st.Open != nil && o.Kind == kindBinding {
+		st.Open.Form = c.form(o, chosenReport(st.Open.Events, event))
+	}
 	st.Counts.Problems = len(st.Problems)
 	if st.Open != nil {
 		for _, e := range st.Open.Events {
@@ -273,6 +279,16 @@ func (c *check) state(ctx context.Context, open, event string) (*State, error) {
 		}
 	}
 	return st, nil
+}
+
+// chosenReport returns the report of the event called event among events, nil when it did not run.
+func chosenReport(events []EventState, event string) *tryout.Report {
+	for _, e := range events {
+		if e.Name == event && e.Ran {
+			return e.Report
+		}
+	}
+	return nil
 }
 
 // place is the Problem of p with its line, and its object, and counts it against the object.

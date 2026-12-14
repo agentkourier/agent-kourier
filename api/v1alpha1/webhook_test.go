@@ -210,7 +210,7 @@ func TestWebhookEventTriggerValidate(t *testing.T) {
 		{"no match ok", set(func(t *Trigger) { t.Match = nil }), ""},
 		{"an exclude ok", set(func(t *Trigger) { t.Exclude = map[MessageField]string{"draft": "^true$"} }), ""},
 		{"a template with no fields ok", set(func(t *Trigger) { t.PromptTemplate = "Look at {{ .Channel }}." }), ""},
-		{"the most match entries ok", set(func(t *Trigger) { t.Match = webhookMatch(len(messageFields())) }), ""},
+		{"the most match entries ok", set(func(t *Trigger) { t.Match = webhookMatch(len(MessageFields())) }), ""},
 		{"no rate limit", set(func(t *Trigger) { t.Limits.RateLimit = nil }),
 			at + ".limits.rateLimit: required: set maxRuns, per and maxConcurrent; " + webhookLimitsHint},
 		{"no daily cap", set(func(t *Trigger) { t.Limits.MaxRunsPerDay = nil }),
@@ -244,7 +244,7 @@ func TestWebhookEventTriggerValidate(t *testing.T) {
 		{"an empty regex", set(func(t *Trigger) { t.Match["event"] = "" }), at + ".match.event: required"},
 		{"a regex that does not parse", set(func(t *Trigger) { t.Match["event"] = "(" }),
 			at + ".match.event: invalid regular expression: error parsing regexp: missing closing ): `(`"},
-		{"too many match entries", set(func(t *Trigger) { t.Match = webhookMatch(len(messageFields()) + 1) }),
+		{"too many match entries", set(func(t *Trigger) { t.Match = webhookMatch(len(MessageFields()) + 1) }),
 			at + ".match: has 7 entries, maximum is 6"},
 	})
 }

@@ -440,3 +440,140 @@ func TestStateGolden(t *testing.T) {
 		t.Errorf("the State differs from %s (run with -update to rewrite it, and read the diff):\n%s", path, w.Body.String())
 	}
 }
+
+// editBody is the body of a change that is the edit, against revision, with the webhook-github Binding open and its opened sample
+// chosen.
+func editBody(revision int64, edit string) io.Reader {
+	return strings.NewReader(fmt.Sprintf(`{"revision": %d, "open": %q, "event": "github/pull_request.opened", "change": {"edit": %s}}`,
+		revision, githubBindingID, edit))
+}
+
+// An edit is made through the session and answered with the State after it, whose form marks the rule the chosen sample now misses.
+// One the session refuses is answered 422 with its reason and one of two fixed words that tell the refusals apart, and changes
+// nothing; one against an old revision is answered 409 with the current State.
+func TestEditChange(t *testing.T) {
+	s := githubSession(t)
+	h := newHandler(t, s)
+	const action = "spec.chat.triggers[0].match.action"
+
+	for _, tc := range []struct {
+		edit, reason string
+	}{
+		{`{"object": "` + githubBindingID + `", "op": "removeEntry", "path": "spec.chat.triggers[0].type"}`, "notLocal"},
+		{`{"object": "` + githubBindingID + `", "op": "set", "path": "spec.chat.nope", "value": "x"}`, "badEdit"},
+		{`{"object": "Binding/acme-webhooks/nope", "op": "set", "path": "spec.chat.channel", "value": "x"}`, "badEdit"},
+		{`{"object": "` + githubBindingID + `", "op": "addEntry", "path": "", "key": "k", "value": "x"}`, "badEdit"},
+	} {
+		w := serve(h, request(http.MethodPost, "/api/change", editBody(1, tc.edit)))
+		var body map[string]string
+		if w.Code != http.StatusUnprocessableEntity || json.Unmarshal(w.Body.Bytes(), &body) != nil || len(body) != 2 ||
+			body["reason"] != tc.reason || body["error"] == "" {
+			t.Errorf("%s: %d %q; want 422 with an error and the reason %s", tc.edit, w.Code, w.Body.String(), tc.reason)
+		}
+	}
+	w := serve(h, request(http.MethodPost, "/api/change", strings.NewReader(`{"revision": 1, "change": {"replaceFile": {"name": "none.yaml", "text": ""}}}`)))
+	var body map[string]string
+	if w.Code != http.StatusUnprocessableEntity || json.Unmarshal(w.Body.Bytes(), &body) != nil || len(body) != 1 || body["error"] == "" {
+		t.Errorf("a refusal that is not an edit's: %d %q; want 422 with an error and no reason", w.Code, w.Body.String())
+	}
+	if st := stateOf(t, serve(h, request(http.MethodGet, "/api/state", nil)), http.StatusOK); st.Revision != 1 || st.Dirty {
+		t.Fatalf("refused edits changed the set: revision %d, dirty %v", st.Revision, st.Dirty)
+	}
+
+	set := `{"object": "` + githubBindingID + `", "op": "set", "path": "` + action + `", "value": "^closed$", "quoted": true}`
+	st := stateOf(t, serve(h, request(http.MethodPost, "/api/change", editBody(1, set))), http.StatusOK)
+	if st.Revision != 2 || !strings.Contains(st.Files[1].Text, "action: '^closed$'") {
+		t.Errorf("an edit: revision %d, binding.yaml\n%s", st.Revision, st.Files[1].Text)
+	}
+	if rule := st.Open.Form.Triggers.Items[0].Match.Rules[1]; rule.Path != action || !rule.Missed || *rule.Value != "opened" {
+		t.Errorf("the edited rule %+v; want it marked missed, with the sample's value", rule)
+	}
+	stale := stateOf(t, serve(h, request(http.MethodPost, "/api/change", editBody(1, set))), http.StatusConflict)
+	if stale.Revision != 2 {
+		t.Errorf("an edit against an old revision: revision %d; want the current State", stale.Revision)
+	}
+}
+
+// An edit's operation is one of six names, and its value is a string, an integer, a boolean, an array or an object, each written as
+// Edit takes it. Anything else is refused with 400 and reaches nothing.
+func TestEditRequests(t *testing.T) {
+	for _, tc := range []struct {
+		edit string
+		want *authoring.EditChange
+	}{
+		{`{"object": "o", "op": "set", "path": "p", "value": "a\r\nb"}`,
+			&authoring.EditChange{Object: "o", Edit: authoring.Edit{Op: authoring.SetScalar, Path: "p", Value: "a\nb"}}},
+		{`{"object": "o", "op": "set", "path": "p", "value": "^x$", "quoted": true}`,
+			&authoring.EditChange{Object: "o", Edit: authoring.Edit{Op: authoring.SetScalar, Path: "p", Value: authoring.Quoted("^x$")}}},
+		{`{"object": "o", "op": "set", "path": "p", "value": -40}`,
+			&authoring.EditChange{Object: "o", Edit: authoring.Edit{Op: authoring.SetScalar, Path: "p", Value: int64(-40)}}},
+		{`{"object": "o", "op": "set", "path": "p", "value": false}`,
+			&authoring.EditChange{Object: "o", Edit: authoring.Edit{Op: authoring.SetScalar, Path: "p", Value: false}}},
+		{`{"object": "o", "op": "addEntry", "path": "p", "key": "k", "value": {"z": "1", "a": {"regex": "r"}, "m": [1, true]}, "quoted": true}`,
+			&authoring.EditChange{Object: "o", Edit: authoring.Edit{Op: authoring.AddEntry, Path: "p", Key: "k", Value: authoring.Map{
+				{Key: "z", Value: authoring.Quoted("1")},
+				{Key: "a", Value: authoring.Map{{Key: "regex", Value: authoring.Quoted("r")}}},
+				{Key: "m", Value: []any{int64(1), true}},
+			}}}},
+		{`{"object": "o", "op": "appendItem", "path": "p", "value": []}`,
+			&authoring.EditChange{Object: "o", Edit: authoring.Edit{Op: authoring.AppendItem, Path: "p", Value: []any{}}}},
+		{`{"object": "o", "op": "appendItem", "path": "p", "value": {}}`,
+			&authoring.EditChange{Object: "o", Edit: authoring.Edit{Op: authoring.AppendItem, Path: "p", Value: authoring.Map{}}}},
+		{`{"object": "o", "op": "renameEntry", "path": "p", "key": "k"}`,
+			&authoring.EditChange{Object: "o", Edit: authoring.Edit{Op: authoring.RenameEntry, Path: "p", Key: "k"}}},
+		{`{"object": "o", "op": "removeEntry", "path": "p"}`,
+			&authoring.EditChange{Object: "o", Edit: authoring.Edit{Op: authoring.RemoveEntry, Path: "p"}}},
+		{`{"object": "o", "op": "removeItem", "path": "p[0]"}`,
+			&authoring.EditChange{Object: "o", Edit: authoring.Edit{Op: authoring.RemoveItem, Path: "p[0]"}}},
+		{`{"object": "o", "op": "set", "path": "p", "value": null}`, nil},
+		{`{"object": "o", "op": "set", "path": "p", "value": 1.5}`, nil},
+		{`{"object": "o", "op": "set", "path": "p", "value": 1e3}`, nil},
+		{`{"object": "o", "op": "set", "path": "p", "value": 9223372036854775808}`, nil},
+		{`{"object": "o", "op": "set", "path": "p", "value": [null]}`, nil},
+		{`{"object": "o", "op": "addEntry", "path": "p", "key": "k", "value": {"a": "1", "a": "2"}}`, nil},
+		{"{\"object\": \"o\", \"op\": \"set\", \"path\": \"p\", \"value\": \"\xff\"}", nil},
+		{`{"object": "o", "op": "set", "path": "p", "value": "x", "document": 1}`, nil},
+		{`{"object": "o", "op": "Set", "path": "p", "value": "x"}`, nil},
+		{`{"object": "o", "op": "set entry", "path": "p", "value": "x"}`, nil},
+		{`{"object": "o", "path": "p", "value": "x"}`, nil},
+		{`{"object": "o", "op": "set", "path": "p", "value": "x", "quoted": "yes"}`, nil},
+		{`{"object": "o", "op": "set", "path": "p", "value": "\ud83d\ude00"}`,
+			&authoring.EditChange{Object: "o", Edit: authoring.Edit{Op: authoring.SetScalar, Path: "p", Value: "\U0001F600"}}},
+		{`{"object": "o", "op": "set", "path": "p", "value": "\\ud800"}`,
+			&authoring.EditChange{Object: "o", Edit: authoring.Edit{Op: authoring.SetScalar, Path: "p", Value: `\ud800`}}},
+		{`{"object": "o", "op": "set", "path": "p", "value": "\ufffd"}`,
+			&authoring.EditChange{Object: "o", Edit: authoring.Edit{Op: authoring.SetScalar, Path: "p", Value: "\ufffd"}}},
+		{`{"object": "o", "op": "set", "path": "p", "value": "\ud800"}`, nil},
+		{`{"object": "o", "op": "set", "path": "p", "value": "\udc00"}`, nil},
+		{`{"object": "o", "op": "set", "path": "p", "value": "\ud800x"}`, nil},
+		{`{"object": "o", "op": "set", "path": "p", "value": "\ud800\u0041"}`, nil},
+		{`{"object": "o", "op": "set", "path": "p", "value": "\udc00\ud800"}`, nil},
+		{`{"object": "o", "op": "addEntry", "path": "p", "key": "k", "value": {"\ud800": "1"}}`, nil},
+		{`{"object": "o", "op": "addEntry", "path": "p", "key": "\ud800", "value": "1"}`, nil},
+		{`{"object": "o", "op": "set", "path": "p\udc00", "value": "1"}`, nil},
+		{`{"object": "\ud800", "op": "set", "path": "p", "value": "1"}`, nil},
+		{`{}`, nil},
+	} {
+		s := &recordingSession{fakeSession: fakeSession{state: &authoring.State{}}}
+		w := serve(newHandler(t, s), request(http.MethodPost, "/api/change", editBody(1, tc.edit)))
+		switch {
+		case tc.want == nil && (w.Code != http.StatusBadRequest || w.Body.String() != textBadRequest || s.calls != 0):
+			t.Errorf("%s: %d %q, %d calls; want 400 and no call", tc.edit, w.Code, w.Body.String(), s.calls)
+		case tc.want != nil && (w.Code != http.StatusOK || !reflect.DeepEqual(s.change.Edit, tc.want)):
+			t.Errorf("%s: %d, the session got %#v; want %#v", tc.edit, w.Code, s.change.Edit, tc.want)
+		}
+	}
+}
+
+// recordingSession is a fakeSession that keeps the change it was given.
+type recordingSession struct {
+	fakeSession
+	change authoring.Change
+}
+
+func (r *recordingSession) Apply(ctx context.Context, revision int64, c authoring.Change) (int64, error) {
+	r.mu.Lock()
+	r.change = c
+	r.mu.Unlock()
+	return r.fakeSession.Apply(ctx, revision, c)
+}

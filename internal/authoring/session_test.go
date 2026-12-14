@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -321,5 +322,149 @@ func TestACancelledCheckLeavesTheOneInFlight(t *testing.T) {
 	}
 	if inFlight.Err() != nil {
 		t.Errorf("the check in flight was cancelled: %v", context.Cause(inFlight))
+	}
+}
+
+// editOf is the change that makes e in the Binding id.
+func editOf(id string, e Edit) Change {
+	return Change{Edit: &EditChange{Object: id, Edit: e}}
+}
+
+// missedOf returns, for each trigger of f, the rules, extract entries and senders marked missed, as "<path>" or "<path>.from".
+func missedOf(f *Form) [][]string {
+	out := make([][]string, len(f.Triggers.Items))
+	for i, t := range f.Triggers.Items {
+		for _, r := range slices.Concat(t.Match.Rules, t.Exclude.Rules) {
+			if r.Missed {
+				out[i] = append(out[i], r.Path)
+			}
+		}
+		for _, e := range t.Extract.Entries {
+			if e.Missed {
+				out[i] = append(out[i], e.Path)
+			}
+		}
+		if t.From.Missed {
+			out[i] = append(out[i], t.From.Path)
+		}
+	}
+	return out
+}
+
+// An edit through the session changes the Binding's file in place and the verdict of a sample: webhook-github's first trigger made to
+// want another action, its own sample misses. Beside the rules the form shows the chosen sample's values, and marks, for each trigger,
+// the one rule the report names: no other.
+func TestAnEditChangesAVerdict(t *testing.T) {
+	const opened, action = "github/pull_request.opened", "spec.chat.triggers[0].match.action"
+	files := recipeFiles(t, "webhook-github")
+	s := newSession(t, files)
+	f := formOf(t, stateOf(t, s, githubBindingID, opened))
+	rule := f.Triggers.Items[0].Match.Rules[1]
+	if rule.Path != action || rule.Value == nil || *rule.Value != "opened" || rule.Missed {
+		t.Fatalf("the action rule before the edit: %+v; want the sample's value and no miss", rule)
+	}
+	if m := missedOf(f); slices.ContainsFunc(m, func(p []string) bool { return len(p) > 0 }) {
+		t.Errorf("a sample that matches marks %q", m)
+	}
+	// the draft sample: trigger 0's exclude turns it away, and trigger 1's match does not take it
+	draft := missedOf(formOf(t, stateOf(t, s, githubBindingID, "github/pull_request.draft")))
+	if len(draft) != 2 || !slices.Equal(draft[0], []string{"spec.chat.triggers[0].exclude.draft"}) ||
+		!slices.Equal(draft[1], []string{"spec.chat.triggers[1].match.action"}) {
+		t.Errorf("the draft sample marks %q; want trigger 0's exclude of draft and trigger 1's match of action", draft)
+	}
+
+	// Document is the session's to set: the edit names the object.
+	rev, err := s.Apply(t.Context(), 1, editOf(githubBindingID, Edit{Op: SetScalar, Document: 9, Path: action, Value: Quoted("^closed$")}))
+	if err != nil || rev != 2 {
+		t.Fatalf("Apply = %d, %v", rev, err)
+	}
+	st := stateOf(t, s, githubBindingID, opened)
+	want := replace(t, files, "binding.yaml", "action: '^(opened|reopened|synchronize|ready_for_review)$'", "action: '^closed$'")
+	if textOf(t, st, "binding.yaml") != want {
+		t.Errorf("the file after the edit:\n%s\nwant only the action's pattern changed", textOf(t, st, "binding.yaml"))
+	}
+	report := eventOf(t, st, opened).Report
+	// the draft sample, which the exclude turned away, now misses at the match before it: two of three miss
+	if report.Outcome.Word != "unmatched" || report.Expect.Held || st.Counts.EventsMissed != 2 {
+		t.Errorf("the sample after the edit: %+v, counts %+v; want it to miss", report.Outcome, st.Counts)
+	}
+	f = formOf(t, st)
+	got := missedOf(f)
+	for i := range f.Triggers.Items {
+		var named []string
+		for _, m := range report.Verdict.Why {
+			if m.Trigger == i {
+				named = append(named, fmt.Sprintf("%s.%s.%s", f.Triggers.Items[i].Path, m.Step, m.Detail))
+			}
+		}
+		if len(named) != 1 || !slices.Equal(got[i], named) {
+			t.Errorf("trigger %d: marked %q; the report names %q", i, got[i], named)
+		}
+	}
+	if got[0][0] != action || f.Triggers.Items[0].Match.Rules[1].Pattern != "^closed$" {
+		t.Errorf("the miss of trigger 0 is %q; want %s", got[0], action)
+	}
+}
+
+// A miss at an extract entry marks that entry, with the message's value beside it, and one at a sender marks the trigger's from. The
+// engine names a sender only for a sender of the trigger's ID and another kind, which no valid Binding has (bot is the one kind), so
+// that miss is given to the form as the report would give it.
+func TestAMissAtAnExtractOrASender(t *testing.T) {
+	const id, failed = "Binding/agent-kourier/ci-failures", "ci/pipeline.failed"
+	s := newSession(t, recipeFiles(t, "custom-bot-trigger"))
+	f := formOf(t, stateOf(t, s, id, failed))
+	f.mark(&tryout.Report{Verdict: &tryout.VerdictReport{Why: []tryout.Miss{{Trigger: 0, Step: "sender", Detail: "kind"}}}})
+	if m := missedOf(f); len(m) != 1 || !slices.Equal(m[0], []string{"spec.chat.triggers[0].from"}) {
+		t.Errorf("a miss at the sender marks %q; want the sender alone", m)
+	}
+
+	const pipeline = "spec.chat.triggers[0].extract.pipeline"
+	if _, err := s.Apply(t.Context(), 1, editOf(id, Edit{Op: SetScalar, Path: pipeline + ".regex", Value: Quoted("(?P<pipeline>never)")})); err != nil {
+		t.Fatal(err)
+	}
+	f = formOf(t, stateOf(t, s, id, failed))
+	if m := missedOf(f); len(m) != 1 || !slices.Equal(m[0], []string{pipeline}) {
+		t.Errorf("an extract that does not match marks %q; want the entry alone", m)
+	}
+	e := f.Triggers.Items[0].Extract.Entries[slices.IndexFunc(f.Triggers.Items[0].Extract.Entries, func(e ExtractEntry) bool { return e.Name == "pipeline" })]
+	title := f.Triggers.Items[0].Match.Rules[0]
+	if e.Value == nil || title.Field != "title" || title.Value == nil || *e.Value != *title.Value || !strings.HasPrefix(*e.Value, "Pipeline FAILED") {
+		t.Errorf("the entry's value %v, the title rule's %+v; want the message's title beside both", e.Value, title)
+	}
+}
+
+// An edit that cannot be made in place, or does not fit the document or the set, is refused with its own error, and leaves the
+// revision, the files and the State as they were. An edit is one change: with another beside it, it is refused.
+func TestARefusedEditChangesNothing(t *testing.T) {
+	s := newSession(t, recipeFiles(t, "webhook-github"))
+	before := asJSON(t, stateOf(t, s, githubBindingID, "github/pull_request.opened"))
+	for _, tc := range []struct {
+		name string
+		c    Change
+		want error
+	}{
+		{"the first entry on a dash line", editOf(githubBindingID, Edit{Op: RemoveEntry, Path: "spec.chat.triggers[0].type"}), ErrNotLocal},
+		{"a path the document does not have", editOf(githubBindingID, Edit{Op: SetScalar, Path: "spec.chat.nope", Value: "x"}), ErrBadEdit},
+		{"a key that is there", editOf(githubBindingID, Edit{Op: AddEntry, Path: "spec.chat.triggers[0].match", Key: "event", Value: "x"}), ErrBadEdit},
+		{"a value an edit does not write", editOf(githubBindingID, Edit{Op: SetScalar, Path: "spec.chat.channel", Value: 1.5}), ErrBadEdit},
+		{"an object the set does not have", editOf("Binding/acme-webhooks/nope", Edit{Op: SetScalar, Path: "spec.chat.channel", Value: "x"}), ErrBadEdit},
+		{"an object that is not a Binding", editOf(githubConnection, Edit{Op: SetScalar, Path: "spec.platform", Value: "slack"}), ErrBadEdit},
+		{"an edit beside another change", Change{UseRecipe: "webhook-github", Edit: &EditChange{Object: githubBindingID}}, ErrRefused},
+	} {
+		_, err := s.Apply(t.Context(), 1, tc.c)
+		if !errors.Is(err, tc.want) {
+			t.Errorf("%s: %v; want %v", tc.name, err, tc.want)
+		}
+		for _, other := range []error{ErrNotLocal, ErrBadEdit, ErrRefused, ErrStale} {
+			if !errors.Is(other, tc.want) && errors.Is(err, other) {
+				t.Errorf("%s: %v is also %v", tc.name, err, other)
+			}
+		}
+		if after := asJSON(t, stateOf(t, s, githubBindingID, "github/pull_request.opened")); after != before {
+			t.Errorf("%s: the State changed", tc.name)
+		}
+	}
+	if _, err := s.Apply(t.Context(), 0, editOf(githubBindingID, Edit{Op: SetScalar, Path: "spec.chat.channel", Value: "x"})); !errors.Is(err, ErrStale) {
+		t.Errorf("an edit against an old revision: %v; want ErrStale", err)
 	}
 }

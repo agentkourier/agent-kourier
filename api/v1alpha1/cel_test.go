@@ -199,14 +199,14 @@ func TestCELLiteralsEqualTheBrokersConstants(t *testing.T) {
 
 	t.Run("message fields", func(t *testing.T) {
 		var want []string
-		for _, f := range messageFields() {
+		for _, f := range MessageFields() {
 			want = append(want, string(f))
 		}
 		// The rule is on the trigger, where it can read the type: a webhookEvent trigger's keys are its connection's fields.
 		for _, field := range []string{"match", "exclude"} {
 			rule := ruleWith(t, bindings.at(t, trigger), "self."+field+".all(k, k in [")
 			if names := listed(t, rule); !slices.Equal(names, want) {
-				t.Errorf("%s: the rule lists %v, messageFields has %v", field, names, want)
+				t.Errorf("%s: the rule lists %v, MessageFields has %v", field, names, want)
 			}
 			if !strings.HasPrefix(rule, "self.type == 'webhookEvent' || ") {
 				t.Errorf("%s: the rule does not leave a webhookEvent trigger out: %s", field, rule)
