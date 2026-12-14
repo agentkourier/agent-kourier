@@ -1,0 +1,254 @@
+// The events pane: the example events for the open object, those the server runs on every change first, with what each came to;
+// the report of the one shown, in try's parts, and the event itself on request; an event of the person's own; and the notes on what
+// the preview does not cover. While the set does not load there is no verdict, and the pane says where the problem is.
+
+import { code, el, fill, setAttr, setText, soft } from './dom.js';
+import { icon } from './icons.js';
+import { pill } from './objects.js';
+import { eventStatus, render as renderReport } from './report.js';
+
+// The kinds of an event of the person's own, as the server takes them, with their names on the page.
+const ownKinds = [
+  { kind: 'webhook', label: 'A webhook event: its headers and body', platform: 'webhook' },
+  { kind: 'case', label: 'A message case (YAML), as agent-kourier try --input takes one', platform: 'slack' },
+  { kind: 'slackJSON', label: 'A Slack message\'s JSON, as Slack\'s API returns it', platform: 'slack' },
+];
+
+// shownEvent is the event whose report the pane shows: the one chosen, else the first that ran.
+export function shownEvent(open, chosen) {
+  return open.events.find((e) => e.name === chosen) || open.events.find((e) => e.ran) || null;
+}
+
+// parseHeaders reads "Name: value" lines into headers; a blank line is skipped. A line with no colon is an error, named by number.
+export function parseHeaders(text) {
+  const headers = [];
+  const lines = text.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].replace(/\r$/, '');
+    if (line.trim() === '') {
+      continue;
+    }
+    const at = line.indexOf(':');
+    if (at <= 0) {
+      return { error: 'Line ' + (i + 1) + ' of the headers is not "Name: value".' };
+    }
+    headers.push({ name: line.slice(0, at).trim(), value: line.slice(at + 1).trim() });
+  }
+  return { headers };
+}
+
+// create makes the events pane. Its own-event form is made once and kept across draws, as the YAML view is, so that what is typed
+// in it keeps its undo history and its scroll, and a standing error in it is announced once; the rest is drawn anew from each State.
+// act holds what to call on the person's acts:
+//   choose(name), toggleBody(name), toggleOthers(), showProblem(problem), toggleOwn(), ownKind(kind),
+//   sendOwn(kind, headers, body)
+// and draw(st, open, ui) draws the pane for open, the open object of st, or says the page is waiting when open is null. ui holds
+// the page's choices: chosen, closed, othersOpen, waiting, bodyOpen, own: {open, kind, error}.
+//
+// Each event is a disclosure: its report is drawn right under it, so that choosing one shows its report where the person is looking,
+// and the report is the next thing after the entry for a keyboard. The events with an expectation for this Binding come first,
+// then the person's own; the samples of the other integrations follow behind a disclosure of their own, open while one of them is
+// shown.
+export function create(act) {
+  const head = el('div', { className: 'events-body' });
+  const own = ownForm(act);
+  const element = el('aside', { className: 'events', attrs: { 'aria-labelledby': 'events-title' } }, head, own.element);
+  return {
+    element,
+    draw(st, open, ui) {
+      if (open === null) {
+        fill(head, el('h2', { id: 'events-title', className: 'pane-title' }, icon('play-circle-outline', 22), 'Example events'),
+          el('p', { className: 'muted', text: ui.fileOnly ? 'Choose an object to see its events.' : 'Checking…' }));
+        own.element.hidden = true;
+        return;
+      }
+      fill(head, body(st, open, ui, act));
+      own.element.hidden = !(open.summary.kind === 'Binding' || open.events.length > 0);
+      own.update(open, ui.own);
+    },
+  };
+}
+
+// body is the drawn part of the pane: its title, how its events are tried, the notes, the No verdict box and the events.
+function body(st, open, ui, act) {
+  const kind = open.summary.kind;
+  const out = [];
+  const isConnection = kind === 'ChatConnection';
+  out.push(el('h2', { id: 'events-title', className: 'pane-title' }, icon('play-circle-outline', 22),
+    isConnection ? 'What the connection reads' : 'Example events'));
+
+  const hint = lead(kind, open);
+  if (hint !== '') {
+    out.push(el('p', { className: 'muted', text: hint }));
+  }
+  for (const n of open.notes) {
+    out.push(el('p', { className: 'note' }, icon('information-outline', 18), el('span', { text: n })));
+  }
+
+  if (st.blocked) {
+    const first = st.problems[0];
+    out.push(el('div', { className: 'no-verdict', attrs: { role: 'group', 'aria-label': 'No verdict' } },
+      el('p', { className: 'no-verdict-head' }, icon('alert-circle-outline', 18), 'No verdict'),
+      el('p', { text: 'The files do not load, so no event runs until ' + (st.problems.length === 1 ? 'the problem is' : 'the problems are') + ' fixed.' }),
+      first ? el('p', {}, code(place(first)), ' ', first.message) : null,
+      first && first.file ? el('button', {
+        type: 'button', className: 'button bad', text: 'Show the problem',
+        attrs: { 'data-key': 'show-problem' }, on: { click: () => act.showProblem(first) },
+      }) : null));
+  }
+
+  const shown = ui.closed ? null : shownEvent(open, ui.chosen);
+  const entry = (e) => eventEntry(e, shown !== null && e.name === shown.name, isConnection, ui, act);
+  const first = open.events.filter((e) => e.expected || e.source === 'own');
+  const others = open.events.filter((e) => !e.expected && e.source !== 'own');
+  if (first.length === 0 || others.length === 0) {
+    if (open.events.length > 0) {
+      out.push(el('ul', { className: 'event-list' }, open.events.map(entry)));
+    }
+    return out;
+  }
+  out.push(el('ul', { className: 'event-list' }, first.map(entry)));
+  const othersOpen = ui.othersOpen || others.some((e) => shown !== null && e.name === shown.name);
+  out.push(el('button', {
+    type: 'button',
+    className: 'link-button',
+    attrs: { 'aria-expanded': othersOpen ? 'true' : 'false', 'aria-controls': othersOpen ? 'other-events' : false, 'data-key': 'toggle-others' },
+    on: { click: act.toggleOthers },
+  }, icon(othersOpen ? 'eye-off-outline' : 'eye-outline', 18), 'Other example events (' + others.length + ')'));
+  if (othersOpen) {
+    out.push(el('ul', { id: 'other-events', className: 'event-list' }, others.map(entry)));
+  }
+  return out;
+}
+
+// lead is the line under the pane's title: how the events are tried, or, for an object with none, why. The server's notes say the
+// rest (a connection that no Binding uses, what the preview does not cover); a document of no kind gets no line, and while the set
+// does not load the No verdict box says why.
+function lead(kind, open) {
+  if (kind === 'ChatConnection' && open.summary.usedBy !== null && open.summary.usedBy.length === 0) {
+    return ''; // the server's note says what the connection needs
+  }
+  if (open.events.length > 0) {
+    return kind === 'ChatConnection'
+      ? 'Choose an event to see what the connection decodes from it, tried on a Binding that uses it.'
+      : 'Against the files as they are now. Those that carry an expectation for this Binding run on every change; choose another to run it.';
+  }
+  switch (kind) {
+    case 'AgentBackend':
+      return 'A backend has no events to try.';
+    case 'ChatConnection':
+      if (open.notes.length > 0 || open.summary.usedBy === null) {
+        return '';
+      }
+      return open.summary.usedBy.length > 0
+        ? 'Its events are tried on the Bindings that use it: open one to try them.'
+        : 'No Binding uses this connection, so it has no events to try.';
+  }
+  return '';
+}
+
+// eventEntry is one event of the list: a button that shows or hides its report, and the report under it when shown.
+function eventEntry(e, isShown, decodeOnly, ui, act) {
+  const key = 'event:' + e.name;
+  const button = el('button', {
+    type: 'button',
+    className: isShown ? 'event open' : 'event',
+    attrs: { 'aria-expanded': isShown ? 'true' : 'false', 'aria-controls': isShown ? 'event-report' : false, 'data-key': key },
+    on: { click: () => act.choose(e.name) },
+  },
+  el('span', { className: 'event-head' },
+    el('span', { className: 'event-name' }, e.source === 'own' ? 'Your event' : soft(e.name)),
+    pill(eventStatus(e))),
+  el('span', { className: 'event-summary', text: e.summary + (e.expected ? ' · expected for this Binding' : '') }));
+  return el('li', { className: isShown ? 'event-item shown-item' : 'event-item' }, button, isShown ? shownPart(e, decodeOnly, ui, act) : null);
+}
+
+// place is a problem's place: file, line and path.
+export function place(p) {
+  const at = [p.file + (p.line > 0 ? ':' + p.line : ''), p.path].filter((x) => x !== '');
+  return at.length > 0 ? at.join(' ') : p.part;
+}
+
+function shownPart(e, decodeOnly, ui, act) {
+  const wrap = el('section', {
+    id: 'event-report',
+    className: 'shown',
+    attrs: { 'aria-label': 'Report of ' + (e.source === 'own' ? 'your event' : e.name) },
+  });
+  const toggle = el('button', {
+    type: 'button',
+    className: 'link-button',
+    attrs: { 'aria-expanded': ui.bodyOpen ? 'true' : 'false', 'data-key': 'toggle-body' },
+    on: { click: () => act.toggleBody(e.name) },
+  }, icon(ui.bodyOpen ? 'eye-off-outline' : 'eye-outline', 18), ui.bodyOpen ? 'Hide the event' : 'Show the event');
+  wrap.appendChild(toggle);
+  if (ui.bodyOpen && e.input !== null) {
+    const headers = e.input.headers.map((h) => h.name + ': ' + h.value).join('\n');
+    wrap.appendChild(el('pre', { className: 'block', tabIndex: 0, attrs: { role: 'region', 'aria-label': 'The event' } },
+      headers === '' ? e.input.body : headers + '\n\n' + e.input.body));
+  } else if (ui.bodyOpen) {
+    wrap.appendChild(el('p', { className: 'muted', text: 'Loading the event…' }));
+  }
+  if (e.report !== null) {
+    wrap.appendChild(renderReport(e.report, decodeOnly));
+  } else if (!e.ran) {
+    wrap.appendChild(el('p', { className: 'muted', text: ui.waiting ? 'Running it…' : 'Not run in this check.' }));
+  }
+  return wrap;
+}
+
+// ownForm makes the form for an event of the person's own, once: update shows it for the open object and the page's choices.
+function ownForm(act) {
+  const toggle = el('button', {
+    type: 'button',
+    className: 'link-button',
+    attrs: { 'aria-expanded': 'false', 'data-key': 'toggle-own' },
+    on: { click: act.toggleOwn },
+  }, icon('clipboard-text-outline', 18), 'Try an event of your own');
+  const select = el('select', { id: 'own-kind', attrs: { 'data-key': 'own-kind' } },
+    ownKinds.map((k) => el('option', { value: k.kind, text: k.label })));
+  const headersLabel = el('label', { htmlFor: 'own-headers', text: 'Headers, one "Name: value" a line' });
+  const headers = el('textarea', { id: 'own-headers', className: 'code-input', rows: 3, spellcheck: false, attrs: { 'data-key': 'own-headers' } });
+  const bodyLabel = el('label', { htmlFor: 'own-body', text: 'The body' });
+  const bodyText = el('textarea', { id: 'own-body', className: 'code-input', rows: 8, spellcheck: false, attrs: { 'data-key': 'own-body' } });
+  const error = el('p', { className: 'bad-text', hidden: true, attrs: { role: 'alert' } });
+  const showKind = (kind) => {
+    headersLabel.hidden = kind !== 'webhook';
+    headers.hidden = kind !== 'webhook';
+    setText(bodyLabel, kind === 'case' ? 'The case' : 'The body');
+  };
+  select.addEventListener('change', () => {
+    showKind(select.value);
+    act.ownKind(select.value);
+  });
+  const form = el('form', {
+    id: 'own-form',
+    className: 'own-form',
+    hidden: true,
+    on: {
+      submit: (ev) => {
+        ev.preventDefault();
+        act.sendOwn(select.value, select.value === 'webhook' ? headers.value : '', bodyText.value);
+      },
+    },
+  },
+  el('label', { htmlFor: 'own-kind', text: 'Kind' }), select, headersLabel, headers, bodyLabel, bodyText, error,
+  el('p', { className: 'muted', text: 'It is tried as agent-kourier try tries its input, and kept in memory for this run only, never saved.' }),
+  el('div', {}, el('button', { type: 'submit', className: 'button primary', text: 'Try it', attrs: { 'data-key': 'own-submit' } })));
+  return {
+    element: el('div', { className: 'own' }, toggle, form),
+    // update shows the form for open, the open object, and own, the page's choices: {open, kind, error}. Nothing typed is touched.
+    update(open, own) {
+      setAttr(toggle, 'aria-expanded', own.open ? 'true' : 'false');
+      setAttr(toggle, 'aria-controls', own.open ? 'own-form' : false);
+      form.hidden = !own.open;
+      const kind = own.kind || (ownKinds.find((k) => k.platform === open.summary.platform) || ownKinds[0]).kind;
+      if (select.value !== kind) {
+        select.value = kind;
+      }
+      showKind(kind);
+      setText(error, own.error);
+      error.hidden = own.error === '';
+    },
+  };
+}

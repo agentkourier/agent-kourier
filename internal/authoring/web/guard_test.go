@@ -281,7 +281,7 @@ func TestMethods(t *testing.T) {
 		{http.MethodGet, "/", http.StatusOK, ""},
 		{http.MethodHead, "/", http.StatusOK, ""},
 		{http.MethodPost, "/", http.StatusMethodNotAllowed, "GET, HEAD"},
-		{http.MethodOptions, "/app.js", http.StatusMethodNotAllowed, "GET, HEAD"},
+		{http.MethodOptions, "/js/main.js", http.StatusMethodNotAllowed, "GET, HEAD"},
 	} {
 		r := request(tc.method, tc.path, nil)
 		w := serve(newHandler(t, &fakeSession{state: &authoring.State{}}), r)

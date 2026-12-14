@@ -4,7 +4,13 @@ import (
 	"testing"
 
 	"github.com/agentkourier/agent-kourier/internal/config"
+	"github.com/agentkourier/agent-kourier/internal/limitsdoc"
 )
+
+// TestLimitsPage holds docs/reference/limits.md to the pause before a check.
+func TestLimitsPage(t *testing.T) {
+	limitsdoc.Duration(t, "uiPause", CheckPause)
+}
 
 // Every State carries the pause before a check, for the page to wait as long as the code says.
 func TestStateCarriesThePause(t *testing.T) {

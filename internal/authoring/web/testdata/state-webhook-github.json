@@ -312,7 +312,8 @@
             "signature not checked: try reads a file, not a signed request"
           ]
         },
-        "ran": true
+        "ran": true,
+        "input": null
       },
       {
         "name": "github/pull_request.draft",
@@ -527,7 +528,8 @@
             "signature not checked: try reads a file, not a signed request"
           ]
         },
-        "ran": true
+        "ran": true,
+        "input": null
       },
       {
         "name": "github/issue_comment.mention",
@@ -736,7 +738,8 @@
             "signature not checked: try reads a file, not a signed request"
           ]
         },
-        "ran": true
+        "ran": true,
+        "input": null
       },
       {
         "name": "bitbucket/pullrequest.created",
@@ -744,7 +747,8 @@
         "source": "sample",
         "expected": false,
         "report": null,
-        "ran": false
+        "ran": false,
+        "input": null
       },
       {
         "name": "bitbucket/pullrequest.draft",
@@ -752,7 +756,8 @@
         "source": "sample",
         "expected": false,
         "report": null,
-        "ran": false
+        "ran": false,
+        "input": null
       },
       {
         "name": "bitbucket/pullrequest.comment_created",
@@ -760,7 +765,8 @@
         "source": "sample",
         "expected": false,
         "report": null,
-        "ran": false
+        "ran": false,
+        "input": null
       },
       {
         "name": "jira/issue_created",
@@ -768,7 +774,8 @@
         "source": "sample",
         "expected": false,
         "report": null,
-        "ran": false
+        "ran": false,
+        "input": null
       },
       {
         "name": "jira/issue_updated.summary",
@@ -776,7 +783,8 @@
         "source": "sample",
         "expected": false,
         "report": null,
-        "ran": false
+        "ran": false,
+        "input": null
       },
       {
         "name": "jira/issue_updated.other",
@@ -784,7 +792,8 @@
         "source": "sample",
         "expected": false,
         "report": null,
-        "ran": false
+        "ran": false,
+        "input": null
       },
       {
         "name": "linear/issue.create",
@@ -792,7 +801,8 @@
         "source": "sample",
         "expected": false,
         "report": null,
-        "ran": false
+        "ran": false,
+        "input": null
       },
       {
         "name": "linear/issue.update.description",
@@ -800,7 +810,8 @@
         "source": "sample",
         "expected": false,
         "report": null,
-        "ran": false
+        "ran": false,
+        "input": null
       },
       {
         "name": "linear/issue.update.title",
@@ -808,7 +819,8 @@
         "source": "sample",
         "expected": false,
         "report": null,
-        "ran": false
+        "ran": false,
+        "input": null
       },
       {
         "name": "linear/comment.create",
@@ -816,7 +828,8 @@
         "source": "sample",
         "expected": false,
         "report": null,
-        "ran": false
+        "ran": false,
+        "input": null
       }
     ],
     "notes": []
