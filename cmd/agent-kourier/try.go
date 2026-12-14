@@ -283,7 +283,7 @@ func (o tryOptions) request(ctx context.Context, stdin io.Reader) (tryout.RunReq
 	}
 	if o.configDir == "" {
 		f.add(tryout.PartConfig, "--config is required (or AGENTKOURIER_CONFIG_DIR)")
-	} else if files, err := readConfigDir(ctx, o.configDir); err != nil {
+	} else if files, err := readConfigDir(ctx, o.configDir, "try"); err != nil {
 		f.add(tryout.PartConfig, fmt.Sprintf("config %s: %v", o.configDir, err))
 	} else {
 		req.Config = files
@@ -379,8 +379,8 @@ func readInputFile(name string, stdin io.Reader, limit int) ([]byte, string, err
 
 // readConfigDir reads the config files of dir, the files the broker's load reads (*.yaml and *.yml whose names do not start with a
 // dot), into files for the engine, following links as the load does. It reads no more than the engine takes: past
-// tryout.MaxConfigFiles files, or tryout.MaxConfigBytes in all, it stops and says so.
-func readConfigDir(ctx context.Context, dir string) ([]config.File, error) {
+// tryout.MaxConfigFiles files, or tryout.MaxConfigBytes in all, it stops and says so, naming command, the subcommand that reads.
+func readConfigDir(ctx context.Context, dir, command string) ([]config.File, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, pathless(err)
@@ -396,14 +396,14 @@ func readConfigDir(ctx context.Context, dir string) ([]config.File, error) {
 			return nil, fmt.Errorf("read: %w", err)
 		}
 		if len(files) == tryout.MaxConfigFiles {
-			return nil, fmt.Errorf("it holds more than %d config files, the most try reads", tryout.MaxConfigFiles)
+			return nil, fmt.Errorf("it holds more than %d config files, the most %s reads", tryout.MaxConfigFiles, command)
 		}
 		data, err := readBounded(filepath.Join(dir, e.Name()), tryout.MaxConfigBytes-total)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", e.Name(), err)
 		}
 		if total += len(data); total > tryout.MaxConfigBytes {
-			return nil, fmt.Errorf("its config files hold more than %d MiB, the most try reads", tryout.MaxConfigBytes>>20)
+			return nil, fmt.Errorf("its config files hold more than %d MiB, the most %s reads", tryout.MaxConfigBytes>>20, command)
 		}
 		files = append(files, config.File{Name: e.Name(), Data: data})
 	}
