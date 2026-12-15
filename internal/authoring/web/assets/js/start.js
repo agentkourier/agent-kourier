@@ -16,7 +16,7 @@ export function render(st, choose, startEmpty) {
     el('h2', { className: 'eyebrow', text: 'From a recipe' }),
     el('p', { className: 'muted', text: 'A recipe is a working set. Most carry example events, built into the binary: what an event looks like and what the recipe does with it.' }),
     withEvents.length === 0 ? null : el('ul', { className: 'recipes' }, withEvents.map((r) => el('li', {}, recipeButton(r, choose,
-      el('span', { className: 'eyebrow accent', text: plural(r.events.length, 'example event', 'example events') }),
+      el('span', { className: 'eyebrow', text: plural(r.events.length, 'example event', 'example events') }),
       el('span', { className: 'recipe-events' }, r.events.map((e) => el('span', { className: 'recipe-event' }, code(e.name), ' ', e.summary))))))),
     without.length === 0 ? null : [
       el('h3', { className: 'eyebrow recipes-short-title', text: 'Without example events' }),
