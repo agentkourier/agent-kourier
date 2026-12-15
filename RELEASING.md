@@ -580,3 +580,5 @@ request's head. There is no cap on how many paths it lists. A push to `main` alw
 the release gate reads (`hack/release/check-ci.sh` reads only push runs on `main`), and the caches they save, are as
 before. The header of `ci.yml` says why the jobs skip steps rather than the whole job, and `hack/ci/docsonly`'s test
 keeps the copies of the gate in the jobs alike and holds each job to its class.
+
+`.github/workflows/ui-browser.yml` opens the page of `agent-kourier ui` in Chromium with Playwright (`test/ui`) on a pull request or a push to `main` that changes `internal/authoring/`, `cmd/agent-kourier/ui*.go`, a recipe's `kourier/` files under `examples/recipes/`, `internal/samples/`, `go.mod`, `go.sum`, `test/ui/` or the workflow itself; it restores `lint`'s Go caches and saves none, and it is neither a required check of the `main` ruleset nor in `CI_REQUIRED_JOBS`, so it gates neither merges nor releases.

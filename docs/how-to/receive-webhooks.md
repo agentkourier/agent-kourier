@@ -308,6 +308,8 @@ If it is not, `kubectl -n acme-webhooks get akbinding tickets-triage -o yaml` na
 Before you send a delivery, `agent-kourier try --body` runs a body and its headers through the connection and the
 Binding on your machine, with no signature, and shows the fields, the trigger that takes it or the rule that turns it
 away, and the first turn: [Try a sample before you go live](try-a-sample.md).
+[Author in the browser](author-in-the-browser.md) shows the same for the built-in samples and a delivery of your own
+in a page on your computer, after each change to the files, with what the connection decodes from each (experimental).
 
 ## Report each turn's ending to Slack
 

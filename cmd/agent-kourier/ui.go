@@ -18,6 +18,7 @@ import (
 	"github.com/agentkourier/agent-kourier/internal/authoring"
 	"github.com/agentkourier/agent-kourier/internal/authoring/web"
 	"github.com/agentkourier/agent-kourier/internal/broker"
+	"github.com/agentkourier/agent-kourier/internal/broker/tryout"
 	"github.com/agentkourier/agent-kourier/internal/config"
 	"github.com/agentkourier/agent-kourier/internal/telemetry"
 )
@@ -35,9 +36,11 @@ Options:
                         the working directory). A directory that does not exist, or holds no such file, is an empty set
   --port <n>            the port on 127.0.0.1 (default 0: any free port)
   --no-open             print the address and open no browser
-  --secrets <dir>       the Secrets the agent check reads, as <dir>/<namespace>/<name>/<key>, each a file that gives the
-                        group and others no permission (chmod 600), as for try --secrets
-  --agent-url <url>     with --secrets: a loopback URL in place of an AgentBackend's, for kubectl port-forward
+  --secrets <dir>       the Secrets the page's agent check reads, as <dir>/<namespace>/<name>/<key>, each a file that gives
+                        the group and others no permission (chmod 600), as for try --secrets
+  --agent-url <url>     with --secrets: the loopback URL (127.0.0.1, ::1 or localhost) of the agent, for kubectl
+                        port-forward. The page's agent check needs both, and calls this URL only, never an AgentBackend's
+                        own; an agent at another address is checked with try --agent
 
 Exit codes: 0 after Ctrl-C, SIGTERM or SIGHUP; 2 a wrong command line, or a directory that cannot be read or is past the
 bounds of try; 4 the port cannot be listened on, or anything else.
@@ -86,6 +89,12 @@ func parseUI(args []string, getenv func(string) string) (uiOptions, error) {
 	case o.agentURL != "" && o.secrets == "":
 		return o, errors.New("--agent-url goes only with --secrets")
 	}
+	if o.agentURL != "" {
+		// The engine's own rule, as try holds --agent-url to it: the page's text never chooses where credentials go.
+		if msg := tryout.LoopbackProblem(o.agentURL); msg != "" {
+			return o, errors.New(tokenShape.ReplaceAllString("--agent-url "+shownURL(o.agentURL)+": "+msg, "[redacted]"))
+		}
+	}
 	if o.secrets != "" {
 		if fi, err := os.Stat(o.secrets); err != nil || !fi.IsDir() {
 			return o, errors.New("--secrets: " + secretsShown + " is not a directory")
@@ -126,7 +135,7 @@ func uiCommand(args []string, stdout, stderr io.Writer, getenv func(string) stri
 }
 
 // uiSet is the set of files the command starts with: those of its directory. create says the directory does not exist, so that a
-// save makes it: the save step reads it, and nothing does yet.
+// save makes it (authoring.Options.Create).
 type uiSet struct {
 	files  []config.File
 	create bool
@@ -166,7 +175,7 @@ func serveUI(ctx context.Context, o uiOptions, stdout, stderr io.Writer, open op
 	set, err := readUISet(ctx, o.configDir)
 	var session *authoring.Session
 	if err == nil {
-		session, err = authoring.New(set.files, authoring.Options{AgentCheck: o.secrets != ""})
+		session, err = authoring.New(set.files, uiSessionOptions(o, set.create))
 	}
 	if err != nil {
 		// As try says it: the directory as the command line gave it, with anything shaped like a token taken out.
@@ -234,6 +243,16 @@ func serveUI(ctx context.Context, o uiOptions, stdout, stderr io.Writer, open op
 			return code
 		}
 	}
+}
+
+// uiSessionOptions are the options of the session of o: the directory it saves into, --config, which create says did not exist; and the
+// agent check, reading --secrets as try reads it and calling --agent-url, when both were given, and none otherwise.
+func uiSessionOptions(o uiOptions, create bool) authoring.Options {
+	opts := authoring.Options{Dir: o.configDir, Create: create}
+	if o.secrets != "" && o.agentURL != "" {
+		opts.Agent = &authoring.AgentOptions{URL: o.agentURL, Secrets: secretsDir{dir: o.secrets}}
+	}
+	return opts
 }
 
 // uiLogger is the log of the page's server: a JSON line on w for each call that failed for a reason of its own. It is the broker's

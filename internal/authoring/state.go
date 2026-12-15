@@ -10,6 +10,7 @@ import (
 	"github.com/agentkourier/agent-kourier/examples/recipes"
 	"github.com/agentkourier/agent-kourier/internal/broker/tryout"
 	"github.com/agentkourier/agent-kourier/internal/config"
+	"github.com/agentkourier/agent-kourier/internal/samples"
 )
 
 // CheckPause is how long the page is to wait after a change in the text before it asks for a check, so that typing does not ask for
@@ -27,7 +28,7 @@ type State struct {
 	Empty bool `json:"empty"`
 	// Experimental is always true: the page is.
 	Experimental bool `json:"experimental"`
-	// AgentCheck says the agent check can be offered (Options.AgentCheck).
+	// AgentCheck says the agent check is offered: the session was given Options.Agent.
 	AgentCheck bool `json:"agentCheck"`
 	// PauseMS is CheckPause in milliseconds.
 	PauseMS int64 `json:"pauseMs"`
@@ -44,6 +45,10 @@ type State struct {
 	Blocked bool `json:"blocked"`
 	// Recipes are the recipes carried in the binary, to start from: only while the set is empty, null otherwise.
 	Recipes []RecipeState `json:"recipes"`
+	// Add is what can be added to the set now (Add), each kind in each variant with the inputs it takes: a ChatConnection and an
+	// AgentBackend always, and a Binding of each dialect that a backend of the set has, while the set has a connection it can be
+	// added on.
+	Add []AddOffer `json:"add"`
 	// Open is the object the check was asked for: null when none was, or the set has no object of that ID.
 	Open   *OpenState `json:"open"`
 	Counts Counts     `json:"counts"`
@@ -114,12 +119,18 @@ type OpenState struct {
 	// Object is the object's ID.
 	Object  string  `json:"object"`
 	Summary Summary `json:"summary"`
+	// Form is the form of a Binding, null for another kind and for a Binding whose document does not parse. Beside its rules it shows
+	// what the report of the chosen event says of them.
+	Form *Form `json:"form"`
 	// Events are, for a Binding, the built-in samples of its connection's platform, those that carry an expect for it first, and then
 	// the person's own event; for a webhook ChatConnection, the webhook samples and the person's own event, tried on a Binding of the
 	// connection. Empty for any other object.
 	Events []EventState `json:"events"`
 	// Notes say what the preview does not cover for the object, or what it needs.
 	Notes []string `json:"notes"`
+	// Agent is what the agent check of an open AgentBackend would do: null for another kind, when the check is not offered, and while
+	// the set does not load.
+	Agent *AgentPlan `json:"agent"`
 }
 
 // Summary is what is shown of an open object beside its YAML.
@@ -160,6 +171,20 @@ type EventState struct {
 	Report *tryout.Report `json:"report"`
 	// Ran says the event ran in this check: it is expected, or it was chosen, and the set loads.
 	Ran bool `json:"ran"`
+	// Input is what the event is, for the page to show beside its report: set for the event chosen (State's event), whether or not it
+	// ran, and null for every other.
+	Input *EventInput `json:"input"`
+}
+
+// EventInput is an event as it is given to the engine: a webhook sample's body and headers, a message sample's case, or the person's
+// own event.
+type EventInput struct {
+	// Kind is EventWebhook for a webhook sample and EventCase for a message sample; the person's own event's Kind for it.
+	Kind string `json:"kind"`
+	// Body is the body, the case or the message's JSON, as text.
+	Body string `json:"body"`
+	// Headers are a webhook event's headers: [] for an event that has none.
+	Headers []samples.Header `json:"headers"`
 }
 
 // Counts are the numbers the page's header shows.
@@ -191,7 +216,7 @@ type check struct {
 
 // state checks the set and builds its State.
 func (c *check) state(ctx context.Context, open, event string) (*State, error) {
-	st := &State{Revision: c.revision, Empty: len(c.files) == 0, Experimental: true, AgentCheck: c.opts.AgentCheck,
+	st := &State{Revision: c.revision, Empty: len(c.files) == 0, Experimental: true, AgentCheck: c.opts.Agent != nil,
 		PauseMS: CheckPause.Milliseconds(), Files: make([]FileState, 0, len(c.files)), Problems: []Problem{}}
 	c.docs = map[string][]parsedDocument{}
 	c.objects = []ObjectState{}
@@ -238,12 +263,18 @@ func (c *check) state(ctx context.Context, open, event string) (*State, error) {
 	}
 	c.states()
 	st.Objects = c.objects
+	if st.Add, err = c.addOffers(); err != nil {
+		return nil, err
+	}
 
 	if st.Empty {
 		st.Recipes = c.recipes()
 	}
 	if st.Open, err = c.open(ctx, open, event); err != nil {
 		return nil, err
+	}
+	if o := c.object(open); st.Open != nil && o.Kind == kindBinding {
+		st.Open.Form = c.form(o, chosenReport(st.Open.Events, event))
 	}
 	st.Counts.Problems = len(st.Problems)
 	if st.Open != nil {
@@ -258,6 +289,16 @@ func (c *check) state(ctx context.Context, open, event string) (*State, error) {
 		}
 	}
 	return st, nil
+}
+
+// chosenReport returns the report of the event called event among events, nil when it did not run.
+func chosenReport(events []EventState, event string) *tryout.Report {
+	for _, e := range events {
+		if e.Name == event && e.Ran {
+			return e.Report
+		}
+	}
+	return nil
 }
 
 // place is the Problem of p with its line, and its object, and counts it against the object.

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -25,6 +26,7 @@ import (
 
 	"github.com/agentkourier/agent-kourier/internal/authoring"
 	"github.com/agentkourier/agent-kourier/internal/authoring/web"
+	"github.com/agentkourier/agent-kourier/test/stubagent"
 )
 
 // startLine is the line the command prints at start, the only one that holds the token.
@@ -233,6 +235,20 @@ func TestParseUI(t *testing.T) {
 		{"secrets that are no directory", []string{"--secrets", notDir}, env{}, uiOptions{}, "--secrets: <secrets> is not a directory"},
 		{"secrets that are not there", []string{"--secrets", filepath.Join(secrets, "none")}, env{}, uiOptions{}, "--secrets: <secrets> is not a directory"},
 		{"a flag of try", []string{"--sample", "x"}, env{}, uiOptions{}, "flag provided but not defined"},
+		{"an address of another host", []string{"--secrets", secrets, "--agent-url", "https://agent.example.com"}, env{}, uiOptions{},
+			"--agent-url https://agent.example.com: it must name a loopback host (127.0.0.1, ::1 or localhost), not agent.example.com"},
+		{"an address with credentials", []string{"--secrets", secrets, "--agent-url", "http://me:CANARY-5@127.0.0.1:8083"}, env{}, uiOptions{},
+			"--agent-url http://[redacted]@127.0.0.1:8083: it must have no credentials, query or fragment"},
+		{"an address with a query", []string{"--secrets", secrets, "--agent-url", "http://127.0.0.1:8083/?t=CANARY-6"}, env{}, uiOptions{},
+			"--agent-url http://127.0.0.1:8083/?[redacted]: it must have no credentials, query or fragment"},
+		{"an address with a fragment", []string{"--secrets", secrets, "--agent-url", "http://localhost:8083/#CANARY-7"}, env{}, uiOptions{},
+			"it must have no credentials, query or fragment"},
+		{"an address of another scheme", []string{"--secrets", secrets, "--agent-url", "ftp://127.0.0.1"}, env{}, uiOptions{},
+			"--agent-url ftp://127.0.0.1: it must be an http or https URL with a host"},
+		{"an address with no scheme", []string{"--secrets", secrets, "--agent-url", "127.0.0.1:8083"}, env{}, uiOptions{},
+			"it must be an http or https URL with a host"},
+		{"an IPv6 loopback address", []string{"--secrets", secrets, "--agent-url", "http://[::1]:8083/a2a"}, env{},
+			uiOptions{configDir: "kourier", secrets: secrets, agentURL: "http://[::1]:8083/a2a"}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := parseUI(tc.args, tc.env.get)
@@ -499,6 +515,14 @@ func (f failingSession) SetEvent(authoring.Event) error { return f.err }
 func (f failingSession) State(context.Context, string, string) (*authoring.State, error) {
 	return nil, f.err
 }
+func (f failingSession) AgentCheckOffered() bool { return true }
+func (f failingSession) CheckAgent(context.Context, string) (*authoring.AgentCheck, error) {
+	return nil, f.err
+}
+func (f failingSession) Preview(context.Context, int64) (*authoring.Preview, error) {
+	return nil, f.err
+}
+func (f failingSession) Save(context.Context, int64) ([]string, error) { return nil, f.err }
 
 // A call that fails for a reason of its own is one JSON line on stderr, through the broker's handler: its error redacted, and the
 // token in no part of it.
@@ -667,15 +691,150 @@ func TestUIDirectory(t *testing.T) {
 	}
 }
 
-// The agent check is offered when --secrets is given, and only then.
+// The page saves into --config: a directory that did not exist is made at the first save, and try then reads it as the page showed it.
+func TestUISavesIntoItsDirectory(t *testing.T) {
+	redirectDir(t)
+	dir := filepath.Join(t.TempDir(), "not", "yet")
+	r := startUI(t, uiOptions{configDir: dir, noOpen: true}, (&fakeOpener{}).open)
+	if code, body := r.post(t, "/api/change", `{"revision": 1, "open": "", "event": "", "change": {"useRecipe": "webhook-github"}}`); code != http.StatusOK {
+		t.Fatalf("use the recipe: %d %s", code, body)
+	}
+	if code, body := r.post(t, "/api/save", `{"revision": 2}`); code != http.StatusOK || string(body) != `{"written":["agentbackend.yaml","binding.yaml","chatconnection.yaml"]}`+"\n" {
+		t.Fatalf("save: %d %s", code, body)
+	}
+	if st := r.state(t, ""); st.Dirty {
+		t.Error("the set is dirty after the save")
+	}
+	r.end(t)
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"try", "--config", dir, "--sample", "github/pull_request.opened"}, "dev", &stdout, &stderr, env{}.get); code != exitOK {
+		t.Errorf("try on the saved directory: %d %s", code, stderr.String())
+	}
+}
+
+// The agent check is offered when --secrets and --agent-url are both given, and only then: otherwise its call is no call, 404.
 func TestUIAgentCheck(t *testing.T) {
 	redirectDir(t)
-	for _, secrets := range []string{"", t.TempDir()} {
-		r := startUI(t, uiOptions{configDir: uiRecipeDir, noOpen: true, secrets: secrets}, (&fakeOpener{}).open)
-		if st := r.state(t, ""); st.AgentCheck != (secrets != "") {
-			t.Errorf("--secrets %q: agentCheck %v", secrets, st.AgentCheck)
+	secrets := t.TempDir()
+	for _, tc := range []struct {
+		secrets, agentURL string
+	}{
+		{"", ""},
+		{secrets, ""},
+		{secrets, "http://127.0.0.1:9"},
+	} {
+		r := startUI(t, uiOptions{configDir: uiRecipeDir, noOpen: true, secrets: tc.secrets, agentURL: tc.agentURL}, (&fakeOpener{}).open)
+		offered := tc.agentURL != ""
+		if st := r.state(t, ""); st.AgentCheck != offered {
+			t.Errorf("--secrets %q --agent-url %q: agentCheck %v", tc.secrets, tc.agentURL, st.AgentCheck)
+		}
+		if !offered {
+			if code, body := r.post(t, "/api/agent-check", `{"backend": "acme-webhooks/github-agent"}`); code != http.StatusNotFound || body != "not found\n" {
+				t.Errorf("--secrets %q: the check's call: %d %q; want 404", tc.secrets, code, body)
+			}
 		}
 		r.end(t)
+	}
+}
+
+// post sends body as JSON to path on the run's server, with its token, and returns the status and the body.
+func (r *uiRun) post(t *testing.T, path, body string) (int, string) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://127.0.0.1:"+strconv.Itoa(r.port)+path, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set(web.TokenHeader, r.token)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	b, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp.StatusCode, string(b)
+}
+
+// The page's agent check, through the command: it reads the token from --secrets as try does, fetches the card from the --agent-url,
+// here a stub agent that refuses a request without a bearer token, and never from the URL the AgentBackend names, here a server that
+// fails the test if it is called. No answer and no line the command writes holds the token.
+func TestUIChecksTheAgentAtTheAgentURL(t *testing.T) {
+	redirectDir(t)
+	// The token is a fake, unsigned JWT with an email claim, the shape the stub takes. It is built, not written out.
+	fakeToken := "none." + base64.RawURLEncoding.EncodeToString([]byte(`{"email":"ui-check@example.test"}`)) + "."
+	secrets := t.TempDir()
+	tokenDir := filepath.Join(secrets, "acme-webhooks", "github-review-agent-bearer")
+	if err := os.MkdirAll(tokenDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tokenDir, "token"), []byte(fakeToken), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stub := stubagent.New(stubagent.WithRequiredAuth())
+	t.Cleanup(stub.Close)
+	stub.Agent("acme-webhooks", "github-agent")
+	agentURL := stub.AgentURL("acme-webhooks", "github-agent")
+	elsewhere := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("the AgentBackend's own URL was called")
+	}))
+	t.Cleanup(elsewhere.Close)
+	config := t.TempDir()
+	for _, name := range []string{"agentbackend.yaml", "binding.yaml", "chatconnection.yaml"} {
+		data, err := os.ReadFile(filepath.Join(uiRecipeDir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		data = []byte(strings.Replace(string(data), "http://github-review-agent.github-agent.svc.cluster.local:8080", elsewhere.URL, 1))
+		if err := os.WriteFile(filepath.Join(config, name), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	r := startUI(t, uiOptions{configDir: config, noOpen: true, secrets: secrets, agentURL: agentURL}, (&fakeOpener{}).open)
+	st := r.state(t, "?open=AgentBackend/acme-webhooks/github-agent")
+	if !st.AgentCheck || st.Open.Agent == nil || st.Open.Agent.URL != agentURL {
+		t.Errorf("the State: agentCheck %v, plan %+v", st.AgentCheck, st.Open.Agent)
+	}
+	code, body := r.post(t, "/api/agent-check", `{"backend": "acme-webhooks/github-agent"}`)
+	var got authoring.AgentCheck
+	if err := json.Unmarshal([]byte(body), &got); err != nil || code != http.StatusOK {
+		t.Fatalf("the check: %d %q (%v)", code, body, err)
+	}
+	if got.Report.Reason != "OK" || got.Report.URL != agentURL || got.Report.TokenFile == nil ||
+		*got.Report.TokenFile != "acme-webhooks/github-review-agent-bearer/token" {
+		t.Errorf("the report %+v", got.Report)
+	}
+	if r.end(t) != exitOK {
+		t.Errorf("exit: %s", r.stderr.String())
+	}
+	for what, text := range map[string]string{"the answer": body, "stdout": r.stdout.String(), "stderr": r.stderr.String()} {
+		if strings.Contains(text, fakeToken) {
+			t.Errorf("%s holds the token: %s", what, text)
+		}
+	}
+}
+
+// An --agent-url that is not a loopback URL stops the start: exit 2, the URL shown with its credentials, query and fragment redacted,
+// and nothing served.
+func TestUIRefusesAnAgentURLThatIsNotLoopback(t *testing.T) {
+	secrets := t.TempDir()
+	for url, want := range map[string]string{
+		"https://agent.example.com:8443":         "--agent-url https://agent.example.com:8443: it must name a loopback host (127.0.0.1, ::1 or localhost), not agent.example.com",
+		"http://me:CANARY-8@127.0.0.1:8083":      "--agent-url http://[redacted]@127.0.0.1:8083: it must have no credentials, query or fragment",
+		"http://127.0.0.1:8083/?t=CANARY-9":      "--agent-url http://127.0.0.1:8083/?[redacted]: it must have no credentials, query or fragment",
+		"http://127.0.0.1:8083/#CANARY-10":       "--agent-url http://127.0.0.1:8083/#[redacted]: it must have no credentials, query or fragment",
+		"ftp://localhost/agent":                  "--agent-url ftp://localhost/agent: it must be an http or https URL with a host",
+		"http://127.0.0.1.nip.io/xoxb-CANARY-11": "--agent-url http://127.0.0.1.nip.io/[redacted] it must name a loopback host (127.0.0.1, ::1 or localhost), not 127.0.0.1.nip.io",
+		"http://127.0.0.1.nip.io:8083":           "--agent-url http://127.0.0.1.nip.io:8083: it must name a loopback host (127.0.0.1, ::1 or localhost), not 127.0.0.1.nip.io",
+	} {
+		var stdout, stderr bytes.Buffer
+		code := run([]string{"ui", "--no-open", "--config", uiRecipeDir, "--secrets", secrets, "--agent-url", url}, "dev", &stdout, &stderr, env{}.get)
+		if code != exitUsage || stdout.Len() != 0 || !strings.HasPrefix(stderr.String(), "agent-kourier ui: "+want) || strings.Contains(stderr.String(), "CANARY") {
+			t.Errorf("--agent-url %s: %d, stdout %q, stderr %q; want %d and %q", url, code, stdout.String(), stderr.String(), exitUsage, want)
+		}
 	}
 }
 

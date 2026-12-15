@@ -1,0 +1,11 @@
+{
+  "name": "agent-kourier-ui-browser-test",
+  "private": true,
+  "description": "Opens agent-kourier ui's page in a browser; see README.md",
+  "scripts": {
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.63.0"
+  }
+}

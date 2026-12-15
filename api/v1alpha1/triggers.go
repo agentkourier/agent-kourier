@@ -56,8 +56,10 @@ const (
 	extractState = "state"
 )
 
-// messageFields lists the MessageField values, in the order error messages show them.
-func messageFields() []MessageField {
+// MessageFields returns the MessageField values, in the order error messages show them: the fields that a botMessage trigger's
+// match, exclude and extract entries may name, of which a personMessage trigger's match and exclude may name text alone. Validate
+// reads this list, and so does anything that offers the fields. It returns a new slice on each call.
+func MessageFields() []MessageField {
 	return []MessageField{FieldText, FieldTitle, FieldLink, FieldFallback, FieldFooter, FieldBody}
 }
 

@@ -29,8 +29,14 @@ var (
 
 // Options are what a Session is told of the command that runs it.
 type Options struct {
-	// AgentCheck says the agent check can be offered (State.AgentCheck): the command was given the Secrets it reads.
-	AgentCheck bool
+	// Agent is what the agent check (Session.CheckAgent) reads and calls. Nil when the command was not given both, and the check is
+	// not offered (State.AgentCheck).
+	Agent *AgentOptions
+	// Dir is the directory the files were read from, and the one Preview reads and Save writes: the command's --config. Empty for
+	// none, and then neither runs.
+	Dir string
+	// Create says the directory did not exist when the files were read: Save makes it.
+	Create bool
 }
 
 // Session is the set of config files a person is writing, held in memory, with the checks of it: the broker's own, through the
@@ -44,17 +50,22 @@ type Session struct {
 	opts Options
 	// samples are the built-in samples, read once: they are fixed in the binary.
 	samples []tryout.BuiltinSample
+	// fs is what Preview and Save read and write the directory with: the system's, or a test's that fails a step.
+	fs fileSystem
 
 	mu sync.Mutex
 	// files are the set, sorted by name. The bytes of a file are never changed in place: a change gives the file new ones, so
 	// that a check may read them without the lock.
 	files    []config.File
 	revision int64
-	// disk is the hash of each file as it was read from the directory, by name. It is never changed in place, for the same reason.
+	// disk is the hash of each file as it was read from the directory, or as the last save wrote it, by name. It is never changed in
+	// place, for the same reason: a save gives the session a new map.
 	disk map[string][sha256.Size]byte
 	own  *Event
 	// check is the check in flight, nil when there is none.
 	check *inFlight
+	// agentChecks are the AgentBackends, by ID, whose agent is being checked: at most MaxAgentChecks.
+	agentChecks map[string]bool
 }
 
 // inFlight is a check that is running: how to cancel it, and a channel closed when it has stopped.
@@ -65,13 +76,17 @@ type inFlight struct {
 
 // New returns a session over files, the config files as they were read from the directory (nil for a directory with none), at
 // revision 1. It keeps copies of them. Two files of one name, and files past the engine's bounds (tryout.MaxConfigFiles and
-// tryout.MaxConfigBytes), are refused with an error that wraps ErrRefused.
+// tryout.MaxConfigBytes), are refused with an error that wraps ErrRefused. Agent options with no reader, or whose URL is not a loopback
+// URL (tryout.LoopbackProblem), are an error.
 func New(files []config.File, opts Options) (*Session, error) {
+	if err := opts.Agent.valid(); err != nil {
+		return nil, fmt.Errorf("start a session: %w", err)
+	}
 	all, err := tryout.Samples()
 	if err != nil {
 		return nil, fmt.Errorf("start a session: %w", err)
 	}
-	s := &Session{opts: opts, samples: all, revision: 1, disk: map[string][sha256.Size]byte{}}
+	s := &Session{opts: opts, samples: all, fs: osFS{}, revision: 1, disk: map[string][sha256.Size]byte{}, agentChecks: map[string]bool{}}
 	for _, f := range files {
 		if _, dup := s.disk[f.Name]; dup {
 			return nil, fmt.Errorf("start a session: %w: file %s is given more than once", ErrRefused, f.Name)
@@ -92,6 +107,20 @@ type Change struct {
 	ReplaceFile *ReplaceFile `json:"replaceFile,omitempty"`
 	// UseRecipe makes the files of the recipe of this name (recipes.Lookup) the set. Only an empty set takes it.
 	UseRecipe string `json:"useRecipe,omitempty"`
+	// Edit is an edit of a Binding's form. It is not read from JSON as it stands, since its value is a Go value (Edit.Value): the
+	// page's handler builds it.
+	Edit *EditChange `json:"-"`
+	// Add adds an object to the set, in a new file (Add).
+	Add *Add `json:"add,omitempty"`
+}
+
+// EditChange is the change that makes Edit in the document of the Binding whose ID is Object (Object.ID): the first object of the
+// set with that ID, the one whose form State gives. Edit.Document is that document's number, whatever the edit gives. An edit with an
+// empty path is refused with ErrBadEdit: that path is the document's root, which holds no value of the form, and the form gives it to
+// an entry whose key cannot be written in a path.
+type EditChange struct {
+	Object string
+	Edit   Edit
 }
 
 // ReplaceFile is the change that gives the file Name the text Text.
@@ -103,7 +132,9 @@ type ReplaceFile struct {
 // Apply applies c to the set when revision is the set's current one, and returns the new revision. A revision that is not the
 // current one is ErrStale. A change the session does not take is an error that wraps ErrRefused: a change that is not exactly one
 // change, a file the set does not have, a recipe on a set that is not empty or that is no recipe, and a set past the engine's bounds
-// on config files (tryout.MaxConfigFiles, tryout.MaxConfigBytes). On any error the set is as it was.
+// on config files (tryout.MaxConfigFiles, tryout.MaxConfigBytes). An edit that cannot be made in place is an error that wraps
+// ErrNotLocal, and one that does not fit the document, or names an object that is not a Binding of the set, wraps ErrBadEdit. On any
+// error the set and its revision are as they were.
 func (s *Session) Apply(ctx context.Context, revision int64, c Change) (int64, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, fmt.Errorf("apply a change: %w", err)
@@ -128,8 +159,12 @@ func (s *Session) Apply(ctx context.Context, revision int64, c Change) (int64, e
 // applied returns the files that c makes of files, a new slice, sorted by name, which leaves files as they are.
 func applied(files []config.File, c Change) ([]config.File, error) {
 	switch {
-	case c.ReplaceFile != nil && c.UseRecipe != "", c.ReplaceFile == nil && c.UseRecipe == "":
+	case countSet(c) != 1:
 		return nil, fmt.Errorf("%w: a change makes exactly one change", ErrRefused)
+	case c.Edit != nil:
+		return edited(files, *c.Edit)
+	case c.Add != nil:
+		return added(files, *c.Add)
 	case c.ReplaceFile != nil:
 		i := slices.IndexFunc(files, func(f config.File) bool { return f.Name == c.ReplaceFile.Name })
 		if i < 0 {
@@ -147,6 +182,43 @@ func applied(files []config.File, c Change) ([]config.File, error) {
 		return nil, fmt.Errorf("%w: there is no recipe %s", ErrRefused, c.UseRecipe)
 	}
 	return r.Files, nil // sorted by name, and a copy of their own
+}
+
+// countSet is how many of c's changes are set.
+func countSet(c Change) int {
+	n := 0
+	for _, set := range []bool{c.ReplaceFile != nil, c.UseRecipe != "", c.Edit != nil, c.Add != nil} {
+		if set {
+			n++
+		}
+	}
+	return n
+}
+
+// edited returns the files that the edit e makes of files, a new slice, which leaves files as they are.
+func edited(files []config.File, e EditChange) ([]config.File, error) {
+	objects := Objects(files)
+	i := slices.IndexFunc(objects, func(o Object) bool { return o.ID == e.Object })
+	switch {
+	case i < 0:
+		return nil, fmt.Errorf("%w: the set has no object %s", ErrBadEdit, e.Object)
+	case objects[i].Kind != kindBinding:
+		return nil, fmt.Errorf("%w: %s is not a Binding, and only a Binding has a form", ErrBadEdit, e.Object)
+	}
+	if e.Edit.Path == "" {
+		return nil, fmt.Errorf("%w: the form names no value at the document's root", ErrBadEdit)
+	}
+	o := objects[i]
+	f := slices.IndexFunc(files, func(f config.File) bool { return f.Name == o.File })
+	edit := e.Edit
+	edit.Document = o.Document
+	data, err := edit.Apply(files[f].Data)
+	if err != nil {
+		return nil, fmt.Errorf("edit %s in %s: %w", e.Object, o.File, err)
+	}
+	out := slices.Clone(files)
+	out[f] = config.File{Name: o.File, Data: data}
+	return out, nil
 }
 
 // withinBounds is an error that wraps ErrRefused when files are past the engine's bounds on the config files of a request, which are

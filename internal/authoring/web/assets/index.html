@@ -4,22 +4,33 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Agent Kourier ui (experimental)</title>
-<script src="/app.js" defer></script>
+<link rel="icon" href="/agent-kourier-mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/app.css">
+<script type="module" src="/js/main.js"></script>
 </head>
 <body>
-<header>
-<h1>Agent Kourier ui</h1>
-<p>Experimental: what this page shows and how may change in any release.</p>
+<a class="skip" href="#content">Skip to the page's content</a>
+<header class="top">
+<span class="brand">
+<img class="mark mark-light" src="/agent-kourier-mark.svg" alt="" width="40" height="40">
+<img class="mark mark-dark" src="/agent-kourier-mark-dark.svg" alt="" width="40" height="40">
+<span class="brand-name">Agent Kourier</span>
+<span class="brand-tool">ui</span>
+</span>
+<span class="top-tags">
+<span class="tag">Experimental</span>
+<span class="tag">This computer only: nothing is applied to a cluster</span>
+<span id="head-state" class="head-state"></span>
+</span>
+<button id="theme" type="button" class="icon-button"></button>
 </header>
-<main>
-<p id="status">Loading…</p>
-<dl>
-<dt>Files</dt><dd id="files">–</dd>
-<dt>Objects</dt><dd id="objects">–</dd>
-<dt>Problems</dt><dd id="problems">–</dd>
-<dt>Example events expected</dt><dd id="eventsExpected">–</dd>
-<dt>Example events missed</dt><dd id="eventsMissed">–</dd>
-</dl>
-</main>
+<p id="status" class="status" role="status" aria-live="polite"></p>
+<p id="alert" class="alert" role="alert" hidden></p>
+<div id="content" class="content" tabindex="-1">
+<p class="loading">Loading the files…</p>
+</div>
+<footer class="foot">
+<p>Fonts: Inter and JetBrains Mono, under the <a href="/fonts/OFL.txt">SIL Open Font License 1.1</a>. Icons: Material Design Icons by Pictogrammers, under the Pictogrammers Free License (Apache License 2.0, or each icon's own).</p>
+</footer>
 </body>
 </html>

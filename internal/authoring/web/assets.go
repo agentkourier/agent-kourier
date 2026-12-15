@@ -33,6 +33,8 @@ func assetType(name string) (string, bool) {
 		return "image/svg+xml", true
 	case ".woff2":
 		return "font/woff2", true
+	case ".txt":
+		return "text/plain; charset=utf-8", true
 	}
 	return "", false
 }

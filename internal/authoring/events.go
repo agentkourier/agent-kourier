@@ -10,6 +10,7 @@ import (
 
 	"github.com/agentkourier/agent-kourier/api/v1alpha1"
 	"github.com/agentkourier/agent-kourier/internal/broker/tryout"
+	"github.com/agentkourier/agent-kourier/internal/samples"
 )
 
 // The notes of an open object.
@@ -44,6 +45,7 @@ func (c *check) open(ctx context.Context, id, event string) (*OpenState, error) 
 	case kindAgentBackend:
 		out.Summary.UsedBy = c.usedBy(func(b tryout.BindingInfo) string { return b.Backend }, o)
 		out.Summary.Dialect, out.Summary.URL = text(spec, "dialect"), text(spec, "url")
+		out.Agent = c.agentPlan(o.ID)
 	}
 	if err != nil {
 		return nil, err
@@ -89,6 +91,9 @@ func (c *check) openBinding(ctx context.Context, out *OpenState, o *ObjectState,
 		ev := EventState{Name: s.Name, Summary: s.Summary, Source: SourceSample, Expected: s.Binding == name}
 		if !ev.Expected && (o.Platform == "" || s.Platform != o.Platform) {
 			continue
+		}
+		if s.Name == event {
+			ev.Input = sampleInput(s)
 		}
 		if info != nil && (ev.Expected || s.Name == event) {
 			if err := c.run(ctx, &ev, name, s.Input()); err != nil {
@@ -152,6 +157,9 @@ func (c *check) openConnection(ctx context.Context, out *OpenState, o *ObjectSta
 			continue
 		}
 		ev := EventState{Name: s.Name, Summary: s.Summary, Source: SourceSample}
+		if s.Name == event {
+			ev.Input = sampleInput(s)
+		}
 		if binding != "" && s.Name == event {
 			if err := c.run(ctx, &ev, binding, s.Input()); err != nil {
 				return err
@@ -169,6 +177,9 @@ func (c *check) ownEvent(ctx context.Context, out *OpenState, binding string, ru
 		return nil
 	}
 	ev := EventState{Name: OwnEvent, Summary: c.own.summary(), Source: SourceOwn}
+	if event == OwnEvent {
+		ev.Input = &EventInput{Kind: c.own.Kind, Body: c.own.Body, Headers: append([]samples.Header{}, c.own.Headers...)}
+	}
 	if runs && event == OwnEvent {
 		if err := c.run(ctx, &ev, binding, c.own.input()); err != nil {
 			return err
@@ -176,6 +187,19 @@ func (c *check) ownEvent(ctx context.Context, out *OpenState, binding string, ru
 	}
 	out.Events = append(out.Events, ev)
 	return nil
+}
+
+// sampleInput is the EventInput of the sample s: a copy of its body and headers, or of its case. Input already copies the sample's
+// bytes and headers.
+func sampleInput(s tryout.BuiltinSample) *EventInput {
+	in := s.Input()
+	if in.Case != nil {
+		return &EventInput{Kind: EventCase, Body: string(in.Case), Headers: []samples.Header{}}
+	}
+	if in.Headers == nil {
+		in.Headers = []samples.Header{}
+	}
+	return &EventInput{Kind: EventWebhook, Body: string(in.Body), Headers: in.Headers}
 }
 
 // summary says in one line what the person's own event is.

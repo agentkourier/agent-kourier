@@ -21,6 +21,7 @@ import (
 
 	"github.com/agentkourier/agent-kourier/examples/recipes"
 	"github.com/agentkourier/agent-kourier/internal/authoring"
+	"github.com/agentkourier/agent-kourier/internal/config"
 )
 
 var update = flag.Bool("update", false, "rewrite the golden states under testdata")
@@ -45,7 +46,28 @@ type fakeSession struct {
 	applyErr error
 	eventErr error
 	event    authoring.Event
-	calls    int
+	// preview, written and saveErr are the answers of Preview and Save; saveErr is the error of both.
+	preview *authoring.Preview
+	written []string
+	saveErr error
+	calls   int
+	// agentCheck says the session offers the agent check, which answers check or checkErr, and records the backend asked for.
+	agentCheck bool
+	check      *authoring.AgentCheck
+	checkErr   error
+	backend    string
+}
+
+func (f *fakeSession) AgentCheckOffered() bool {
+	return f.agentCheck
+}
+
+func (f *fakeSession) CheckAgent(_ context.Context, backend string) (*authoring.AgentCheck, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls++
+	f.backend = backend
+	return f.check, f.checkErr
 }
 
 func (f *fakeSession) Apply(_ context.Context, _ int64, _ authoring.Change) (int64, error) {
@@ -71,6 +93,29 @@ func (f *fakeSession) State(_ context.Context, _, _ string) (*authoring.State, e
 		return nil, f.stateErr
 	}
 	return f.state, nil
+}
+
+func (f *fakeSession) Preview(_ context.Context, _ int64) (*authoring.Preview, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls++
+	if f.saveErr != nil {
+		return nil, f.saveErr
+	}
+	if f.preview == nil {
+		return &authoring.Preview{Files: []authoring.FileDiff{}, Warnings: []string{}}, nil
+	}
+	return f.preview, nil
+}
+
+func (f *fakeSession) Save(_ context.Context, _ int64) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls++
+	if f.saveErr != nil {
+		return nil, f.saveErr
+	}
+	return append([]string{}, f.written...), nil
 }
 
 // newHandler returns the handler of s on testPort with testToken.
@@ -151,7 +196,7 @@ func TestHeadersOnEveryResponse(t *testing.T) {
 		want  int
 	}{
 		{"the page", &fakeSession{}, func() *http.Request { return request(http.MethodGet, "/", nil) }, http.StatusOK},
-		{"its script", &fakeSession{}, func() *http.Request { return request(http.MethodGet, "/app.js", nil) }, http.StatusOK},
+		{"its script", &fakeSession{}, func() *http.Request { return request(http.MethodGet, "/js/main.js", nil) }, http.StatusOK},
 		{"a state", &fakeSession{state: &authoring.State{}}, func() *http.Request { return request(http.MethodGet, "/api/state", nil) }, http.StatusOK},
 		{"a stale change", &fakeSession{state: &authoring.State{}, applyErr: authoring.ErrStale}, func() *http.Request {
 			return request(http.MethodPost, "/api/change", strings.NewReader(`{"revision": 1}`))
@@ -164,6 +209,15 @@ func TestHeadersOnEveryResponse(t *testing.T) {
 		{"an event", &fakeSession{}, func() *http.Request {
 			return request(http.MethodPost, "/api/event", strings.NewReader(`{"kind": "webhook"}`))
 		}, http.StatusOK},
+		{"a preview", &fakeSession{}, func() *http.Request {
+			return request(http.MethodPost, "/api/save/preview", strings.NewReader(`{"revision": 1}`))
+		}, http.StatusOK},
+		{"a save", &fakeSession{}, func() *http.Request {
+			return request(http.MethodPost, "/api/save", strings.NewReader(`{"revision": 1}`))
+		}, http.StatusOK},
+		{"a save in conflict", &fakeSession{saveErr: &authoring.ConflictError{}}, func() *http.Request {
+			return request(http.MethodPost, "/api/save", strings.NewReader(`{"revision": 1}`))
+		}, http.StatusPreconditionFailed},
 		{"a foreign Host", &fakeSession{}, func() *http.Request {
 			r := request(http.MethodGet, "/", nil)
 			r.Host = "attacker.example"
@@ -266,6 +320,12 @@ func TestStrictJSON(t *testing.T) {
 		{`{"revision": 1, "revision": 2}`, false},
 		{`{"revision": 1, "change": {"useRecipe": "x", "edit": {}}}`, false},
 		{`{"revision": 1, "change": {"replaceFile": {"name": "a.yaml", "text": "", "mode": 1}}}`, false},
+		{`{"revision": 1, "change": {"add": {"kind": "AgentBackend", "variant": "a2a", "name": "x", "namespace": "y"}}}`, true},
+		{`{"revision": 1, "change": {"add": {"kind": "AgentBackend", "file": "x.yaml"}}}`, false},
+		{`{"revision": 1, "change": {"add": {"Kind": "AgentBackend"}}}`, false},
+		{`{"revision": 1, "change": {"add": {"kind": 1}}}`, false},
+		{`{"revision": 1, "change": {"add": {"kind": "AgentBackend", "kind": "Binding"}}}`, false},
+		{`{"revision": 1, "change": {"add": "AgentBackend"}}`, false},
 		{`{"revision": 1} {"revision": 2}`, false},
 		{`{"revision": 1}x`, false},
 		{`{"revision": 1}]`, false},
@@ -305,6 +365,29 @@ func TestStrictJSON(t *testing.T) {
 	}
 }
 
+// The body of a preview and of a save is the revision alone.
+func TestStrictSaveJSON(t *testing.T) {
+	for _, tc := range []struct {
+		body string
+		ok   bool
+	}{
+		{`{"revision": 3}`, true},
+		{`{}`, true},
+		{`{"revision": 3, "open": ""}`, false},
+		{`{"revision": "3"}`, false},
+		{`{"revision": 3, "files": ["a.yaml"]}`, false},
+		{`[]`, false},
+	} {
+		for _, path := range []string{"/api/save/preview", "/api/save"} {
+			s := &fakeSession{}
+			w := serve(newHandler(t, s), request(http.MethodPost, path, strings.NewReader(tc.body)))
+			if got := w.Code == http.StatusOK; got != tc.ok || !tc.ok && s.calls != 0 {
+				t.Errorf("%s %q: %d %q, %d calls; want served %v", path, tc.body, w.Code, w.Body.String(), s.calls, tc.ok)
+			}
+		}
+	}
+}
+
 // The query of a state names the object open and the event chosen, each at most once, and nothing else; a change and an event take none.
 func TestQueries(t *testing.T) {
 	for _, tc := range []struct {
@@ -319,6 +402,8 @@ func TestQueries(t *testing.T) {
 		{http.MethodGet, "/api/state?t=" + testToken, http.StatusBadRequest},
 		{http.MethodPost, "/api/change?open=a", http.StatusBadRequest},
 		{http.MethodPost, "/api/event?x", http.StatusBadRequest},
+		{http.MethodPost, "/api/save/preview?revision=1", http.StatusBadRequest},
+		{http.MethodPost, "/api/save?x", http.StatusBadRequest},
 	} {
 		var body io.Reader
 		if tc.method == http.MethodPost {
@@ -361,6 +446,48 @@ func TestChange(t *testing.T) {
 	if after.Revision != before.Revision+1 || after.Files[0].Text != text || !after.Files[0].Changed || !after.Dirty {
 		t.Errorf("a change: revision %d, file changed %v, dirty %v; want revision %d with the new text", after.Revision,
 			after.Files[0].Changed, after.Dirty, before.Revision+1)
+	}
+}
+
+// An add is answered with the State after it, which opens the added object; a refused add is answered 422 with the session's reason,
+// and changes nothing.
+func TestAddChange(t *testing.T) {
+	h := newHandler(t, githubSession(t))
+	before := stateOf(t, serve(h, request(http.MethodGet, "/api/state", nil)), http.StatusOK)
+	body := func(add string) io.Reader {
+		return strings.NewReader(fmt.Sprintf(`{"revision": %d, "open": %q, "event": "", "change": {"add": %s}}`, before.Revision, githubBindingID, add))
+	}
+
+	w := serve(h, request(http.MethodPost, "/api/change", body(`{"kind": "ChatConnection", "variant": "webhook-github", "name": "github", "namespace": "acme-webhooks"}`)))
+	var ref refusal
+	if w.Code != http.StatusUnprocessableEntity || json.Unmarshal(w.Body.Bytes(), &ref) != nil ||
+		!strings.Contains(ref.Error, "the set has a ChatConnection acme-webhooks/github already") || ref.Input != "name" || ref.Reason != "" {
+		t.Errorf("a refused add: %d %q, want 422, the reason and the input it is about", w.Code, w.Body.String())
+	}
+	// An add beside an edit is not one change: refused as any change is, about no input.
+	w = serve(h, request(http.MethodPost, "/api/change", strings.NewReader(fmt.Sprintf(`{"revision": %d, "open": "", "event": "", "change": {
+		"add": {"kind": "AgentBackend", "variant": "a2a", "name": "x", "namespace": "y"},
+		"edit": {"object": %q, "op": "set", "path": "spec.chat.channel", "value": "x"}}}`, before.Revision, githubBindingID))))
+	ref = refusal{}
+	if w.Code != http.StatusUnprocessableEntity || json.Unmarshal(w.Body.Bytes(), &ref) != nil ||
+		!strings.Contains(ref.Error, "exactly one change") || ref.Input != "" || ref.Reason != "" {
+		t.Errorf("an add and an edit: %d %q, want 422 and one change", w.Code, w.Body.String())
+	}
+	// An add against an old revision is answered 409 with the State of the object that was open: nothing was added.
+	old := strings.NewReader(fmt.Sprintf(`{"revision": %d, "open": %q, "event": "", "change": {"add":
+		{"kind": "AgentBackend", "variant": "a2a", "name": "x", "namespace": "y"}}}`, before.Revision-1, githubBindingID))
+	if st := stateOf(t, serve(h, request(http.MethodPost, "/api/change", old)), http.StatusConflict); st.Open == nil || st.Open.Object != githubBindingID {
+		t.Errorf("a stale add opens %+v, want %s", st.Open, githubBindingID)
+	}
+	if st := stateOf(t, serve(h, request(http.MethodGet, "/api/state", nil)), http.StatusOK); st.Revision != before.Revision || len(st.Files) != 3 {
+		t.Errorf("a refused add changed the set: revision %d, %d files", st.Revision, len(st.Files))
+	}
+
+	add := `{"kind": "Binding", "variant": "a2a", "name": "more", "connection": "ChatConnection/acme-webhooks/github",
+		"backend": "AgentBackend/acme-webhooks/github-agent", "channel": "acme/gadgets"}`
+	st := stateOf(t, serve(h, request(http.MethodPost, "/api/change", body(add))), http.StatusOK)
+	if st.Revision != before.Revision+1 || st.Open == nil || st.Open.Object != "Binding/acme-webhooks/more" || len(st.Files) != 4 || len(st.Problems) != 0 {
+		t.Errorf("an add: revision %d, open %+v, %d files, problems %+v; want the new Binding open", st.Revision, st.Open, len(st.Files), st.Problems)
 	}
 }
 
@@ -438,5 +565,354 @@ func TestStateGolden(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, golden) {
 		t.Errorf("the State differs from %s (run with -update to rewrite it, and read the diff):\n%s", path, w.Body.String())
+	}
+}
+
+// editBody is the body of a change that is the edit, against revision, with the webhook-github Binding open and its opened sample
+// chosen.
+func editBody(revision int64, edit string) io.Reader {
+	return strings.NewReader(fmt.Sprintf(`{"revision": %d, "open": %q, "event": "github/pull_request.opened", "change": {"edit": %s}}`,
+		revision, githubBindingID, edit))
+}
+
+// An edit is made through the session and answered with the State after it, whose form marks the rule the chosen sample now misses.
+// One the session refuses is answered 422 with its reason and one of two fixed words that tell the refusals apart, and changes
+// nothing; one against an old revision is answered 409 with the current State.
+func TestEditChange(t *testing.T) {
+	s := githubSession(t)
+	h := newHandler(t, s)
+	const action = "spec.chat.triggers[0].match.action"
+
+	for _, tc := range []struct {
+		edit, reason string
+	}{
+		{`{"object": "` + githubBindingID + `", "op": "removeEntry", "path": "spec.chat.triggers[0].type"}`, "notLocal"},
+		{`{"object": "` + githubBindingID + `", "op": "set", "path": "spec.chat.nope", "value": "x"}`, "badEdit"},
+		{`{"object": "Binding/acme-webhooks/nope", "op": "set", "path": "spec.chat.channel", "value": "x"}`, "badEdit"},
+		{`{"object": "` + githubBindingID + `", "op": "addEntry", "path": "", "key": "k", "value": "x"}`, "badEdit"},
+	} {
+		w := serve(h, request(http.MethodPost, "/api/change", editBody(1, tc.edit)))
+		var body map[string]string
+		if w.Code != http.StatusUnprocessableEntity || json.Unmarshal(w.Body.Bytes(), &body) != nil || len(body) != 2 ||
+			body["reason"] != tc.reason || body["error"] == "" {
+			t.Errorf("%s: %d %q; want 422 with an error and the reason %s", tc.edit, w.Code, w.Body.String(), tc.reason)
+		}
+	}
+	w := serve(h, request(http.MethodPost, "/api/change", strings.NewReader(`{"revision": 1, "change": {"replaceFile": {"name": "none.yaml", "text": ""}}}`)))
+	var body map[string]string
+	if w.Code != http.StatusUnprocessableEntity || json.Unmarshal(w.Body.Bytes(), &body) != nil || len(body) != 1 || body["error"] == "" {
+		t.Errorf("a refusal that is not an edit's: %d %q; want 422 with an error and no reason", w.Code, w.Body.String())
+	}
+	if st := stateOf(t, serve(h, request(http.MethodGet, "/api/state", nil)), http.StatusOK); st.Revision != 1 || st.Dirty {
+		t.Fatalf("refused edits changed the set: revision %d, dirty %v", st.Revision, st.Dirty)
+	}
+
+	set := `{"object": "` + githubBindingID + `", "op": "set", "path": "` + action + `", "value": "^closed$", "quoted": true}`
+	st := stateOf(t, serve(h, request(http.MethodPost, "/api/change", editBody(1, set))), http.StatusOK)
+	if st.Revision != 2 || !strings.Contains(st.Files[1].Text, "action: '^closed$'") {
+		t.Errorf("an edit: revision %d, binding.yaml\n%s", st.Revision, st.Files[1].Text)
+	}
+	if rule := st.Open.Form.Triggers.Items[0].Match.Rules[1]; rule.Path != action || !rule.Missed || *rule.Value != "opened" {
+		t.Errorf("the edited rule %+v; want it marked missed, with the sample's value", rule)
+	}
+	stale := stateOf(t, serve(h, request(http.MethodPost, "/api/change", editBody(1, set))), http.StatusConflict)
+	if stale.Revision != 2 {
+		t.Errorf("an edit against an old revision: revision %d; want the current State", stale.Revision)
+	}
+}
+
+// An edit's operation is one of six names, and its value is a string, an integer, a boolean, an array or an object, each written as
+// Edit takes it. Anything else is refused with 400 and reaches nothing.
+func TestEditRequests(t *testing.T) {
+	for _, tc := range []struct {
+		edit string
+		want *authoring.EditChange
+	}{
+		{`{"object": "o", "op": "set", "path": "p", "value": "a\r\nb"}`,
+			&authoring.EditChange{Object: "o", Edit: authoring.Edit{Op: authoring.SetScalar, Path: "p", Value: "a\nb"}}},
+		{`{"object": "o", "op": "set", "path": "p", "value": "^x$", "quoted": true}`,
+			&authoring.EditChange{Object: "o", Edit: authoring.Edit{Op: authoring.SetScalar, Path: "p", Value: authoring.Quoted("^x$")}}},
+		{`{"object": "o", "op": "set", "path": "p", "value": -40}`,
+			&authoring.EditChange{Object: "o", Edit: authoring.Edit{Op: authoring.SetScalar, Path: "p", Value: int64(-40)}}},
+		{`{"object": "o", "op": "set", "path": "p", "value": false}`,
+			&authoring.EditChange{Object: "o", Edit: authoring.Edit{Op: authoring.SetScalar, Path: "p", Value: false}}},
+		{`{"object": "o", "op": "addEntry", "path": "p", "key": "k", "value": {"z": "1", "a": {"regex": "r"}, "m": [1, true]}, "quoted": true}`,
+			&authoring.EditChange{Object: "o", Edit: authoring.Edit{Op: authoring.AddEntry, Path: "p", Key: "k", Value: authoring.Map{
+				{Key: "z", Value: authoring.Quoted("1")},
+				{Key: "a", Value: authoring.Map{{Key: "regex", Value: authoring.Quoted("r")}}},
+				{Key: "m", Value: []any{int64(1), true}},
+			}}}},
+		{`{"object": "o", "op": "appendItem", "path": "p", "value": []}`,
+			&authoring.EditChange{Object: "o", Edit: authoring.Edit{Op: authoring.AppendItem, Path: "p", Value: []any{}}}},
+		{`{"object": "o", "op": "appendItem", "path": "p", "value": {}}`,
+			&authoring.EditChange{Object: "o", Edit: authoring.Edit{Op: authoring.AppendItem, Path: "p", Value: authoring.Map{}}}},
+		{`{"object": "o", "op": "renameEntry", "path": "p", "key": "k"}`,
+			&authoring.EditChange{Object: "o", Edit: authoring.Edit{Op: authoring.RenameEntry, Path: "p", Key: "k"}}},
+		{`{"object": "o", "op": "removeEntry", "path": "p"}`,
+			&authoring.EditChange{Object: "o", Edit: authoring.Edit{Op: authoring.RemoveEntry, Path: "p"}}},
+		{`{"object": "o", "op": "removeItem", "path": "p[0]"}`,
+			&authoring.EditChange{Object: "o", Edit: authoring.Edit{Op: authoring.RemoveItem, Path: "p[0]"}}},
+		{`{"object": "o", "op": "set", "path": "p", "value": null}`, nil},
+		{`{"object": "o", "op": "set", "path": "p", "value": 1.5}`, nil},
+		{`{"object": "o", "op": "set", "path": "p", "value": 1e3}`, nil},
+		{`{"object": "o", "op": "set", "path": "p", "value": 9223372036854775808}`, nil},
+		{`{"object": "o", "op": "set", "path": "p", "value": [null]}`, nil},
+		{`{"object": "o", "op": "addEntry", "path": "p", "key": "k", "value": {"a": "1", "a": "2"}}`, nil},
+		{"{\"object\": \"o\", \"op\": \"set\", \"path\": \"p\", \"value\": \"\xff\"}", nil},
+		{`{"object": "o", "op": "set", "path": "p", "value": "x", "document": 1}`, nil},
+		{`{"object": "o", "op": "Set", "path": "p", "value": "x"}`, nil},
+		{`{"object": "o", "op": "set entry", "path": "p", "value": "x"}`, nil},
+		{`{"object": "o", "path": "p", "value": "x"}`, nil},
+		{`{"object": "o", "op": "set", "path": "p", "value": "x", "quoted": "yes"}`, nil},
+		{`{"object": "o", "op": "set", "path": "p", "value": "\ud83d\ude00"}`,
+			&authoring.EditChange{Object: "o", Edit: authoring.Edit{Op: authoring.SetScalar, Path: "p", Value: "\U0001F600"}}},
+		{`{"object": "o", "op": "set", "path": "p", "value": "\\ud800"}`,
+			&authoring.EditChange{Object: "o", Edit: authoring.Edit{Op: authoring.SetScalar, Path: "p", Value: `\ud800`}}},
+		{`{"object": "o", "op": "set", "path": "p", "value": "\ufffd"}`,
+			&authoring.EditChange{Object: "o", Edit: authoring.Edit{Op: authoring.SetScalar, Path: "p", Value: "\ufffd"}}},
+		{`{"object": "o", "op": "set", "path": "p", "value": "\ud800"}`, nil},
+		{`{"object": "o", "op": "set", "path": "p", "value": "\udc00"}`, nil},
+		{`{"object": "o", "op": "set", "path": "p", "value": "\ud800x"}`, nil},
+		{`{"object": "o", "op": "set", "path": "p", "value": "\ud800\u0041"}`, nil},
+		{`{"object": "o", "op": "set", "path": "p", "value": "\udc00\ud800"}`, nil},
+		{`{"object": "o", "op": "addEntry", "path": "p", "key": "k", "value": {"\ud800": "1"}}`, nil},
+		{`{"object": "o", "op": "addEntry", "path": "p", "key": "\ud800", "value": "1"}`, nil},
+		{`{"object": "o", "op": "set", "path": "p\udc00", "value": "1"}`, nil},
+		{`{"object": "\ud800", "op": "set", "path": "p", "value": "1"}`, nil},
+		{`{}`, nil},
+	} {
+		s := &recordingSession{fakeSession: fakeSession{state: &authoring.State{}}}
+		w := serve(newHandler(t, s), request(http.MethodPost, "/api/change", editBody(1, tc.edit)))
+		switch {
+		case tc.want == nil && (w.Code != http.StatusBadRequest || w.Body.String() != textBadRequest || s.calls != 0):
+			t.Errorf("%s: %d %q, %d calls; want 400 and no call", tc.edit, w.Code, w.Body.String(), s.calls)
+		case tc.want != nil && (w.Code != http.StatusOK || !reflect.DeepEqual(s.change.Edit, tc.want)):
+			t.Errorf("%s: %d, the session got %#v; want %#v", tc.edit, w.Code, s.change.Edit, tc.want)
+		}
+	}
+}
+
+// githubDirSession writes the webhook-github recipe into a directory of its own, and returns it with a session that read it from there.
+func githubDirSession(t *testing.T) (string, *authoring.Session) {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "kourier")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r, _ := recipes.Lookup("webhook-github")
+	for _, f := range r.Files {
+		if err := os.WriteFile(filepath.Join(dir, f.Name), f.Data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s, err := authoring.New(r.Files, authoring.Options{Dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir, s
+}
+
+// post sends body to path of h as the page does, and returns the answer.
+func post(h http.Handler, path, body string) *httptest.ResponseRecorder {
+	return serve(h, request(http.MethodPost, path, strings.NewReader(body)))
+}
+
+// jsonOf decodes the JSON answer w into v, and fails the test unless it has status.
+func jsonOf(t *testing.T, w *httptest.ResponseRecorder, status int, v any) {
+	t.Helper()
+	if w.Code != status || w.Header().Get("Content-Type") != "application/json; charset=utf-8" {
+		t.Fatalf("%d %s %q, want %d and JSON", w.Code, w.Header().Get("Content-Type"), w.Body.String(), status)
+	}
+	if err := kjsonStrict(w.Body.Bytes(), v); err != nil {
+		t.Fatalf("%v: %s", err, w.Body.String())
+	}
+}
+
+// kjsonStrict decodes data into v, refusing a field v does not have, so that a test sees the answer's whole shape.
+func kjsonStrict(data []byte, v any) error {
+	d := json.NewDecoder(bytes.NewReader(data))
+	d.DisallowUnknownFields()
+	return d.Decode(v)
+}
+
+// A preview answers the files that differ with their diffs and the warnings; a save answers the files written, 412 with the files that
+// changed on disk, 422 with the reason of a refusal, and either 409 with the current State for an old revision.
+func TestSave(t *testing.T) {
+	dir, s := githubDirSession(t)
+	h := newHandler(t, s)
+	before := stateOf(t, serve(h, request(http.MethodGet, "/api/state", nil)), http.StatusOK)
+	binding := before.Files[1]
+	text := strings.Replace(binding.Text, "'^created$'", "'^deleted$'", 1)
+	after := stateOf(t, post(h, "/api/change", fmt.Sprintf(`{"revision": %d, "open": "", "event": "", "change": {"replaceFile": {"name": %q, "text": %q}}}`,
+		before.Revision, binding.Name, text)), http.StatusOK)
+	revision := fmt.Sprintf(`{"revision": %d}`, after.Revision)
+
+	var preview struct {
+		Files    []map[string]any `json:"files"`
+		Warnings []string         `json:"warnings"`
+	}
+	jsonOf(t, post(h, "/api/save/preview", revision), http.StatusOK, &preview)
+	if len(preview.Files) != 1 || preview.Files[0]["name"] != "binding.yaml" || preview.Files[0]["new"] != false ||
+		preview.Files[0]["more"] != float64(0) || !strings.Contains(preview.Files[0]["diff"].(string), "+          action: '^deleted$'") ||
+		preview.Files[0]["conflict"] != "" || preview.Files[0]["tooLarge"] != false ||
+		preview.Files[0]["oldLines"] != preview.Files[0]["newLines"] || len(preview.Warnings) != 1 {
+		t.Errorf("the preview: %+v", preview)
+	}
+
+	stale := stateOf(t, post(h, "/api/save", fmt.Sprintf(`{"revision": %d}`, before.Revision)), http.StatusConflict)
+	if stale.Revision != after.Revision || !stale.Dirty {
+		t.Errorf("a save of an old revision: revision %d, dirty %v; want the current State", stale.Revision, stale.Dirty)
+	}
+	stateOf(t, post(h, "/api/save/preview", fmt.Sprintf(`{"revision": %d}`, before.Revision)), http.StatusConflict)
+
+	if err := os.WriteFile(filepath.Join(dir, "chatconnection.yaml"), []byte("# by hand\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	jsonOf(t, post(h, "/api/save/preview", revision), http.StatusOK, &preview)
+	if len(preview.Files) != 2 || preview.Files[1]["name"] != "chatconnection.yaml" || preview.Files[1]["conflict"] != authoring.ConflictChanged {
+		t.Errorf("the preview of a file changed on disk: %+v", preview.Files)
+	}
+	var conflicts struct {
+		Conflicts []authoring.Conflict `json:"conflicts"`
+	}
+	jsonOf(t, post(h, "/api/save", revision), http.StatusPreconditionFailed, &conflicts)
+	if want := []authoring.Conflict{{Name: "chatconnection.yaml", Reason: authoring.ConflictChanged}}; !reflect.DeepEqual(conflicts.Conflicts, want) {
+		t.Errorf("the conflicts: %+v, want %+v", conflicts.Conflicts, want)
+	}
+	if data, _ := os.ReadFile(filepath.Join(dir, "binding.yaml")); string(data) != binding.Text {
+		t.Error("a save in conflict wrote binding.yaml")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "chatconnection.yaml"), []byte(before.Files[2].Text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if os.Geteuid() != 0 { // root reads a file of mode 0
+		if err := os.Chmod(filepath.Join(dir, "chatconnection.yaml"), 0); err != nil {
+			t.Fatal(err)
+		}
+		for _, path := range []string{"/api/save/preview", "/api/save"} {
+			var ref refusal
+			jsonOf(t, post(h, path, revision), http.StatusUnprocessableEntity, &ref)
+			if !strings.HasSuffix(ref.Error, ": chatconnection.yaml in the directory cannot be read (permission denied)") || strings.Contains(ref.Error, dir) {
+				t.Errorf("%s of a file that cannot be read: %q", path, ref.Error)
+			}
+		}
+		if err := os.Chmod(filepath.Join(dir, "chatconnection.yaml"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var written struct {
+		Written []string `json:"written"`
+	}
+	jsonOf(t, post(h, "/api/save", revision), http.StatusOK, &written)
+	if !reflect.DeepEqual(written.Written, []string{"binding.yaml"}) {
+		t.Errorf("written: %q", written.Written)
+	}
+	if st := stateOf(t, serve(h, request(http.MethodGet, "/api/state", nil)), http.StatusOK); st.Dirty || st.Revision != after.Revision {
+		t.Errorf("after the save: dirty %v, revision %d", st.Dirty, st.Revision)
+	}
+	jsonOf(t, post(h, "/api/save", revision), http.StatusOK, &written)
+	if written.Written == nil || len(written.Written) != 0 {
+		t.Errorf("a second save with nothing changed: %q, want []", written.Written)
+	}
+}
+
+// A refusal of a save is answered 422 with its reason, and a failure 500 with a fixed text and the error in the log.
+func TestSaveRefusedAndFailed(t *testing.T) {
+	w := post(newHandler(t, &fakeSession{saveErr: fmt.Errorf("save: %w: binding.yaml is a symbolic link", authoring.ErrRefused)}), "/api/save", `{"revision": 1}`)
+	var ref refusal
+	if w.Code != http.StatusUnprocessableEntity || json.Unmarshal(w.Body.Bytes(), &ref) != nil || !strings.Contains(ref.Error, "symbolic link") {
+		t.Errorf("a refused save: %d %q", w.Code, w.Body.String())
+	}
+	var log bytes.Buffer
+	h, err := New(&fakeSession{saveErr: errors.New("the disk is full")}, Options{Port: testPort, Token: testToken, Log: slog.New(slog.NewTextHandler(&log, nil))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/api/save/preview", "/api/save"} {
+		log.Reset()
+		w := post(h, path, `{"revision": 1}`)
+		if w.Code != http.StatusInternalServerError || w.Body.String() != textFailed || !strings.Contains(log.String(), "the disk is full") {
+			t.Errorf("%s failed: %d %q, log %q", path, w.Code, w.Body.String(), log.String())
+		}
+	}
+}
+
+// recordingSession is a fakeSession that keeps the change it was given.
+type recordingSession struct {
+	fakeSession
+	change authoring.Change
+}
+
+func (r *recordingSession) Apply(ctx context.Context, revision int64, c authoring.Change) (int64, error) {
+	r.mu.Lock()
+	r.change = c
+	r.mu.Unlock()
+	return r.fakeSession.Apply(ctx, revision, c)
+}
+
+// From the start screen to a saved directory, through the page's API: a recipe in a directory that does not exist yet, a pattern
+// changed, the preview, the save. The directory then loads as the session's files do, byte for byte.
+func TestSaveEndToEnd(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "kourier")
+	s, err := authoring.New(nil, authoring.Options{Dir: dir, Create: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := newHandler(t, s)
+	st := stateOf(t, post(h, "/api/change", `{"revision": 1, "open": "", "event": "", "change": {"useRecipe": "webhook-github"}}`), http.StatusOK)
+	binding := st.Files[1]
+	text := strings.Replace(binding.Text, "'^created$'", "'^(created|edited)$'", 1)
+	if text == binding.Text {
+		t.Fatal("the recipe's Binding has no '^created$'")
+	}
+	st = stateOf(t, post(h, "/api/change", fmt.Sprintf(`{"revision": %d, "open": %q, "event": "", "change": {"replaceFile": {"name": %q, "text": %q}}}`,
+		st.Revision, githubBindingID, binding.Name, text)), http.StatusOK)
+	if st.Counts.EventsMissed != 0 || st.Counts.Problems != 0 {
+		t.Fatalf("the changed pattern: %+v", st.Counts)
+	}
+	revision := fmt.Sprintf(`{"revision": %d}`, st.Revision)
+	var preview authoring.Preview
+	jsonOf(t, post(h, "/api/save/preview", revision), http.StatusOK, &preview)
+	if len(preview.Files) != 3 || !preview.Files[0].New || len(preview.Warnings) != 0 {
+		t.Errorf("the preview of a new directory: %+v", preview)
+	}
+	var written struct {
+		Written []string `json:"written"`
+	}
+	jsonOf(t, post(h, "/api/save", revision), http.StatusOK, &written)
+	if len(written.Written) != 3 {
+		t.Errorf("written: %q", written.Written)
+	}
+
+	saved := stateOf(t, serve(h, request(http.MethodGet, "/api/state", nil)), http.StatusOK)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var files, inSession []config.File
+	for _, e := range entries {
+		data, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		files = append(files, config.File{Name: e.Name(), Data: data})
+	}
+	for _, f := range saved.Files {
+		inSession = append(inSession, config.File{Name: f.Name, Data: []byte(f.Text)})
+	}
+	if !reflect.DeepEqual(files, inSession) || saved.Dirty {
+		t.Errorf("the directory holds %d files, the session %d, dirty %v: they differ", len(files), len(inSession), saved.Dirty)
+	}
+	fromDir, err := config.LoadFiles(t.Context(), files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fromSession, err := config.LoadFiles(t.Context(), inSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(fromDir, fromSession) {
+		t.Error("the directory loads otherwise than the session's files")
 	}
 }

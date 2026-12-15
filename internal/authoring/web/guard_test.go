@@ -187,6 +187,19 @@ func TestTokenGuard(t *testing.T) {
 			if !tc.ok && (w.Code != http.StatusForbidden || w.Body.String() != textForbidden || s.calls != 0) {
 				t.Errorf("%d %q, %d calls of the session; want 403 %q and none", w.Code, w.Body.String(), s.calls, textForbidden)
 			}
+			// The save calls are guarded alike.
+			for _, path := range savePaths {
+				s := &fakeSession{state: &authoring.State{}}
+				r := request(http.MethodPost, path, strings.NewReader(`{"revision": 1}`))
+				tc.setup(r)
+				w := serve(newHandler(t, s), r)
+				if got := w.Code == http.StatusOK; got != tc.ok {
+					t.Errorf("%s: %d %q, want served %v", path, w.Code, w.Body.String(), tc.ok)
+				}
+				if !tc.ok && (w.Code != http.StatusForbidden || s.calls != 0) {
+					t.Errorf("%s: %d, %d calls of the session; want 403 and none", path, w.Code, s.calls)
+				}
+			}
 			// A file of the page is served with no token, and with any.
 			r = request(http.MethodGet, "/", nil)
 			tc.setup(r)
@@ -278,10 +291,17 @@ func TestMethods(t *testing.T) {
 		{http.MethodOptions, "/api/change", http.StatusMethodNotAllowed, "POST"},
 		{http.MethodGet, "/api/event", http.StatusMethodNotAllowed, "POST"},
 		{http.MethodDelete, "/api/event", http.StatusMethodNotAllowed, "POST"},
+		{http.MethodGet, "/api/save/preview", http.StatusMethodNotAllowed, "POST"},
+		{http.MethodPut, "/api/save/preview", http.StatusMethodNotAllowed, "POST"},
+		{http.MethodOptions, "/api/save/preview", http.StatusMethodNotAllowed, "POST"},
+		{http.MethodGet, "/api/save", http.StatusMethodNotAllowed, "POST"},
+		{http.MethodDelete, "/api/save", http.StatusMethodNotAllowed, "POST"},
+		{http.MethodOptions, "/api/save", http.StatusMethodNotAllowed, "POST"},
+		{http.MethodGet, "/api/save/", http.StatusNotFound, ""},
 		{http.MethodGet, "/", http.StatusOK, ""},
 		{http.MethodHead, "/", http.StatusOK, ""},
 		{http.MethodPost, "/", http.StatusMethodNotAllowed, "GET, HEAD"},
-		{http.MethodOptions, "/app.js", http.StatusMethodNotAllowed, "GET, HEAD"},
+		{http.MethodOptions, "/js/main.js", http.StatusMethodNotAllowed, "GET, HEAD"},
 	} {
 		r := request(tc.method, tc.path, nil)
 		w := serve(newHandler(t, &fakeSession{state: &authoring.State{}}), r)
@@ -317,18 +337,24 @@ func TestContentTypeGuard(t *testing.T) {
 		{[]string{"application/json;"}, true},
 		{[]string{"application/json", "application/json"}, false},
 	} {
-		s := &fakeSession{state: &authoring.State{}}
-		r := request(http.MethodPost, "/api/event", strings.NewReader(`{"kind": "webhook", "body": "{}"}`))
-		r.Header.Del("Content-Type")
-		for _, ct := range tc.types {
-			r.Header.Add("Content-Type", ct)
-		}
-		w := serve(newHandler(t, s), r)
-		if got := w.Code == http.StatusOK; got != tc.ok {
-			t.Errorf("Content-Type %q: %d %q, want served %v", tc.types, w.Code, w.Body.String(), tc.ok)
-		}
-		if !tc.ok && (w.Code != http.StatusUnsupportedMediaType || w.Body.String() != textNotJSON) {
-			t.Errorf("Content-Type %q: %d %q, want 415", tc.types, w.Code, w.Body.String())
+		for path, body := range map[string]string{
+			"/api/event":        `{"kind": "webhook", "body": "{}"}`,
+			"/api/save/preview": `{"revision": 1}`,
+			"/api/save":         `{"revision": 1}`,
+		} {
+			s := &fakeSession{state: &authoring.State{}}
+			r := request(http.MethodPost, path, strings.NewReader(body))
+			r.Header.Del("Content-Type")
+			for _, ct := range tc.types {
+				r.Header.Add("Content-Type", ct)
+			}
+			w := serve(newHandler(t, s), r)
+			if got := w.Code == http.StatusOK; got != tc.ok {
+				t.Errorf("%s, Content-Type %q: %d %q, want served %v", path, tc.types, w.Code, w.Body.String(), tc.ok)
+			}
+			if !tc.ok && (w.Code != http.StatusUnsupportedMediaType || w.Body.String() != textNotJSON || s.calls != 0) {
+				t.Errorf("%s, Content-Type %q: %d %q, %d calls; want 415 and none", path, tc.types, w.Code, w.Body.String(), s.calls)
+			}
 		}
 	}
 }
@@ -371,6 +397,45 @@ func TestBodyCap(t *testing.T) {
 				t.Errorf("the session took a body of %d bytes", len(s.event.Body))
 			}
 		})
+	}
+}
+
+// savePaths are the calls of the save.
+var savePaths = []string{"/api/save/preview", "/api/save"}
+
+// The body of a save call is read to MaxRequestBytes and no further, as any call's.
+func TestSaveBodyCap(t *testing.T) {
+	body := func(n int) string {
+		const object = `{"revision": 1}`
+		return object + strings.Repeat(" ", n-len(object))
+	}
+	for _, path := range savePaths {
+		for _, tc := range []struct {
+			size   int
+			length bool
+			want   int
+		}{
+			{MaxRequestBytes, true, http.StatusOK},
+			{MaxRequestBytes, false, http.StatusOK},
+			{MaxRequestBytes + 1, true, http.StatusRequestEntityTooLarge},
+			{MaxRequestBytes + 1, false, http.StatusRequestEntityTooLarge},
+		} {
+			s := &fakeSession{state: &authoring.State{}}
+			b := body(tc.size)
+			r := request(http.MethodPost, path, nil)
+			r.Body, r.ContentLength = noCloser{strings.NewReader(b)}, int64(len(b))
+			r.Header.Set("Content-Type", "application/json")
+			if !tc.length {
+				r.ContentLength = -1
+			}
+			w := serve(newHandler(t, s), r)
+			if w.Code != tc.want {
+				t.Errorf("%s, %d bytes, length given %v: %d %q, want %d", path, tc.size, tc.length, w.Code, w.Body.String(), tc.want)
+			}
+			if tc.want == http.StatusRequestEntityTooLarge && (w.Body.String() != textTooLarge || s.calls != 0) {
+				t.Errorf("%s: %q, %d calls of the session", path, w.Body.String(), s.calls)
+			}
+		}
 	}
 }
 
