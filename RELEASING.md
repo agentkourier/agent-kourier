@@ -168,8 +168,9 @@ neither signed with an Apple Developer ID nor notarized.
 
 If a first release attempt fails before its GitHub Release is created, rerun that tag after fixing the failure.
 Once a published GitHub Release exists for the tag, the read-only gate refuses to rebuild it. A draft Release does
-not stop it: GitHub's release-by-tag lookup returns only published releases, and only a token with push access lists
-drafts, which the gate's read-only token does not have. If `assets` fails, the Release exists without some of its
+not stop it: GitHub's REST API reference describes the release-by-tag lookup as returning only published releases,
+and lists drafts only to a token with push access, which the gate's read-only token does not have. Delete a
+hand-made draft Release for the tag before pushing the tag. If `assets` fails, the Release exists without some of its
 binaries: re-run the failed jobs of that run (not all jobs, which the gate refuses).
 `assets` reads the files the run's earlier jobs built and signed, attaches only those the Release lacks,
 and refuses to attach anything when the Release already has a `checksums.txt` that differs from the run's, or one of the
