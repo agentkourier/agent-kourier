@@ -781,9 +781,10 @@ func blockScalarEnd(s string, start, end int) int {
 	return last
 }
 
-// indent is how many characters of white space begin line.
+// indent is how many characters of white space begin line. It reads no further than they go, because line may be the rest
+// of the text (blockScalarEnd's header).
 func indent(line string) int {
-	return utf8.RuneCountInString(line) - utf8.RuneCountInString(strings.TrimLeftFunc(line, isHSpace))
+	return utf8.RuneCountInString(line[:len(line)-len(strings.TrimLeftFunc(line, isHSpace))])
 }
 
 // endsValue reports whether a value could end at i: at the end of the text or before a delimiter. The

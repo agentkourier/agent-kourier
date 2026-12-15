@@ -187,6 +187,7 @@ func TestFreeTextReadsManifestAndShellForms(t *testing.T) {
 		{"a block header with text after it, and no line under it", "password: | hunter2\nnext: x", "password: [redacted]\nnext: x", "password: [redacted] next: x"},
 		{"a block header with a comment after it", "password: | # note\n  hunter2\nnext: x", "password: [redacted]\nnext: x", "password: [redacted] next: x"},
 		{"a block scalar under a name, and a line indented as much as the name", "  password: |\n    hunter2\n  next: x", "  password: [redacted]\n  next: x", "password: [redacted] next: x"},
+		{"a block scalar under a name indented by a no-break space, one character of two bytes", "\u00a0password: |\n  hunter2\nnext: x", "\u00a0password: [redacted]\nnext: x", "password: [redacted] next: x"},
 		{"a cookie list for an env entry", "- name: COOKIE\n  value: sid=hunter2; csrf=more tail", "- name: COOKIE\n  value: [redacted] tail", "- name: COOKIE value: [redacted] tail"},
 		{"a flag's value is no cookie list", "tool --token abc; note=1", "tool --token [redacted] note=1", "tool --token [redacted] note=1"},
 		{"a lone backslash and a space", `mysql --password \ hunter2 tail`, `mysql --password [redacted] tail`, `mysql --password [redacted] tail`},
