@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1.19.0@sha256:b6afd42430b15f2d2a4c5a02b919e98a525b785b1aaff16747d2f623364e39b6
+# syntax=docker/dockerfile:1.29.0@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
 # The docs agent's image: the agent binary and the documentation it answers from, in a distroless, non-root image.
 #
 # The build context is this directory. The documentation is a second, named context, so that it can come from
@@ -22,7 +22,7 @@
 # CORPUS_REMOVE names further directories to take out afterwards, such as "drafts" for your own documentation; give
 # your own documentation context a .dockerignore of its own to keep them from being sent. Only Markdown files go into
 # the image.
-FROM golang:1.27.5@sha256:6db9523eb7ed8157357b9730693b4f860d7b087b22b3beda68c31f222a90f3c4 AS build
+FROM golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
