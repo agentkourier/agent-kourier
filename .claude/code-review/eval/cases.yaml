@@ -44,3 +44,89 @@ cases:
     head: 7feb7945b344cb8e8887687565580028c267d7ad
     expected_findings: []
     source: healthy
+
+  - name: pr-122
+    base: ec8fdd704ba51e8923a2cd4eba976e401dd38d06
+    head: 50e25d1a2aa7172efe22c40b5a452e1e22e81784
+    expected_findings:
+      - file: internal/render/mention.go
+        line: 214
+        severity: important
+        summary: "A \"/\" followed by any punctuation now ends a name, so a path or package scope written after a declared name, such as @platform/{api,web}, @platform/.github or @types/*, notifies the declared person, though the text names a path and not the person."
+        failure_scenario: "spec.chat.mentions declares platform, and the agent's reply says \"edit @platform/{api,web}\" outside code. goesOn sees \"{\" after the slash, the name ends, and the person behind @platform is notified for a path."
+    source: fixed in PR 126
+  - name: pr-103
+    base: 1641d0705837112bb83bda4dc571ec5b7570c03e
+    head: d052a67e90b4d31998ebb4a74b4069d8d0ee59b4
+    expected_findings:
+      - file: internal/session/runner.go
+        line: 723
+        severity: important
+        summary: "renews counts a ProgressEvent as new life only when its ID and text differ from the last one, so an agent that repeats the same working update with no ID, or with a fixed ID, stops renewing the task's age after the first, though the assembler's own comment says such an update cannot be told from a live one. A lost stream can then cancel as wedged a task that spoke seconds before."
+        failure_scenario: "The agent sends working \"still checking\" every 20 s with no timestamp or message ID, and the stream drops. Every update after the first is not new, so the task's age counts from the first; past the working-age limit the follow cancels a task that is still talking."
+    source: fixed in PR 114
+  - name: pr-144
+    base: 349e25b7c4a260fb7e25d8964a7cbb9df9a496b0
+    head: ff6cbe68e3e28b5a735da46130bf4e9df1bed1dd
+    expected_findings:
+      - file: internal/config/reload.go
+        line: 155
+        severity: important
+        summary: "On the custom resource route build still discards a read whenever the cluster-wide fingerprint moved during it, and Start only retries that for FirstLoadWait. One tenant who edits an object in a loop keeps every reload failing with errConfigMoving, so no tenant's change is published and a broker cannot start."
+        failure_scenario: "A controller rewrites a Binding's spec every 2 s in namespace team-a. Every poll finds the fingerprint moved between the read and the check and publishes nothing; a new Binding in team-b is never served, and a broker that restarts exits after 30 s."
+    source: fixed in PR 164
+  - name: sha-613b791a
+    base: b55f20ac2c158e0fcb26771333ec1a8f47c0e6ba
+    head: 613b791af8f31a90f5457ded3b55a5b8b817ff3b
+    expected_findings:
+      - file: internal/broker/retention.go
+        line: 250
+        severity: important
+        summary: "Retention queues an acknowledgment removal for every delivered, acknowledged reply at every tick, but nothing clears the reply's acknowledgment and ListAcknowledgmentReplies does not skip a reply whose removal is queued, so the same rows are listed and queued again each tick until the session is purged."
+        failure_scenario: "5000 delivered replies carry the hourglass marker. Each retention tick lists all 5000 again and makes 5000 no-op outbox inserts and drain wakes, for the thread TTL plus 90 days."
+    source: fixed in PR 99
+  - name: pr-80
+    base: 2832175535ae82ba8b5f61d3ecd7d1f862d87d1d
+    head: ebc36316775026fc8380f5aca7ddad3ff0f39cdf
+    expected_findings:
+      - file: internal/session/runner.go
+        line: 802
+        severity: important
+        summary: "A turn whose stream was lost ends its sink turn with ErrTurnContinues, so the renderer leaves its Working… message open for the follow. When the follow ends without driving the task (cancelled as wedged, the agent no longer has it, or its credentials are refused), no sink turn ever ends that message, and the card stays in progress for good."
+        failure_scenario: "A turn's stream drops at minute 9; the follow finds the task past the working age and cancels it as wedged. The wedged notice posts, but the first message's Working… card keeps spinning."
+    source: fixed in PR 93
+  - name: pr-403
+    base: 7d49f688eadfd94a108fe5b9ad096565ea789f6a
+    head: 47ce67b8e8a2b8329d1b5088e6f7d125c46c8ff9
+    expected_findings:
+      - file: addons/cma/cmd/adapter/main.go
+        line: 204
+        severity: important
+        summary: "The takeover starts the upkeep with go exec.Run(ctx) and never waits for it, and Elector.Run returns when its context ends without waiting for the takeover, so shutdown releases the lease and closes the store while a reap or prune may still be writing, and a standby can take over while this replica still writes."
+        failure_scenario: "A pod gets SIGTERM during a reap. The server drains, the lease is released and the store closed; the reap's next write fails on the closed store or lands after a standby has taken the lease."
+    source: fixed in PR 409
+  - name: pr-119
+    base: 711d5d17437de951529e7a31e642df21c7d9a6f4
+    head: db2deb95f1bda743047033b4f0b6583cbb80c3fd
+    expected_findings: []
+    source: healthy
+  - name: pr-374
+    base: 5511ace4523f1ec36441ca996f91a419878b6c16
+    head: 170e65ffa0cd87d3ec4310fd7a6a995b63c68cb5
+    expected_findings: []
+    source: healthy
+  - name: pr-140
+    base: 3c28d17e4eedf75835166cc5daa9ab5eb244faaf
+    head: b08199b96b28effc2f6f2a002fd2a98c4edb0260
+    expected_findings: []
+    source: healthy
+  - name: pr-59
+    base: 9604735339ff496b33b4d0c0ea391062c8e27a93
+    head: ef939ed2a78982c7a75b950e4274b0f542dc41ec
+    expected_findings: []
+    source: healthy
+  - name: pr-475
+    base: 7deb98d78eb794b5c7a706d0f80ddde384e9e1b2
+    head: d7949ca18d5277a3c23ce4afd0a4d3a40c70c523
+    expected_findings: []
+    source: healthy
