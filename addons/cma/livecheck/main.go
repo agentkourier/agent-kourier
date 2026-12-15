@@ -16,6 +16,12 @@
 //
 // It refuses to start, before any call, unless all three are set. It makes one agent, runs one turn of it in the
 // environment, makes two sessions, and archives all three, even when a check fails.
+//
+// The budget scenario, also run only when ONLY names it, needs the same three variables. It checks the calls the
+// add-on makes for a ClaudeManagedAgent's turn limits (budget.go): it makes one agent and three sessions, runs one short
+// turn in the first, then up to 5 longer ones (about 600 words each) while its list cost is under a cent, and up to 10
+// short ones in the third, and archives them all, even when a check fails. With a small model such as Haiku the
+// scenario spends a few cents of list cost, and the session that runs the longer turns has a budget of a dollar.
 package main
 
 import (
@@ -61,6 +67,7 @@ func main() {
 		{"deny", c.deny, false},
 		{"cancel", c.cancel, false},
 		{"define", func(ctx context.Context) error { return runDefine(ctx, os.Getenv, nil) }, true},
+		{"budget", func(ctx context.Context) error { return runBudget(ctx, os.Getenv, nil) }, true},
 	} {
 		if !selected(only, s.name, s.explicit) {
 			continue
@@ -339,6 +346,15 @@ type definer struct {
 // one of defineEnv is set. client is the Anthropic client to use; nil makes one from the environment, which reads
 // ANTHROPIC_API_KEY (and ANTHROPIC_BASE_URL, when set). The key is never printed.
 func runDefine(ctx context.Context, getenv func(string) string, client *anthropic.Client) error {
+	d, err := newDefiner("define", getenv, client)
+	if err != nil {
+		return err
+	}
+	return d.run(ctx)
+}
+
+// newDefiner is the workspace of scenario, one of those that need defineEnv, as runDefine says.
+func newDefiner(scenario string, getenv func(string) string, client *anthropic.Client) (*definer, error) {
 	var missing []string
 	for _, name := range defineEnv {
 		if getenv(name) == "" {
@@ -346,7 +362,7 @@ func runDefine(ctx context.Context, getenv func(string) string, client *anthropi
 		}
 	}
 	if len(missing) > 0 {
-		return fmt.Errorf("the define scenario needs %s; unset: %s", strings.Join(defineEnv, ", "), strings.Join(missing, ", "))
+		return nil, fmt.Errorf("the %s scenario needs %s; unset: %s", scenario, strings.Join(defineEnv, ", "), strings.Join(missing, ", "))
 	}
 	if client == nil {
 		c := anthropic.NewClient()
@@ -354,12 +370,11 @@ func runDefine(ctx context.Context, getenv func(string) string, client *anthropi
 	}
 	tag := make([]byte, 8)
 	if _, err := rand.Read(tag); err != nil {
-		return fmt.Errorf("make the install tag: %w", err)
+		return nil, fmt.Errorf("make the install tag: %w", err)
 	}
-	d := &definer{client: *client, agents: &adapter.SDKAgents{Client: *client}, environment: getenv("DEFINE_ENVIRONMENT_ID"),
+	return &definer{client: *client, agents: &adapter.SDKAgents{Client: *client}, environment: getenv("DEFINE_ENVIRONMENT_ID"),
 		model: getenv("DEFINE_MODEL"), install: "livecheck-" + hex.EncodeToString(tag),
-		say: func(format string, args ...any) { fmt.Printf("     "+format+"\n", args...) }}
-	return d.run(ctx)
+		say: func(format string, args ...any) { fmt.Printf("     "+format+"\n", args...) }}, nil
 }
 
 // run makes an agent tagged with d's install, and checks, in order: the listing shows it with its tags; a turn of a
@@ -381,21 +396,7 @@ func (d *definer) run(ctx context.Context) (err error) {
 		return fmt.Errorf("create the agent: %w", err)
 	}
 	archived := false
-	defer func() {
-		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-		defer cancel()
-		sessions := &adapter.SDK{Client: d.client}
-		for _, id := range d.sessions {
-			if aerr := sessions.Archive(cleanup, id); aerr != nil {
-				err = errors.Join(err, fmt.Errorf("archive session %s: %w", id, aerr))
-			}
-		}
-		if !archived {
-			if aerr := d.agents.Archive(cleanup, made.ID); aerr != nil {
-				err = errors.Join(err, fmt.Errorf("archive agent %s: %w", made.ID, aerr))
-			}
-		}
-	}()
+	defer func() { err = errors.Join(err, d.cleanup(ctx, made.ID, archived)) }()
 	d.say("made agent %s, version %d, install tag %s", made.ID, made.Version, d.install)
 
 	if err := d.listed(ctx, made.ID, def, true); err != nil {
@@ -461,6 +462,25 @@ func (d *definer) run(ctx context.Context) (err error) {
 	return nil
 }
 
+// cleanup archives the sessions d made and, unless archived is set, agent, whatever happened to ctx.
+func (d *definer) cleanup(ctx context.Context, agent string, archived bool) error {
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	var err error
+	sessions := &adapter.SDK{Client: d.client}
+	for _, id := range d.sessions {
+		if aerr := sessions.Archive(cleanup, id); aerr != nil {
+			err = errors.Join(err, fmt.Errorf("archive session %s: %w", id, aerr))
+		}
+	}
+	if !archived {
+		if aerr := d.agents.Archive(cleanup, agent); aerr != nil {
+			err = errors.Join(err, fmt.Errorf("archive agent %s: %w", agent, aerr))
+		}
+	}
+	return err
+}
+
 // listed checks whether the workspace's listing, which leaves the archived out, has agent id with def's tags.
 func (d *definer) listed(ctx context.Context, id string, def agents.Definition, want bool) error {
 	list, err := d.agents.List(ctx)
@@ -487,8 +507,14 @@ func (d *definer) listed(ctx context.Context, id string, def agents.Definition, 
 
 // session makes a session of agent in d's environment, as the add-on does, and keeps it to archive.
 func (d *definer) session(ctx context.Context, agent string) (string, error) {
+	return d.budgeted(ctx, agent, nil)
+}
+
+// budgeted makes a session of agent in d's environment with budget, in US cents (nil for none), as the add-on does,
+// and keeps it to archive.
+func (d *definer) budgeted(ctx context.Context, agent string, budget *int64) (string, error) {
 	s := &adapter.SDK{Client: d.client, AgentID: agent, EnvironmentID: d.environment}
-	id, err := s.CreateSession(ctx, "Agent Kourier livecheck "+d.install, map[string]string{"livecheck": d.install})
+	id, err := s.CreateSession(ctx, "Agent Kourier livecheck "+d.install, map[string]string{"livecheck": d.install}, budget)
 	if err != nil {
 		return "", fmt.Errorf("create a session: %w", err)
 	}
@@ -503,14 +529,29 @@ func (d *definer) turn(ctx context.Context, agent, text string) (string, string,
 	if err != nil {
 		return "", "", err
 	}
+	stop, reply, err := d.turnIn(ctx, id, text)
+	switch {
+	case err != nil:
+		return id, "", err
+	case stop != "end_turn":
+		return id, "", fmt.Errorf("the session idled with %s, want end_turn", stop)
+	case reply == "":
+		return id, "", errors.New("the turn ended with no text")
+	}
+	return id, reply, nil
+}
+
+// turnIn runs one turn of session id: it opens the event stream first, as the add-on does, sends text, and waits for
+// the session to idle. It returns the idle's stop reason and the agent's text.
+func (d *definer) turnIn(ctx context.Context, id, text string) (string, string, error) {
 	s := &adapter.SDK{Client: d.client}
 	stream, err := s.Stream(ctx, id)
 	if err != nil {
-		return id, "", fmt.Errorf("open the session's events: %w", err)
+		return "", "", fmt.Errorf("open the session's events: %w", err)
 	}
 	defer func() { _ = stream.Close() }()
 	if err := s.Send(ctx, id, adapter.Outbound{Message: &text}); err != nil {
-		return id, "", fmt.Errorf("send the message: %w", err)
+		return "", "", fmt.Errorf("send the message: %w", err)
 	}
 	var reply strings.Builder
 	for stream.Next() {
@@ -521,18 +562,16 @@ func (d *definer) turn(ctx context.Context, agent, text string) (string, string,
 				reply.WriteString(c.Text)
 			}
 		case "session.status_idle":
-			if ev.StopReason == nil || ev.StopReason.Type != "end_turn" {
-				return id, "", fmt.Errorf("the session idled with %+v, want end_turn", ev.StopReason)
+			stop := "no stop reason"
+			if ev.StopReason != nil {
+				stop = ev.StopReason.Type
 			}
-			if reply.Len() == 0 {
-				return id, "", errors.New("the turn ended with no text")
-			}
-			return id, strings.TrimSpace(reply.String()), nil
+			return stop, strings.TrimSpace(reply.String()), nil
 		case "session.status_terminated":
-			return id, "", errors.New("the session terminated")
+			return "", "", errors.New("the session terminated")
 		}
 	}
-	return id, "", fmt.Errorf("the event stream ended before the turn did: %w", stream.Err())
+	return "", "", fmt.Errorf("the event stream ended before the turn did: %w", stream.Err())
 }
 
 // sessionVersion checks that session runs version want of its agent.

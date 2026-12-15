@@ -1,0 +1,9 @@
+# An A2A agent. On the a2a dialect the url is the agent's exact JSON-RPC endpoint, used as written, and the agent card is
+# served at that url plus /.well-known/agent-card.json. Replace REPLACE-ME.agents in the url with your agent's Service and
+# namespace, and the port with its own.
+apiVersion: agentkourier.dev/v1alpha1
+kind: AgentBackend
+metadata: {name: agent, namespace: default}
+spec:
+  dialect: a2a
+  url: http://REPLACE-ME.agents.svc.cluster.local:8080

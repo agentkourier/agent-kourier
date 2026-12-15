@@ -1,0 +1,14 @@
+# the most list cost and timeout
+apiVersion: cma.agentkourier.dev/v1alpha1
+kind: ClaudeManagedAgent
+metadata:
+  name: turn-limits-at-upper-bounds
+  namespace: team-a
+spec:
+  agentId: agent_011CZkYpogX7uDKUyvBTophP
+  environmentId: env_011CZkZ9X2dpNyB7HsEFoRfW
+  callerTokenDigests:
+    - sha256:de7b3ff4fe2c0d2f03e9077723f14a24911c1e6a4a849da8c49ac54699ab8d25
+  turnLimits:
+    maxListCost: "1000.00"
+    timeout: 24h

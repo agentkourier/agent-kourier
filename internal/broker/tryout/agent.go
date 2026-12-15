@@ -51,7 +51,7 @@ var loopbackHosts = []string{"127.0.0.1", "::1", "localhost"}
 func CheckAgent(ctx context.Context, req AgentRequest) (*AgentReport, error) {
 	var problems []Problem
 	if req.AgentURL != "" {
-		if msg := loopbackProblem(req.AgentURL); msg != "" {
+		if msg := LoopbackProblem(req.AgentURL); msg != "" {
 			problems = append(problems, Problem{Part: PartAgentURL, Message: msg})
 		}
 	}
@@ -67,7 +67,7 @@ func CheckAgent(ctx context.Context, req AgentRequest) (*AgentReport, error) {
 	if err != nil {
 		return nil, err
 	}
-	rb, snap, err := resolveBinding(set, req.Binding)
+	rb, snap, _, err := resolveBinding(set, req.Binding)
 	if err != nil {
 		return nil, err
 	}
@@ -97,9 +97,11 @@ func CheckAgent(ctx context.Context, req AgentRequest) (*AgentReport, error) {
 	return out, nil
 }
 
-// loopbackProblem says what is wrong with an AgentURL, or "" when it is an http or https URL of a loopback host with no credentials,
-// query or fragment.
-func loopbackProblem(raw string) string {
+// LoopbackProblem says what is wrong with raw as an AgentRequest.AgentURL, or "" when it is an http or https URL of a loopback host
+// (127.0.0.1, ::1 or localhost) with no credentials, query or fragment. It is the one rule for an address that a Binding's credentials
+// may be sent to in place of the AgentBackend's: CheckAgent holds AgentURL to it, and a command that takes such an address checks it
+// with this at its start. The text names the host of a URL that is not loopback, and nothing else of raw.
+func LoopbackProblem(raw string) string {
 	u, err := url.Parse(raw)
 	switch {
 	case err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "":
@@ -143,17 +145,29 @@ type secretRef struct{ namespace, name, key string }
 // file is where the Secret's key lies under a secrets directory, as AgentReport.TokenFile names it.
 func (s secretRef) file() string { return path.Join(s.namespace, s.name, s.key) }
 
-// secretsOf lists the Secrets the identity of rb reads: its token, in the Binding's namespace, and each header Secret of its
-// AgentBackend, in the backend's.
-func secretsOf(rb config.ResolvedBinding) []secretRef {
+// secretsOf lists the Secrets the identity of a Binding reads: its token, in the Binding's namespace, and each header Secret of its
+// AgentBackend, in the backend's. backend is nil when the config does not hold the Binding's backend.
+func secretsOf(binding *v1alpha1.Binding, backend *v1alpha1.AgentBackend) []secretRef {
 	var out []secretRef
-	if ref := rb.Binding.Spec.Identity.TokenSecretRef; ref != nil {
-		out = append(out, secretRef{rb.Binding.Namespace, ref.Name, cmp.Or(ref.Key, v1alpha1.DefaultSecretKey)})
+	if ref := binding.Spec.Identity.TokenSecretRef; ref != nil {
+		out = append(out, secretRef{binding.Namespace, ref.Name, cmp.Or(ref.Key, v1alpha1.DefaultSecretKey)})
 	}
-	for _, h := range rb.Backend.Spec.Headers {
+	if backend == nil {
+		return out
+	}
+	for _, h := range backend.Spec.Headers {
 		if ref := h.ValueSecretRef; ref != nil {
-			out = append(out, secretRef{rb.Backend.Namespace, ref.Name, cmp.Or(ref.Key, v1alpha1.DefaultSecretKey)})
+			out = append(out, secretRef{backend.Namespace, ref.Name, cmp.Or(ref.Key, v1alpha1.DefaultSecretKey)})
 		}
+	}
+	return out
+}
+
+// secretFiles are the files of secretsOf(binding, backend), as AgentReport.TokenFile names one: [] for none.
+func secretFiles(binding *v1alpha1.Binding, backend *v1alpha1.AgentBackend) []string {
+	out := []string{}
+	for _, s := range secretsOf(binding, backend) {
+		out = append(out, s.file())
 	}
 	return out
 }
@@ -162,7 +176,7 @@ func secretsOf(rb config.ResolvedBinding) []secretRef {
 // anything is sent, and returns the reader the check reads through: r, or for a Binding that reads no Secret and was given none, one
 // that holds none. A Binding that reads a Secret and was given no reader is a problem that names the Secrets.
 func precheckSecrets(ctx context.Context, rb config.ResolvedBinding, r identity.SecretReader) (identity.SecretReader, error) {
-	refs := secretsOf(rb)
+	refs := secretsOf(rb.Binding, rb.Backend)
 	if r == nil {
 		if len(refs) == 0 {
 			return noSecrets{}, nil

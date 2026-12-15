@@ -55,6 +55,10 @@ They filter noise and control no access, and a zero-width character inside a wor
 Bindings are namespaced, and shared resources list the namespaces allowed to refer to them in `allowedNamespaces`. A
 team's identity token Secret lives in its own namespace.
 
+On a shared Slack connection a webhook Binding's [`chat.report`](../how-to/receive-webhooks.md#report-each-turns-ending-to-slack) is
+not posted in a channel that a Binding of another namespace holds. Taking that channel stops the reports and nothing else: the Binding
+that reports is still served, and its deliveries run.
+
 ## Why kagent needs a front door
 
 kagent's controller port (8083) trusts identity without verifying it:
@@ -649,7 +653,7 @@ What a status tells a tenant, and what it does not. A Binding's `status` is read
 - It never quotes the text of an object of another namespace, so it does not tell a tenant what another team's AgentBackend or ChatConnection says. An object
   that exists but does not list the tenant's namespace answers `NamespaceNotAllowed`, whatever else is wrong with it. A tenant can still learn, by naming it, whether
   an object of a namespace exists (`BackendNotFound` or `ConnectionNotFound`, against `NamespaceNotAllowed`).
-- A `ChannelConflict` that was lost to a Binding of another namespace says only "a Binding in another namespace". The log has the name.
+- A `ChannelConflict` with a Binding of another namespace, over the Binding's channel or its report's, says only "a Binding in another namespace". The log has the name.
 - A probe's message is a fixed sentence that names no host, address or port. It still tells whether the backend answered, and with which
   status code (`AgentNotFound` for a 404, `CredentialsRejected` for a 401, and so on), whether it did not answer in time, and whether the request failed some
   other way (`Unreachable`). It does not tell a name that does not resolve from a refused connection or an untrusted certificate.
@@ -699,7 +703,8 @@ Hostile text can still steer a model, so two things are worth knowing about what
 
     The set of people
     is fixed in config, and `chat.maxMentionsPerTurn` caps how many one turn notifies across its reply and any delivered
-    question prompts. That cap is per turn and nothing here limits mentions across
+    question prompts. The agent is told the names and the cap in its session's first prompt, and hostile text can still
+    spend the cap on the wrong people. That cap is per turn and nothing here limits mentions across
     turns, so an alert that keeps firing can notify the same person once for each turn its trigger's limits allow. A Binding with no
     `chat.mentions` has none of this.
 

@@ -5,6 +5,9 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
+	"strings"
+	"time"
 	"unicode/utf8"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -79,6 +82,18 @@ const (
 	VaultIDPattern       = `^vlt_[A-Za-z0-9]+$`
 )
 
+// MaxObjectNameLength and ObjectNamePattern are the cap and shape of the name of the object that spec.agentRef or
+// spec.environmentRef names, and MaxNamespaceLength and NamespacePattern those of spec.environmentRef.namespace: a
+// Kubernetes object's name, a DNS subdomain, and a namespace's, a DNS label, as k8s.io/apimachinery's
+// IsDNS1123Subdomain and IsDNS1123Label check them. They are exported so that the operator's allowlist (package config)
+// can hold any object it names to the same shapes, and name none that no reference may carry.
+const (
+	MaxObjectNameLength = 253
+	ObjectNamePattern   = `^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
+	MaxNamespaceLength  = 63
+	NamespacePattern    = `^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+)
+
 // MaxModelIDLength is the most characters of spec.agent.model.id, 128, as an ID: the Anthropic Go SDK states no cap.
 // ModelIDPattern is the literal of modelIDPattern below, the shape of the Agents API's model IDs, such as
 // claude-opus-5-5. Both are exported for the operator's allowlist (package config), which holds the models it lets a
@@ -102,6 +117,21 @@ var (
 	digestPattern        = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 )
 
+// The shapes of a reference's fields; each literal equals the Pattern marker of its field. spec.environmentRef.namespace
+// may be left out, so its field's pattern also takes the empty string, which reads as left out, as the patterns of
+// spec.agent's fields below do.
+var (
+	objectNamePattern        = regexp.MustCompile(ObjectNamePattern)
+	namespacePattern         = regexp.MustCompile(NamespacePattern)
+	optionalNamespacePattern = regexp.MustCompile(`^(` + strings.TrimSuffix(strings.TrimPrefix(NamespacePattern, "^"), "$") + `)?$`)
+)
+
+// What a reference's name and namespace must be, in a problem.
+const (
+	objectNameShape = "lower-case letters, digits, '-' or '.', starting and ending with a letter or digit"
+	namespaceShape  = "lower-case letters, digits or '-', starting and ending with a letter or digit"
+)
+
 // The shapes of spec.agent's fields; each literal equals the Pattern marker of its field. Where a field has a few
 // values, the pattern lists them, and one that may be left out also takes the empty string, which reads as left out. A
 // name is one or more characters on one line. A model ID is ModelIDPattern. An MCP server's URL is https:// and then a
@@ -118,6 +148,64 @@ var (
 	policyPattern     = regexp.MustCompile(`^(always_allow|always_ask|auto)$`)
 	domainPattern     = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?(\.[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)*$`)
 )
+
+// The bounds of spec.turnLimits, the add-on's own: the Anthropic Go SDK (v2.16.0) states no bound on a session's budget.
+// minListCostCents and maxListCostCents are 0.01 and 1000 US dollars in cents, the unit of a Managed Agents budget (the
+// SDK's BetaMonetaryAmount); maxListCostCents keeps one mistyped value from reaching far past what a turn costs. A
+// timeout of a minute or more leaves room for a model's silence between events; a day is the most a turn may run.
+const (
+	minListCostCents = 1
+	maxListCostCents = 100000
+	minTurnTimeout   = time.Minute
+	maxTurnTimeout   = 24 * time.Hour
+)
+
+// The shapes of spec.turnLimits; each literal equals the Pattern marker of its field. A list cost is US dollars with at
+// most two decimal places and no leading zero, so that it reads as an exact number of cents; at most 7 characters. A
+// timeout is the shape the root module's durations take, which metav1.Duration writes.
+var (
+	listCostPattern = regexp.MustCompile(`^(0|[1-9][0-9]{0,3})(\.[0-9]{1,2})?$`)
+	durationPattern = regexp.MustCompile(`^([-+]?0|[-+]?([0-9]*\.?[0-9]*(ns|us|µs|μs|ms|s|m|h))+)$`)
+)
+
+// maxListCostLength is the most characters of spec.turnLimits.maxListCost that listCostPattern takes: 9999.99.
+const maxListCostLength = 7
+
+// maxDurationLength is the most characters of spec.turnLimits.timeout, as the root module's durations have.
+const maxDurationLength = 64
+
+// MaxListCostCents is MaxListCost in US cents, and whether it is set and of the shape the spec takes. It does not check
+// the bounds: Validate does.
+func (l *TurnLimits) MaxListCostCents() (int64, bool) {
+	if l == nil || !listCostPattern.MatchString(l.MaxListCost) {
+		return 0, false
+	}
+	dollars, frac, _ := strings.Cut(l.MaxListCost, ".")
+	whole, err := strconv.ParseInt(dollars, 10, 64)
+	if err != nil {
+		return 0, false
+	}
+	cents := whole * 100
+	if frac != "" {
+		n, err := strconv.ParseInt(frac, 10, 64)
+		if err != nil {
+			return 0, false
+		}
+		if len(frac) == 1 {
+			n *= 10
+		}
+		cents += n
+	}
+	return cents, true
+}
+
+// TimeoutDuration is Timeout, or 0 when it is left out.
+func (l *TurnLimits) TimeoutDuration() time.Duration {
+	if l == nil || l.Timeout == nil {
+		return 0
+	}
+	return l.Timeout.Duration
+}
 
 // problems collects validation failures, each prefixed with the path of the field. A problem is fixed text that
 // names the field and what is wrong with it, and never quotes a value: a problem is meant for the object's status,
@@ -332,14 +420,39 @@ func (p *problems) configs(path string, t AgentTool) {
 	}
 }
 
+// turnLimits checks spec.turnLimits at path, as the CRD's schema and CEL rules do. An empty maxListCost is left out.
+func (p *problems) turnLimits(path string, l *TurnLimits) {
+	if l == nil {
+		return
+	}
+	if l.MaxListCost != "" {
+		cents, ok := l.MaxListCostCents()
+		switch {
+		case !ok:
+			p.add(path+".maxListCost", "must be US dollars with at most two decimal places, such as 20 or 0.50")
+		case cents < minListCostCents || cents > maxListCostCents:
+			p.add(path+".maxListCost", "must be between 0.01 and 1000")
+		}
+	}
+	if l.Timeout != nil && (l.Timeout.Duration < minTurnTimeout || l.Timeout.Duration > maxTurnTimeout) {
+		p.add(path+".timeout", "must be between 1m and 24h")
+	}
+}
+
 // Validate reports every rule of a single object that the agent breaks, joined, each naming the field path and never
 // a value. Call Default first. It does not read the allowlist or other objects.
 func (a *ClaudeManagedAgent) Validate() error {
 	var p problems
 	p.meta(a.ObjectMeta)
 	s := &a.Spec
-	if (s.AgentID != "") == (s.Agent != nil) {
-		p.add("spec.agentId", "set exactly one of agentId and agent")
+	agents := 0
+	for _, set := range []bool{s.AgentID != "", s.Agent != nil, s.AgentRef != nil} {
+		if set {
+			agents++
+		}
+	}
+	if agents != 1 {
+		p.add("spec.agentId", "set exactly one of agentId, agent and agentRef")
 	}
 	if s.AgentID != "" {
 		p.id("spec.agentId", s.AgentID, agentIDPattern, "agent_")
@@ -347,8 +460,21 @@ func (a *ClaudeManagedAgent) Validate() error {
 	if s.Agent != nil {
 		p.agent("spec.agent", s.Agent)
 	}
-	p.id("spec.environmentId", s.EnvironmentID, environmentIDPattern, "env_")
+	if r := s.AgentRef; r != nil {
+		p.text("spec.agentRef.name", r.Name, true, MaxObjectNameLength, objectNamePattern, objectNameShape)
+	}
+	if (s.EnvironmentID != "") == (s.EnvironmentRef != nil) {
+		p.add("spec.environmentId", "set exactly one of environmentId and environmentRef")
+	}
+	if s.EnvironmentID != "" {
+		p.id("spec.environmentId", s.EnvironmentID, environmentIDPattern, "env_")
+	}
+	if r := s.EnvironmentRef; r != nil {
+		p.text("spec.environmentRef.name", r.Name, true, MaxObjectNameLength, objectNamePattern, objectNameShape)
+		p.text("spec.environmentRef.namespace", r.Namespace, false, MaxNamespaceLength, optionalNamespacePattern, namespaceShape)
+	}
 	p.list("spec.vaultIds", s.VaultIDs, 0, maxVaultIDs, MaxIDLength, vaultIDPattern, "vlt_ and then letters and digits")
 	p.list("spec.callerTokenDigests", s.CallerTokenDigests, 1, maxDigests, 0, digestPattern, "sha256: and then 64 lower-case hex digits")
+	p.turnLimits("spec.turnLimits", s.TurnLimits)
 	return errors.Join(p...)
 }

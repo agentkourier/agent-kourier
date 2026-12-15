@@ -3,11 +3,13 @@ package adapter
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -131,7 +133,8 @@ func corrupt(t *testing.T, s *store.Store, id string) {
 }
 
 // fakeBackend is a Managed Agents workspace in memory. A stream receives only the events published after it opened,
-// as the real one does. respond scripts the agents: it returns the events that follow an outbound event. As a Creator
+// as the real one does. respond scripts the agents: it returns the events that follow an outbound event, which the fake
+// publishes after the event's echo for a user.message or a user.interrupt, unless they hold that echo already. As a Creator
 // it creates the legacy agent's sessions (fakeAgentID, in fakeEnvironmentID); agent is the Agent of another.
 type fakeBackend struct {
 	mu         sync.Mutex
@@ -141,6 +144,16 @@ type fakeBackend struct {
 	archiveErr error // returned, once, by the next Archive
 	createErr  error // returned, once, by the next CreateSession
 	sendErr    error // returned by every Send, which then sends nothing
+	spendErr   error // returned, once, by the next Spend
+	// budgetErrs are returned, one each, by the next SetBudget calls, which then change nothing.
+	budgetErrs []error
+	// refused runs, under mu, when SetBudget answers ErrBudgetRefused, with the session's record: what a test changes
+	// there, the next Spend reads.
+	refused func(f *fakeBackend, r *fakeSession)
+	// budgets are the budgets SetBudget was called with, in order, by session; a removal is -1.
+	budgets map[string][]int64
+	// spendReads counts the Spend calls.
+	spendReads int
 	sent       []sentEvent
 	streams    map[string][]*fakeStream
 	respond    func(session string, out Outbound) []Event
@@ -158,6 +171,9 @@ type fakeSession struct {
 	agentID, environmentID string
 	lastActive             time.Time
 	archived               bool
+	// budget and consumed are the session's budget and the list cost it has consumed, in cents; nil for none, or
+	// not yet tracked. A budget once removed never comes back, as the API keeps it.
+	budget, consumed *int64
 }
 
 type sentEvent struct {
@@ -166,11 +182,12 @@ type sentEvent struct {
 }
 
 func newFake(respond func(session string, out Outbound) []Event) *fakeBackend {
-	return &fakeBackend{streams: map[string][]*fakeStream{}, records: map[string]*fakeSession{}, respond: respond}
+	return &fakeBackend{streams: map[string][]*fakeStream{}, records: map[string]*fakeSession{}, respond: respond,
+		budgets: map[string][]int64{}}
 }
 
-func (f *fakeBackend) CreateSession(ctx context.Context, title string, metadata map[string]string) (string, error) {
-	return fakeCreator{f, fakeAgentID, fakeEnvironmentID}.CreateSession(ctx, title, metadata)
+func (f *fakeBackend) CreateSession(ctx context.Context, title string, metadata map[string]string, budget *int64) (string, error) {
+	return fakeCreator{f, fakeAgentID, fakeEnvironmentID}.CreateSession(ctx, title, metadata, budget)
 }
 
 // agent is the Agent whose sessions the fake creates on agentID, in environmentID.
@@ -184,7 +201,7 @@ type fakeCreator struct {
 	agentID, environmentID string
 }
 
-func (c fakeCreator) CreateSession(_ context.Context, _ string, metadata map[string]string) (string, error) {
+func (c fakeCreator) CreateSession(_ context.Context, _ string, metadata map[string]string, budget *int64) (string, error) {
 	f := c.f
 	if f.beforeCreate != nil {
 		f.beforeCreate(metadata[contextMetadataKey])
@@ -198,8 +215,88 @@ func (c fakeCreator) CreateSession(_ context.Context, _ string, metadata map[str
 	id := fmt.Sprintf("sesn_%d", len(f.sessions)+1)
 	f.sessions = append(f.sessions, id)
 	f.records[id] = &fakeSession{contextID: metadata[contextMetadataKey], owner: metadata[ownerMetadataKey],
-		agentID: c.agentID, environmentID: c.environmentID}
+		agentID: c.agentID, environmentID: c.environmentID, budget: copyCents(budget)}
 	return id, nil
+}
+
+// copyCents is a copy of c that shares nothing with it.
+func copyCents(c *int64) *int64 {
+	if c == nil {
+		return nil
+	}
+	v := *c
+	return &v
+}
+
+// cents is c as a pointer, for a test's budget.
+func cents(c int64) *int64 { return &c }
+
+func (f *fakeBackend) Spend(_ context.Context, session string) (Spend, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.spendReads++
+	if err := f.spendErr; err != nil {
+		f.spendErr = nil
+		return Spend{}, err
+	}
+	r, ok := f.records[session]
+	if !ok {
+		return Spend{}, fmt.Errorf("no session %s", session)
+	}
+	return Spend{Ceiling: copyCents(r.budget), Consumed: copyCents(r.consumed)}, nil
+}
+
+// SetBudget sets the session's budget as the API does: it refuses, with ErrBudgetRefused alone as the API names no
+// reason, one for a session with no budget, and one at or below what the session has consumed.
+func (f *fakeBackend) SetBudget(_ context.Context, session string, budget *int64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	record := int64(-1)
+	if budget != nil {
+		record = *budget
+	}
+	f.budgets[session] = append(f.budgets[session], record)
+	r, ok := f.records[session]
+	err := f.setBudget(r, ok, session, budget)
+	if errors.Is(err, ErrBudgetRefused) && f.refused != nil && ok {
+		f.refused(f, r)
+	}
+	return err
+}
+
+// setBudget is SetBudget's answer for r, the record of session (ok if there is one), under mu.
+func (f *fakeBackend) setBudget(r *fakeSession, ok bool, session string, budget *int64) error {
+	if len(f.budgetErrs) > 0 {
+		err := f.budgetErrs[0]
+		f.budgetErrs = f.budgetErrs[1:]
+		return err
+	}
+	switch {
+	case !ok:
+		return fmt.Errorf("no session %s", session)
+	case budget == nil:
+		r.budget = nil
+	case r.budget == nil, r.consumed != nil && *budget <= *r.consumed:
+		return ErrBudgetRefused
+	default:
+		r.budget = copyCents(budget)
+	}
+	return nil
+}
+
+// spent sets what session has consumed, in cents, and its budget (nil for none).
+func (f *fakeBackend) spent(session string, consumed, budget *int64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	r := f.records[session]
+	r.consumed, r.budget = copyCents(consumed), copyCents(budget)
+}
+
+// budgetCalls are the budgets SetBudget was called with for session, in order; a removal is -1.
+func (f *fakeBackend) budgetCalls(session string) []int64 {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]int64(nil), f.budgets[session]...)
 }
 
 // seed adds a session of the legacy agent that exists before the adapter starts, with no owner, as an earlier release
@@ -290,13 +387,49 @@ func (f *fakeBackend) Send(_ context.Context, session string, events ...Outbound
 	var follow []Event
 	for _, ev := range events {
 		f.sent = append(f.sent, sentEvent{session: session, out: ev})
+		var answer []Event
 		if f.respond != nil {
-			follow = append(follow, f.respond(session, ev)...)
+			answer = f.respond(session, ev)
 		}
+		follow = append(follow, echoed(ev, answer)...)
 	}
 	f.mu.Unlock()
 	f.publish(session, follow...)
 	return nil
+}
+
+// echoed is answer, the events that follow out, with out's echo first when out is a user.message or a user.interrupt
+// and answer holds none: the API publishes each as the session takes it. A script that places the echo itself, after
+// a stale idle for one, keeps its order, and one that begins with leftQueued gets none.
+func echoed(out Outbound, answer []Event) []Event {
+	var echo Event
+	switch {
+	case out.Message != nil:
+		echo = Event{Type: evUserMessage, Content: []ContentBlock{{Type: "text", Text: *out.Message}}}
+	case out.Interrupt:
+		echo = Event{Type: evUserInterrupt}
+	default:
+		return answer
+	}
+	if len(answer) > 0 && answer[0].Type == leftQueued {
+		return answer[1:]
+	}
+	if slices.ContainsFunc(answer, func(ev Event) bool { return ev.Type == echo.Type }) {
+		return answer
+	}
+	return append([]Event{echo}, answer...)
+}
+
+// leftQueued is the type of the event an answer begins with when the session leaves the event it answers in its queue:
+// the fake publishes the rest, and no echo.
+const leftQueued = "fake.left_queued"
+
+// queued is the events that follow a message the session does not take.
+func queued(events ...Event) []Event { return append([]Event{{Type: leftQueued}}, events...) }
+
+// echoOf is the echo of a user.message of text, where a script places it itself.
+func echoOf(text string) Event {
+	return Event{Type: evUserMessage, ProcessedAt: processed(), Content: []ContentBlock{{Type: "text", Text: text}}}
 }
 
 // publish delivers events to every open stream of the session, giving each an ID if it has none.
@@ -311,6 +444,15 @@ func (f *fakeBackend) publish(session string, events ...Event) {
 		for _, s := range f.streams[session] {
 			s.push(ev)
 		}
+	}
+}
+
+// endStreams ends every open stream of the session, as a lost connection does; the session runs on.
+func (f *fakeBackend) endStreams(session string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, s := range f.streams[session] {
+		_ = s.Close()
 	}
 }
 

@@ -7,7 +7,13 @@ and `ghcr.io/agentkourier/agent-kourier-echo-agent` (linux/amd64 and linux/arm64
 `examples/recipes/<agent>/agent/Dockerfile`, and the images of the two add-ons, `ghcr.io/agentkourier/agent-kourier-cma`
 (the CMA add-on) and `ghcr.io/agentkourier/agent-kourier-ax` (the AX add-on) (linux/amd64 and linux/arm64), built from
 `addons/<name>/Dockerfile` on Agent Kourier's pinned bases (`hack/addons.txt` lists the add-ons). The add-ons are versioned with Agent Kourier: each release
-tags their images with the same `vX.Y.Z`. The AX add-on image also contains the command wrapper for agent images. 0.8.0, 0.9.0, 0.10.0, 0.10.1, 0.11.0 and 0.12.0 release the launcher built and tested against AX v0.4.0-rc.2. Before the release that moves it to AX v0.4.0 final, validate the Go API, Gateway, wrapper, and kind tests against that version. Include Workspace-bound Tasks with omitted optional defaults and explicit resource limits. Confirm that AX preserves the filled Task spec on Create and Get, and verify the runner metadata URL and output file location with the wrapped agent image.
+tags their images with the same `vX.Y.Z`. The AX add-on image also contains the command wrapper for agent images. 0.8.0, 0.9.0, 0.10.0, 0.10.1, 0.11.0, 0.12.0 and 0.13.0 release the launcher built and tested against AX v0.4.0-rc.2. Before the release that moves it to AX v0.4.0 final, validate the Go API, Gateway, wrapper, and kind tests against that version. Include Workspace-bound Tasks with omitted optional defaults and explicit resource limits. Confirm that AX preserves the filled Task spec on Create and Get, and verify the runner metadata URL and output file location with the wrapped agent image.
+
+The GitHub Release carries the host binaries: the image's binary built for macOS and Linux on amd64 and arm64, as
+`agent-kourier_vX.Y.Z_<os>_<arch>.tar.gz` (`darwin` or `linux`, `amd64` or `arm64`), each holding `agent-kourier` and
+`LICENSE` (and `THIRD_PARTY_NOTICES.md` once the repository has one), with `checksums.txt`, their SHA-256 sums, and
+`checksums.txt.sigstore.json`, the sums' cosign signature. There is no Windows binary, and the macOS binaries are
+neither signed with an Apple Developer ID nor notarized.
 
 ## Cut a release
 
@@ -84,7 +90,10 @@ tags their images with the same `vX.Y.Z`. The AX add-on image also contains the 
    11. The CMA tier, a cluster of its own with no broker (`make e2e-cma`, `hack/kind/cma/run.sh`): one CMA add-on serving
       two teams' `ClaudeManagedAgent`s on a fake Managed Agents API (the allowlist, each team's token refused at the other's
       path, a `helm upgrade` that allows a team with no restart, a delete), then the API types' validation table and
-      corpus sent to the API server, where Go and the CRD's schema must agree.
+      corpus sent to the API server, where Go and the CRD's schema must agree, then references to the objects of
+      Crossplane's provider-claude-managed-agents, with the provider's CRDs and no provider: an ID followed as it changes,
+      one that another namespace holds refused, a model the allowlist does not list refused, and no session let go of
+      while the API server denies the add-on the provider's kinds.
 
    `make e2e-crs-scenarios` and `make e2e-crs-migration` say what they need and stop if the tier is not as they need it. A failure blocks the tag.
 
@@ -127,10 +136,25 @@ tags their images with the same `vX.Y.Z`. The AX add-on image also contains the 
 
    The three files are mode 600: `probe.env` holds the connection's `botToken=`, and the two others each `SLACK_BOT_TOKEN=`
    of their app. The probe exits non-zero if any check fails, and a failure blocks the tag.
-5. `git tag vX.Y.Z <the release pull request's commit on main>` and `git push origin vX.Y.Z`.
-6. Watch the `release` workflow. Its job summary and the GitHub Release body name the pushed image and chart
-   digests. A GitHub Release is created only after both signatures verify.
-7. Re-record the clip, since it types the version: `docs/assets/clip/team-app.gif`, which the README, Install with Helm and
+5. Start the `host-binaries` workflow by hand on the release pull request's commit, and go on only when it succeeds.
+   Its `workflow_dispatch` trigger runs on a branch or a tag, not on a commit, so start it on `main` while that commit is
+   `main`'s tip, and check that the run is of that commit:
+
+   ```sh
+   gh workflow run host-binaries.yml --repo agentkourier/agent-kourier --ref main
+   gh run list --repo agentkourier/agent-kourier --workflow host-binaries.yml --event workflow_dispatch \
+     --commit <the release pull request's commit on main> --json status,conclusion,url
+   ```
+
+   It builds the four host binaries from that commit at the version `v0.0.0-check`, checks their build information
+   (`hack/release/check-binaries.sh`), and runs each binary's `--version` on the runner label the release's
+   `binary-versions` job uses. A failure there would otherwise first show on the tag's run, after the images are pushed.
+   It does not see the tag's version string, which only the tag's run checks.
+6. `git tag vX.Y.Z <the release pull request's commit on main>` and `git push origin vX.Y.Z`.
+7. Watch the `release` workflow. Its job summary and the GitHub Release body name the pushed image and chart
+   digests. A GitHub Release is created only after every signature verifies and each host binary has printed the
+   tag; the `assets` job then attaches the binaries to it.
+8. Re-record the clip, since it types the version: `docs/assets/clip/team-app.gif`, which the README, Install with Helm and
    Let a team bring its own Slack app show. `make docs-check` reads the pages, not the GIF, so nothing else
    catches a clip of an old release. `hack/clip/record.sh` says how (`up`, `take` with the published chart, a capture of
    the Slack thread pane with the answer, `stitch`, `down`); open a pull request with the new GIF, and update the
@@ -145,7 +169,24 @@ tags their images with the same `vX.Y.Z`. The AX add-on image also contains the 
 If a first release attempt fails before its GitHub Release is created, rerun that tag after fixing the failure.
 Once a published GitHub Release exists for the tag, the read-only gate refuses to rebuild it. A draft Release does
 not stop it: GitHub's release-by-tag lookup returns only published releases, and only a token with push access lists
-drafts, which the gate's read-only token does not have.
+drafts, which the gate's read-only token does not have. If `assets` fails, the Release exists without some of its
+binaries: re-run the failed jobs of that run (not all jobs, which the gate refuses).
+`assets` reads the files the run's earlier jobs built and signed, attaches only those the Release lacks,
+and refuses to attach anything when the Release already has a `checksums.txt` that differs from the run's, or one of the
+files without a `checksums.txt`. It counts a file as attached only in the state `uploaded`, and replaces one in the
+state `open` or `starter` (`gh release upload --clobber`): GitHub's REST API reference lists `uploaded` and `open` as a
+release asset's states, and says that an upload that fails can leave an asset in the state `starter`. An asset of the
+Release in any other state, or with none, stops `assets` before it uploads anything.
+
+If a leg of `binary-versions` does not succeed, because its runner label gets no runner or for any other reason,
+`publish` does not run: the images are pushed and signed, and no GitHub Release is published. GitHub documents that a
+re-run uses the same commit and ref (`GITHUB_SHA`, `GITHUB_REF`) as the run it repeats, so a re-run runs the tagged
+commit's `release.yml` again: a wrong label takes a fix on `main` and a new tag. The `host-binaries` workflow
+(`.github/workflows/host-binaries.yml`) tries the same pieces before a tag: on a pull request that changes `go.mod`,
+`go.sum`, `hack/release/binaries.sh`, `hack/release/check-binaries.sh`, `release.yml` or itself, and when started by
+hand (`workflow_dispatch`, step 5 of "Cut a release"), it builds the four archives at `v0.0.0-check`, checks them, and runs each
+binary's `--version` on the runner label `binary-versions` uses. It signs and publishes nothing, and is not a required
+check.
 
 The documentation site publishes every final tag of a listed release line, whether or not that tag has a GitHub
 Release. A docs deploy from `main` while a failed attempt waits for its rerun publishes that tag's docs early. A final
@@ -213,19 +254,47 @@ line's newest and perhaps as latest.
   and pushes it to `oci://ghcr.io/agentkourier/charts`. `package-chart.sh` takes each add-on's digest as `name=digest`,
   and refuses a list of them that is not one for each add-on of `hack/addons.txt`, or a chart without an image block
   for one.
+- In a job of its own (`binaries`, `contents: read`, beside `build`), builds the host binaries with
+  `hack/release/binaries.sh`: `./cmd/agent-kourier` for darwin and linux on amd64 and arm64, with the image's flags
+  (`CGO_ENABLED=0`, `-trimpath`, `main.version` set to the tag). It sets `GOFLAGS` to empty, `GOENV=off` and
+  `GOWORK=off`, and unsets `GOAMD64`, `GOARM64`, `GOEXPERIMENT`, `GOFIPS140` and `GOTOOLCHAIN`, so no build tag, flag,
+  workspace, CPU level, experiment or toolchain of the environment reaches the build. It uses the Go that setup-go
+  installs from `go.mod` and no Go cache, so each platform compiles from cold (the job's timeout is 30 minutes). It packs
+  each binary with `LICENSE` (and `THIRD_PARTY_NOTICES.md` when the repository has one) and writes `checksums.txt`.
+  `hack/release/check-binaries.sh` then reads each archive's binary with `go version -m`, as the Dockerfile's `verify`
+  stage checks the image's, and fails the job unless the binary is `github.com/agentkourier/agent-kourier/cmd/agent-kourier`
+  built with no build tags, no `GOEXPERIMENT` or `GOFIPS140`, cgo off, `-trimpath`, the operating system and
+  architecture its archive names, and `GOAMD64=v1` or `GOARM64=v8.0`. The job passes the files on as an artifact. It
+  stops before it builds anything if a `BINARIES_TEST_*` variable is set: the two scripts read those only in their
+  tests, to build and accept a stand-in for the broker.
 - In a second job that runs no repository code (the only one with `id-token: write`), signs the image digests
-  and the chart digest with cosign v3.1.4 keyless (GitHub's OIDC identity; no key, no secret).
+  and the chart digest with cosign v3.1.6 keyless (GitHub's OIDC identity; no key, no secret), then signs
+  `checksums.txt` the same way (`cosign sign-blob`), which writes the signature, its certificate and its transparency
+  log entry to `checksums.txt.sigstore.json`.
 - In a separate read-only verification job, verifies every signature with the OIDC issuer and the exact identity
-  `https://github.com/agentkourier/agent-kourier/.github/workflows/release.yml@refs/tags/<tag>`.
-- In a final job with `contents: write` and no checkout, creates the GitHub Release with generated notes and the
-  verified digests. `.github/release.yml` groups the notes by the labels `pr-labels.yml` sets from each pull
+  `https://github.com/agentkourier/agent-kourier/.github/workflows/release.yml@refs/tags/<tag>`, the checksums'
+  included (`cosign verify-blob`). It refuses a `checksums.txt` with a line that is not a SHA-256 in hex, two spaces and
+  a name, or that names anything but the four archives, then checks each archive against it (`sha256sum -c --strict`,
+  which also fails on a line it cannot read).
+- In `binary-versions`, runs each host binary's `--version` on a GitHub-hosted runner of its platform: `macos-26-intel`
+  (darwin/amd64), `macos-26` (darwin/arm64), `ubuntu-26.04` (linux/amd64) and `ubuntu-26.04-arm` (linux/arm64), the
+  labels GitHub's documentation listed for a public repository's standard runners in December 2026. Any answer but
+  the tag, or an exit status other than 0, fails the job, and no GitHub Release is created. The workflow sets each leg's
+  `timeout-minutes` to 10.
+- In `publish`, a job with `contents: write` and no checkout, once the signatures verify and every binary printed the
+  tag, creates the GitHub Release with generated notes and the verified digests. `.github/release.yml` groups the notes by the labels `pr-labels.yml` sets from each pull
   request's title, and leaves out release pull requests (`chore(release): ...`). Re-running a completed release leaves matching release information unchanged; conflicting
   tag, prerelease state or digest information fails rather than being overwritten.
-- For a final tag, after the Release exists, starts `docs.yml` on `main` (`actions: write`, no checkout), which
+- Then, in `assets` (`contents: write`, no checkout), attaches the four archives, `checksums.txt` and
+  `checksums.txt.sigstore.json` to the Release with `gh release upload`, `checksums.txt` first. The Release is public
+  without them for the minute between the two jobs. The repository leaves release immutability off, so files can be
+  attached after publication; turning it on would need the files attached before the Release is published.
+- For a final tag, after the Release exists with its binaries, starts `docs.yml` on `main` (`actions: write`, no checkout), which
   rebuilds the documentation site with the new tag as a version of its own, its line's newest and, for the newest line,
   latest. A prerelease is not published there.
 
 The job summary and the GitHub Release list every digest. The chart's `tag` stays empty: the digest wins.
+The digests of the host binaries are in `checksums.txt` on the Release, not in its notes.
 
 ## Build it locally
 
@@ -239,6 +308,10 @@ images with attestations, which Docker's default `docker` driver without the con
 The agent images' arm64 build runs `apk` and `pip` under emulation. Docker Desktop has it; on a Linux host without
 binfmt handlers, register arm64 first with the binfmt image that `.github/workflows/release.yml` pins (`docker run
 --privileged --rm <that image> --install arm64`), or the build fails at the first `RUN`.
+
+`hack/release/binaries.sh v0.0.0-rc.1 bin/binaries` builds the host binaries as the workflow does, with Go only, into
+a directory that must be new or empty; it signs nothing. `hack/release/check-binaries.sh v0.0.0-rc.1 bin/binaries`
+runs the workflow's check of them.
 
 Set `SCAN_IMAGES=1` to run the same per-platform Trivy policy for a local build. `PUSH=1` always enables these
 scans and requires the pinned scanner from `hack/security/install-trivy.sh` (or an executable `TRIVY_BIN`).
@@ -279,6 +352,21 @@ Verify each as the image above, with `IMAGE=ghcr.io/agentkourier/agent-kourier-p
 
 Each release's GitHub Release body names the verified image and chart digests.
 
+The host binaries are verified through their checksums. Download an archive, `checksums.txt` and
+`checksums.txt.sigstore.json` from the GitHub Release, check the signature with the same identity, then the archive:
+
+    TAG=vX.Y.Z
+    ARCHIVE=agent-kourier_${TAG}_linux_amd64.tar.gz   # or darwin_amd64, darwin_arm64, linux_arm64
+    IDENTITY="https://github.com/agentkourier/agent-kourier/.github/workflows/release.yml@refs/tags/${TAG}"
+    BASE=https://github.com/agentkourier/agent-kourier/releases/download/${TAG}
+    curl -fsSLO "$BASE/$ARCHIVE" -O "$BASE/checksums.txt" -O "$BASE/checksums.txt.sigstore.json"
+
+    cosign verify-blob checksums.txt --bundle checksums.txt.sigstore.json \
+      --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+      --certificate-identity "$IDENTITY"
+    sha256sum -c --ignore-missing checksums.txt   # macOS: shasum -a 256 -c --ignore-missing checksums.txt
+    tar -xzf "$ARCHIVE" agent-kourier && ./agent-kourier --version
+
 ## Roll back
 
 Deploy by digest, never by tag. To roll back, set the Deployment's image (or the chart's image value) back
@@ -287,8 +375,8 @@ digest); the digests of past releases are in their workflow job summaries. A rel
 so `--set image.tag=...` alone changes nothing: set `image.digest` to the other release's digest (or `image.digest=""`
 with the tag).
 
-If a release fails after its image is pushed (an agent image's pushed layers differ from the checked ones, or the chart
-packaging, signing or verification failed), the image tag is
+If a release fails after its image is pushed (an agent image's pushed layers differ from the checked ones, the chart
+packaging, signing or verification failed, or a host binary failed its build, its signature or its version), the image tag is
 in GHCR without a verified GitHub Release. An unsigned digest is not a release: deploy only digests that `cosign verify`
 accepts, and re-run or cut a new tag.
 A bad release is not deleted or retagged: cut a new tag with the fix.
@@ -495,3 +583,5 @@ request's head. There is no cap on how many paths it lists. A push to `main` alw
 the release gate reads (`hack/release/check-ci.sh` reads only push runs on `main`), and the caches they save, are as
 before. The header of `ci.yml` says why the jobs skip steps rather than the whole job, and `hack/ci/docsonly`'s test
 keeps the copies of the gate in the jobs alike and holds each job to its class.
+
+`.github/workflows/ui-browser.yml` opens the page of `agent-kourier ui` in Chromium with Playwright (`test/ui`) on a pull request or a push to `main` that changes `internal/authoring/`, `cmd/agent-kourier/ui*.go`, a recipe's `kourier/` files under `examples/recipes/`, `internal/samples/`, `go.mod`, `go.sum`, `test/ui/` or the workflow itself; it restores `lint`'s Go caches and saves none, and it is neither a required check of the `main` ruleset nor in `CI_REQUIRED_JOBS`, so it gates neither merges nor releases.

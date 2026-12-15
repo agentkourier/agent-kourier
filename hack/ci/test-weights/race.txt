@@ -16,6 +16,7 @@
 1 github.com/agentkourier/agent-kourier/hack/docs/sitebuild
 22 github.com/agentkourier/agent-kourier/internal/agent
 103 github.com/agentkourier/agent-kourier/internal/audit
+35 github.com/agentkourier/agent-kourier/internal/authoring
 1 github.com/agentkourier/agent-kourier/internal/backoff
 1 github.com/agentkourier/agent-kourier/internal/bindingcheck
 109 github.com/agentkourier/agent-kourier/internal/broker

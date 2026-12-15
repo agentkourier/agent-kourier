@@ -23,8 +23,9 @@ Set BorderRadius 10
 Set Margin 0
 Set CursorBlink false
 Set TypingSpeed 20ms
-# 10 frames a second, quick typing and short pauses keep a take near 50 seconds: vhs's GIF render needs about 9 MB a
-# frame (measured), so in an 8 GB Docker VM beside the kind node it is killed past roughly 650 frames.
+# 10 frames a second, quick typing and short pauses keep a take near 50 seconds. vhs 2 draws the frames itself and
+# keeps them on disk while ffmpeg makes the GIF: a practice take of about 540 frames peaked near 750 MB (measured),
+# where vhs 0.x, which screenshotted a headless browser, needed about 9 MB a frame and was killed past roughly 650.
 Set Framerate 10
 Set WaitPattern /\$\s*$/
 Set WaitTimeout 3m

@@ -3,10 +3,13 @@ package v1alpha1
 import (
 	"fmt"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/validation"
 )
 
 // Digests of obviously fake tokens, for the tests only.
@@ -28,6 +31,7 @@ func valid() *ClaudeManagedAgent {
 			EnvironmentID:      "env_011CZkZ9X2dpNyB7HsEFoRfW",
 			VaultIDs:           []string{"vlt_011CZkZDLs7fYzm1hXNPeRjv"},
 			CallerTokenDigests: []string{digestA},
+			TurnLimits:         &TurnLimits{MaxListCost: "20", Timeout: &metav1.Duration{Duration: time.Hour}},
 		},
 	}
 }
@@ -104,6 +108,19 @@ func servers(n int) ([]MCPServer, []AgentTool) {
 		t[i] = AgentTool{Type: MCPToolsetType, MCPServerName: name}
 	}
 	return s, t
+}
+
+// objectName returns a valid object name of n characters (at least 1): labels of 63 letters joined by dots.
+func objectName(n int) string {
+	var b strings.Builder
+	for b.Len() < n {
+		if b.Len() > 0 && b.Len()%64 == 63 && b.Len() < n-1 {
+			b.WriteByte('.')
+			continue
+		}
+		b.WriteByte('a')
+	}
+	return b.String()
 }
 
 // toolConfigs returns n configs of MCP tools, t0 to t<n-1>.
@@ -200,6 +217,48 @@ var validateCases = []validateCase{
 		a.Spec.EnvironmentID = "env_" + strings.Repeat("a", MaxIDLength-len("env_")+1)
 	}, []string{"spec.environmentId"}},
 
+	{"an agent reference", func(a *ClaudeManagedAgent) {
+		a.Spec.AgentID, a.Spec.AgentRef = "", &LocalRef{Name: "sre-incident-supervisor"}
+	}, nil},
+	{"an environment reference in the resource's namespace", func(a *ClaudeManagedAgent) {
+		a.Spec.EnvironmentID, a.Spec.EnvironmentRef = "", &Ref{Name: "flatcar-sre"}
+	}, nil},
+	{"an environment reference in another namespace", func(a *ClaudeManagedAgent) {
+		a.Spec.EnvironmentID, a.Spec.EnvironmentRef = "", &Ref{Name: "shared-sandbox", Namespace: "platform"}
+	}, nil},
+	{"references at the length caps", func(a *ClaudeManagedAgent) {
+		a.Spec.AgentID, a.Spec.AgentRef = "", &LocalRef{Name: objectName(MaxObjectNameLength)}
+		a.Spec.EnvironmentID, a.Spec.EnvironmentRef = "", &Ref{Name: objectName(MaxObjectNameLength), Namespace: strings.Repeat("a", MaxNamespaceLength)}
+	}, nil},
+	{"agentId and agentRef both", func(a *ClaudeManagedAgent) { a.Spec.AgentRef = &LocalRef{Name: "supervisor"} }, []string{"spec.agentId"}},
+	{"agent and agentRef both", func(a *ClaudeManagedAgent) {
+		defined(func(*AgentDefinition) {})(a)
+		a.Spec.AgentRef = &LocalRef{Name: "supervisor"}
+	}, []string{"spec.agentId"}},
+	{"agentId, agent and agentRef", func(a *ClaudeManagedAgent) {
+		a.Spec.Agent, a.Spec.AgentRef = prReviewer(), &LocalRef{Name: "supervisor"}
+	}, []string{"spec.agentId"}},
+	{"an agent reference with no name", func(a *ClaudeManagedAgent) { a.Spec.AgentID, a.Spec.AgentRef = "", &LocalRef{} }, []string{"spec.agentRef.name"}},
+	{"an agent reference in upper case", func(a *ClaudeManagedAgent) {
+		a.Spec.AgentID, a.Spec.AgentRef = "", &LocalRef{Name: "Supervisor"}
+	}, []string{"spec.agentRef.name"}},
+	{"an agent reference past the length cap", func(a *ClaudeManagedAgent) {
+		a.Spec.AgentID, a.Spec.AgentRef = "", &LocalRef{Name: objectName(MaxObjectNameLength + 1)}
+	}, []string{"spec.agentRef.name"}},
+	{"environmentId and environmentRef both", func(a *ClaudeManagedAgent) { a.Spec.EnvironmentRef = &Ref{Name: "flatcar-sre"} }, []string{"spec.environmentId"}},
+	{"an environment reference with no name", func(a *ClaudeManagedAgent) {
+		a.Spec.EnvironmentID, a.Spec.EnvironmentRef = "", &Ref{Namespace: "platform"}
+	}, []string{"spec.environmentRef.name"}},
+	{"an environment reference starting with a dash", func(a *ClaudeManagedAgent) {
+		a.Spec.EnvironmentID, a.Spec.EnvironmentRef = "", &Ref{Name: "-sre"}
+	}, []string{"spec.environmentRef.name"}},
+	{"an environment reference in a namespace that is not a DNS label", func(a *ClaudeManagedAgent) {
+		a.Spec.EnvironmentID, a.Spec.EnvironmentRef = "", &Ref{Name: "flatcar-sre", Namespace: "team.b"}
+	}, []string{"spec.environmentRef.namespace"}},
+	{"an environment reference in a namespace past the length cap", func(a *ClaudeManagedAgent) {
+		a.Spec.EnvironmentID, a.Spec.EnvironmentRef = "", &Ref{Name: "flatcar-sre", Namespace: strings.Repeat("a", MaxNamespaceLength+1)}
+	}, []string{"spec.environmentRef.namespace"}},
+
 	{"17 vaults", func(a *ClaudeManagedAgent) { a.Spec.VaultIDs = vaults(maxVaultIDs + 1) }, []string{"spec.vaultIds"}},
 	{"17 bad vaults are one problem", func(a *ClaudeManagedAgent) {
 		a.Spec.VaultIDs = make([]string, maxVaultIDs+1)
@@ -229,6 +288,27 @@ var validateCases = []validateCase{
 	}, []string{"spec.callerTokenDigests[0]"}},
 	{"a token where its digest goes", func(a *ClaudeManagedAgent) { a.Spec.CallerTokenDigests = []string{"test-token-team-a"} }, []string{"spec.callerTokenDigests[0]"}},
 	{"a repeated digest", func(a *ClaudeManagedAgent) { a.Spec.CallerTokenDigests = []string{digestA, digestB, digestA} }, []string{"spec.callerTokenDigests[2]"}},
+
+	{"no turn limits", func(a *ClaudeManagedAgent) { a.Spec.TurnLimits = nil }, nil},
+	{"empty turn limits", func(a *ClaudeManagedAgent) { a.Spec.TurnLimits = &TurnLimits{} }, nil},
+	{"turn limits at their lower bounds", func(a *ClaudeManagedAgent) {
+		a.Spec.TurnLimits = &TurnLimits{MaxListCost: "0.01", Timeout: &metav1.Duration{Duration: minTurnTimeout}}
+	}, nil},
+	{"turn limits at their upper bounds", func(a *ClaudeManagedAgent) {
+		a.Spec.TurnLimits = &TurnLimits{MaxListCost: "1000.00", Timeout: &metav1.Duration{Duration: maxTurnTimeout}}
+	}, nil},
+	{"a list cost of nothing", func(a *ClaudeManagedAgent) { a.Spec.TurnLimits.MaxListCost = "0" }, []string{"spec.turnLimits.maxListCost"}},
+	{"a list cost past the cap", func(a *ClaudeManagedAgent) { a.Spec.TurnLimits.MaxListCost = "1000.01" }, []string{"spec.turnLimits.maxListCost"}},
+	{"a list cost with three decimals", func(a *ClaudeManagedAgent) { a.Spec.TurnLimits.MaxListCost = "0.015" }, []string{"spec.turnLimits.maxListCost"}},
+	{"a list cost that is not a number", func(a *ClaudeManagedAgent) { a.Spec.TurnLimits.MaxListCost = "twenty" }, []string{"spec.turnLimits.maxListCost"}},
+	{"a list cost with a leading zero", func(a *ClaudeManagedAgent) { a.Spec.TurnLimits.MaxListCost = "020" }, []string{"spec.turnLimits.maxListCost"}},
+	{"a list cost with no whole part", func(a *ClaudeManagedAgent) { a.Spec.TurnLimits.MaxListCost = ".5" }, []string{"spec.turnLimits.maxListCost"}},
+	{"a timeout under a minute", func(a *ClaudeManagedAgent) {
+		a.Spec.TurnLimits.Timeout = &metav1.Duration{Duration: 30 * time.Second}
+	}, []string{"spec.turnLimits.timeout"}},
+	{"a timeout past a day", func(a *ClaudeManagedAgent) {
+		a.Spec.TurnLimits.Timeout = &metav1.Duration{Duration: 25 * time.Hour}
+	}, []string{"spec.turnLimits.timeout"}},
 
 	{"a defined agent", defined(func(*AgentDefinition) {}), nil},
 	{"Anthropic's example agent", defined(func(d *AgentDefinition) { *d = *codingAssistant() }), nil},
@@ -384,6 +464,9 @@ func TestValidateNeverQuotesAValue(t *testing.T) {
 		EnvironmentID:      "env-" + marker,
 		VaultIDs:           []string{"vlt-" + marker, "vlt-" + marker},
 		CallerTokenDigests: []string{"test-token-" + marker, "test-token-" + marker},
+		TurnLimits:         &TurnLimits{MaxListCost: marker, Timeout: &metav1.Duration{Duration: 7777 * time.Hour}},
+		AgentRef:           &LocalRef{Name: marker},
+		EnvironmentRef:     &Ref{Name: marker, Namespace: marker},
 	}
 	a.Spec.Agent = &AgentDefinition{
 		Name:  strings.Repeat(marker, maxName),
@@ -413,11 +496,34 @@ func TestValidateNeverQuotesAValue(t *testing.T) {
 	}
 }
 
+// TestReferenceShapesAreKubernetesNames holds the shapes and caps of a reference's name and namespace to
+// k8s.io/apimachinery's own checks of an object's name (a DNS subdomain) and a namespace (a DNS label), and the
+// namespace's optional shape to the same one but for the empty string, which reads as left out.
+func TestReferenceShapesAreKubernetesNames(t *testing.T) {
+	names := every([]string{"a", "0", "-", ".", "A", "_"}, 3)
+	for _, n := range []int{62, 63, 64, MaxObjectNameLength - 1, MaxObjectNameLength, MaxObjectNameLength + 1} {
+		names = append(names, strings.Repeat("a", n), objectName(n))
+	}
+	names = append(names, "a\n", "a.b\n", " a", "é", "a..b", "a.-b")
+	shaped := func(v string, maxLen int, shape *regexp.Regexp) bool { return len(v) <= maxLen && shape.MatchString(v) }
+	for _, v := range names {
+		if got, want := shaped(v, MaxObjectNameLength, objectNamePattern), len(validation.IsDNS1123Subdomain(v)) == 0; got != want {
+			t.Errorf("object name %q: ObjectNamePattern and MaxObjectNameLength say %v, IsDNS1123Subdomain %v", v, got, want)
+		}
+		if got, want := shaped(v, MaxNamespaceLength, namespacePattern), len(validation.IsDNS1123Label(v)) == 0; got != want {
+			t.Errorf("namespace %q: NamespacePattern and MaxNamespaceLength say %v, IsDNS1123Label %v", v, got, want)
+		}
+		if got, want := optionalNamespacePattern.MatchString(v), v == "" || namespacePattern.MatchString(v); got != want {
+			t.Errorf("namespace %q: the optional pattern says %v, want %v", v, got, want)
+		}
+	}
+}
+
 func TestDefaultChangesNothing(t *testing.T) {
 	a, b := valid(), valid()
 	b.Spec.VaultIDs, b.Spec.CallerTokenDigests = nil, nil
 	a.Default()
-	if fmt.Sprint(a) != fmt.Sprint(valid()) {
+	if !reflect.DeepEqual(a, valid()) {
 		t.Errorf("Default changed a full agent: %+v", a)
 	}
 	b.Default()
@@ -436,5 +542,38 @@ func TestDefaultChangesNothing(t *testing.T) {
 		if want := newDefinition(); !reflect.DeepEqual(c.Spec.Agent, want) {
 			t.Errorf("Default changed a defined agent: %s, want %s", specText(t, c), specText(t, &ClaudeManagedAgent{Spec: ClaudeManagedAgentSpec{Agent: want}}))
 		}
+	}
+}
+
+// A list cost reads as an exact number of cents, with no float on the way: one decimal is tens of cents.
+func TestMaxListCostCents(t *testing.T) {
+	for _, tc := range []struct {
+		cost  string
+		cents int64
+		ok    bool
+	}{
+		{"20", 2000, true},
+		{"0.5", 50, true},
+		{"0.05", 5, true},
+		{"0.01", 1, true},
+		{"19.99", 1999, true},
+		{"1000.00", 100000, true},
+		{"9999.99", 999999, true},
+		{"0", 0, true},
+		{"", 0, false},
+		{"0.015", 0, false},
+		{"1e3", 0, false},
+		{"-1", 0, false},
+	} {
+		cents, ok := (&TurnLimits{MaxListCost: tc.cost}).MaxListCostCents()
+		if cents != tc.cents || ok != tc.ok {
+			t.Errorf("MaxListCostCents(%q) = %d, %v; want %d, %v", tc.cost, cents, ok, tc.cents, tc.ok)
+		}
+	}
+	if cents, ok := (*TurnLimits)(nil).MaxListCostCents(); cents != 0 || ok {
+		t.Errorf("no turn limits read as %d cents, %v", cents, ok)
+	}
+	if d := (*TurnLimits)(nil).TimeoutDuration(); d != 0 {
+		t.Errorf("no turn limits read as a timeout of %s", d)
 	}
 }

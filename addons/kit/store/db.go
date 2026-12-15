@@ -14,6 +14,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"sync"
@@ -43,6 +44,11 @@ type Options struct {
 	// own that the kit's migrations would not read. Its error rolls its transaction back and fails the open, before any
 	// migration has run.
 	Prepare func(ctx context.Context, q Querier) error
+	// AddonVersionTable is the table Migrate records the add-on's migrations in. Empty is schema_migrations. An add-on
+	// whose earlier builds refuse a database that has schema_migrations (the CMA add-on's) names a table of its own.
+	// The opens refuse a name that is not a lowercase SQL identifier ([a-z_][a-z0-9_]*, at most 63 bytes, Postgres's
+	// limit) or that is the kit's own version table, before they touch the database: the name goes into the SQL.
+	AddonVersionTable string
 }
 
 // DB is an add-on's database on SQLite or Postgres, with the kit's migrations applied.
@@ -50,6 +56,8 @@ type DB struct {
 	conn conn
 	noun string
 	log  *slog.Logger
+	// addonTable is the version table of the add-on's migrations (Options.AddonVersionTable), already checked.
+	addonTable string
 
 	// fence, when set, runs first in every write transaction, Write's and the add-on's own (Fence), and its error aborts
 	// the write. It is the one place a check that must hold for any write runs: a leader's lease epoch, on Postgres,
@@ -69,8 +77,9 @@ type DB struct {
 // fenceFunc is a fence: it runs in a write's transaction, through q, and its error aborts the write.
 type fenceFunc func(ctx context.Context, q Querier) error
 
-func newDB(c conn, opts Options) *DB {
-	db := &DB{conn: c, noun: opts.Noun, log: opts.Log, onDeposed: opts.OnDeposed}
+// newDB returns the database over c. addonTable is opts.AddonVersionTable as addonVersionTable checked it.
+func newDB(c conn, opts Options, addonTable string) *DB {
+	db := &DB{conn: c, noun: opts.Noun, log: opts.Log, onDeposed: opts.OnDeposed, addonTable: addonTable}
 	if db.noun == "" {
 		db.noun = "add-on"
 	}
@@ -83,8 +92,32 @@ func newDB(c conn, opts Options) *DB {
 // kitMigrations is the version table of the kit's own migrations, which come before the add-on's.
 const kitMigrations = "kit_schema_migrations"
 
-// addonMigrations is the version table of the add-on's migrations.
+// addonMigrations is the version table of the add-on's migrations when Options.AddonVersionTable is empty.
 const addonMigrations = "schema_migrations"
+
+// maxTableName is the longest version table name: Postgres cuts an identifier past 63 bytes.
+const maxTableName = 63
+
+// addonVersionTable checks name, an Options.AddonVersionTable, and returns the table it names: addonMigrations for
+// empty. The name goes into the migrations' SQL, so it must be a plain lowercase identifier, and it must not be the
+// kit's own version table, whose versions the add-on's would mix with.
+func addonVersionTable(name string) (string, error) {
+	if name == "" {
+		return addonMigrations, nil
+	}
+	if name == kitMigrations {
+		return "", fmt.Errorf("version table %q (Options.AddonVersionTable) is the kit's own", name)
+	}
+	ok := len(name) <= maxTableName
+	for i, r := range name {
+		ok = ok && (r == '_' || r >= 'a' && r <= 'z' || i > 0 && r >= '0' && r <= '9')
+	}
+	if !ok {
+		return "", fmt.Errorf("version table %q (Options.AddonVersionTable) is not a lowercase SQL identifier "+
+			"([a-z_][a-z0-9_]*, at most %d bytes)", name, maxTableName)
+	}
+	return name, nil
+}
 
 // migrateKit runs the add-on's Prepare, then applies the kit's migrations of the backend whose files are in dir.
 func (db *DB) migrateKit(ctx context.Context, dir string, prepare func(ctx context.Context, q Querier) error) error {
@@ -106,10 +139,11 @@ func (db *DB) migrateKit(ctx context.Context, dir string, prepare func(ctx conte
 	return migrate(ctx, db.conn, kitMigrations, sub, db.noun, db.log)
 }
 
-// Migrate applies the add-on's migrations in fsys, files named NNNN_name.sql, that schema_migrations does not record,
-// after the kit's, which the open applied. See migrate for how.
+// Migrate applies the add-on's migrations in fsys, files named NNNN_name.sql, that the add-on's version table
+// (Options.AddonVersionTable, schema_migrations by default) does not record, after the kit's, which the open applied.
+// See migrate for how.
 func (db *DB) Migrate(ctx context.Context, fsys fs.FS) error {
-	return migrate(ctx, db.conn, addonMigrations, fsys, db.noun, db.log)
+	return migrate(ctx, db.conn, db.addonTable, fsys, db.noun, db.log)
 }
 
 // Reader runs reads outside a transaction.

@@ -1,0 +1,22 @@
+# A Binding on Microsoft Teams: a mention of the bot in the channel starts a thread and a session with the agent, and a
+# reply in the thread continues it (chat.threadReplies defaults to all). The channel below is a placeholder
+# (19:REPLACE-ME@thread.tacv2, or 19:REPLACE-ME-2@thread.tacv2 and on beside another): replace it with the channel's ID
+# (19:...@thread.tacv2), not its name.
+#
+# identity.userId is sent to the agent as X-User-Id when its backend runs in insecure mode. To send a bearer token on
+# every call instead, or as well, add tokenSecretRef: {name: <Secret>} under identity: a Secret in this Binding's
+# namespace whose key token holds it. No token belongs in this file.
+apiVersion: agentkourier.dev/v1alpha1
+kind: Binding
+metadata: {name: binding, namespace: default}
+spec:
+  agent:
+    backendRef: {name: agent}
+    name: agent                # on the a2a dialect the backend url alone selects the agent and these are labels;
+    namespace: default         # on kagent-v1 they select it. The Binding needs them either way
+  identity: {userId: agent-kourier}
+  chat:
+    connectionRef: {name: teams}
+    channel: 19:REPLACE-ME@thread.tacv2
+    triggers:
+      - type: mention

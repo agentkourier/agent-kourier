@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 
 	"github.com/agentkourier/agent-kourier/api/v1alpha1"
@@ -27,17 +28,26 @@ type BindingInfo struct {
 	Platform   string `json:"platform"`
 	// Channel is the Binding's spec.chat.channel.
 	Channel string `json:"channel"`
+	// Backend is its AgentBackend's "namespace/name": empty when the config does not hold the backend.
+	Backend string `json:"backend"`
+	// SecretFiles are the files of the Secrets that CheckAgent reads for the Binding, laid out as AgentReport.TokenFile is: its token's,
+	// then each header Secret of its AgentBackend, in order, as the config names them. Empty when it reads none.
+	SecretFiles []string `json:"secretFiles"`
 	// Fields are the names of the fields its connection decodes from an event, in order: a webhook connection's. Null for another
 	// platform.
 	Fields []string `json:"fields"`
 	// Rejected is the broker's refusal of the Binding, which Run reports as a problem of the request: null for a Binding the broker
-	// would serve.
+	// would serve. When set, it is the first of Rejections.
 	Rejected *Problem `json:"rejected"`
+	// Rejections are every rejection the broker's reference check gives the Binding, in the order of its fields: those of a Binding it
+	// refuses, or the one of the report of a Binding it serves without its report, which Run gives as a note. Empty for a Binding that
+	// has none.
+	Rejections []Problem `json:"rejections"`
 }
 
-// Inspect loads files as Run does and lists their Bindings, sorted by name, each with its connection and, when the broker would refuse
-// it, why. A config that does not load is an *InputError; any other error is a cancellation of ctx. It is safe to call from several
-// goroutines at once.
+// Inspect loads files as Run does and lists their Bindings, sorted by name, each with its connection and backend and, when the broker
+// would refuse it or withhold its report, why. A config that does not load is an *InputError; any other error is a cancellation of
+// ctx. It is safe to call from several goroutines at once.
 func Inspect(ctx context.Context, files []config.File) (*Inspection, error) {
 	set, problems, err := loadConfig(ctx, files)
 	if err != nil {
@@ -46,11 +56,19 @@ func Inspect(ctx context.Context, files []config.File) (*Inspection, error) {
 	if err := inputError(problems); err != nil {
 		return nil, err
 	}
-	_, rejections := config.ResolvePartial(set)
+	snap, rejections := config.ResolvePartial(set)
 	out := &Inspection{Bindings: make([]BindingInfo, 0, len(set.Bindings))}
 	for _, b := range set.Bindings {
 		ref := b.Spec.Chat.ConnectionRef
-		info := BindingInfo{Name: nameOf(b.Namespace, b.Name), Channel: b.Spec.Chat.Channel}
+		info := BindingInfo{Name: nameOf(b.Namespace, b.Name), Channel: b.Spec.Chat.Channel, Rejections: []Problem{}}
+		backend := b.Spec.Agent.BackendRef
+		backendNS := cmp.Or(backend.Namespace, b.Namespace)
+		var be *v1alpha1.AgentBackend
+		if i := slices.IndexFunc(set.AgentBackends, func(a v1alpha1.AgentBackend) bool { return a.Namespace == backendNS && a.Name == backend.Name }); i >= 0 {
+			be = &set.AgentBackends[i]
+			info.Backend = nameOf(backendNS, backend.Name)
+		}
+		info.SecretFiles = secretFiles(&b, be)
 		connNS := cmp.Or(ref.Namespace, b.Namespace)
 		if i := slices.IndexFunc(set.ChatConnections, func(c v1alpha1.ChatConnection) bool {
 			return c.Namespace == connNS && c.Name == ref.Name
@@ -64,8 +82,14 @@ func Inspect(ctx context.Context, files []config.File) (*Inspection, error) {
 				}
 			}
 		}
-		if i := slices.IndexFunc(rejections, func(r config.Rejection) bool { return r.Namespace == b.Namespace && r.Name == b.Name }); i >= 0 {
-			p := splitPath(Problem{Part: PartBinding, Reason: string(rejections[i].Reason), Message: rejections[i].Message})
+		_, served := snap.Binding(b.Namespace, b.Name) // one that is served may have a Rejection, of its report alone
+		for _, r := range rejections {
+			if r.Namespace == b.Namespace && r.Name == b.Name {
+				info.Rejections = append(info.Rejections, rejectionProblem(r))
+			}
+		}
+		if len(info.Rejections) > 0 && !served {
+			p := info.Rejections[0]
 			info.Rejected = &p
 		}
 		out.Bindings = append(out.Bindings, info)
@@ -101,9 +125,15 @@ type BuiltinSample struct {
 	data []byte
 }
 
-// Input is the sample as the input of a RunRequest, with its Binding and expect.
+// Input is the sample as the input of a RunRequest, with its Binding and expect. It shares no memory with s or with another input:
+// a report's expect is its input's, so a caller that keeps samples and changes a report changes neither.
 func (s BuiltinSample) Input() Input {
-	in := Input{Source: s.Name, Binding: s.Binding, Expect: new(s.Expect)}
+	want := s.Expect
+	want.Fields = maps.Clone(want.Fields)
+	if want.Trigger != nil {
+		want.Trigger = new(*want.Trigger)
+	}
+	in := Input{Source: s.Name, Binding: s.Binding, Expect: &want}
 	if s.Case != nil {
 		in.Case = slices.Clone(s.data)
 	} else {

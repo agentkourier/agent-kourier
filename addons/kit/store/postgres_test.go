@@ -79,6 +79,25 @@ func TestPostgresReplicasMigrateTogether(t *testing.T) {
 	}
 }
 
+// An add-on with a version table of its own records its migrations there, once across reopens, and never makes
+// schema_migrations.
+func TestPostgresAddonVersionTable(t *testing.T) {
+	dsn := pgtest.DSN(t)
+	for range 2 { // the second open finds the migration recorded
+		db := openPostgresWith(t, dsn, Options{AddonVersionTable: "notes_schema_migrations"})
+		if n := count(t, db, `SELECT COUNT(*) FROM notes_schema_migrations`); n != 1 {
+			t.Fatalf("notes_schema_migrations has %d rows, want the add-on's one", n)
+		}
+		if n := count(t, db, `SELECT COUNT(*) FROM pg_tables WHERE schemaname = current_schema() AND tablename = 'schema_migrations'`); n != 0 {
+			t.Fatal("the open made schema_migrations, which the add-on does not use")
+		}
+		if n := count(t, db, `SELECT COUNT(*) FROM notes`); n != 0 {
+			t.Fatalf("notes has %d rows, want the migration's empty table", n)
+		}
+		_ = db.Close()
+	}
+}
+
 func TestPostgresErrorsHideTheDSN(t *testing.T) {
 	const secret = "fake-password-do-not-print"
 	for _, dsn := range []string{"postgres://u:" + secret + "@[::1:5432/db", "host=127.0.0.1 port=1 user=u password=" + secret + " connect_timeout=1"} {

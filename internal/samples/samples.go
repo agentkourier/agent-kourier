@@ -160,15 +160,15 @@ func loadFS(fsys fs.FS) ([]Sample, error) {
 
 // load reads the file of the sample e lists and checks both.
 func load(fsys fs.FS, e entry) (Sample, error) {
-	var problems []string
+	var problems []error
 	if !sampleName.MatchString(e.Name) {
-		problems = append(problems, fmt.Sprintf("name %q must be <integration>/<event>", e.Name))
+		problems = append(problems, fmt.Errorf("name %q must be <integration>/<event>", e.Name))
 	}
 	if e.Recipe == "" {
-		problems = append(problems, "recipe is required")
+		problems = append(problems, errors.New("recipe is required"))
 	}
 	if e.Summary == "" {
-		problems = append(problems, "summary is required")
+		problems = append(problems, errors.New("summary is required"))
 	}
 	integration, _, _ := strings.Cut(e.Name, "/")
 	s := Sample{Name: e.Name, Integration: integration, Kind: e.Kind, Recipe: e.Recipe, Summary: e.Summary}
@@ -176,7 +176,7 @@ func load(fsys fs.FS, e entry) (Sample, error) {
 	case KindMessage:
 		s.File = "cases/" + e.Name + ".yaml"
 		if e.Binding != "" || e.Headers != nil || e.Expect != nil || e.Builder != nil {
-			problems = append(problems, "a message sample's binding, headers, expect and builder are in its case, not in the index")
+			problems = append(problems, errors.New("a message sample's binding, headers, expect and builder are in its case, not in the index"))
 		}
 	case KindWebhook:
 		s.File = "cases/" + e.Name + ".json"
@@ -186,10 +186,10 @@ func load(fsys fs.FS, e entry) (Sample, error) {
 			s.Expect = *e.Expect
 		}
 	default:
-		problems = append(problems, fmt.Sprintf("kind %q must be message or webhook", e.Kind))
+		problems = append(problems, fmt.Errorf("kind %q must be message or webhook", e.Kind))
 	}
 	if len(problems) > 0 {
-		return Sample{}, joinProblems(problems)
+		return Sample{}, errors.Join(problems...)
 	}
 	data, err := fs.ReadFile(fsys, s.File)
 	if err != nil {
@@ -217,46 +217,47 @@ func sampleCase(data []byte) (*Case, error) {
 	if err != nil {
 		return nil, err
 	}
-	var problems []string
+	var problems []error
 	if c.Name == "" {
-		problems = append(problems, "name: is required")
+		problems = append(problems, fieldProblem("name", "is required"))
 	}
 	if c.Binding == "" {
-		problems = append(problems, "binding: is required")
+		problems = append(problems, fieldProblem("binding", "is required"))
 	}
 	if c.Expect == nil {
-		problems = append(problems, "expect: is required")
+		problems = append(problems, fieldProblem("expect", "is required"))
 	}
 	if len(problems) > 0 {
-		return nil, joinProblems(problems)
+		return nil, errors.Join(problems...)
 	}
 	return c, nil
 }
 
-// webhookProblems lists what is wrong with a webhook sample's entry.
-func webhookProblems(e entry) []string {
-	var out []string
+// webhookProblems lists what is wrong with a webhook sample's entry: each that is about one field is a *v1alpha1.FieldError.
+func webhookProblems(e entry) []error {
+	var out []error
 	if !namespacedName(e.Binding) {
-		out = append(out, fmt.Sprintf("binding %q must be namespace/name", e.Binding))
+		out = append(out, fmt.Errorf("binding %q must be namespace/name", e.Binding))
 	}
 	if len(e.Headers) == 0 {
-		out = append(out, "headers: at least one is required")
+		out = append(out, fieldProblem("headers", "at least one is required"))
 	}
 	for i, h := range e.Headers {
+		at := fmt.Sprintf("headers[%d]", i)
 		if !headerName(h.Name) {
-			out = append(out, fmt.Sprintf("headers[%d]: %q is not a header name", i, h.Name))
+			out = append(out, fieldProblem(at, "%q is not a header name", h.Name))
 		}
 		if strings.ContainsFunc(h.Value, func(r rune) bool { return r < ' ' || r == 0x7f }) {
-			out = append(out, fmt.Sprintf("headers[%d]: the value of %s holds a control character", i, h.Name))
+			out = append(out, fieldProblem(at, "the value of %s holds a control character", h.Name))
 		}
 	}
 	if e.Expect == nil {
-		out = append(out, "expect: is required")
+		out = append(out, fieldProblem("expect", "is required"))
 	} else {
 		out = append(out, e.Expect.problems(false)...)
 	}
 	if e.Builder == nil || e.Builder.Type == "" || len(e.Builder.Args) == 0 {
-		out = append(out, "builder: a type and its args are required")
+		out = append(out, fieldProblem("builder", "a type and its args are required"))
 	}
 	return out
 }
@@ -287,14 +288,6 @@ func headerName(s string) bool {
 		}
 	}
 	return true
-}
-
-func joinProblems(problems []string) error {
-	errs := make([]error, len(problems))
-	for i, p := range problems {
-		errs[i] = errors.New(p)
-	}
-	return errors.Join(errs...)
 }
 
 // prefixEach puts where before each of the joined problems of err.

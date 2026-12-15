@@ -304,174 +304,177 @@ func TestLoadEmptyAndMissingDirectory(t *testing.T) {
 	}
 }
 
+// loadRejects is every config that Load refuses, with its exact problems in order: TestLoadRejects checks their text, and
+// TestLoadRejectsPlacesEveryProblem their values.
+var loadRejects = []struct {
+	name  string
+	files map[string]string
+	want  []string // exact problems, in order
+}{
+	{
+		name:  "wrong apiVersion",
+		files: map[string]string{"b.yaml": strings.Replace(bindingDoc, "agentkourier.dev/v1alpha1", "agentkourier.dev/v1", 1)},
+		want:  []string{`b.yaml#1 Binding sre/sre-alerts: apiVersion "agentkourier.dev/v1" is not supported, must be agentkourier.dev/v1alpha1`},
+	},
+	{
+		name:  "unknown kind",
+		files: map[string]string{"b.yaml": backendDoc + "---\n" + strings.Replace(bindingDoc, "kind: Binding", "kind: Route", 1)},
+		want:  []string{`b.yaml#2 Route sre/sre-alerts: unknown kind "Route", must be one of AgentBackend, ChatConnection, Binding`},
+	},
+	{
+		name:  "unknown field",
+		files: map[string]string{"b.yaml": strings.NewReplacer("userId: agent-kourier-sre-alerts", "nope: 1", ", channel: C0123456789", "").Replace(bindingDoc) + "  bogus: 1\n"},
+		want: []string{
+			`b.yaml#1 Binding sre/sre-alerts: spec.bogus: unknown field`,
+			`b.yaml#1 Binding sre/sre-alerts: spec.identity.nope: unknown field`,
+			`b.yaml#1 Binding sre/sre-alerts: spec.identity: set userId, tokenSecretRef, or both`,
+			`b.yaml#1 Binding sre/sre-alerts: spec.chat.channel: required`,
+		},
+	},
+	{
+		name:  "type error",
+		files: map[string]string{"b.yaml": bindingDoc + "  interactions: { askUser: x }\n"},
+		want:  []string{`b.yaml#1 Binding sre/sre-alerts: json: cannot unmarshal string into Go struct field Interactions.spec.interactions.askUser of type bool`},
+	},
+	{
+		// A Binding's alerts block (a per-Binding Alertmanager webhook) was removed in DA-1: alerts reach a Binding
+		// through a botMessage trigger, so a file that still carries the block no longer loads.
+		name: "removed alerts field",
+		files: map[string]string{"b.yaml": bindingDoc + "  alerts:\n    type: alertmanager\n    tokenSecretRef: { name: agent-kourier-webhook-token }\n" +
+			"    promptTemplate: investigate\n    maxRunsPerDay: 40\n"},
+		want: []string{`b.yaml#1 Binding sre/sre-alerts: spec.alerts: unknown field`},
+	},
+	{
+		// A file never sets status. The Binding type has the field, so strict decoding does not refuse it and the
+		// loader does.
+		name:  "status in a Binding file",
+		files: map[string]string{"b.yaml": bindingDoc + statusDoc},
+		want:  []string{`b.yaml#1 Binding sre/sre-alerts: ` + statusInFileMessage},
+	},
+	{
+		name:  "empty status in a Binding file",
+		files: map[string]string{"b.yaml": bindingDoc + "status: {}\n"},
+		want:  []string{`b.yaml#1 Binding sre/sre-alerts: ` + statusInFileMessage},
+	},
+	{
+		// Strict decoding is case-sensitive, so a key that is not exactly status is an unknown field.
+		name:  "Status with a capital in a Binding file",
+		files: map[string]string{"b.yaml": bindingDoc + "Status:\n  conditions: []\n"},
+		want:  []string{`b.yaml#1 Binding sre/sre-alerts: Status: unknown field`},
+	},
+	{
+		// A status of the wrong type stops the decode before Validate runs, so only the type error and the
+		// refusal are reported.
+		name:  "status of the wrong type in a Binding file",
+		files: map[string]string{"b.yaml": bindingDoc + "status: hello\n"},
+		want: []string{
+			`b.yaml#1 Binding sre/sre-alerts: json: cannot unmarshal string into Go struct field Binding.status of type v1alpha1.BindingStatus`,
+			`b.yaml#1 Binding sre/sre-alerts: ` + statusInFileMessage,
+		},
+	},
+	{
+		name:  "null status in a Binding file",
+		files: map[string]string{"b.yaml": bindingDoc + "status:\n"},
+		want:  []string{`b.yaml#1 Binding sre/sre-alerts: ` + statusInFileMessage},
+	},
+	{
+		// The other problems of the document are reported with it, and a later document is still checked.
+		name:  "status with other problems in a Binding file",
+		files: map[string]string{"b.yaml": bindingDoc + "  bogus: 1\n" + statusDoc + "---\n" + strings.Replace(bindingDoc, "name: sre-alerts", "name: other", 1) + statusDoc},
+		want: []string{
+			`b.yaml#1 Binding sre/sre-alerts: spec.bogus: unknown field`,
+			`b.yaml#1 Binding sre/sre-alerts: ` + statusInFileMessage,
+			`b.yaml#2 Binding sre/other: ` + statusInFileMessage,
+		},
+	},
+	{
+		// Only a Binding has a status. The other kinds keep the plain strict-decode refusal.
+		name:  "status in an AgentBackend file",
+		files: map[string]string{"b.yaml": backendDoc + statusDoc},
+		want:  []string{`b.yaml#1 AgentBackend agent-kourier-system/kagent-pilot: status: unknown field`},
+	},
+	{
+		name:  "status in a ChatConnection file",
+		files: map[string]string{"c.yaml": connectionDoc + statusDoc},
+		want:  []string{`c.yaml#1 ChatConnection agent-kourier-system/slack-main: status: unknown field`},
+	},
+	{
+		name: "removed directMessages field",
+		files: map[string]string{"c.yaml": strings.Replace(connectionDoc, "credentialsSecretRef: { name: slack-main } }",
+			"credentialsSecretRef: { name: slack-main }, directMessages: { defaultBindingRef: { name: sre-alerts, namespace: sre } } }", 1)},
+		want: []string{`c.yaml#1 ChatConnection agent-kourier-system/slack-main: spec.directMessages: unknown field`},
+	},
+	{
+		// The mode is in the platform's block, spec.slack.mode (spec D42), and not at spec.mode, where it was once planned.
+		name:  "mode outside the slack block",
+		files: map[string]string{"c.yaml": strings.Replace(connectionDoc, "platform: slack,", "platform: slack, mode: socket,", 1)},
+		want:  []string{`c.yaml#1 ChatConnection agent-kourier-system/slack-main: spec.mode: unknown field`},
+	},
+	{
+		name:  "unknown field in the slack block",
+		files: map[string]string{"c.yaml": strings.Replace(connectionDoc, "platform: slack,", "platform: slack, slack: { mode: socket, signingSecret: x },", 1)},
+		want:  []string{`c.yaml#1 ChatConnection agent-kourier-system/slack-main: spec.slack.signingSecret: unknown field`},
+	},
+	{
+		name:  "unknown Slack mode",
+		files: map[string]string{"c.yaml": strings.Replace(connectionDoc, "platform: slack,", "platform: slack, slack: { mode: events },", 1)},
+		want:  []string{`c.yaml#1 ChatConnection agent-kourier-system/slack-main: spec.slack.mode: unsupported value "events", must be one of socket, http`},
+	},
+	{
+		name:  "malformed YAML",
+		files: map[string]string{"b.yaml": bindingDoc + "---\nmetadata: { name: x\n"},
+		want:  []string{`b.yaml#2: document starting at line 9: yaml: line 1: did not find expected ',' or '}'`},
+	},
+	{
+		name:  "bad separator",
+		files: map[string]string{"b.yaml": bindingDoc + "--- foo\n"},
+		want:  []string{`b.yaml#1: document starting at line 1: invalid Yaml document separator: foo`},
+	},
+	{
+		name:  "number skips blank and comment-only documents",
+		files: map[string]string{"b.yaml": "---\n" + backendDoc + "---\n# only a comment\n---\n" + strings.Replace(bindingDoc, ", channel: C0123456789", "", 1)},
+		want:  []string{`b.yaml#2 Binding sre/sre-alerts: spec.chat.channel: required`},
+	},
+	{
+		name:  "duplicate within a file",
+		files: map[string]string{"b.yaml": bindingDoc + "---\n" + bindingDoc},
+		want:  []string{`b.yaml#2 Binding sre/sre-alerts: duplicate of b.yaml#1`},
+	},
+	{
+		name:  "validate failure",
+		files: map[string]string{"bindings.yaml": backendDoc + "---\n" + connectionDoc + "---\n" + strings.Replace(bindingDoc, ", channel: C0123456789", "", 1)},
+		want:  []string{`bindings.yaml#3 Binding sre/sre-alerts: spec.chat.channel: required`},
+	},
+	{
+		name:  "not a mapping",
+		files: map[string]string{"b.yaml": "- a\n- b\n"},
+		want:  []string{`b.yaml#1: document must be a mapping`},
+	},
+	{
+		name:  "duplicate across files",
+		files: map[string]string{"a.yaml": bindingDoc, "b.yaml": connectionDoc + "---\n" + bindingDoc},
+		want:  []string{`b.yaml#2 Binding sre/sre-alerts: duplicate of a.yaml#1`},
+	},
+	{
+		name: "problems from several files are all reported",
+		files: map[string]string{
+			"a.yaml": strings.Replace(bindingDoc, "C0123456789", "sre alerts", 1),
+			"b.yaml": strings.Replace(backendDoc, "kagent-v1", "grpc", 1),
+		},
+		want: []string{
+			`a.yaml#1 Binding sre/sre-alerts: spec.chat.channel: invalid channel "sre alerts": must be a channel ID such as C0123456789 (Slack) or 19:…@thread.tacv2 (Microsoft Teams), not a name`,
+			`b.yaml#1 AgentBackend agent-kourier-system/kagent-pilot: spec.dialect: unsupported value "grpc", must be one of a2a, kagent-v1`,
+		},
+	},
+	{
+		name:  "file over the size limit",
+		files: map[string]string{"big.yaml": "# " + strings.Repeat("x", maxFileSize) + "\n", "ok.yaml": bindingDoc},
+		want:  []string{"big.yaml: file is larger than 1048576 bytes"},
+	},
+}
+
 func TestLoadRejects(t *testing.T) {
-	tests := []struct {
-		name  string
-		files map[string]string
-		want  []string // exact problems, in order
-	}{
-		{
-			name:  "wrong apiVersion",
-			files: map[string]string{"b.yaml": strings.Replace(bindingDoc, "agentkourier.dev/v1alpha1", "agentkourier.dev/v1", 1)},
-			want:  []string{`b.yaml#1 Binding sre/sre-alerts: apiVersion "agentkourier.dev/v1" is not supported, must be agentkourier.dev/v1alpha1`},
-		},
-		{
-			name:  "unknown kind",
-			files: map[string]string{"b.yaml": backendDoc + "---\n" + strings.Replace(bindingDoc, "kind: Binding", "kind: Route", 1)},
-			want:  []string{`b.yaml#2 Route sre/sre-alerts: unknown kind "Route", must be one of AgentBackend, ChatConnection, Binding`},
-		},
-		{
-			name:  "unknown field",
-			files: map[string]string{"b.yaml": strings.NewReplacer("userId: agent-kourier-sre-alerts", "nope: 1", ", channel: C0123456789", "").Replace(bindingDoc) + "  bogus: 1\n"},
-			want: []string{
-				`b.yaml#1 Binding sre/sre-alerts: spec.bogus: unknown field`,
-				`b.yaml#1 Binding sre/sre-alerts: spec.identity.nope: unknown field`,
-				`b.yaml#1 Binding sre/sre-alerts: spec.identity: set userId, tokenSecretRef, or both`,
-				`b.yaml#1 Binding sre/sre-alerts: spec.chat.channel: required`,
-			},
-		},
-		{
-			name:  "type error",
-			files: map[string]string{"b.yaml": bindingDoc + "  interactions: { askUser: x }\n"},
-			want:  []string{`b.yaml#1 Binding sre/sre-alerts: json: cannot unmarshal string into Go struct field Interactions.spec.interactions.askUser of type bool`},
-		},
-		{
-			// A Binding's alerts block (a per-Binding Alertmanager webhook) was removed in DA-1: alerts reach a Binding
-			// through a botMessage trigger, so a file that still carries the block no longer loads.
-			name: "removed alerts field",
-			files: map[string]string{"b.yaml": bindingDoc + "  alerts:\n    type: alertmanager\n    tokenSecretRef: { name: agent-kourier-webhook-token }\n" +
-				"    promptTemplate: investigate\n    maxRunsPerDay: 40\n"},
-			want: []string{`b.yaml#1 Binding sre/sre-alerts: spec.alerts: unknown field`},
-		},
-		{
-			// A file never sets status. The Binding type has the field, so strict decoding does not refuse it and the
-			// loader does.
-			name:  "status in a Binding file",
-			files: map[string]string{"b.yaml": bindingDoc + statusDoc},
-			want:  []string{`b.yaml#1 Binding sre/sre-alerts: ` + statusInFileMessage},
-		},
-		{
-			name:  "empty status in a Binding file",
-			files: map[string]string{"b.yaml": bindingDoc + "status: {}\n"},
-			want:  []string{`b.yaml#1 Binding sre/sre-alerts: ` + statusInFileMessage},
-		},
-		{
-			// Strict decoding is case-sensitive, so a key that is not exactly status is an unknown field.
-			name:  "Status with a capital in a Binding file",
-			files: map[string]string{"b.yaml": bindingDoc + "Status:\n  conditions: []\n"},
-			want:  []string{`b.yaml#1 Binding sre/sre-alerts: Status: unknown field`},
-		},
-		{
-			// A status of the wrong type stops the decode before Validate runs, so only the type error and the
-			// refusal are reported.
-			name:  "status of the wrong type in a Binding file",
-			files: map[string]string{"b.yaml": bindingDoc + "status: hello\n"},
-			want: []string{
-				`b.yaml#1 Binding sre/sre-alerts: json: cannot unmarshal string into Go struct field Binding.status of type v1alpha1.BindingStatus`,
-				`b.yaml#1 Binding sre/sre-alerts: ` + statusInFileMessage,
-			},
-		},
-		{
-			name:  "null status in a Binding file",
-			files: map[string]string{"b.yaml": bindingDoc + "status:\n"},
-			want:  []string{`b.yaml#1 Binding sre/sre-alerts: ` + statusInFileMessage},
-		},
-		{
-			// The other problems of the document are reported with it, and a later document is still checked.
-			name:  "status with other problems in a Binding file",
-			files: map[string]string{"b.yaml": bindingDoc + "  bogus: 1\n" + statusDoc + "---\n" + strings.Replace(bindingDoc, "name: sre-alerts", "name: other", 1) + statusDoc},
-			want: []string{
-				`b.yaml#1 Binding sre/sre-alerts: spec.bogus: unknown field`,
-				`b.yaml#1 Binding sre/sre-alerts: ` + statusInFileMessage,
-				`b.yaml#2 Binding sre/other: ` + statusInFileMessage,
-			},
-		},
-		{
-			// Only a Binding has a status. The other kinds keep the plain strict-decode refusal.
-			name:  "status in an AgentBackend file",
-			files: map[string]string{"b.yaml": backendDoc + statusDoc},
-			want:  []string{`b.yaml#1 AgentBackend agent-kourier-system/kagent-pilot: status: unknown field`},
-		},
-		{
-			name:  "status in a ChatConnection file",
-			files: map[string]string{"c.yaml": connectionDoc + statusDoc},
-			want:  []string{`c.yaml#1 ChatConnection agent-kourier-system/slack-main: status: unknown field`},
-		},
-		{
-			name: "removed directMessages field",
-			files: map[string]string{"c.yaml": strings.Replace(connectionDoc, "credentialsSecretRef: { name: slack-main } }",
-				"credentialsSecretRef: { name: slack-main }, directMessages: { defaultBindingRef: { name: sre-alerts, namespace: sre } } }", 1)},
-			want: []string{`c.yaml#1 ChatConnection agent-kourier-system/slack-main: spec.directMessages: unknown field`},
-		},
-		{
-			// The mode is in the platform's block, spec.slack.mode (spec D42), and not at spec.mode, where it was once planned.
-			name:  "mode outside the slack block",
-			files: map[string]string{"c.yaml": strings.Replace(connectionDoc, "platform: slack,", "platform: slack, mode: socket,", 1)},
-			want:  []string{`c.yaml#1 ChatConnection agent-kourier-system/slack-main: spec.mode: unknown field`},
-		},
-		{
-			name:  "unknown field in the slack block",
-			files: map[string]string{"c.yaml": strings.Replace(connectionDoc, "platform: slack,", "platform: slack, slack: { mode: socket, signingSecret: x },", 1)},
-			want:  []string{`c.yaml#1 ChatConnection agent-kourier-system/slack-main: spec.slack.signingSecret: unknown field`},
-		},
-		{
-			name:  "unknown Slack mode",
-			files: map[string]string{"c.yaml": strings.Replace(connectionDoc, "platform: slack,", "platform: slack, slack: { mode: events },", 1)},
-			want:  []string{`c.yaml#1 ChatConnection agent-kourier-system/slack-main: spec.slack.mode: unsupported value "events", must be one of socket, http`},
-		},
-		{
-			name:  "malformed YAML",
-			files: map[string]string{"b.yaml": bindingDoc + "---\nmetadata: { name: x\n"},
-			want:  []string{`b.yaml#2: document starting at line 9: yaml: line 1: did not find expected ',' or '}'`},
-		},
-		{
-			name:  "bad separator",
-			files: map[string]string{"b.yaml": bindingDoc + "--- foo\n"},
-			want:  []string{`b.yaml#1: document starting at line 1: invalid Yaml document separator: foo`},
-		},
-		{
-			name:  "number skips blank and comment-only documents",
-			files: map[string]string{"b.yaml": "---\n" + backendDoc + "---\n# only a comment\n---\n" + strings.Replace(bindingDoc, ", channel: C0123456789", "", 1)},
-			want:  []string{`b.yaml#2 Binding sre/sre-alerts: spec.chat.channel: required`},
-		},
-		{
-			name:  "duplicate within a file",
-			files: map[string]string{"b.yaml": bindingDoc + "---\n" + bindingDoc},
-			want:  []string{`b.yaml#2 Binding sre/sre-alerts: duplicate of b.yaml#1`},
-		},
-		{
-			name:  "validate failure",
-			files: map[string]string{"bindings.yaml": backendDoc + "---\n" + connectionDoc + "---\n" + strings.Replace(bindingDoc, ", channel: C0123456789", "", 1)},
-			want:  []string{`bindings.yaml#3 Binding sre/sre-alerts: spec.chat.channel: required`},
-		},
-		{
-			name:  "not a mapping",
-			files: map[string]string{"b.yaml": "- a\n- b\n"},
-			want:  []string{`b.yaml#1: document must be a mapping`},
-		},
-		{
-			name:  "duplicate across files",
-			files: map[string]string{"a.yaml": bindingDoc, "b.yaml": connectionDoc + "---\n" + bindingDoc},
-			want:  []string{`b.yaml#2 Binding sre/sre-alerts: duplicate of a.yaml#1`},
-		},
-		{
-			name: "problems from several files are all reported",
-			files: map[string]string{
-				"a.yaml": strings.Replace(bindingDoc, "C0123456789", "sre alerts", 1),
-				"b.yaml": strings.Replace(backendDoc, "kagent-v1", "grpc", 1),
-			},
-			want: []string{
-				`a.yaml#1 Binding sre/sre-alerts: spec.chat.channel: invalid channel "sre alerts": must be a channel ID such as C0123456789 (Slack) or 19:…@thread.tacv2 (Microsoft Teams), not a name`,
-				`b.yaml#1 AgentBackend agent-kourier-system/kagent-pilot: spec.dialect: unsupported value "grpc", must be one of a2a, kagent-v1`,
-			},
-		},
-		{
-			name:  "file over the size limit",
-			files: map[string]string{"big.yaml": "# " + strings.Repeat("x", maxFileSize) + "\n", "ok.yaml": bindingDoc},
-			want:  []string{"big.yaml: file is larger than 1048576 bytes"},
-		},
-	}
-	for _, tc := range tests {
+	for _, tc := range loadRejects {
 		t.Run(tc.name, func(t *testing.T) {
 			set, err := Load(context.Background(), write(t, tc.files))
 			if err == nil {

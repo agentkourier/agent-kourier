@@ -30,7 +30,7 @@ flag given before `--json` is text on standard error instead, since `--json` was
 | `outcome` | object | What the input came to: one word, the one an expect is compared with ([below](#outcome)). `null` on a report of problems. |
 | `agent` | object | The agent check ([below](#agent)). `null` without `--agent`. |
 | `expect` | object | The expect, and whether it held ([below](#expect)). `null` when the input carries none and no `--expect` was given. |
-| `notes` | array of strings | Lines that hold for the whole run: that the signature was not checked (a webhook input), that a signature header was given and ignored, that the message was edited. |
+| `notes` | array of strings | Lines that hold for the whole run: that the signature was not checked (a webhook input), that a signature header was given and ignored, that the message was edited, that the Binding's reports (`chat.report`) would not be posted, and why. |
 
 ## `input`
 

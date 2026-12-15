@@ -13,11 +13,16 @@ It serves two kinds of agent:
   allowlist lets that namespace use those IDs, and writes the URL to the resource's `status.url`. Each agent has its own
   callers, its own sessions and its own bound on running turns. The add-on watches the resource and writes its status; it
   has no right to read Secrets through the Kubernetes API. A resource names an agent made in the Claude console
-  (`agentId`), or defines one (`agent`): the leader then creates the agent in the workspace, tagged with the resource and
-  the UID of the cluster's CRD, writes the definition to it on each change and every 5 minutes, and archives it once two
-  sweeps at least 60 seconds apart find no resource that defines it (`agents/define.go`, over the workspace client in
-  `adapter/agents_sdk.go`). The allowlist's `agentDefinitions` says which namespaces may define agents, with which
-  models and MCP server hosts.
+  (`agentId`), references an `Agent` of Crossplane's provider-claude-managed-agents (`agentRef`, resolved in
+  `agents/references.go` to an ID that the namespace claims, `agents/claims.go`, whose agent the leader reads in the
+  workspace and holds to the allowlist's `agentReferences`, `agents/check.go`), or defines one (`agent`): the leader
+  then creates the agent in the workspace, tagged with the resource and the UID of the cluster's CRD, writes the
+  definition to it on each change and every 5 minutes, and archives it once two sweeps at least 60 seconds apart find no
+  resource that defines it (`agents/define.go`, over the workspace client in `adapter/agents_sdk.go`). The allowlist's
+  `agentDefinitions` says which namespaces may define agents, with which models and MCP server hosts. The environment is
+  an ID (`environmentId`) or a reference to an `Environment` of the same provider (`environmentRef`): one of another
+  namespace that the allowlist's `environmentRefs` names, or, where `ownEnvironmentRefs` is `true`, one of the resource's
+  own, on an ID that the namespace claims or that its `environmentIds` lists.
 - **The single agent** (`addons.cma.agentId` and `environmentId`), served at `/a2a` behind the token in
   `addons.cma.auth.tokenSecret`. It is deprecated: it still works, the add-on logs a WARN at start and the chart prints a
   note, and it will be removed no earlier than two minor releases after the release that deprecated it.
@@ -144,7 +149,12 @@ Managed Agents API, and spends nothing: two teams' `ClaudeManagedAgent`s under a
 token refused at the other's path, a `helm upgrade` that allows the second team with no restart of the add-on, an agent
 defined in its resource (made, tagged, served, its prompt changed to a second version, and, once deleted, archived in the
 fake only after the 60-second sweep gap, so the run takes a minute more), a delete, and the API types' validation table
-and corpus sent to the API server, where Go and the CRD's schema must agree. It needs
-Docker, kind, kubectl, Helm 4 and Go, and leaves the cluster up; `make e2e-cma-down` deletes it. `hack/kind/cma/run.sh`
+and corpus sent to the API server, where Go and the CRD's schema must agree. It then runs
+[references](../../docs/reference/claude-managed-agents.md#references) against the CRDs of Crossplane's
+provider-claude-managed-agents (copies of its v0.1.0 in `hack/kind/cma/provider-crds`), with no provider: the script
+writes the provider's objects itself. It covers the CRDs installed and deleted while the add-on runs, an external name
+that changes, an ID that another namespace holds, before and after a restart, a model the allowlist does not list until a
+`helm upgrade`, and a restart without the right to read the provider's kinds, which archives no session. It needs
+Docker, kind, kubectl, Helm 4, Go and jq, and leaves the cluster up; `make e2e-cma-down` deletes it. `hack/kind/cma/run.sh`
 lists the steps. CI does not run it.
 

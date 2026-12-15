@@ -22,7 +22,7 @@
 # CORPUS_REMOVE names further directories to take out afterwards, such as "drafts" for your own documentation; give
 # your own documentation context a .dockerignore of its own to keep them from being sent. Only Markdown files go into
 # the image.
-FROM golang:1.27.4@sha256:08bcb99a38f85a265f9a93d1d3323e2440eec333380f3ea26ee0dec9264bb41c AS build
+FROM golang:1.27.5@sha256:6db9523eb7ed8157357b9730693b4f860d7b087b22b3beda68c31f222a90f3c4 AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download

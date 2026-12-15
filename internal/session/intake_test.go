@@ -30,7 +30,7 @@ var (
 )
 
 // spyStore counts touches and fails a named call ("touch", "upsert", "enqueue", "set" for
-// SetSessionTask, "get" for GetSession or "mark" for MarkReplyDelivered), once or every time, over a real SQLite store.
+// SetSessionTask, "get" for GetSession, "next" for NextReply or "mark" for MarkReplyDelivered), once or every time, over a real SQLite store.
 type spyStore struct {
 	Store
 	mu         sync.Mutex
@@ -42,6 +42,7 @@ type spyStore struct {
 	onClearAck func()           // runs before ClearSessionAcknowledgment updates the active task turn
 	onNext     func()           // runs before NextReply reads the queue
 	onEnqueued func()           // runs after EnqueueReply wrote a row
+	onMark     func(id string)  // runs when MarkReplyDelivered is called, before it fails or writes
 	gate       chan struct{}    // when set, the first GetSession waits for a second, or 200 ms
 	reads      int
 }
@@ -107,6 +108,9 @@ func (s *spyStore) NextReply(ctx context.Context, k Key) (store.Reply, error) {
 	if hook != nil {
 		hook()
 	}
+	if err := s.failOnce("next"); err != nil {
+		return store.Reply{}, err
+	}
 	return s.Store.NextReply(ctx, k)
 }
 
@@ -118,6 +122,12 @@ func (s *spyStore) ResetSession(ctx context.Context, k Key) error {
 }
 
 func (s *spyStore) MarkReplyDelivered(ctx context.Context, id string, at time.Time) error {
+	s.mu.Lock()
+	hook := s.onMark
+	s.mu.Unlock()
+	if hook != nil {
+		hook(id)
+	}
 	if err := s.failOnce("mark"); err != nil {
 		return err
 	}

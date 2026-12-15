@@ -34,6 +34,10 @@ The guides assume you know Kubernetes and Helm, and link to [explanation](../exp
 - [Start investigations from any bot's messages](any-bot-trigger.md): a trigger written in full for another tool's
   bot.
 - [Tune triggers with a dry run](tune-triggers.md): replay a channel's history before going live.
+- [Try a sample before you go live](try-a-sample.md): run one input through a Binding on your own machine and see
+  what the broker would do with it.
+- [Author in the browser](author-in-the-browser.md): write a Binding, its connection and its backend in a page on your
+  computer, with the broker's checks after each change (experimental).
 
 ## Webhooks
 

@@ -58,7 +58,7 @@ func TestAgentCreateAndGet(t *testing.T) {
 	ctx := t.Context()
 	params := newAgent("one", "claude-sonnet-5-5")
 	params.Description = anthropic.String("reviews")
-	params.Model.Effort.OfBetaManagedAgentsModelConfigsEffortBetaManagedAgentsEffortLevel = anthropic.String("high")
+	params.Model.Effort.OfBetaManagedAgentsModelConfigEffortBetaManagedAgentsEffortLevel = anthropic.String("high")
 	params.MCPServers = []anthropic.BetaManagedAgentsURLMCPServerParams{{Name: "github", URL: "https://mcp.example.com/mcp"}}
 	params.Tools = []anthropic.BetaAgentNewParamsToolUnion{{OfMCPToolset: &anthropic.BetaManagedAgentsMCPToolsetParams{MCPServerName: "github"}}}
 	created, err := client.Beta.Agents.New(ctx, params)
@@ -110,7 +110,7 @@ func TestAgentUpdate(t *testing.T) {
 	ctx := t.Context()
 	params := newAgent("one", "claude-sonnet-5-5")
 	params.Description = anthropic.String("reviews")
-	params.Model.Effort.OfBetaManagedAgentsModelConfigsEffortBetaManagedAgentsEffortLevel = anthropic.String("high")
+	params.Model.Effort.OfBetaManagedAgentsModelConfigEffortBetaManagedAgentsEffortLevel = anthropic.String("high")
 	params.Model.Speed = anthropic.BetaManagedAgentsModelConfigParamsSpeedFast
 	params.MCPServers = []anthropic.BetaManagedAgentsURLMCPServerParams{{Name: "github", URL: "https://mcp.example.com/mcp"}}
 	params.Tools = []anthropic.BetaAgentNewParamsToolUnion{{OfMCPToolset: &anthropic.BetaManagedAgentsMCPToolsetParams{MCPServerName: "github"}}}
@@ -301,7 +301,8 @@ func TestRefuseAgents(t *testing.T) {
 	}
 }
 
-// EditAgent is an edit made in the console: the system prompt changes and the version moves on. An unknown or
+// EditAgent is an edit made in the console: the system prompt changes and the version moves on, as it does for the field
+// that ChangeAgent changes. An unknown or
 // archived agent takes no edit.
 func TestEditAgent(t *testing.T) {
 	fake := fakecma.New()
@@ -317,6 +318,12 @@ func TestEditAgent(t *testing.T) {
 	read, err := client.Beta.Agents.Get(ctx, created.ID, anthropic.BetaAgentGetParams{})
 	if err != nil || read.System != "edited in the console" || read.Version != 2 {
 		t.Fatalf("after the edit Get = %v, %v", read, err)
+	}
+	if v, ok := fake.ChangeAgent(created.ID, func(a *fakecma.Agent) { a.Model.ID = "claude-opus-5-5" }); !ok || v != 3 {
+		t.Fatalf("ChangeAgent = %d, %v; want 3, true", v, ok)
+	}
+	if read, err := client.Beta.Agents.Get(ctx, created.ID, anthropic.BetaAgentGetParams{}); err != nil || read.Model.ID != "claude-opus-5-5" || read.System != "edited in the console" {
+		t.Fatalf("after the change Get = %v, %v", read, err)
 	}
 	if _, ok := fake.EditAgent("agent_unknown", "x"); ok {
 		t.Fatal("EditAgent of an unknown agent took")

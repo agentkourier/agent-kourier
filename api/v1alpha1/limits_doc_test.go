@@ -28,7 +28,7 @@ func largestAccepted(t *testing.T, ceiling int, accepts func(n int) bool) int {
 func TestLimitsPage(t *testing.T) {
 	limitsdoc.Count(t, "triggers", maxTriggers)
 	limitsdoc.Count(t, "extract", maxExtract)
-	limitsdoc.Count(t, "messageFields", len(messageFields()))
+	limitsdoc.Count(t, "messageFields", len(MessageFields()))
 	limitsdoc.Count(t, "regex", maxTriggerRegexLen)
 	limitsdoc.Count(t, "regexInstructions", maxRegexInstructions)
 	limitsdoc.Count(t, "bindingRegexInstructions", maxBindingRegexInstructions)

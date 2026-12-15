@@ -280,6 +280,37 @@ func TestAWebhookDecisionNamesTheEventsThread(t *testing.T) {
 	h.beQuiet(t)
 }
 
+// A delivery to a Binding whose report's channel a Binding of another namespace holds starts a turn, as it did before: the conflict
+// takes the report from the Binding, and neither its channel nor its triggers.
+func TestAWebhookEventStartsATurnWhileItsBindingsReportIsWithheld(t *testing.T) {
+	h := newWebhook(t, webhookTrigger(nil))
+	was, _ := h.snap.Load().Binding("sre", "sre-alerts")
+	reporter, slack := *was.Binding, v1alpha1.ObjectRef{Namespace: "agent-kourier-system", Name: "slack"}
+	reporter.Spec.Chat.Report = &v1alpha1.ChatReport{ConnectionRef: slack, Channel: "C0RUNS"}
+	holder := v1alpha1.Binding{ObjectMeta: metav1.ObjectMeta{Namespace: "payments", Name: "runs"}}
+	holder.Spec.Agent = reporter.Spec.Agent
+	holder.Spec.Chat.ConnectionRef, holder.Spec.Chat.Channel = slack, "C0RUNS"
+	backend := *was.Backend
+	backend.Spec.AllowedNamespaces = []string{"sre", "payments"}
+	snap, rejections := config.ResolvePartial(&config.Set{
+		AgentBackends: []v1alpha1.AgentBackend{backend},
+		ChatConnections: []v1alpha1.ChatConnection{*was.Connection, {ObjectMeta: metav1.ObjectMeta{Namespace: slack.Namespace, Name: slack.Name},
+			Spec: v1alpha1.ChatConnectionSpec{Platform: v1alpha1.PlatformSlack, AllowedNamespaces: []string{"sre", "payments"}}}},
+		Bindings: []v1alpha1.Binding{reporter, holder},
+	})
+	if len(rejections) != 1 || rejections[0].Name != "sre-alerts" || rejections[0].Reason != config.ReasonChannelConflict {
+		t.Fatalf("rejections = %+v; want the conflict of the report's channel", rejections)
+	}
+	h.snap.Store(snap)
+
+	if err := h.in.Message(h.ctx, prEvent("e1", "d1")); err != nil {
+		t.Fatalf("Message = %v", err)
+	}
+	if got := h.got(); len(got) != 1 || got[0].Binding != "sre/sre-alerts" || got[0].Message.At.Thread != "pr-42" {
+		t.Errorf("starts = %+v; want one, of sre/sre-alerts in pr-42", got)
+	}
+}
+
 // Each event of a pull request is a start of its own, in the one thread: two events of one thread start two turns, which the
 // session manager queues in one session, and a redelivery of the first is a duplicate.
 func TestTwoEventsOfOneThreadAreTwoStartsInIt(t *testing.T) {

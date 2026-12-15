@@ -3,8 +3,13 @@
 #   pull_request  labels an open pull request from a branch of this repository as it is opened, retitled or reopened.
 #                 A fork's pull_request run gets a read-only token and cannot label, so the job skips it.
 #   push to main  labels the pull request a squash merge came from, a fork's included, with the title it merged under.
-# The job runs only this repository's script: a pull request it runs for is from a branch, whose author can already
-# push to the repository.
+# The job holds pull-requests: write, so it runs the script as it is on the default branch (main), never a pull
+# request's copy. A branch of this repository is not only a maintainer's: a coding agent pushes agentic/** branches.
+# Its GitHub App has no Workflows permission, so it cannot change a workflow, but it can change hack/, and the pull
+# request's tree would hand that token to code the agent wrote. Nor the pull request's base: a pull request may target any branch, one its author pushed included.
+# The script reads the pull request (or the merged commit) through the API by number and SHA, nothing from the tree,
+# so main's copy labels any pull request. A change to the script runs here once it merges; hack/github/test.sh, in
+# make test-scripts, tests it on the pull request.
 name: pr-labels
 
 on:
@@ -31,6 +36,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # main's script on both events, as the header says; on a push to main it is that push's commit or newer.
+          ref: ${{ github.event.repository.default_branch }}
           sparse-checkout: hack/github
       - name: Label the pull request
         env:

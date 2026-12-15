@@ -1,16 +1,17 @@
 # syntax=docker/dockerfile:1
-# The recorder of the docs' clips: vhs (charmbracelet), which drives a shell in a headless browser and writes
-# the GIF, plus the kubectl, helm and vim the clip types, and gifsicle, which appends the Slack still. The base
-# is pinned by digest and the two binaries by version and SHA-256; vim and gifsicle come unpinned from the base's
-# Debian release, so they can differ between builds. record.sh builds it as agent-kourier-clip-vhs:dev; nothing
-# pushes it.
+# The recorder of the docs' clips: vhs (charmbracelet), which runs a shell in a terminal of its own, draws each
+# frame itself and writes the GIF with ffmpeg, plus the kubectl, helm and vim the clip types, gifsicle, which
+# appends the Slack still, and the CA certificates helm needs to pull the chart from ghcr.io (the base has none
+# since vhs 2 dropped Chromium, whose dependencies brought them). The base is pinned by digest and the two
+# binaries by version and SHA-256; vim, gifsicle and ca-certificates come unpinned from the base's Debian release,
+# so they can differ between builds. record.sh builds it as agent-kourier-clip-vhs:dev; nothing pushes it.
 #
 # kubectl matches the kind node of hack/kind/lib.sh (NODE_IMAGE), and helm is the version CI pins
 # (.github/workflows/ci.yml, azure/setup-helm). Renovate does not see these URLs: bump them by hand with those two.
 
-FROM ghcr.io/charmbracelet/vhs:v0.12.1@sha256:ea49a6a1c529be83153e88321892b5585964418f0b9055e8c1e0d732194234a3 AS base
+FROM ghcr.io/charmbracelet/vhs:v2.0.0@sha256:7aeb3b71e4bb872e0177b6945a622c252ee9ced46b7a0007ede1b96c557799ca AS base
 RUN apt-get update \
- && apt-get install -y --no-install-recommends vim gifsicle \
+ && apt-get install -y --no-install-recommends ca-certificates vim gifsicle \
  && rm -rf /var/lib/apt/lists/*
 
 FROM base AS tools-amd64

@@ -574,6 +574,7 @@ func TestTheAnswersTurnIsRecordedBeforeTheAgentIsAsked(t *testing.T) {
 	gate := make(chan struct{})
 	f, sink := pausedFirst(t, func(*a2a.Message, agent.Handler) error { <-gate; return nil }) // takes the answer, says nothing
 	defer close(gate)
+	f.agent.follow = func(_ a2a.TaskID, h agent.Handler) error { return turn(h, 0, a2a.TaskStateCompleted) } // what the silent answer is read with
 
 	f.st.mu.Lock()
 	f.st.fail = map[string]error{"set": errors.New("the database is busy")}

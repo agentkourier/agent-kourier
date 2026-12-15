@@ -201,8 +201,8 @@ EOF
 # capture of the Slack thread pane alone: the mention and the agent's answer, and none of the channel's earlier
 # messages), cropped by CLIP_CROP (w:h:x:y in the still's pixels) if it is set, fitted into the take's 1320x760
 # frame, and held for CLIP_HOLD whole seconds. It runs the recorder image's ffmpeg and gifsicle. The take's own GIF
-# is kept, not re-encoded. The tape writes no MP4, which nothing uses: vhs renders each output from every frame at
-# once (see the Framerate note in the tape).
+# is kept, not re-encoded. The tape writes no MP4, which nothing uses: vhs would make it in another ffmpeg pass over
+# every frame.
 stitch() {
   local still=$1 out=${STATE}/out crop=${CLIP_CROP:-} hold=${CLIP_HOLD:-6}
   [ -f "${still}" ] || die "${still}: no such file"

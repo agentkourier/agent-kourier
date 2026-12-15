@@ -204,6 +204,8 @@ const (
 	// NoticeRetrying says the agent cannot be reached and Agent Kourier is trying again (spec 11). It follows the
 	// second failed send in a row: the first is retried silently.
 	NoticeRetrying NoticeKind = "retrying"
+	// NoticeRetryingAfterError is NoticeRetrying for an agent that can be reached, and answered the second failed send with an error.
+	NoticeRetryingAfterError NoticeKind = "retrying_after_error"
 	// NoticeFailed says the turn failed and will not be sent; Detail says why.
 	NoticeFailed NoticeKind = "failed"
 	// NoticeSessionGone says the agent no longer has the thread's session: the next turn starts a
@@ -357,12 +359,16 @@ type Config struct {
 	// task's status timestamp and the last event Agent Kourier saw of it, so a task that streamed for
 	// hours and then dropped is followed. It defaults to an hour, and never limits a live stream.
 	MaxWorkingAge time.Duration
-	// SendGiveUp is how long an unreachable agent is retried before the turn fails (spec 11).
-	// It defaults to 15 minutes.
+	// SendGiveUp is how long an agent that cannot be reached, or a lookup that fails, is retried before the turn fails (spec 11). It defaults
+	// to 15 minutes. Sends that the agent answers with an error have a bound of their own, maxAnsweredSends, that ends the turn sooner.
 	SendGiveUp time.Duration
 	// OnTurnEnd is called once for each turn that ends, with the Binding's name and how it ended, for a
 	// metric. It must not block.
 	OnTurnEnd func(binding string, outcome TurnOutcome)
+	// OnTurnReport, if set, is called once for each turn that ends, after OnTurnEnd, with how it ended and what it said (TurnReport),
+	// whatever the Binding's output: a Binding that renders nothing has its turns read all the same. It is called off the manager's lock,
+	// on the runner's goroutine, so it may write to the store and must not block for longer. Nil reports nothing.
+	OnTurnReport func(ctx context.Context, r TurnReport)
 	// AnswerWatcher, if set, is told of each answer that was not delivered (see AnswerWatcher). Nil tells no one, and the
 	// manager's notice is the only word of it.
 	AnswerWatcher AnswerWatcher
@@ -384,6 +390,7 @@ type Config struct {
 type attempt struct {
 	id      string
 	unknown bool
+	errored int // the sends of the turn that the agent answered with an error, for maxAnsweredSends
 }
 
 // Manager owns the sessions of every conversation. It is safe for concurrent use.

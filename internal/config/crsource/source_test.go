@@ -99,10 +99,10 @@ func newCluster(t *testing.T, objs ...*unstructured.Unstructured) *cluster {
 // start returns a Source over the cluster that is started and is stopped when the test ends, serving own.
 func (c *cluster) start(t *testing.T) *crsource.Source { return c.startAs(t, own) }
 
-// startAs is start for the broker that serves the connection conn.
-func (c *cluster) startAs(t *testing.T, conn v1alpha1.ObjectRef) *crsource.Source {
+// startAs is start for the broker that serves the connection conn, and those of the namespaces admitted.
+func (c *cluster) startAs(t *testing.T, conn v1alpha1.ObjectRef, admitted ...string) *crsource.Source {
 	t.Helper()
-	src, err := crsource.New(crsource.Options{Client: c.client, Connection: conn})
+	src, err := crsource.New(crsource.Options{Client: c.client, Connection: conn, ConnectionNamespaces: admitted})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,7 +198,7 @@ func bindingNames(s *config.Set) []string {
 // The custom resource source runs the same conformance suite as the files.
 func TestConformance(t *testing.T) {
 	start := func(t *testing.T, c *cluster, corpus sourcetest.Corpus) config.Source {
-		return c.startAs(t, corpus.Connection)
+		return c.startAs(t, corpus.Connection, corpus.Namespaces...)
 	}
 	sourcetest.Run(t, func(t *testing.T, corpus sourcetest.Corpus) config.Source {
 		leakCheck(t)

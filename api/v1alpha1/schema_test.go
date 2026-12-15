@@ -361,6 +361,7 @@ func TestSchemaPatternsEqualTheGoLiterals(t *testing.T) {
 		{"bindings", "spec.chat.mentions[].name", mentionName.String()},
 		{"bindings", "spec.chat.mentions[].user", mentionUser.String()},
 		{"bindings", "spec.interactions.approverGroups[]", slackGroupID.String()},
+		{"bindings", "spec.chat.report.channel", slackChannelID.String()},
 		{"chatconnections", "spec.teams.tenantID", entraIDPattern.String()},
 		{"chatconnections", "spec.teams.appID", entraIDPattern.String()},
 		{"chatconnections", "spec.webhook.identity", optional(webhookIdentity)},
@@ -402,6 +403,7 @@ func TestSchemaCapsEqualTheBrokersCaps(t *testing.T) {
 		{"webhook channel", bindings.at(t, "spec.chat.channel"), "maxLength", MaxWebhookChannelLen},
 		{"sender ID", bindings.at(t, trigger+".from.id"), "maxLength", maxSenderIDLen},
 		{"approver group", bindings.at(t, "spec.interactions.approverGroups[]"), "maxLength", maxApproverGroupIDLen},
+		{"report channel", bindings.at(t, "spec.chat.report.channel"), "maxLength", maxSlackIDLen},
 		{"teams notification url", connections.at(t, "spec.teams.notificationURL"), "maxLength", maxURLLen},
 		{"teams tenant", connections.at(t, "spec.teams.tenantID"), "maxLength", entraIDLen},
 		{"teams app", connections.at(t, "spec.teams.appID"), "maxLength", entraIDLen},
@@ -415,8 +417,8 @@ func TestSchemaCapsEqualTheBrokersCaps(t *testing.T) {
 		// A closeWhen key must be an extract's, so this bound refuses nothing that the extract cap does not.
 		{"closeWhen entries", bindings.at(t, trigger+".thread.closeWhen"), "maxProperties", maxExtract},
 		// Only six message fields exist, and the broker refuses any other key.
-		{"match entries", bindings.at(t, trigger+".match"), "maxProperties", len(messageFields())},
-		{"exclude entries", bindings.at(t, trigger+".exclude"), "maxProperties", len(messageFields())},
+		{"match entries", bindings.at(t, trigger+".match"), "maxProperties", len(MessageFields())},
+		{"exclude entries", bindings.at(t, trigger+".exclude"), "maxProperties", len(MessageFields())},
 		{"headers", backends.at(t, "spec.headers"), "maxItems", maxHeaders},
 		{"header name", backends.at(t, "spec.headers[].name"), "maxLength", maxHeaderNameLen},
 		// The broker counts bytes and the schema characters, so the schema is never the stricter of the two.

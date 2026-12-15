@@ -9,11 +9,14 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/yaml"
 )
 
@@ -254,9 +257,19 @@ func TestSchemaCopiesTheGoRules(t *testing.T) {
 		{"spec.vaultIds", "x-kubernetes-list-type", root.at(t, "spec.vaultIds").str("x-kubernetes-list-type"), "atomic"},
 		{"spec.vaultIds", "x-kubernetes-validations", fmt.Sprint(root.at(t, "spec.vaultIds").rules()), fmt.Sprint([]celRule{{Rule: uniqueRule, Message: "must not repeat a vault ID"}})},
 		{"spec.callerTokenDigests", "x-kubernetes-list-type", root.at(t, "spec.callerTokenDigests").str("x-kubernetes-list-type"), "set"},
-		{"spec", "required", fmt.Sprint(root.at(t, "spec").strings("required")), "[callerTokenDigests environmentId]"},
+		{"spec", "required", fmt.Sprint(root.at(t, "spec").strings("required")), "[callerTokenDigests]"},
 		{"spec", "x-kubernetes-validations", fmt.Sprint(root.at(t, "spec").rules()), fmt.Sprint([]celRule{
-			{Rule: ruleOneOf, Message: "set exactly one of agentId and agent", FieldPath: ".agentId"}})},
+			{Rule: ruleOneAgent, Message: "set exactly one of agentId, agent and agentRef", FieldPath: ".agentId"},
+			{Rule: ruleOneEnvironment, Message: "set exactly one of environmentId and environmentRef", FieldPath: ".environmentId"}})},
+
+		{"spec.agentRef", "required", fmt.Sprint(root.at(t, "spec.agentRef").strings("required")), "[name]"},
+		{"spec.agentRef.name", "pattern", root.at(t, "spec.agentRef.name").str("pattern"), objectNamePattern.String()},
+		{"spec.agentRef.name", "maxLength", root.at(t, "spec.agentRef.name").num("maxLength"), MaxObjectNameLength},
+		{"spec.environmentRef", "required", fmt.Sprint(root.at(t, "spec.environmentRef").strings("required")), "[name]"},
+		{"spec.environmentRef.name", "pattern", root.at(t, "spec.environmentRef.name").str("pattern"), objectNamePattern.String()},
+		{"spec.environmentRef.name", "maxLength", root.at(t, "spec.environmentRef.name").num("maxLength"), MaxObjectNameLength},
+		{"spec.environmentRef.namespace", "pattern", root.at(t, "spec.environmentRef.namespace").str("pattern"), optionalNamespacePattern.String()},
+		{"spec.environmentRef.namespace", "maxLength", root.at(t, "spec.environmentRef.namespace").num("maxLength"), MaxNamespaceLength},
 
 		{"spec.agent", "required", fmt.Sprint(root.at(t, "spec.agent").strings("required")), "[model]"},
 		{"spec.agent", "x-kubernetes-validations", fmt.Sprint(root.at(t, "spec.agent").rules()), fmt.Sprint([]celRule{
@@ -303,7 +316,19 @@ func TestSchemaCopiesTheGoRules(t *testing.T) {
 		{"spec.agent.tools[].configs[].name", "maxLength", root.at(t, "spec.agent.tools[].configs[].name").num("maxLength"), maxToolName},
 		{"spec.agent.tools[].configs[].name", "pattern", root.at(t, "spec.agent.tools[].configs[].name").str("pattern"), namePattern.String()},
 		{"spec.agent.tools[].configs[].permissionPolicy.type", "pattern", root.at(t, "spec.agent.tools[].configs[].permissionPolicy.type").str("pattern"), policyPattern.String()},
+
+		{"spec.turnLimits", "required", fmt.Sprint(root.at(t, "spec.turnLimits").strings("required")), "[]"},
+		{"spec.turnLimits.maxListCost", "maxLength", root.at(t, "spec.turnLimits.maxListCost").num("maxLength"), maxListCostLength},
+		{"spec.turnLimits.maxListCost", "pattern", root.at(t, "spec.turnLimits.maxListCost").str("pattern"), listCostPattern.String()},
+		{"spec.turnLimits.maxListCost", "x-kubernetes-validations", fmt.Sprint(root.at(t, "spec.turnLimits.maxListCost").rules()), fmt.Sprint([]celRule{
+			{Rule: ruleListCost, Message: "must be between 0.01 and 1000"}})},
+		{"spec.turnLimits.timeout", "type", root.at(t, "spec.turnLimits.timeout").str("type"), "string"},
+		{"spec.turnLimits.timeout", "maxLength", root.at(t, "spec.turnLimits.timeout").num("maxLength"), maxDurationLength},
+		{"spec.turnLimits.timeout", "pattern", root.at(t, "spec.turnLimits.timeout").str("pattern"), durationPattern.String()},
+		{"spec.turnLimits.timeout", "x-kubernetes-validations", fmt.Sprint(root.at(t, "spec.turnLimits.timeout").rules()), fmt.Sprint([]celRule{
+			{Rule: ruleTimeout, Message: "must be between 1m and 24h"}})},
 		{"status.agentId", "type", root.at(t, "status.agentId").str("type"), "string"},
+		{"status.environmentId", "type", root.at(t, "status.environmentId").str("type"), "string"},
 		{"status.agentVersion", "type", root.at(t, "status.agentVersion").str("type"), "integer"},
 		{"status.conditions", "maxItems", root.at(t, "status.conditions").num("maxItems"), 16},
 		{"status.conditions", "x-kubernetes-list-type", root.at(t, "status.conditions").str("x-kubernetes-list-type"), "map"},
@@ -346,11 +371,12 @@ var evaluated = map[string]bool{
 // uniqueRule is the CEL rule that keeps the entries of an atomic list unique.
 const uniqueRule = "self.all(v, self.exists_one(w, w == v))"
 
-// The CEL rules of spec.agent, by their text. Each literal a rule names (a tool type, the names of the agent toolset's
+// The CEL rules of the spec and spec.agent, by their text. Each literal a rule names (a tool type, the names of the agent toolset's
 // tools) is built from the Go value that Validate reads, so a rule whose marker in types.go names another value is in
 // the schema under a text that celRules does not have, and TestSchemaHasOnlyEvaluatedKeywords fails.
 var (
-	ruleOneOf          = "has(self.agentId) != has(self.agent)"
+	ruleOneAgent       = "[has(self.agentId), has(self.agent), has(self.agentRef)].exists_one(x, x)"
+	ruleOneEnvironment = "has(self.environmentId) != has(self.environmentRef)"
 	ruleDeclared       = "!has(self.tools) || self.tools.all(t, t.type != '" + MCPToolsetType + "' || (has(t.mcpServerName) && has(self.mcpServers) && self.mcpServers.exists(s, s.name == t.mcpServerName)))"
 	ruleNamedOnce      = "!has(self.mcpServers) || self.mcpServers.all(s, has(self.tools) && self.tools.exists_one(t, t.type == '" + MCPToolsetType + "' && has(t.mcpServerName) && t.mcpServerName == s.name))"
 	ruleOneToolset     = "size(self.filter(t, t.type == '" + AgentToolsetType + "')) <= 1"
@@ -359,6 +385,31 @@ var (
 	ruleWebDomains     = "!has(self.configs) || self.configs.all(c, !(has(c.allowedDomains) || has(c.blockedDomains)) || (self.type == '" + AgentToolsetType + "' && c.name in " + celList(webToolNames) + "))"
 	ruleOneDomainList  = "!has(self.allowedDomains) || !has(self.blockedDomains)"
 )
+
+// The CEL rules of spec.turnLimits, by their text. Each bound is the Go constant Validate reads, written as CEL writes it:
+// the list cost in dollars, the timeout as a duration of whole minutes or hours.
+var (
+	ruleListCost = fmt.Sprintf("double(self) >= %s && double(self) <= %s", dollars(minListCostCents), dollars(maxListCostCents))
+	ruleTimeout  = fmt.Sprintf("duration(self) >= duration('%s') && duration(self) <= duration('%s')", celDuration(minTurnTimeout), celDuration(maxTurnTimeout))
+)
+
+// dollars is cents as a CEL double literal of dollars: 1 is 0.01 and 100000 is 1000.0.
+func dollars(cents int64) string {
+	s := strconv.FormatFloat(float64(cents)/100, 'f', -1, 64)
+	if !strings.Contains(s, ".") {
+		s += ".0"
+	}
+	return s
+}
+
+// celDuration is d, a whole number of minutes, as a duration literal of one unit: hours when it is whole hours (24h),
+// else minutes (1m).
+func celDuration(d time.Duration) string {
+	if d%time.Hour == 0 {
+		return strconv.FormatInt(int64(d/time.Hour), 10) + "h"
+	}
+	return strconv.FormatInt(int64(d/time.Minute), 10) + "m"
+}
 
 // celList is l as a CEL list literal of strings.
 func celList(l []string) string {
@@ -383,7 +434,19 @@ var celRules = map[string]func(v any) bool{
 		}
 		return true
 	},
-	ruleOneOf: func(v any) bool { spec := object(v); return has(spec, "agentId") != has(spec, "agent") },
+	ruleOneAgent: func(v any) bool {
+		spec, set := object(v), 0
+		for _, field := range []string{"agentId", "agent", "agentRef"} {
+			if has(spec, field) {
+				set++
+			}
+		}
+		return set == 1
+	},
+	ruleOneEnvironment: func(v any) bool {
+		spec := object(v)
+		return has(spec, "environmentId") != has(spec, "environmentRef")
+	},
 	ruleDeclared: func(v any) bool {
 		agent := object(v)
 		return !has(agent, "tools") || all(agent["tools"], func(t map[string]any) bool {
@@ -420,6 +483,18 @@ var celRules = map[string]func(v any) bool{
 		})
 	},
 	ruleOneDomainList: func(v any) bool { c := object(v); return !has(c, "allowedDomains") || !has(c, "blockedDomains") },
+	// CEL's double() of a string fails on one that is not a number, and so does the rule.
+	ruleListCost: func(v any) bool {
+		s, _ := v.(string)
+		f, err := strconv.ParseFloat(s, 64)
+		return err == nil && f >= float64(minListCostCents)/100 && f <= float64(maxListCostCents)/100
+	},
+	// CEL's duration() reads Go's duration syntax, and fails, as the rule does, on a string it cannot read.
+	ruleTimeout: func(v any) bool {
+		s, _ := v.(string)
+		d, err := time.ParseDuration(s)
+		return err == nil && d >= minTurnTimeout && d <= maxTurnTimeout
+	},
 }
 
 // object is v as a JSON object; nil when it is not one.
@@ -725,7 +800,63 @@ func agreementProbes() []func(*ClaudeManagedAgent) {
 			func(a *ClaudeManagedAgent) { a.Spec.VaultIDs = append(vaults(n), "vlt_0") })
 	}
 	probes = append(probes, func(a *ClaudeManagedAgent) { a.Spec.VaultIDs = []string{} })
+	probes = append(probes, turnLimitProbes()...)
+	probes = append(probes, referenceProbes()...)
 	return append(probes, agentProbes()...)
+}
+
+// turnLimitProbes are changes to valid() at the edges of each rule of spec.turnLimits.
+func turnLimitProbes() []func(*ClaudeManagedAgent) {
+	probes := []func(*ClaudeManagedAgent){
+		func(a *ClaudeManagedAgent) { a.Spec.TurnLimits = nil },
+		func(a *ClaudeManagedAgent) { a.Spec.TurnLimits = &TurnLimits{} },
+	}
+	for _, cost := range []string{
+		"", "0", "0.0", "0.00", "0.001", "0.01", "0.1", "0.10", "0.5", "1", "1.", ".5", "01", "20", "20.5", "20.50", "20.505",
+		"999.99", "1000", "1000.0", "1000.00", "1000.01", "1001", "9999.99", "10000", "-1", "+1", "1e2", "1,5", " 1", "1 ",
+		"1\n", "١", "NaN", "Inf",
+	} {
+		probes = append(probes, func(a *ClaudeManagedAgent) { a.Spec.TurnLimits.MaxListCost = cost })
+	}
+	for _, d := range []time.Duration{
+		0, -time.Minute, time.Second, 59 * time.Second, time.Minute - 1, time.Minute, time.Minute + 1, 90 * time.Second,
+		60 * time.Minute, 24*time.Hour - 1, 24 * time.Hour, 24*time.Hour + 1, 25 * time.Hour,
+	} {
+		probes = append(probes, func(a *ClaudeManagedAgent) { a.Spec.TurnLimits.Timeout = &metav1.Duration{Duration: d} })
+	}
+	probes = append(probes, func(a *ClaudeManagedAgent) { a.Spec.TurnLimits.Timeout = nil })
+	return probes
+}
+
+// referenceProbes are changes to valid() at the edges of the rules of spec.agentRef and spec.environmentRef: which of
+// each one-of choice are set, and the shapes and caps of a reference's name and namespace.
+func referenceProbes() []func(*ClaudeManagedAgent) {
+	var probes []func(*ClaudeManagedAgent)
+	for _, agentID := range []string{"", "agent_1"} {
+		for _, agent := range []*AgentDefinition{nil, prReviewer()} {
+			for _, ref := range []*LocalRef{nil, {Name: "supervisor"}} {
+				probes = append(probes, func(a *ClaudeManagedAgent) { a.Spec.AgentID, a.Spec.Agent, a.Spec.AgentRef = agentID, agent, ref })
+			}
+		}
+	}
+	for _, environmentID := range []string{"", "env_1"} {
+		for _, ref := range []*Ref{nil, {Name: "sre"}, {Name: "sre", Namespace: "platform"}} {
+			probes = append(probes, func(a *ClaudeManagedAgent) { a.Spec.EnvironmentID, a.Spec.EnvironmentRef = environmentID, ref })
+		}
+	}
+	names := every([]string{"a", "0", "-", ".", "A", "_", "é", "\n"}, 2)
+	for _, n := range []int{62, 63, 64, MaxObjectNameLength - 1, MaxObjectNameLength, MaxObjectNameLength + 1, 600} {
+		names = append(names, strings.Repeat("a", n), objectName(n))
+	}
+	for _, name := range names {
+		probes = append(probes,
+			func(a *ClaudeManagedAgent) { a.Spec.AgentID, a.Spec.AgentRef = "", &LocalRef{Name: name} },
+			func(a *ClaudeManagedAgent) { a.Spec.EnvironmentID, a.Spec.EnvironmentRef = "", &Ref{Name: name} },
+			func(a *ClaudeManagedAgent) {
+				a.Spec.EnvironmentID, a.Spec.EnvironmentRef = "", &Ref{Name: "sre", Namespace: name}
+			})
+	}
+	return probes
 }
 
 // agentProbes are changes to valid() at the edges of each rule of spec.agent: each one defines prReviewer() in place of

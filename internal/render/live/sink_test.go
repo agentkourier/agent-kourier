@@ -67,7 +67,7 @@ func TestNoticeOnlyQueuesAndKeepsItsDetailLiteral(t *testing.T) {
 	sink := e.sink(t, newOutbox(t, outbox.Config{Store: e.store, Platforms: chattest.Same[outbox.Platform](noCalls{t})}))
 	thread := thread
 	thread.Thread = e.root
-	for _, kind := range []session.NoticeKind{session.NoticeRetrying, session.NoticeStillBusy, session.NoticeNotReady, session.NoticeFailed, session.NoticeSessionGone, session.NoticeBindingGone, session.NoticeExpired, session.NoticeAnswerRejected, session.NoticeAnswerDropped, session.NoticeStopped, session.NoticeWedged, session.NoticeDuplicateRun, session.NoticeTaskFailed, session.NoticeTaskRejected, session.NoticeTaskCanceled, session.NoticeNoOutput} {
+	for _, kind := range []session.NoticeKind{session.NoticeRetrying, session.NoticeRetryingAfterError, session.NoticeStillBusy, session.NoticeNotReady, session.NoticeFailed, session.NoticeSessionGone, session.NoticeBindingGone, session.NoticeExpired, session.NoticeAnswerRejected, session.NoticeAnswerDropped, session.NoticeStopped, session.NoticeWedged, session.NoticeDuplicateRun, session.NoticeTaskFailed, session.NoticeTaskRejected, session.NoticeTaskCanceled, session.NoticeNoOutput} {
 		n := session.Notice{ID: "task:t1/" + string(kind), Kind: kind, Detail: "<!channel> boom"}
 		sink.Notice(t.Context(), thread, n)
 		row, err := e.store.GetOutbox(t.Context(), outbox.ID(n.ID, "notice"))
@@ -95,6 +95,8 @@ func TestStuckNoticesSayWhatTheTurnWaitsFor(t *testing.T) {
 	for kind, want := range map[session.NoticeKind]string{
 		session.NoticeStillBusy: "The agent is still busy with an earlier task, so this message is waiting. I'll keep trying.",
 		session.NoticeNotReady:  "The agent isn't ready to take this message yet, so it is waiting. I'll keep trying.",
+		// An agent that answered was reached, so the thread is not told that it cannot be.
+		session.NoticeRetryingAfterError: "The agent answered with an error, and I'm trying again.",
 	} {
 		n := session.Notice{ID: "slack:ns/conn:C1:1.5/" + string(kind), Kind: kind, MessageRef: "1.5"}
 		sink.Notice(t.Context(), thread, n)

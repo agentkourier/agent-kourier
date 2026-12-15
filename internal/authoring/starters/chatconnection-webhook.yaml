@@ -1,0 +1,22 @@
+# A webhook connection: a source posts its events to https://<host>/chat/webhook/<namespace>/<name>, this connection's
+# namespace and name, and each event that passes verify is handed to the Bindings of this connection. The Secret webhook,
+# in this connection's namespace, holds the key webhookSecret, the webhook's shared secret; you make it, and no secret
+# belongs in this file.
+#
+# Replace the values below with your source's: the header that carries the signature, the JSON Pointers to the channel
+# and to the actor in an event's body, and identity, the account the agent acts as there, so that its own events are
+# dropped. fields are what a Binding's webhookEvent trigger may match on. The recipes' webhook connections are complete
+# examples.
+apiVersion: agentkourier.dev/v1alpha1
+kind: ChatConnection
+metadata: {name: webhook, namespace: default}
+spec:
+  platform: webhook
+  credentialsSecretRef: {name: webhook}
+  webhook:
+    identity: REPLACE-ME                       # the account the agent acts as
+    verify: {scheme: hmac-sha256, header: X-Signature}
+    channel: {from: [/channel]}                # the channel a Binding names
+    actor: {from: [/actor]}                    # who sent the event
+    fields:
+      - {name: event, from: [/event], kind: id}

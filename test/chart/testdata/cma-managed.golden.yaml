@@ -9,7 +9,7 @@ metadata:
     app.kubernetes.io/name: agent-kourier-cma
     app.kubernetes.io/part-of: agent-kourier
     app.kubernetes.io/version: dev
-    helm.sh/chart: agent-kourier-0.12.0
+    helm.sh/chart: agent-kourier-0.13.0
   name: agent-kourier-cma-agent-kourier
 rules:
 - apiGroups:
@@ -26,9 +26,19 @@ rules:
   verbs:
   - patch
 - apiGroups:
+  - managedagents.anthropic.m.agentkourier.dev
+  resources:
+  - agents
+  - environments
+  verbs:
+  - list
+  - watch
+- apiGroups:
   - apiextensions.k8s.io
   resourceNames:
   - claudemanagedagents.cma.agentkourier.dev
+  - agents.managedagents.anthropic.m.agentkourier.dev
+  - environments.managedagents.anthropic.m.agentkourier.dev
   resources:
   - customresourcedefinitions
   verbs:
@@ -44,7 +54,7 @@ metadata:
     app.kubernetes.io/name: agent-kourier-cma
     app.kubernetes.io/part-of: agent-kourier
     app.kubernetes.io/version: dev
-    helm.sh/chart: agent-kourier-0.12.0
+    helm.sh/chart: agent-kourier-0.13.0
   name: agent-kourier-cma-agent-kourier
 roleRef:
   apiGroup: rbac.authorization.k8s.io
@@ -57,7 +67,7 @@ subjects:
 ---
 apiVersion: v1
 data:
-  allowlist.json: '{"team-a":{"agentIds":["agent_0123456789"],"environmentIds":["env_0123456789"],"vaultIds":["vlt_0123456789"]},"team-b":{"agentIds":["agent_abcdef","agent_fedcba"],"environmentIds":["env_abcdef"]}}'
+  allowlist.json: '{"team-a":{"agentIds":["agent_0123456789"],"environmentIds":["env_0123456789"],"vaultIds":["vlt_0123456789"]},"team-b":{"agentIds":["agent_abcdef","agent_fedcba"],"agentReferences":{"mcpServerHosts":["mcp.example.com"],"models":["claude-sonnet-5-5"]},"environmentIds":["env_abcdef"],"environmentRefs":[{"name":"shared","namespace":"platform"}],"ownEnvironmentRefs":true}}'
 kind: ConfigMap
 metadata:
   labels:
@@ -67,7 +77,7 @@ metadata:
     app.kubernetes.io/name: agent-kourier-cma
     app.kubernetes.io/part-of: agent-kourier
     app.kubernetes.io/version: dev
-    helm.sh/chart: agent-kourier-0.12.0
+    helm.sh/chart: agent-kourier-0.13.0
   name: agent-kourier-cma-allowlist
   namespace: agent-kourier
 ---
@@ -122,7 +132,7 @@ metadata:
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/name: agent-kourier
     app.kubernetes.io/version: dev
-    helm.sh/chart: agent-kourier-0.12.0
+    helm.sh/chart: agent-kourier-0.13.0
   name: agent-kourier-config
   namespace: agent-kourier
 ---
@@ -140,7 +150,7 @@ metadata:
     app.kubernetes.io/name: agent-kourier-cma
     app.kubernetes.io/part-of: agent-kourier
     app.kubernetes.io/version: dev
-    helm.sh/chart: agent-kourier-0.12.0
+    helm.sh/chart: agent-kourier-0.13.0
   name: claudemanagedagents.cma.agentkourier.dev
 spec:
   group: cma.agentkourier.dev
@@ -170,8 +180,9 @@ spec:
         description: |-
           ClaudeManagedAgent declares one Claude Managed Agents agent for the CMA add-on to serve as an A2A agent of its own,
           at /a2a/agents/<namespace>/<name>, to the callers whose token digests it lists. It names an agent made in the
-          workspace (agentId) or defines one (agent). The add-on serves it only when the operator's allowlist lets its
-          namespace use every ID it names, and writes the outcome to its status.
+          workspace (agentId), defines one (agent), or references one that Crossplane's provider-claude-managed-agents makes
+          (agentRef). The add-on serves it only when the operator's allowlist lets its namespace use every ID it names, and make
+          each reference, and writes the outcome to its status.
         properties:
           apiVersion:
             description: |-
@@ -193,14 +204,14 @@ spec:
           spec:
             description: |-
               ClaudeManagedAgentSpec is the desired state of a ClaudeManagedAgent: the Managed Agents agent each new session runs,
-              named or defined, the IDs each new session is created with, and who may call it. Set exactly one of agentId and
-              agent.
+              named or defined, the environment and vaults each new session is created with, and who may call it. Set exactly one
+              of agentId, agent and agentRef, and exactly one of environmentId and environmentRef.
             properties:
               agent:
                 description: |-
                   Agent defines the Managed Agents agent that each new session runs, in the structure of the Agents API's create
                   request with its names in camelCase. The add-on makes the agent in the workspace and keeps it as this field says.
-                  Set it or agentId, not both.
+                  Set exactly one of agentId, agent and agentRef.
                 properties:
                   description:
                     description: 'Description says what the agent does: at most 2048
@@ -430,10 +441,29 @@ spec:
               agentId:
                 description: |-
                   AgentID is the Managed Agents agent, made in the workspace, that each new session runs: agent_ and then letters
-                  and digits, at most 128 characters. Set it or agent, not both.
+                  and digits, at most 128 characters. Set exactly one of agentId, agent and agentRef.
                 maxLength: 128
                 pattern: ^agent_[A-Za-z0-9]+$
                 type: string
+              agentRef:
+                description: |-
+                  AgentRef names an Agent of managedagents.anthropic.m.agentkourier.dev in this resource's namespace. Each new
+                  session runs the agent whose ID is in the Agent's crossplane.io/external-name annotation, and follows it when it
+                  changes. The namespace must hold the ID: the add-on gives it to the first namespace in which an Agent that is Ready
+                  carries it, and to none while several carry it and it cannot tell which was the first. The operator's allowlist must
+                  allow the agent too: the add-on reads it in the workspace before it serves it, and every 5 minutes after. Set exactly
+                  one of agentId, agent and agentRef.
+                properties:
+                  name:
+                    description: |-
+                      Name is the object's name: at most 253 lower-case letters, digits, '-' or '.', starting and ending with a letter
+                      or digit.
+                    maxLength: 253
+                    pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                    type: string
+                required:
+                - name
+                type: object
               callerTokenDigests:
                 description: |-
                   CallerTokenDigests are the SHA-256 digests of the tokens that may call the agent, each sha256: and then 64
@@ -450,10 +480,62 @@ spec:
               environmentId:
                 description: |-
                   EnvironmentID is the Managed Agents environment that each new session runs in: env_ and then letters and digits,
-                  at most 128 characters.
+                  at most 128 characters. Set exactly one of environmentId and environmentRef.
                 maxLength: 128
                 pattern: ^env_[A-Za-z0-9]+$
                 type: string
+              environmentRef:
+                description: |-
+                  EnvironmentRef names an Environment of managedagents.anthropic.m.agentkourier.dev, in this resource's namespace or
+                  in another. The operator's allowlist must let this namespace reference it: its own Environments as a whole, and each
+                  of another namespace by name. Each new session runs in the environment whose ID is in the Environment's
+                  crossplane.io/external-name annotation, as agentRef has it. Set exactly one of environmentId and environmentRef.
+                properties:
+                  name:
+                    description: |-
+                      Name is the object's name: at most 253 lower-case letters, digits, '-' or '.', starting and ending with a letter
+                      or digit.
+                    maxLength: 253
+                    pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                    type: string
+                  namespace:
+                    description: |-
+                      Namespace is the object's namespace: at most 63 lower-case letters, digits or '-', starting and ending with a
+                      letter or digit. Left out, the ClaudeManagedAgent's own.
+                    maxLength: 63
+                    pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$
+                    type: string
+                required:
+                - name
+                type: object
+              turnLimits:
+                description: TurnLimits bound each turn of the agent's sessions, in
+                  spend and in time. Left out, a turn has neither bound.
+                properties:
+                  maxListCost:
+                    description: |-
+                      MaxListCost is the most one turn may spend, in US dollars at list price, as a decimal string with at most two
+                      decimal places: 0.01 to 1000. Each new session is created with a Managed Agents budget of that amount, and before
+                      each later turn the add-on sets the session's budget to what it has spent so far plus that amount. At the
+                      ceiling the session makes no more model requests, and the turn fails.
+                    maxLength: 7
+                    pattern: ^(0|[1-9][0-9]{0,3})(\.[0-9]{1,2})?$
+                    type: string
+                    x-kubernetes-validations:
+                    - message: must be between 0.01 and 1000
+                      rule: double(self) >= 0.01 && double(self) <= 1000.0
+                  timeout:
+                    description: |-
+                      Timeout is how long one turn may run, as a duration such as 60m: 1m to 24h. Past it the add-on interrupts the
+                      session and fails the turn with the code timeout. The session stays, and its next turn starts as usual.
+                    maxLength: 64
+                    pattern: ^([-+]?0|[-+]?([0-9]*\.?[0-9]*(ns|us|µs|μs|ms|s|m|h))+)$
+                    type: string
+                    x-kubernetes-validations:
+                    - message: must be between 1m and 24h
+                      rule: duration(self) >= duration('1m') && duration(self) <=
+                        duration('24h')
+                type: object
               vaultIds:
                 description: |-
                   VaultIDs are the vaults that each new session is created with, in order: each vlt_ and then letters and digits,
@@ -471,20 +553,23 @@ spec:
                   rule: self.all(v, self.exists_one(w, w == v))
             required:
             - callerTokenDigests
-            - environmentId
             type: object
             x-kubernetes-validations:
             - fieldPath: .agentId
-              message: set exactly one of agentId and agent
-              rule: has(self.agentId) != has(self.agent)
+              message: set exactly one of agentId, agent and agentRef
+              rule: '[has(self.agentId), has(self.agent), has(self.agentRef)].exists_one(x,
+                x)'
+            - fieldPath: .environmentId
+              message: set exactly one of environmentId and environmentRef
+              rule: has(self.environmentId) != has(self.environmentRef)
           status:
             description: Status is the observed state of the agent, written by the
               add-on through the status subresource.
             properties:
               agentId:
                 description: |-
-                  AgentID is the Managed Agents agent the resource is served on: spec.agentId, or the agent the add-on made for
-                  spec.agent.
+                  AgentID is the Managed Agents agent the resource is served on: spec.agentId, the agent the add-on made for
+                  spec.agent, or the one spec.agentRef resolves to.
                 type: string
               agentVersion:
                 description: AgentVersion is the version of the defined agent that
@@ -554,6 +639,11 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
+              environmentId:
+                description: |-
+                  EnvironmentID is the Managed Agents environment the resource is served in: spec.environmentId, or the one
+                  spec.environmentRef resolves to.
+                type: string
               url:
                 description: URL is the agent's A2A URL, for the url of an a2a AgentBackend,
                   set once the agent is accepted.
@@ -575,7 +665,7 @@ metadata:
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/name: agent-kourier
     app.kubernetes.io/version: dev
-    helm.sh/chart: agent-kourier-0.12.0
+    helm.sh/chart: agent-kourier-0.13.0
   name: agent-kourier
   namespace: agent-kourier
 spec:
@@ -589,7 +679,7 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: c2ace945c8b234d173618ccaf015389cc54c5b5d8f604238455a126cfed43d2f
+        checksum/config: 57e908b1995058fd3a67221bec35a34462f85708820926fa57afe02bdfc421d7
       labels:
         app.kubernetes.io/instance: agent-kourier
         app.kubernetes.io/name: agent-kourier
@@ -682,7 +772,7 @@ metadata:
     app.kubernetes.io/name: agent-kourier-cma
     app.kubernetes.io/part-of: agent-kourier
     app.kubernetes.io/version: dev
-    helm.sh/chart: agent-kourier-0.12.0
+    helm.sh/chart: agent-kourier-0.13.0
   name: agent-kourier-cma
   namespace: agent-kourier
 spec:
@@ -798,7 +888,7 @@ metadata:
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/name: agent-kourier
     app.kubernetes.io/version: dev
-    helm.sh/chart: agent-kourier-0.12.0
+    helm.sh/chart: agent-kourier-0.13.0
   name: agent-kourier
   namespace: agent-kourier
 spec:
@@ -872,7 +962,7 @@ metadata:
     app.kubernetes.io/name: agent-kourier-cma
     app.kubernetes.io/part-of: agent-kourier
     app.kubernetes.io/version: dev
-    helm.sh/chart: agent-kourier-0.12.0
+    helm.sh/chart: agent-kourier-0.13.0
   name: agent-kourier-cma
   namespace: agent-kourier
 spec:
@@ -948,7 +1038,7 @@ metadata:
     app.kubernetes.io/name: agent-kourier-cma
     app.kubernetes.io/part-of: agent-kourier
     app.kubernetes.io/version: dev
-    helm.sh/chart: agent-kourier-0.12.0
+    helm.sh/chart: agent-kourier-0.13.0
   name: agent-kourier-cma-data
   namespace: agent-kourier
 spec:
@@ -968,7 +1058,7 @@ metadata:
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/name: agent-kourier
     app.kubernetes.io/version: dev
-    helm.sh/chart: agent-kourier-0.12.0
+    helm.sh/chart: agent-kourier-0.13.0
   name: agent-kourier-data
   namespace: agent-kourier
 spec:
@@ -986,7 +1076,7 @@ metadata:
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/name: agent-kourier
     app.kubernetes.io/version: dev
-    helm.sh/chart: agent-kourier-0.12.0
+    helm.sh/chart: agent-kourier-0.13.0
   name: agent-kourier-secrets
   namespace: agent-kourier
 rules:
@@ -1006,7 +1096,7 @@ metadata:
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/name: agent-kourier
     app.kubernetes.io/version: dev
-    helm.sh/chart: agent-kourier-0.12.0
+    helm.sh/chart: agent-kourier-0.13.0
   name: agent-kourier-secrets
   namespace: agent-kourier
 roleRef:
@@ -1028,7 +1118,7 @@ metadata:
     app.kubernetes.io/name: agent-kourier-cma
     app.kubernetes.io/part-of: agent-kourier
     app.kubernetes.io/version: dev
-    helm.sh/chart: agent-kourier-0.12.0
+    helm.sh/chart: agent-kourier-0.13.0
   name: agent-kourier-cma
   namespace: agent-kourier
 spec:
@@ -1050,7 +1140,7 @@ metadata:
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/name: agent-kourier
     app.kubernetes.io/version: dev
-    helm.sh/chart: agent-kourier-0.12.0
+    helm.sh/chart: agent-kourier-0.13.0
   name: agent-kourier
   namespace: agent-kourier
 ---
@@ -1065,6 +1155,6 @@ metadata:
     app.kubernetes.io/name: agent-kourier-cma
     app.kubernetes.io/part-of: agent-kourier
     app.kubernetes.io/version: dev
-    helm.sh/chart: agent-kourier-0.12.0
+    helm.sh/chart: agent-kourier-0.13.0
   name: agent-kourier-cma
   namespace: agent-kourier

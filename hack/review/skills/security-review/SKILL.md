@@ -13,7 +13,7 @@ posts anything. You return one of three results to it:
 - **no findings**: you ran and nothing survived. Hand back the line `Security pass: ran on <areas>; no findings.` for the
   code review's summary, where `<areas>` names the surface paths you read (for example `internal/chat/webhook,
   charts/agent-kourier/templates`).
-- **findings**: hand back the findings and post nothing yet. The code review posts first; its step 8 then calls back
+- **findings**: hand back the findings and post nothing yet. The code review posts first; its step 9 then calls back
   to step 7 below, which posts the security review.
 
 While this skill runs, the code review posts no security finding of its own: the security review owns them.
@@ -53,8 +53,9 @@ files from `get_file_contents` with `ref` set to `<head_sha>` or `<base_sha>`, w
 
 ## 3. Read the change as an attacker
 
-Read the diff of the surface paths, `git diff "<since>...<head_sha>" -- <paths>` (without git, those files of `get_diff`), and for each changed function what calls
-it and what it calls, at the head. For each kind of path, ask:
+Read the diff of the surface paths, `git diff "<since>...<head_sha>" -- <paths>` (without git, those files of `get_diff`), and,
+at the head, the code an attack path through each change would cross: its callers, the guards on the way in, and what it
+calls. For each kind of path, ask:
 
 - **Inbound edges** (Slack events and Socket Mode, the Slack request signature, Microsoft Teams tokens, the webhook
   platform's HMAC, the chat listener, health and metrics endpoints): can a request skip, weaken or outrun the check, or
@@ -112,7 +113,7 @@ Skip a finding that one of your threads with the security marker, open or resolv
 At most **5** inline findings: rank by impact, then certainty, and keep the top 5.
 
 With nothing left, return **no findings** and its line. Otherwise return **findings**; when the code-review skill's
-step 8 calls back, after its review has been submitted:
+step 9 calls back, after its review has been submitted:
 
 1. `pull_request_review_write` with `method: create`, `commitID: <head_sha>` and no `event`.
 2. `add_comment_to_pending_review` once per finding, on a line the change adds: `path`, `line`, `side: RIGHT`,

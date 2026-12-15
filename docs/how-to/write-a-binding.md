@@ -17,6 +17,10 @@ agent to your channel, through the backend the platform team runs and a Slack co
 
 ## Write it
 
+To write it in a page on your computer, with the broker's checks after each change, see
+[Author in the browser](author-in-the-browser.md) (experimental). The page checks the Binding against the ChatConnection
+and AgentBackend in the same directory, so put copies of the platform's two there.
+
 ```yaml
 apiVersion: agentkourier.dev/v1alpha1
 kind: Binding
