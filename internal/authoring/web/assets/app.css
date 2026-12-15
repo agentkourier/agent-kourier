@@ -285,14 +285,66 @@ a {
   color: var(--text);
   cursor: pointer;
 }
+/* The status line says the result of each check to a screen reader: the header says it to the eye. It is hidden from the eye only,
+   never with display or visibility, which would end what it announces. */
 .status {
-  padding: 6px 20px;
-  font-size: 12.5px;
-  color: var(--muted);
-  border-bottom: 1px solid var(--rule);
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
 }
-.status:empty {
+/* The mark of the last save says how many files it wrote, and opens on their names, under it. */
+.saved {
+  position: relative;
+}
+.saved > summary {
+  min-height: 28px;
+  cursor: pointer;
+  list-style: none;
+}
+.saved > summary::-webkit-details-marker {
   display: none;
+}
+.saved > summary::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  margin: 0 2px 2px 2px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+.saved[open] > summary::after {
+  margin-bottom: -2px;
+  transform: rotate(-135deg);
+}
+/* The names open under the mark, from its left edge on a narrow window, where the state starts its row, and from its right edge on a
+   wider one, where the state ends it. */
+.saved-names {
+  position: absolute;
+  left: 0;
+  top: calc(100% + 4px);
+  z-index: 6;
+  width: max-content;
+  max-width: min(32rem, calc(100vw - 40px));
+  padding: 8px 10px;
+  background: var(--surface);
+  border: 1px solid var(--rule-strong);
+  border-radius: 4px;
+  font-family: var(--mono);
+  font-size: 12px;
+  overflow-wrap: break-word;
+}
+@media (min-width: 720px) {
+  .saved-names {
+    left: auto;
+    right: 0;
+  }
 }
 .alert,
 .alert-box {
@@ -396,7 +448,7 @@ a {
   align-self: flex-start;
 }
 /* A link button that starts a line has its text on the line's edge: its padding hangs out to the left. */
-.shown > .link-button,
+.shown-event > .link-button,
 .events-body > .link-button,
 .own > .link-button,
 .start-again .link-button {
@@ -470,6 +522,17 @@ a {
   min-width: 0;
   overflow-wrap: break-word;
 }
+.recipes-short {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr));
+  gap: 8px;
+}
+.recipes-short .recipe {
+  padding: 8px 12px;
+}
+/* The recipes without example events are a part of "From a recipe": set apart from the cards above, by less than a section. */
+.start > .recipes-short-title {
+  margin-top: 8px;
+}
 .recipe-events {
   display: flex;
   flex-direction: column;
@@ -485,24 +548,34 @@ a {
   display: inline-flex;
 }
 
-/* The objects row. */
+/* The objects row: one row of tab-like buttons, 40px high, that wraps, with "Add an object" at its end. */
 .objects-wrap {
   background: var(--pane);
   border-bottom: 1px solid var(--rule);
 }
 .objects {
-  padding: 12px 20px;
+  padding: 8px 20px;
   display: flex;
-  flex-direction: column;
-  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
 }
 .object-list {
   list-style: none;
   margin: 0;
   padding: 0;
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
+  min-width: 0;
+}
+.object-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
 }
 .object,
 .event,
@@ -510,14 +583,29 @@ a {
   color: inherit;
   font-weight: 400;
 }
-.object,
+.object {
+  max-width: 100%;
+  min-height: 40px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px 4px 10px;
+  text-align: left;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  background: var(--surface);
+  cursor: pointer;
+}
+.object-add .button {
+  min-height: 40px;
+}
+/* An event: its name, with its state beside it only when the whole name fits, else under it; then its summary. */
 .event {
   width: 100%;
   min-height: 44px;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
+  flex-direction: column;
+  gap: 4px;
   padding: 8px 10px;
   text-align: left;
   border: 1px solid var(--rule);
@@ -535,20 +623,16 @@ a {
 .recipe:hover {
   border-color: var(--primary);
 }
-.object-text,
-.event-text {
-  flex: 1 1 auto;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
 .object-kind,
 .object-sub,
 .event-summary {
   font-size: 12px;
   color: var(--muted);
   overflow-wrap: break-word;
+}
+.object-kind,
+.object-sub {
+  min-width: 0;
 }
 .object-name,
 .event-name {
@@ -557,23 +641,12 @@ a {
   font-weight: 600;
   overflow-wrap: break-word;
 }
-/* A card's kind and state share its first row; its name has a row of its own. */
-.object {
-  align-items: flex-start;
+.object-name {
+  min-width: 0;
 }
-.object-top {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 4px 8px;
-}
-/* An event: its name, with its state beside it only when the whole name fits, else under it; then its summary. */
-.event {
-  flex-direction: column;
-  align-items: stretch;
-  justify-content: flex-start;
-  gap: 4px;
+.object-ok {
+  display: inline-flex;
+  color: var(--ok);
 }
 .event-head {
   display: flex;
@@ -591,19 +664,10 @@ a {
   white-space: normal;
 }
 
-/* Adding an object: the control under the objects, its form, and "Add a Binding" under an object no Binding uses. */
-/* Each object of a row of the grid is as tall as the row, its card filling what "Add a Binding" under it leaves, so that the links
-   of a row are on one line. */
-.object-item {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.object-item > .object {
-  flex: 1 1 auto;
-}
+/* Adding an object: the control at the end of the objects row, its form under the row, and "Add a Binding" beside an object no
+   Binding uses. */
 .object-item > .link-button {
-  align-self: flex-start;
+  align-self: center;
 }
 .start-again {
   padding: 0 20px 8px;
@@ -612,16 +676,10 @@ a {
   opacity: 0.6;
   cursor: default;
 }
-.add {
-  padding: 0 20px 12px;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 8px;
-}
 .add-form {
-  width: 100%;
+  width: calc(100% - 40px);
   max-width: 640px;
+  margin: 0 20px 12px;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -726,11 +784,21 @@ a {
   flex-direction: column;
   gap: 6px;
 }
+/* The heading's line: what is open, its file and where it runs, wrapping in their own box, and the switch of a Binding's view at the
+   line's end. */
 .editor-head {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: flex-start;
   gap: 8px 12px;
+}
+.editor-name {
+  flex: 1 1 16rem;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
 }
 .editor-head h1 {
   min-width: 0;
@@ -746,16 +814,33 @@ a {
   gap: 6px;
   color: var(--muted);
 }
+.editor-line {
+  flex: 1 0 100%;
+  min-width: 0;
+  min-height: 24px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+.editor-where {
+  min-width: 0;
+  font-size: 13px;
+  color: var(--muted);
+  overflow-wrap: break-word;
+}
+/* The switch between the form and the YAML view ends the heading's line. */
+.head-switch {
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+.head-switch:empty {
+  display: none;
+}
 .problems {
   display: flex;
   flex-direction: column;
   gap: 6px;
-}
-.problems-none {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 13px;
 }
 .problem-list,
 .event-list,
@@ -990,12 +1075,13 @@ button.problem {
   padding: 10px 12px;
   font-size: 13px;
 }
+/* No verdict: the problem itself is said at the editor; here, on the dim ground, that no event runs and the way to it. */
 .no-verdict {
   display: flex;
   flex-direction: column;
   gap: 8px;
   border-left: 4px solid var(--signal);
-  background: var(--bad-bg);
+  background: var(--dim-bg);
   padding: 12px;
   font-size: 13px;
 }
@@ -1064,12 +1150,54 @@ button.problem {
   overflow-wrap: anywhere;
 }
 
-/* A report. */
+/* The first turn is capped, and scrolls: the report under it, and the events after it, stay in sight. */
+.block.turn {
+  max-height: 8rem;
+}
+.shown-event {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* A report: the result and its cause first, then what was read from the input behind a disclosure, the event, and in small muted
+   text what was not checked. */
 .report {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
   font-size: 13px;
+}
+.fold-h {
+  font-size: inherit;
+  font-weight: inherit;
+}
+.fold {
+  margin-left: -8px;
+}
+/* The disclosure's arrow, as a trigger's: pointing right when closed and down when open. */
+.fold::before {
+  content: "";
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  margin: 0 4px 0 2px;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: rotate(-45deg);
+}
+.fold[aria-expanded="true"]::before {
+  transform: rotate(45deg);
+}
+.report-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.report-foot .notes {
+  gap: 2px;
 }
 .part {
   display: flex;
@@ -1357,7 +1485,7 @@ html:has(.save-panel:not([hidden])) {
 }
 .switch-button:disabled {
   cursor: not-allowed;
-  text-decoration: line-through;
+  opacity: 0.6;
 }
 .form-note {
   display: flex;
@@ -1442,6 +1570,20 @@ html:has(.save-panel:not([hidden])) {
 .field-note {
   font-size: 12px;
 }
+/* The form's heading of its triggers, with how they are tried beside it. */
+.form-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.form-heading-note {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted);
+}
 /* A caption is a sentence, and may name a field as the template reads it (.Fields.<name>): it keeps its case. */
 .form-caption {
   margin: 0 0 4px;
@@ -1523,10 +1665,13 @@ html:has(.save-panel:not([hidden])) {
   font-size: 12px;
   font-weight: 600;
 }
-/* Under the event's value, the mark of a miss has a line of its own at every width. */
+/* Under the event's value, the mark of a miss has a line of its own at every width. It is short enough to be one line in the
+   column of the event's value, a fifth of the table, from a window 1200px wide; in a narrower form it wraps rather than run into
+   the next column. The columns are the header's, so it moves none. */
 .rule-value .miss-mark {
   display: flex;
   width: fit-content;
+  padding: 2px 4px;
 }
 /* A row that adds an entry is one line, its pattern the widest field, and wraps in a narrow form. */
 .add-row {

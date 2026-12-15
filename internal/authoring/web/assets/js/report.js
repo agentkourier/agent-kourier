@@ -1,7 +1,9 @@
 // A report of the engine (agent-kourier try's try/v1 report) drawn in the parts try's text gives: the input's problems, what the
 // connection decoded or the message the Slack adapter hands on, what each trigger did, the fields and the thread, the first turn or
 // why there is none, the outcome, and the expect. Every value is the report's: the page words it and decides nothing. The words follow
-// agent-kourier try's text report (cmd/agent-kourier/try_report.go), and a test holds the page to the codes that report words.
+// agent-kourier try's text report (cmd/agent-kourier/try_report.go), and a test holds the page to the codes that report words. The
+// order is the page's own: the result and its cause first, and what explains them folded, so that after a change the cause and the
+// other events are in sight.
 
 // The characters besides ASCII letters and digits that a value may hold, as try names them when one is refused: an id field and .Key;
 // .State, .Channel and a .Fields value of a message; and .Link.
@@ -51,55 +53,130 @@ function orDash(s) {
   return s === '' ? '-' : s;
 }
 
-// render draws report r. With decodeOnly, only the input's problems and the decode are drawn, as a ChatConnection shows them. With
-// showMiss, each place a trigger turned the input away is a button that calls showMiss(miss): the Binding's form opens there.
-export function render(r, decodeOnly, showMiss) {
-  const out = el('div', { className: 'report' });
-  if (r.problems.length > 0) {
-    out.appendChild(part('Problems with the request: it did not run',
-      el('ul', { className: 'plain-list' }, r.problems.map((p) => el('li', {},
-        el('span', { className: 'muted', text: p.part + (p.path ? ' ' + p.path : '') + ': ' }), p.message)))));
-  }
-  if (!decodeOnly && r.notes.length > 0) {
-    out.appendChild(el('ul', { className: 'notes' }, r.notes.map((n) => el('li', { text: n }))));
-  }
-  if (r.message !== null && !decodeOnly) {
-    out.appendChild(message(r.message));
-  }
-  if (r.decode !== null) {
-    out.appendChild(decode(r.decode));
-  }
-  if (decodeOnly || r.outcome === null) {
-    return out;
-  }
-  if (r.verdict !== null) {
-    out.appendChild(verdict(r, showMiss));
-  }
-  out.appendChild(turn(r));
-  out.appendChild(el('p', { className: 'outcome' }, 'Outcome: ', mono(outcomeText(r.outcome))));
-  if (r.expect !== null) {
-    out.appendChild(expect(r.expect));
-  }
-  return out;
+// render draws report r. opts holds:
+//   decodeOnly  only the input's problems and the decode, open, as a ChatConnection shows them;
+//   showMiss    with it, each place a trigger turned the input away is a button that calls showMiss(miss): the Binding's form opens there;
+//   event       the nodes that show the event itself, drawn after what was read from it;
+//   fold        the page's state of the report's folds, which every draw makes anew: isOpen(name), toggle(name), and key(name), the
+//               data-key of the fold's button;
+//   key         key(part) is the data-key of a part that takes the focus, the first turn's box, by which the page finds it again.
+// The parts come in this order: the problems with the input, the result, the cause, the turn, what was read from the input (folded
+// unless it is the answer), the event, and what was not checked or evaluated.
+export function render(r, opts) {
+  return el('div', { className: 'report' },
+    problemsPart(r),
+    result(r, opts),
+    cause(r, opts),
+    turn(r, opts),
+    folded(r, opts),
+    opts.event,
+    foot(r, opts));
 }
 
-function message(m) {
+// problemsPart is the problems with the request, which stopped it: then they are the result.
+function problemsPart(r) {
+  if (r.problems.length === 0) {
+    return null;
+  }
+  return part('Problems with the request: it did not run',
+    el('ul', { className: 'plain-list' }, r.problems.map((p) => el('li', {},
+      el('span', { className: 'muted', text: p.part + (p.path ? ' ' + p.path : '') + ': ' }), p.message))));
+}
+
+// ran says whether the report has a result of the Binding's to draw: an outcome, on a Binding's event.
+function ran(r, opts) {
+  return !opts.decodeOnly && r.outcome !== null;
+}
+
+// result is the expectation and how it came out, and the outcome when nothing else in the report says it: no expectation, or one that
+// failed on a trigger or a field (its words do not name the outcome).
+function result(r, opts) {
+  if (!ran(r, opts)) {
+    return null;
+  }
+  const e = r.expect;
+  const saysOutcome = e !== null && (e.held || e.want.outcome !== r.outcome.word);
+  return [e === null ? null : expect(e),
+    saysOutcome ? null : el('p', { className: 'outcome' }, 'Outcome: ', mono(outcomeText(r.outcome)))];
+}
+
+// decodeIsTheAnswer says whether what the connection read is the answer, and so is drawn open where the cause goes: for a
+// ChatConnection, and for an event that no trigger saw, which the connection dropped or which is of another channel.
+function decodeIsTheAnswer(r, opts) {
+  return opts.decodeOnly || r.verdict === null;
+}
+
+// cause is what each trigger did; or, for an event that no trigger saw, the decode or the message, open.
+function cause(r, opts) {
+  if (decodeIsTheAnswer(r, opts)) {
+    return [r.message !== null && !opts.decodeOnly ? message(r.message, null) : null, r.decode !== null ? decode(r.decode, null) : null];
+  }
+  if (!ran(r, opts)) {
+    return null;
+  }
+  return verdict(r, opts.showMiss);
+}
+
+// folded is the decode or the message, behind a disclosure, when the cause above says the answer.
+function folded(r, opts) {
+  if (decodeIsTheAnswer(r, opts)) {
+    return null;
+  }
+  // A message the Slack adapter drops is the answer too: no trigger saw it.
+  const dropped = r.verdict.reason === 'dropped';
+  return [r.message !== null ? message(r.message, dropped ? null : opts.fold) : null, r.decode !== null ? decode(r.decode, opts.fold) : null];
+}
+
+// foot is what the report says was not checked (its notes) or not evaluated, last and muted.
+function foot(r, opts) {
+  const notes = opts.decodeOnly ? [] : r.notes;
+  const notEvaluated = ran(r, opts) && r.verdict !== null && r.verdict.notEvaluated !== null ? r.verdict.notEvaluated : [];
+  if (notes.length === 0 && notEvaluated.length === 0) {
+    return null;
+  }
+  return el('div', { className: 'report-foot' },
+    notes.length > 0 ? el('ul', { className: 'notes' }, notes.map((n) => el('li', { text: n }))) : null,
+    notEvaluated.length > 0 ? el('p', { text: 'Not evaluated here: ' + notEvaluated.join(', ') + '.' }) : null);
+}
+
+// foldPart is a part behind a disclosure: a heading that is a button, which shows or hides the part's body. fold is the page's state,
+// by name; with no fold the part is drawn open, under title.
+function foldPart(name, title, label, fold, children) {
+  if (fold === null) {
+    return part(title, children);
+  }
+  const open = fold.isOpen(name);
+  const id = 'report-' + name;
+  return el('section', { className: 'part' },
+    el('h3', { className: 'fold-h' }, el('button', {
+      type: 'button', className: 'link-button fold',
+      attrs: { 'aria-expanded': open ? 'true' : 'false', 'aria-controls': open ? id : false, 'data-key': fold.key(name) },
+      on: { click: () => fold.toggle(name) },
+    }, label)),
+    open ? el('div', { id, className: 'part fold-body' }, children) : null);
+}
+
+// message is the message as the Slack adapter hands it on, behind a disclosure unless fold is null.
+function message(m, fold) {
   const items = [['sender', orDash(m.sender)]];
   for (const [label, value] of [['title', m.title], ['link', m.link], ['fallback', m.fallback], ['footer', m.footer], ['body', m.body], ['text', m.text]]) {
     if (value !== '') {
       items.push([label, value]);
     }
   }
+  const count = items.length; // the message's own fields: not the notes on its thread and on what is not read
   if (m.inThread) {
     items.push(['thread', el('span', { text: 'a reply in a thread' })]);
   }
   if (m.unread !== null && m.unread.length > 0) {
     items.push(['unread', el('span', { text: m.unread.join(', ') + ': the Slack adapter does not read these, so no trigger sees them' })]);
   }
-  return part('Message, as the Slack adapter hands it on', rows(items));
+  return foldPart('message', 'Message, as the Slack adapter hands it on',
+    'Message, as the Slack adapter hands it on (' + plural(count, 'field', 'fields') + ')', fold, rows(items));
 }
 
-function decode(d) {
+// decode is what the connection read from the event, behind a disclosure unless fold is null.
+function decode(d, fold) {
   let head;
   switch (d.outcome) {
     case 'accepted':
@@ -138,7 +215,8 @@ function decode(d) {
         el('td', { className: 'field-from', attrs: { 'data-label': 'Read from' } }, mono(fieldFrom(f))),
         el('td', { className: 'field-value', attrs: { 'data-label': 'Value' } }, fieldValue(f))))))));
   }
-  return part('Decode: what the connection read from the event', children);
+  const fields = d.fields === null ? '' : ' (' + plural(d.fields.length, 'field', 'fields') + ')';
+  return foldPart('decode', 'Decode: what the connection read from the event', 'What the connection read' + fields, fold, children);
 }
 
 function droppedOn(d) {
@@ -238,9 +316,6 @@ function verdict(r, showMiss) {
         : el('span', { text: 'empty: the workspace URL is not known here' })]);
     }
     children.push(rows(items));
-    if (v.notEvaluated !== null) {
-      children.push(el('p', { className: 'muted', text: 'Not evaluated here: ' + v.notEvaluated.join(', ') + '.' }));
-    }
   }
   return part('Triggers (' + v.triggerCount + '), first match wins', children);
 }
@@ -292,13 +367,17 @@ function thread(t) {
   return el('span', {}, 'by message ', mono(t.value), ' (the message opens a thread of its own)');
 }
 
-function turn(r) {
+// turn is the first turn, as the agent would get it, or why there is none.
+function turn(r, opts) {
+  if (!ran(r, opts)) {
+    return null;
+  }
   const v = r.verdict;
   if (r.outcome.word === 'matched' && r.firstTurn !== null) {
     const t = r.firstTurn;
     return part('First turn, as the agent would get it',
       t.truncated ? el('p', { className: 'muted', text: 'The template\'s output was cut at 4000 UTF-16 units, as it is live.' }) : null,
-      el('pre', { className: 'block turn', tabIndex: 0, attrs: { role: 'region', 'aria-label': 'First turn' } }, t.text));
+      el('pre', { className: 'block turn', tabIndex: 0, attrs: { role: 'region', 'aria-label': 'First turn', 'data-key': opts.key('turn') } }, t.text));
   }
   let why = 'The input starts no turn: the agent is not called.';
   if (v !== null && v.thread !== null && v.thread.closes) {

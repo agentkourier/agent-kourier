@@ -2,7 +2,7 @@
 // the report of the one shown, in try's parts, and the event itself on request; an event of the person's own; and the notes on what
 // the preview does not cover. While the set does not load there is no verdict, and the pane says where the problem is.
 
-import { code, el, fill, setAttr, setText, soft, textKeepingTabs } from './dom.js';
+import { el, fill, setAttr, setText, soft, textKeepingTabs } from './dom.js';
 import { icon } from './icons.js';
 import { pill } from './objects.js';
 import { eventStatus, render as renderReport } from './report.js';
@@ -13,6 +13,16 @@ const ownKinds = [
   { kind: 'case', label: 'A message case (YAML), as agent-kourier try --input takes one', platform: 'slack' },
   { kind: 'slackJSON', label: 'A Slack message\'s JSON, as Slack\'s API returns it', platform: 'slack' },
 ];
+
+// foldKey is the key of the fold called fold of the report of the event called name: a fold the person opened belongs to its event.
+export function foldKey(name, fold) {
+  return fold + '\n' + name;
+}
+
+// foldButtonKey is the data-key of the button that opens and closes that fold, by which the focus finds it again after a draw.
+export function foldButtonKey(name, fold) {
+  return fold === 'event' ? 'toggle-body' : 'fold:' + fold + ':' + name;
+}
 
 // shownEvent is the event whose report the pane shows: the one chosen, else the first that ran.
 export function shownEvent(open, chosen) {
@@ -40,10 +50,11 @@ export function parseHeaders(text) {
 // create makes the events pane. Its own-event form is made once and kept across draws, as the YAML view is, so that what is typed
 // in it keeps its undo history and its scroll, and a standing error in it is announced once; the rest is drawn anew from each State.
 // act holds what to call on the person's acts:
-//   choose(name), toggleBody(name), toggleOthers(), showProblem(problem), showMiss(name, miss), toggleOwn(), ownKind(kind),
+//   choose(name), toggleFold(name, fold), toggleOthers(), showProblem(problem), showMiss(name, miss), toggleOwn(), ownKind(kind),
 //   sendOwn(kind, headers, body)
 // and draw(st, open, ui) draws the pane for open, the open object of st, or says the page is waiting when open is null. ui holds
-// the page's choices: chosen, closed, othersOpen, waiting, bodyOpen, own: {open, kind, error}.
+// the page's choices: chosen, closed, othersOpen, waiting, folds, own: {open, kind, error}. folds holds the folds of a report the
+// person opened, each by foldKey: the event itself ('event'), and what was read from it ('decode', 'message').
 //
 // Each event is a disclosure: its report is drawn right under it, so that choosing one shows its report where the person is looking,
 // and the report is the next thing after the entry for a keyboard. The events with an expectation for this Binding come first,
@@ -86,11 +97,12 @@ function body(st, open, ui, act) {
   }
 
   if (st.blocked) {
+    // The problem itself is said once, in full, at the editor, where its line is marked: here, only that there is no verdict, and the
+    // way to the problem.
     const first = st.problems[0];
     out.push(el('div', { className: 'no-verdict', attrs: { role: 'group', 'aria-label': 'No verdict' } },
       el('p', { className: 'no-verdict-head' }, icon('alert-circle-outline', 18), 'No verdict'),
       el('p', { text: 'The files do not load, so no event runs until ' + (st.problems.length === 1 ? 'the problem is' : 'the problems are') + ' fixed.' }),
-      first ? el('p', {}, code(place(first)), ' ', first.message) : null,
       first && first.file ? el('button', {
         type: 'button', className: 'button bad', text: 'Show the problem',
         attrs: { 'data-key': 'show-problem' }, on: { click: () => act.showProblem(first) },
@@ -169,32 +181,41 @@ export function place(p) {
   return at.length > 0 ? at.join(' ') : p.part;
 }
 
+// shownPart is the report of e, the event shown, under its entry: the report's parts, with the event itself after what was read from
+// it; or, before e has a report, that it is running.
 function shownPart(e, decodeOnly, ui, act) {
-  const wrap = el('section', {
-    id: 'event-report',
-    className: 'shown',
-    attrs: { 'aria-label': 'Report of ' + (e.source === 'own' ? 'your event' : e.name) },
-  });
+  const isOpen = (fold) => ui.folds.has(foldKey(e.name, fold));
+  const bodyOpen = isOpen('event');
   const toggle = el('button', {
     type: 'button',
     className: 'link-button',
-    attrs: { 'aria-expanded': ui.bodyOpen ? 'true' : 'false', 'data-key': 'toggle-body' },
-    on: { click: () => act.toggleBody(e.name) },
-  }, icon(ui.bodyOpen ? 'eye-off-outline' : 'eye-outline', 18), ui.bodyOpen ? 'Hide the event' : 'Show the event');
-  wrap.appendChild(toggle);
-  if (ui.bodyOpen && e.input !== null) {
+    attrs: { 'aria-expanded': bodyOpen ? 'true' : 'false', 'data-key': foldButtonKey(e.name, 'event') },
+    on: { click: () => act.toggleFold(e.name, 'event') },
+  }, icon(bodyOpen ? 'eye-off-outline' : 'eye-outline', 18), bodyOpen ? 'Hide the event' : 'Show the event');
+  let body = null;
+  if (bodyOpen && e.input !== null) {
     const headers = e.input.headers.map((h) => h.name + ': ' + h.value).join('\n');
-    wrap.appendChild(el('pre', { className: 'block', tabIndex: 0, attrs: { role: 'region', 'aria-label': 'The event' } },
-      textKeepingTabs(headers === '' ? e.input.body : headers + '\n\n' + e.input.body)));
-  } else if (ui.bodyOpen) {
-    wrap.appendChild(el('p', { className: 'muted', text: 'Loading the event…' }));
+    body = el('pre', { className: 'block', tabIndex: 0, attrs: { role: 'region', 'aria-label': 'The event', 'data-key': 'event-text:' + e.name } },
+      textKeepingTabs(headers === '' ? e.input.body : headers + '\n\n' + e.input.body));
+  } else if (bodyOpen) {
+    body = el('p', { className: 'muted', text: 'Loading the event…' });
   }
-  if (e.report !== null) {
-    wrap.appendChild(renderReport(e.report, decodeOnly, decodeOnly ? null : (m) => act.showMiss(e.name, m)));
-  } else if (!e.ran) {
-    wrap.appendChild(el('p', { className: 'muted', text: ui.waiting ? 'Running it…' : 'Not run in this check.' }));
-  }
-  return wrap;
+  const event = el('div', { className: 'shown-event' }, toggle, body);
+  const fold = {
+    isOpen,
+    toggle: (name) => act.toggleFold(e.name, name),
+    key: (name) => foldButtonKey(e.name, name),
+  };
+  return el('section', {
+    id: 'event-report',
+    className: 'shown',
+    attrs: { 'aria-label': 'Report of ' + (e.source === 'own' ? 'your event' : e.name) },
+  },
+  e.report !== null
+    ? renderReport(e.report, {
+      decodeOnly, showMiss: decodeOnly ? null : (m) => act.showMiss(e.name, m), event, fold, key: (part) => 'report:' + part + ':' + e.name,
+    })
+    : [e.ran ? null : el('p', { className: 'muted', text: ui.waiting ? 'Running it…' : 'Not run in this check.' }), event]);
 }
 
 // ownForm makes the form for an event of the person's own, once: update shows it for the open object and the page's choices.

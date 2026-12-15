@@ -42,8 +42,8 @@ export function besideOf(st, o, act) {
   }, 'Add a Binding');
 }
 
-// create makes the Add control and its form, once, so that what is typed in the form stays across draws. act holds what to call on
-// the person's acts:
+// create makes the Add control and its form, once, so that what is typed in the form stays across draws: toggle ends the objects
+// row, and form goes under it. act holds what to call on the person's acts:
 //   toggle(open)              open or close the form
 //   choose(key)               the offer chosen, by its key
 //   input(key, name, value)   a value of the offer key's input name, typed or chosen
@@ -127,7 +127,8 @@ export function create(act) {
   };
 
   return {
-    element: el('div', { className: 'add' }, toggle, form),
+    toggle,
+    form,
     update(st, ui) {
       offers = st.add || [];
       setAttr(toggle, 'aria-expanded', ui.open ? 'true' : 'false');

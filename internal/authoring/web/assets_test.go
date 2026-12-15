@@ -972,3 +972,85 @@ func TestColourClassesComeLast(t *testing.T) {
 		}
 	}
 }
+
+// cssRules are the rules of a style sheet, comments taken out, each as its selector (spaces folded) and its declarations; the rules
+// inside an at-rule are read as rules of their own.
+func cssRules(css string) [][2]string {
+	css = regexp.MustCompile(`(?s)/\*.*?\*/`).ReplaceAllString(css, "")
+	var out [][2]string
+	for _, m := range regexp.MustCompile(`([^{}]+)\{([^{}]*)\}`).FindAllStringSubmatch(css, -1) {
+		out = append(out, [2]string{strings.Join(strings.Fields(m[1]), " "), m[2]})
+	}
+	return out
+}
+
+// The status line says the result of every check to a screen reader, and only to one: the header says it to the eye. So it is
+// visually hidden and never hidden: display none, visibility hidden or the hidden attribute would take it out of what is read, and
+// end the announcement. The alert beside it is a part the scripts show and hide, and stays as it was.
+func TestStatusLineIsHiddenOnlyFromTheEye(t *testing.T) {
+	files := embedded(t)
+	html, css, main := string(files["index.html"]), string(files["app.css"]), string(files["js/main.js"])
+	if !strings.Contains(html, `<p id="status" class="status" role="status" aria-live="polite"></p>`) {
+		t.Error(`index.html: the status line is not <p id="status" class="status" role="status" aria-live="polite"></p>`)
+	}
+	if !strings.Contains(html, `<p id="alert" class="alert" role="alert" hidden></p>`) {
+		t.Error(`index.html: the alert is not <p id="alert" class="alert" role="alert" hidden></p>`)
+	}
+	found := false
+	for _, r := range cssRules(css) {
+		if !regexp.MustCompile(`(^|[\s,>+~])(\.status|#status)\b`).MatchString(r[0]) {
+			continue
+		}
+		if regexp.MustCompile(`display:\s*none|visibility:\s*hidden|content-visibility:\s*hidden`).MatchString(r[1]) {
+			t.Errorf("app.css: %s takes the status line out of what a screen reader reads: %q", r[0], strings.TrimSpace(r[1]))
+		}
+		if r[0] == ".status" {
+			found = true
+			for _, want := range []string{"position: absolute;", "width: 1px;", "height: 1px;", "overflow: hidden;", "clip-path: inset(50%);"} {
+				if !strings.Contains(r[1], want) {
+					t.Errorf("app.css: .status does not hold %q: the status line is not visually hidden", want)
+				}
+			}
+		}
+	}
+	if !found {
+		t.Error("app.css has no rule .status")
+	}
+	if m := regexp.MustCompile(`statusLine\.(hidden|style)\b|statusLine\.setAttribute\(`).FindString(main); m != "" {
+		t.Errorf("js/main.js hides or styles the status line: %q", m)
+	}
+}
+
+// The page reads in the order it is drawn: no rule of the style sheet reorders what the markup says, so that the keyboard and a
+// screen reader meet the report's parts, and every other part, in the order the eye does.
+func TestStyleReordersNothing(t *testing.T) {
+	for _, r := range cssRules(string(embedded(t)["app.css"])) {
+		if m := regexp.MustCompile(`(^|[\s;])order:|flex-direction:\s*(row|column)-reverse|flex-flow:[^;]*-reverse|grid-auto-flow:[^;]*dense`).FindString(r[1]); m != "" {
+			t.Errorf("app.css: %s reorders what it holds (%q): change the order of the markup", r[0], strings.TrimSpace(m))
+		}
+	}
+}
+
+// A report of a Binding's event leads with its result and its cause, and folds what explains them: the problems with the input, the
+// expectation (or the outcome, when no expectation says it), the triggers, the turn, the message or the decode, the event itself, and
+// last what was not checked or evaluated. js/report.js render draws them in that order, as parts of one list.
+func TestReportLeadsWithTheResult(t *testing.T) {
+	report := string(embedded(t)["js/report.js"])
+	fn := regexp.MustCompile(`(?s)\nexport function render\(r, opts\) \{\n(.*?)\n\}\n`).FindStringSubmatch(report)
+	if fn == nil {
+		t.Fatal("js/report.js has no function render(r, opts)")
+	}
+	order := []string{"problemsPart(r)", "result(r, opts)", "cause(r, opts)", "turn(r, opts)", "folded(r, opts)", "opts.event", "foot(r, opts)"}
+	at := -1
+	for _, part := range order {
+		i := strings.Index(fn[1], part)
+		if i < 0 {
+			t.Errorf("js/report.js render does not draw %s", part)
+			continue
+		}
+		if i < at {
+			t.Errorf("js/report.js render draws %s before a part it comes after; want the order %q", part, order)
+		}
+		at = i
+	}
+}
