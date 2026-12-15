@@ -883,28 +883,46 @@ func contrast(x, y colour) float64 {
 }
 
 // Every pair of colours the page draws is checked in both themes, from the style sheet's tokens, so that a token changed later fails
-// here and not only in a browser: text is 4.5:1 on each ground it is drawn on, and a control's border 3:1 against the fill it is drawn
-// over and the ground around it. The pairs are those a browser reads from the page in each of its states, in both themes, and those
-// a hover draws. The work's ground is the tinted pane, and what a person works on is a white sheet on it: the primary is text on a
-// sheet, on the ground or on the hover ground, never on the pane, which it is 4.25:1 on in the light theme.
+// here and not only in a browser: text is 4.5:1 on each ground it is drawn on, and a control's border and an icon that says something
+// 3:1 against the fill it is drawn over and the ground around it. The pairs are those a browser reads from the page in each of its
+// states, in both themes, and those a hover draws. The work's ground is the tinted pane, and what a person works on is a white sheet on
+// it: the primary is text on a sheet, on the ground or on the hover ground, never on the pane, which it is 4.25:1 on in the light
+// theme.
+//
+// The header and the start screen's panel are navy in both themes, and draw the dark theme's tokens in both (color-scheme: dark on
+// them): there the light theme is checked with the dark theme's colours, which the test reads only once it has found that the sheet
+// sets them so.
 func TestStyleContrast(t *testing.T) {
-	tokens := colourTokens(t, string(embedded(t)["app.css"]))
+	css := string(embedded(t)["app.css"])
+	tokens := colourTokens(t, css)
+	navy := []string{".top", ".start-hero"}
+	for _, r := range cssRules(css) {
+		if i := slices.Index(navy, r[0]); i >= 0 && strings.Contains(r[1], "color-scheme: dark;") && strings.Contains(r[1], "background: var(--stage);") {
+			navy = slices.Delete(navy, i, i+1)
+		}
+	}
+	if len(navy) > 0 {
+		t.Fatalf("app.css: %q do not set color-scheme: dark and the background --stage, which this test takes them to draw", navy)
+	}
 	for i, theme := range []string{"light", "dark"} {
-		token := func(name string) colour {
+		pick := func(name string, scheme int) colour {
 			pair, ok := tokens[name]
 			if !ok {
 				t.Fatalf("app.css has no colour token --%s", name)
 			}
-			return pair[i]
+			return pair[scheme]
 		}
+		token := func(name string) colour { return pick(name, i) }
+		onNavy := func(name string) colour { return pick(name, 1) }
 		for _, p := range []struct {
 			text    string
 			grounds []string
 			what    string
 		}{
 			// The save step and the notes are on the pane and the surface: its title, the files' names and the notes are text there,
-			// a file's tag and its more lines muted, a file changed on disk bad, and its diff on the code ground.
-			{"text", []string{"ground", "pane", "surface", "code", "hover", "dim-bg"}, "text"},
+			// a file's tag and its more lines muted, a file changed on disk bad, and its diff on the code ground. The first turn is a
+			// bubble on the selected ground.
+			{"text", []string{"ground", "pane", "surface", "code", "hover", "dim-bg", "selected"}, "text"},
 			{"muted", []string{"ground", "pane", "surface", "code", "hover", "dim-bg"}, "a label, a note, a fact of the header, a rule's Remove"},
 			// No link or outline button's words are on the pane: the save step's Cancel, on its bar on the pane, has a surface fill.
 			{"primary", []string{"ground", "surface", "hover"}, "a link or an outline button, and one hovered"},
@@ -927,11 +945,52 @@ func TestStyleContrast(t *testing.T) {
 			{"signal", "surface", "surface", "the pattern of a rule that turned away an event not as expected"},
 			{"signal", "code", "surface", "the field of that rule"},
 			{"primary", "surface", "surface", "a field hovered or focused"},
+			// An event's disc, and a recipe's: the icon of its platform, in the primary on the selected ground, or in the colour on the
+			// primary for the event shown. An icon is held against its disc alone.
+			{"primary", "selected", "selected", "the icon of an event's or a recipe's disc"},
+			{"on-primary", "primary", "primary", "the icon of the shown event's disc"},
 		} {
 			border := over(token(b.border), token(b.fill))
 			for _, next := range slices.Compact([]string{b.fill, b.around}) {
 				if c := contrast(border, token(next)); c < 3 {
 					t.Errorf("%s: %s, --%s over --%s, is %.2f:1 against --%s, want 3:1", theme, b.what, b.border, b.fill, c, next)
+				}
+			}
+		}
+
+		// The header: the title, the facts, the state's pill and its mark, Save and the names of the last save; the start screen's
+		// panel: its headings and words, the picture's names, and its buttons (Start empty, Start from a recipe), drawn in outline on
+		// the navy and filled with the navy's panel colour when hovered.
+		for _, p := range []struct {
+			text    string
+			grounds []string
+			what    string
+		}{
+			{"text", []string{"stage", "surface"}, "the title, a heading of the panel, the picture's names, and the names of the last save"},
+			{"muted", []string{"stage", "dim-bg"}, "a standing fact, the state's mark, the panel's words, and Save while its step is open"},
+			{"primary", []string{"stage", "stage-panel"}, "a button of the panel, and it hovered"},
+			{"on-primary", []string{"primary", "primary-hover"}, "Save, and it hovered"},
+			{"ok", []string{"ok-bg"}, "the state when the check found no problem"},
+			{"bad", []string{"bad-bg"}, "the state when it found one"},
+		} {
+			for _, g := range p.grounds {
+				if c := contrast(onNavy(p.text), onNavy(g)); c < 4.5 {
+					t.Errorf("%s, on the navy: %s, --%s on --%s, is %.2f:1, want 4.5:1", theme, p.what, p.text, g, c)
+				}
+			}
+		}
+		for _, b := range []struct{ border, fill, around, what string }{
+			{"rule-strong", "stage", "stage", "a button of the panel's border"},
+			{"rule-strong", "stage-panel", "stage", "a button of the panel's border, hovered"},
+			{"primary", "stage", "stage", "a focus ring, the picture's wings and its way"},
+			{"text", "stage", "stage", "the theme switch's icon"},
+			{"text", "stage-panel", "stage-panel", "the icon of a kind's disc in the picture"},
+			{"text", "mark-body", "mark-body", "the icon of the Binding's disc, which has the mark's wings"},
+		} {
+			border := over(onNavy(b.border), onNavy(b.fill))
+			for _, next := range slices.Compact([]string{b.fill, b.around}) {
+				if c := contrast(border, onNavy(next)); c < 3 {
+					t.Errorf("%s, on the navy: %s, --%s over --%s, is %.2f:1 against --%s, want 3:1", theme, b.what, b.border, b.fill, c, next)
 				}
 			}
 		}

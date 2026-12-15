@@ -1,9 +1,11 @@
-// The start screen, shown while the set has no file: the recipes carried in the binary, those with example events first, each with
-// them, and the rest as short cards under a heading of their own; and a way to start with no file. Choosing a recipe makes its files
-// the set.
+// The start screen, shown while the set has no file. On a navy panel, what a set is, drawn as well as said, and the ways to start
+// with no recipe: with no file, or from files you already have. Beside it, the recipes carried in the binary: those with example
+// events first, each with them, and the rest as short cards under a heading of their own. Choosing a recipe makes its files the set.
+// Started with no file, the screen keeps its panel, which says what to add first and leads back to the recipes, and has the add form
+// beside it.
 
 import { code, el, plural, soft } from './dom.js';
-import { icon } from './icons.js';
+import { icon, platformIcon } from './icons.js';
 
 // render draws the recipes of st; choose(name) starts from one, and startEmpty() starts with no file.
 export function render(st, choose, startEmpty) {
@@ -11,26 +13,51 @@ export function render(st, choose, startEmpty) {
   const withEvents = recipes.filter((r) => r.events.length > 0);
   const without = recipes.filter((r) => r.events.length === 0);
   return el('main', { className: 'start', attrs: { 'aria-labelledby': 'start-title' } },
-    el('h1', { id: 'start-title', text: 'Start a set of files' }),
-    el('p', { className: 'lead', text: 'A set is a ChatConnection, an AgentBackend and the Bindings that join them. The page edits files on this computer, and applies nothing to a cluster.' }),
-    el('h2', { className: 'eyebrow', text: 'From a recipe' }),
-    el('p', { className: 'muted', text: 'A recipe is a working set. Most carry example events, built into the binary: what an event looks like and what the recipe does with it.' }),
-    withEvents.length === 0 ? null : el('ul', { className: 'recipes' }, withEvents.map((r) => el('li', {}, recipeButton(r, choose,
-      el('span', { className: 'eyebrow', text: plural(r.events.length, 'example event', 'example events') }),
-      el('span', { className: 'recipe-events' }, r.events.map((e) => el('span', { className: 'recipe-event' }, code(e.name), ' ', e.summary))))))),
-    without.length === 0 ? null : [
-      el('h3', { className: 'eyebrow recipes-short-title', text: 'Without example events' }),
-      el('p', { className: 'muted', text: 'The page still checks their files.' }),
-      el('ul', { className: 'recipes recipes-short' }, without.map((r) => el('li', {}, recipeButton(r, choose)))),
-    ],
-    el('h2', { className: 'eyebrow', text: 'From nothing' }),
-    el('p', { className: 'muted', text: 'Add a ChatConnection, an AgentBackend and a Binding one at a time, each from a short starting text.' }),
-    el('div', {}, el('button', { type: 'button', className: 'button', text: 'Start empty', attrs: { 'data-key': 'start-empty' }, on: { click: startEmpty } })),
-    el('h2', { className: 'eyebrow', text: 'Files you already have' }),
-    el('p', {}, 'Start the command with their directory: ', el('code', { text: 'agent-kourier ui --config <directory>' }), '.'));
+    el('div', { className: 'start-hero' },
+      el('div', { className: 'start-idea' },
+        el('h1', { id: 'start-title', text: 'Start a set of files' }),
+        el('p', { className: 'lead', text: 'A set is a ChatConnection, an AgentBackend and the Bindings that join them. The page edits files on this computer, and applies nothing to a cluster.' }),
+        picture()),
+      el('div', { className: 'start-ways' },
+        el('div', { className: 'start-way' },
+          el('h2', { className: 'eyebrow', text: 'From nothing' }),
+          el('p', { className: 'muted', text: 'Add a ChatConnection, an AgentBackend and a Binding one at a time, each from a short starting text.' }),
+          el('div', {}, el('button', { type: 'button', className: 'button', text: 'Start empty', attrs: { 'data-key': 'start-empty' }, on: { click: startEmpty } }))),
+        el('div', { className: 'start-way' },
+          el('h2', { className: 'eyebrow', text: 'Files you already have' }),
+          el('p', { className: 'muted' }, 'Start the command with their directory: ', el('code', { text: 'agent-kourier ui --config <directory>' }), '.')))),
+    el('div', { className: 'start-body' },
+      el('h2', { className: 'eyebrow', text: 'From a recipe' }),
+      el('p', { className: 'muted', text: 'A recipe is a working set. Most carry example events, built into the binary: what an event looks like and what the recipe does with it.' }),
+      withEvents.length === 0 ? null : el('ul', { className: 'recipes' }, withEvents.map((r) => el('li', {}, recipeButton(r, choose,
+        el('span', { className: 'recipe-events' }, r.events.map((e) => el('span', { className: 'recipe-event' }, code(e.name), el('span', { text: e.summary })))))))),
+      without.length === 0 ? null : [
+        el('h3', { className: 'eyebrow recipes-short-title', text: 'Without example events' }),
+        el('p', { className: 'muted', text: 'The page still checks their files.' }),
+        el('ul', { className: 'recipes recipes-short' }, without.map((r) => el('li', {}, recipeButton(r, choose)))),
+      ]));
 }
 
-// recipeButton is the card of recipe r: its name and platform, and what follows them.
+// empty draws the screen of a set with no file, once the person chose to start with none: the panel, with what to add first and the
+// way back to the recipes, and beside it the add form. toggle and form are the add form's own, made once; the toggle stands in the
+// form's place while it is closed.
+export function empty(startFromRecipe, toggle, form) {
+  return el('main', { className: 'start start-none', attrs: { 'aria-labelledby': 'start-title' } },
+    el('div', { className: 'start-hero' },
+      el('div', { className: 'start-idea' },
+        el('h1', { id: 'start-title', tabIndex: -1, text: 'No file yet' }),
+        el('p', { className: 'lead', text: 'Add a ChatConnection and an AgentBackend first: the form offers a Binding once the set has both.' }),
+        picture()),
+      el('div', { className: 'start-ways' },
+        el('div', {}, el('button', {
+          type: 'button', className: 'button', text: 'Start from a recipe', attrs: { 'data-key': 'start-from-recipe' }, on: { click: startFromRecipe },
+        })))),
+    el('div', { className: 'start-body' },
+      el('h2', { className: 'eyebrow', text: 'The first object' }), toggle, form));
+}
+
+// recipeButton is the card of recipe r: its platform's icon, its name, its platform and how many example events it carries, and
+// what follows them.
 function recipeButton(r, choose, ...more) {
   return el('button', {
     type: 'button',
@@ -39,8 +66,20 @@ function recipeButton(r, choose, ...more) {
     on: { click: () => choose(r.name) },
   },
   el('span', { className: 'recipe-head' },
-    el('span', { className: 'object-icon' }, icon(r.platform === 'webhook' ? 'webhook' : 'chat-outline', 22)),
+    el('span', { className: 'disc' }, icon(platformIcon(r.platform) || 'file-document-outline', 20)),
     el('span', { className: 'recipe-name' }, soft(r.name)),
-    el('span', { className: 'tag', text: r.platform || 'no platform' })),
+    el('span', { className: 'recipe-sub', text: (r.platform || 'no platform') + (r.events.length === 0 ? '' : ' · ' + plural(r.events.length, 'example event', 'example events')) })),
   more);
+}
+
+// picture is a set, drawn: the three kinds in the order a message meets them, the Binding with the mark's wings, each the mark's three
+// bars. The words beside it say the same, so it is for the eye only.
+function picture() {
+  const wing = (side) => el('span', { className: 'wing ' + side }, el('span'), el('span'), el('span'));
+  const stop = (name, kind, winged) => el('span', { className: winged ? 'stop winged' : 'stop' },
+    el('span', { className: 'stop-mark' }, winged ? wing('left') : null, el('span', { className: 'disc' }, icon(name, 26)), winged ? wing('right') : null),
+    el('span', { className: 'stop-kind', text: kind }));
+  const way = () => el('span', { className: 'way' });
+  return el('div', { className: 'picture', attrs: { 'aria-hidden': 'true' } },
+    stop('chat-outline', 'ChatConnection', false), way(), stop('transit-connection-variant', 'Binding', true), way(), stop('robot-outline', 'AgentBackend', false));
 }
