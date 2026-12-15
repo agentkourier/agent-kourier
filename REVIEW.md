@@ -16,7 +16,23 @@ The rules for the code itself (Go conventions, the Slack import boundary, docume
    can be skipped; input with no bound; a new permission, RBAC rule or network path wider than the change needs. When the
    [security review](#the-security-review) runs, it covers this item instead.
 3. **Tests.** Changed behaviour with no test that would fail without the change; a test that cannot fail, or that depends on
-   the order of a map or on timing: a sleep or a fixed delay in place of a wait for the condition.
+   the order of a map or on timing: a sleep or a fixed delay in place of a wait for the condition. Two checks make "would
+   fail" concrete. Both are made by reading the code and its tests, not by running them:
+   - **Mutants.** For a branch, bound, error outcome or wiring line that the change adds and that a caller or an invariant
+     depends on, ask which one-line edit no test in the repository would catch: a comparison flipped, a bound moved by one,
+     a guard or a call dropped, `nil` returned in place of the error, the wiring line removed. Read the package's tests and
+     the conformance suites (`internal/store/storetest`, `internal/config/sourcetest`, `internal/chat/chattest`) before
+     calling a mutant a survivor; one that reading cannot confirm is left out. A survivor is a finding that names the edit,
+     the wrong outcome it lets through and the test that should catch it; several on one branch are one finding. It is
+     important in a sensitive area (the list under [Merge risk](#merge-risk), Impact, "Large"), and a nit elsewhere.
+   - **Properties.** A function that parses, decodes, escapes, renders or redacts untrusted input (webhook bodies and their
+     JSON Pointers, chat text and markup, prompt templates) has a native fuzz target (`func FuzzX(f *testing.F)`) that
+     asserts a property, not only that nothing panics: a round trip, idempotence, output within its bound, no secret left
+     after redaction. CI runs a fuzz target's seeds and never fuzzes, so the seeds hold the hostile cases the code handles.
+     A stateful invariant, such as a side effect that is safe to repeat or a config that reads back as it was written, may
+     be checked by a table or a loop over a fixed-seed `math/rand/v2` source instead. A new such function with no property
+     test, a new target whose seeds are trivial, and an existing target's assertion weakened are important. A plain bound
+     needs no fuzz target: it is tested at the cap and on either side of it.
 4. **The repository's rules** in [AGENTS.md](AGENTS.md): no new module dependency the change does not need, no global
    mutable state, no `panic` outside `main` and test helpers, doc comments on exported identifiers, only the Slack adapter,
    the broker and `cmd` importing Slack.
@@ -58,6 +74,9 @@ Checked on every push, for each item the change touches. Breaking an item marked
 
 - What `make fmt lint` and `make docs-check` already catch: formatting, lint findings, a misspelt product name.
 - Style preferences with no concrete cost.
+- Mutants that change nothing a caller sees (an equivalent mutant, log text, error wording, a comment), a mutation score,
+  and a request for a property-testing or mutation-testing library. Running mutants and timed fuzzing belong in CI, not in
+  a review.
 - Code outside the diff, unless the change makes it worse (then it is a pre-existing finding).
 - A finding someone already answered: a resolved thread is not raised again on the same lines.
 - Generated files: the CRDs under `charts/agent-kourier/files`, `api/v1alpha1/crd_schema_hashes.go`, and `agentbackend.md`,
@@ -124,6 +143,7 @@ it is not a finding and it changes no review's event.
   logged). Whether that is a security weakness is not said here: the end of this section says what a gap may say.
 - **Verification.** Each changed behaviour has evidence that would fail without the change:
   - a test in the diff; a store change in `internal/store/storetest`, a config change in `internal/config/sourcetest`;
+  - a parser, renderer or redactor of untrusted input: a fuzz target that asserts a property, with hostile seeds;
   - behaviour that crosses the broker, an agent and a chat platform: a run of the kind tier it touches (`make e2e-fast`,
     `e2e-full`, `e2e-teams`, `e2e-two-apps`, `e2e-ax` or `e2e-cma`) named in the description;
   - what people see in Slack, Teams or GitHub: a screenshot, a recording or a named probe, before and after;
@@ -131,7 +151,8 @@ it is not a finding and it changes no review's event.
 
   Evidence in the description counts when it says what ran and what it showed; "tested locally" alone is missing evidence.
   An edge case is tested, or the description says why not and the code shows it is handled.
-  - **Good**: every changed behaviour and its edge cases have evidence, before and after where the list above asks for it.
+  - **Good**: every changed behaviour and its edge cases have evidence, before and after where the list above asks for it,
+    and no mutant survives in a sensitive area.
   - **Fair**: the main path has evidence, but an edge case does not, or a before-and-after is only an after.
   - **Poor**: a changed behaviour has no evidence at all, however good the code reads.
 
