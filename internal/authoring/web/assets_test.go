@@ -9,6 +9,7 @@ import (
 	"go/token"
 	"io/fs"
 	"maps"
+	"math"
 	"net/http"
 	"os"
 	"path"
@@ -806,5 +807,168 @@ func TestYAMLViewShowsByOneRule(t *testing.T) {
 	}
 	if !regexp.MustCompile(`formShown = bindingForm\.draw\(`).MatchString(main) {
 		t.Error("js/main.js does not take from bindingForm.draw whether the form is shown")
+	}
+}
+
+// colour is a colour of the style sheet: red, green and blue from 0 to 255, and its alpha from 0 to 1.
+type colour struct{ r, g, b, a float64 }
+
+// sheetColour is the pattern of a colour the style sheet's tokens are written in: #rrggbb, or rgba() with its alpha.
+var sheetColour = regexp.MustCompile(`#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})\b|rgba\(\s*([0-9]+),\s*([0-9]+),\s*([0-9]+),\s*([0-9.]+)\s*\)`)
+
+// colourTokens are the colour tokens of the style sheet's :root rule, by name without the leading "--": each a light-dark() pair, light
+// first.
+func colourTokens(t *testing.T, css string) map[string][2]colour {
+	t.Helper()
+	root := regexp.MustCompile(`(?s)\n:root \{\n(.*?)\n\}`).FindStringSubmatch(css)
+	if root == nil {
+		t.Fatal("app.css has no :root rule")
+	}
+	num := func(s string, base int) float64 {
+		n, err := strconv.ParseInt(s, base, 32)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return float64(n)
+	}
+	out := map[string][2]colour{}
+	for _, m := range regexp.MustCompile(`(?m)^\s*--([a-z-]+):\s*light-dark\((.*)\);$`).FindAllStringSubmatch(root[1], -1) {
+		found := sheetColour.FindAllStringSubmatch(m[2], -1)
+		if len(found) != 2 {
+			t.Fatalf("app.css: --%s is not a pair of colours the test reads: %q", m[1], m[2])
+		}
+		var pair [2]colour
+		for i, c := range found {
+			if c[1] != "" {
+				pair[i] = colour{num(c[1], 16), num(c[2], 16), num(c[3], 16), 1}
+				continue
+			}
+			a, err := strconv.ParseFloat(c[7], 64)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pair[i] = colour{num(c[4], 10), num(c[5], 10), num(c[6], 10), a}
+		}
+		out[m[1]] = pair
+	}
+	return out
+}
+
+// over is fg drawn over the opaque colour bg.
+func over(fg, bg colour) colour {
+	mix := func(f, b float64) float64 { return f*fg.a + b*(1-fg.a) }
+	return colour{mix(fg.r, bg.r), mix(fg.g, bg.g), mix(fg.b, bg.b), 1}
+}
+
+// contrast is the contrast ratio of two opaque colours, as WCAG 2 defines it.
+func contrast(x, y colour) float64 {
+	lum := func(c colour) float64 {
+		lin := func(v float64) float64 {
+			v /= 255
+			if v <= 0.03928 {
+				return v / 12.92
+			}
+			return math.Pow((v+0.055)/1.055, 2.4)
+		}
+		return 0.2126*lin(c.r) + 0.7152*lin(c.g) + 0.0722*lin(c.b)
+	}
+	hi, lo := lum(x), lum(y)
+	if lo > hi {
+		hi, lo = lo, hi
+	}
+	return (hi + 0.05) / (lo + 0.05)
+}
+
+// A control's border is 3:1 against the fill it is drawn over and the ground around it, and the text of each kind of button is 4.5:1
+// on its ground, in both themes, computed from the style sheet's tokens: a token changed later fails here, not only in a browser.
+func TestStyleContrast(t *testing.T) {
+	tokens := colourTokens(t, string(embedded(t)["app.css"]))
+	for i, theme := range []string{"light", "dark"} {
+		token := func(name string) colour {
+			pair, ok := tokens[name]
+			if !ok {
+				t.Fatalf("app.css has no colour token --%s", name)
+			}
+			return pair[i]
+		}
+		// --rule-strong is the border of a field, a select, a chip, the view switch, the YAML view and a button that is not filled. A
+		// border is drawn over the control's own fill: a field's is the surface, a chip's the code ground, a button's none.
+		for _, b := range []struct{ fill, around string }{
+			{"surface", "ground"}, {"surface", "pane"}, {"surface", "surface"}, {"code", "surface"}, {"ground", "ground"}, {"pane", "pane"},
+		} {
+			border := over(token("rule-strong"), token(b.fill))
+			for _, next := range slices.Compact([]string{b.fill, b.around}) {
+				if c := contrast(border, token(next)); c < 3 {
+					t.Errorf("%s: --rule-strong over --%s is %.2f:1 against --%s, want 3:1", theme, b.fill, c, next)
+				}
+			}
+		}
+		for _, p := range []struct{ text, ground, what string }{
+			{"on-primary", "primary", "the filled button"},
+			{"primary", "ground", "a button on the ground"},
+			{"primary", "pane", "a button on a pane"},
+			{"primary", "surface", "a button on the surface"},
+			{"muted", "dim-bg", "a disabled button"},
+			{"muted", "surface", "a rule's Remove"},
+			{"muted", "ground", "the header's standing facts"},
+		} {
+			if c := contrast(token(p.text), token(p.ground)); c < 4.5 {
+				t.Errorf("%s: %s, --%s on --%s, is %.2f:1, want 4.5:1", theme, p.what, p.text, p.ground, c)
+			}
+		}
+	}
+}
+
+// The header stays in view on a wide, tall window, and its height, which changes with the window's width and the state's text, is
+// measured, never assumed: main.js sets --header-height from the header's box as it changes, and the sheet takes from it the offset
+// of the editor, its height and the page's scroll padding, which keeps a control the keyboard reaches out from under the header.
+func TestHeaderHeightIsMeasured(t *testing.T) {
+	files := embedded(t)
+	main, css := string(files["js/main.js"]), string(files["app.css"])
+	observer := regexp.MustCompile(`(?s)new ResizeObserver\((.*?)\)\.observe\(([^,)]*)`).FindStringSubmatch(main)
+	if observer == nil || !strings.Contains(observer[1], "setProperty('--header-height', ") || !strings.Contains(observer[2], "'.top'") {
+		t.Error("js/main.js has no ResizeObserver of the header (.top) that sets --header-height as it changes")
+	}
+	sticky := regexp.MustCompile(`(?s)\n@media \(min-width: 900px\) and \(min-height: [0-9]+px\) \{\n(.*?)\n\}\n`).FindStringSubmatch(css)
+	if sticky == nil {
+		t.Fatal("app.css has no block for a wide, tall window, where the header stays in view")
+	}
+	for _, want := range []string{"--top: var(--header-height, 0px);", "scroll-padding-top: calc(var(--top) + 8px);", "position: sticky;"} {
+		if !strings.Contains(sticky[1], want) {
+			t.Errorf("app.css: the block for a wide, tall window does not hold %q", want)
+		}
+	}
+	editor := regexp.MustCompile(`(?s)\n  \.editor \{\n(.*?)\n  \}`).FindStringSubmatch(css)
+	if editor == nil || !strings.Contains(editor[1], "top: var(--top);") || !strings.Contains(editor[1], "height: calc(100dvh - var(--top));") {
+		t.Error("app.css: the editor side by side does not take its offset and its height from --top")
+	}
+	for _, m := range regexp.MustCompile(`--top:\s*([^;]*);`).FindAllStringSubmatch(css, -1) {
+		if m[1] != "0px" && m[1] != "var(--header-height, 0px)" {
+			t.Errorf("app.css sets --top to %s: the header's height is measured, never a number", m[1])
+		}
+	}
+}
+
+// colourClasses are the rules of the style sheet that only colour text, which a part of the page takes as a second class.
+var colourClasses = []string{".muted", ".ok-text", ".bad-text"}
+
+// The colour classes are the style sheet's last rules: a rule of one class that comes after them and sets a colour beats them, as
+// .eyebrow and .tag did, and a heading or tag meant to be red is not.
+func TestColourClassesComeLast(t *testing.T) {
+	css := regexp.MustCompile(`(?s)/\*.*?\*/`).ReplaceAllString(string(embedded(t)["app.css"]), "")
+	var selectors []string
+	for _, m := range regexp.MustCompile(`([^{}]+)\{[^{}]*\}`).FindAllStringSubmatch(css, -1) {
+		selectors = append(selectors, strings.Join(strings.Fields(m[1]), " "))
+	}
+	if len(selectors) < len(colourClasses) {
+		t.Fatalf("app.css: found %d rules; the test reads the sheet wrongly", len(selectors))
+	}
+	if last := selectors[len(selectors)-len(colourClasses):]; !slices.Equal(last, colourClasses) {
+		t.Errorf("app.css ends with the rules %q, want the colour classes %q", last, colourClasses)
+	}
+	for _, sel := range selectors[:len(selectors)-len(colourClasses)] {
+		if slices.Contains(colourClasses, sel) {
+			t.Errorf("app.css has a rule %s before the colour classes at its end", sel)
+		}
 	}
 }

@@ -5,7 +5,8 @@
  * primary: #326CE5 on #0B1020 is 3.98, so it is never a text colour there. #E5484D, the one signal colour, is a border only.
  * Every pair of text and ground this sheet sets is at least 4.5:1 in both themes. The closest are the primary on the pane (4.52 light,
  * 5.86 dark), muted text on the dim ground (5.49 light, 7.51 dark), and white on the primary (4.76); the primary on the selected
- * ground (4.28 light) is a border, never text.
+ * ground (4.28 light) is a border, never text. The border of a control, --rule-strong, is at least 3:1 against what it is drawn on
+ * and beside (3.12 light, 3.57 dark). assets_test.go computes these from the tokens.
  *
  * Each colour is a light-dark() pair: on the system theme the browser picks by prefers-color-scheme, and the switch pins one
  * (data-theme on the root). Fonts and icons are files of the page: nothing comes from another host.
@@ -58,7 +59,7 @@
   --on-primary: light-dark(#ffffff, #0b1020);
   --selected: light-dark(#eef3fd, #1a2747);
   --rule: light-dark(rgba(30, 58, 138, 0.14), rgba(230, 234, 242, 0.12));
-  --rule-strong: light-dark(rgba(30, 58, 138, 0.42), rgba(230, 234, 242, 0.42));
+  --rule-strong: light-dark(rgba(30, 58, 138, 0.58), rgba(230, 234, 242, 0.42));
   --code: light-dark(#f4f6fb, #131a2b);
   --ok-bg: light-dark(#e6f4ec, #12301f);
   --ok: light-dark(#13603a, #7fd6a4);
@@ -162,15 +163,6 @@ a {
 .icon {
   flex: 0 0 auto;
 }
-.muted {
-  color: var(--muted);
-}
-.ok-text {
-  color: var(--ok);
-}
-.bad-text {
-  color: var(--bad);
-}
 
 /* The scripts show and hide parts of the page with the hidden attribute (the own-event form, its error and headers, the alert):
    this keeps a part hidden whatever display an author rule gives its class. */
@@ -192,8 +184,9 @@ a {
   top: 8px;
 }
 
-/* The header: the title and the theme switch on one row, at every width; the tags and the state between them, or under them on a
-   narrow screen, wrapping in their own box. */
+/* The header: the title and the theme switch on one row, at every width; the two standing facts and the state between them, or under
+   them on a narrow screen, wrapping in their own box, with the state and the save control at its right end. On a wide window that is
+   tall enough it stays in view (below, with the editor). */
 .top {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
@@ -231,6 +224,16 @@ a {
     min-height: 0;
   }
 }
+/* Beside the title, the state and the save control end their row on the right, whichever row they wrap to; the margin after the
+   second standing fact keeps the facts on the left. */
+@media (min-width: 720px) {
+  .top-tags {
+    justify-content: flex-end;
+  }
+  .top-tags > .tag + .tag {
+    margin-right: auto;
+  }
+}
 .brand {
   display: inline-flex;
   align-items: center;
@@ -258,6 +261,11 @@ a {
   border: 1px solid var(--rule);
   border-radius: 4px;
   padding: 2px 10px;
+}
+/* The header's standing facts are plain text: a box is for a state. */
+.top-tags > .tag {
+  border: 0;
+  padding: 0;
 }
 .head-state {
   display: inline-flex;
@@ -338,20 +346,26 @@ a {
 .pill.plain {
   color: var(--text);
 }
+/* A button is an outline; the filled one is the main screen's Save, and the submit of a form or of the save step. A disabled button
+   is dim, whichever it is. */
 .button {
-  min-height: 40px;
+  min-height: 36px;
   padding: 0 16px;
   display: inline-flex;
   align-items: center;
   gap: 8px;
   border-radius: 4px;
-  border: 2px solid var(--primary);
+  border: 1px solid var(--rule-strong);
   background: transparent;
   color: var(--primary);
+  font-size: 13px;
   font-weight: 600;
   cursor: pointer;
 }
-.button.primary {
+.button.primary,
+.button.save-open {
+  min-height: 40px;
+  border-color: var(--primary);
   background: var(--primary);
   color: var(--on-primary);
 }
@@ -359,6 +373,12 @@ a {
   border-color: var(--bad);
   color: var(--bad);
   align-self: flex-start;
+}
+.button:disabled {
+  border-color: transparent;
+  background: var(--dim-bg);
+  color: var(--muted);
+  cursor: not-allowed;
 }
 .link-button {
   min-height: 36px;
@@ -374,6 +394,13 @@ a {
   font-weight: 600;
   cursor: pointer;
   align-self: flex-start;
+}
+/* A link button that starts a line has its text on the line's edge: its padding hangs out to the left. */
+.shown > .link-button,
+.events-body > .link-button,
+.own > .link-button,
+.start-again .link-button {
+  margin-left: -8px;
 }
 .eyebrow {
   font-size: 11.5px;
@@ -395,6 +422,10 @@ a {
   display: flex;
   flex-direction: column;
   gap: 14px;
+}
+/* Each section of the start screen is set apart from the last by more than the gap inside one. */
+.start > .eyebrow {
+  margin-top: 24px;
 }
 .start h1 {
   font-size: 24px;
@@ -444,6 +475,10 @@ a {
   flex-direction: column;
   gap: 4px;
   font-size: 12.5px;
+  color: var(--muted);
+}
+.recipe-events code {
+  color: var(--text);
 }
 .object-icon {
   color: var(--primary);
@@ -640,10 +675,33 @@ a {
   }
 }
 /*
- * Side by side, the editor is as tall as the window and stays in sight while the events pane scrolls past it: the YAML view takes
- * the height the editor's other parts leave, at least 16rem, and grows with the window, never with the events pane. Stacked, the
- * YAML view is most of the window's height.
+ * Side by side, the editor is as tall as the window under the header and stays in sight while the events pane scrolls past it: the
+ * YAML view takes the height the editor's other parts leave, at least 16rem, and grows with the window, never with the events pane.
+ * Stacked, the YAML view is most of the window's height.
+ *
+ * --top is the height of what stays at the top of the window: the header, on a window at least 900px wide and 600px tall, else
+ * nothing. The header's height changes with the window's width and the state's text, so main.js measures it into --header-height;
+ * before it does, the page is the header and the loading line, with nothing under the header to hide. On a window less than 600px
+ * tall the header, two or three rows at 900px wide, would keep a large part of the height for itself: there it scrolls away as the
+ * page does, and the editor has the whole window.
+ * The scroll padding keeps a control the keyboard reaches, and its focus ring (2px, 2px out), from coming to rest under the header.
  */
+:root {
+  --top: 0px;
+}
+@media (min-width: 900px) and (min-height: 600px) {
+  :root {
+    --top: var(--header-height, 0px);
+  }
+  html {
+    scroll-padding-top: calc(var(--top) + 8px);
+  }
+  .top {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+  }
+}
 .editor {
   min-width: 0;
   padding: 16px 20px;
@@ -654,10 +712,10 @@ a {
 @media (min-width: 900px) {
   .editor {
     position: sticky;
-    top: 0;
+    top: var(--top);
     align-self: start;
-    height: 100vh;
-    height: 100dvh;
+    height: calc(100vh - var(--top));
+    height: calc(100dvh - var(--top));
     overflow-y: auto;
   }
 }
@@ -905,11 +963,14 @@ button.problem {
     border-top: 1px solid var(--rule);
   }
 }
-.events {
-  padding: 16px clamp(12px, 4cqi, 20px);
+.events,
+.events-body {
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+.events {
+  padding: 16px clamp(12px, 4cqi, 20px);
 }
 .pane-title {
   display: flex;
@@ -1008,6 +1069,7 @@ button.problem {
   display: flex;
   flex-direction: column;
   gap: 14px;
+  font-size: 13px;
 }
 .part {
   display: flex;
@@ -1139,7 +1201,10 @@ button.problem {
 }
 .save-panel h1 {
   font-size: 20px;
-  font-weight: 700;
+  font-weight: 600;
+}
+.save-panel > .muted {
+  max-width: 70ch;
 }
 .save-panel h1:focus {
   outline: none;
@@ -1219,13 +1284,20 @@ button.problem {
   min-width: 0;
   overflow-wrap: break-word;
 }
-.save-warnings .eyebrow {
-  color: var(--bad);
-}
+/* The save step's buttons stay at the bottom of the window while the files scroll past, and a control the keyboard reaches comes to
+   rest above them: their one row of buttons, the bar's padding and border, and room for the control's focus ring. */
 .save-actions {
+  position: sticky;
+  bottom: 0;
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+  padding: 12px 0;
+  border-top: 1px solid var(--rule);
+  background: var(--ground);
+}
+html:has(.save-panel:not([hidden])) {
+  scroll-padding-bottom: calc(40px + 2 * 12px + 1px + 8px);
 }
 @media (max-width: 479.98px) {
   .save-panel {
@@ -1333,15 +1405,15 @@ button.problem {
 .form-row.refs {
   align-items: flex-start;
 }
+/* A field shares a row with others (its basis is a width there); alone in a column it is as tall as what it holds. */
 .form-field {
-  flex: 1 1 10rem;
   min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 4px;
 }
-.form-field.wide {
-  flex: 1 1 100%;
+.form-row > .form-field {
+  flex: 1 1 10rem;
 }
 .form-label {
   font-size: 12px;
@@ -1359,7 +1431,6 @@ button.problem {
 }
 .form-input:disabled,
 .chip:disabled,
-.bform .button:disabled,
 .bform .link-button:disabled {
   background: var(--code);
   color: var(--muted);
@@ -1371,22 +1442,27 @@ button.problem {
 .field-note {
   font-size: 12px;
 }
+/* A caption is a sentence, and may name a field as the template reads it (.Fields.<name>): it keeps its case. */
 .form-caption {
   margin: 0 0 4px;
   text-align: left;
-  font-size: 11.5px;
+  font-size: 13px;
   font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--muted);
 }
 .form-group {
   display: flex;
   flex-direction: column;
   gap: 6px;
 }
+/*
+ * The columns of a table of rules are set by its header, never by what the cells hold, so that none moves when a mark of a miss comes
+ * or goes. Field and Remove have fixed widths; the event's value, and an extract table's Name and Field, are shares of the table's
+ * width; the pattern or the regular expression takes the rest, and so keeps room in a form just wide enough for the table (at least
+ * 200px from 36rem up). The event's value is on the line of the pattern it is held against.
+ */
 .rules {
   width: 100%;
+  table-layout: fixed;
   border-collapse: collapse;
   font-size: 13px;
 }
@@ -1398,19 +1474,39 @@ button.problem {
   border-bottom: 1px solid var(--rule);
   padding: 4px 6px;
 }
+.rules th:first-child:nth-last-child(4) {
+  width: 9rem;
+}
+.rules th:nth-child(3):nth-last-child(2) {
+  width: 20%;
+}
+.rules th:first-child:nth-last-child(5) {
+  width: 12%;
+}
+.rules th:nth-child(2):nth-last-child(4) {
+  width: 15%;
+}
+.rules th:nth-child(4):nth-last-child(2) {
+  width: 17%;
+}
+.rules th:last-child {
+  width: 5.5rem;
+}
 .rules td {
   vertical-align: top;
   padding: 6px;
-  border-bottom: 1px solid var(--rule);
-}
-.rules .rule-pattern {
-  width: 45%;
-}
-.rules .rule-field {
-  min-width: 9rem;
 }
 .rules .rule-value {
-  min-width: 8ch;
+  padding-top: 16px;
+}
+.rules .rule-remove .link-button {
+  min-height: 40px;
+  color: var(--muted);
+  font-weight: 400;
+}
+.rules .rule-remove .link-button:not(:disabled):hover,
+.rules .rule-remove .link-button:focus-visible {
+  color: var(--primary);
 }
 .rules tr.missed td:first-child {
   box-shadow: inset 4px 0 0 var(--signal);
@@ -1427,12 +1523,24 @@ button.problem {
   font-size: 12px;
   font-weight: 600;
 }
+/* Under the event's value, the mark of a miss has a line of its own at every width. */
+.rule-value .miss-mark {
+  display: flex;
+  width: fit-content;
+}
+/* A row that adds an entry is one line, its pattern the widest field, and wraps in a narrow form. */
 .add-row {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
   gap: 8px 12px;
   padding-top: 4px;
+}
+.add-row .form-field {
+  flex: 1 1 8rem;
+}
+.add-row .form-field.wide {
+  flex: 4 1 14rem;
 }
 .trigger-list {
   list-style: none;
@@ -1447,8 +1555,10 @@ button.problem {
   border-radius: 6px;
   background: var(--surface);
 }
+/* A trigger that missed has a bar on its left edge, drawn inside its border so that nothing in it moves. */
 .trigger.missed {
-  border-left: 4px solid var(--signal);
+  border-left-color: var(--signal);
+  box-shadow: inset 3px 0 0 var(--signal);
 }
 .trigger-h {
   margin: 0;
@@ -1552,20 +1662,30 @@ button.problem {
     border-bottom: 1px solid var(--rule);
   }
   .rules td,
-  .rules .rule-pattern {
-    width: auto;
+  .rules .rule-value {
     padding: 2px 0;
-    border: 0;
   }
   .rules caption {
     display: block;
   }
+  /* The table's scroll box reaches into the trigger's padding, so that it clips neither the bar of a rule that missed, in its 6px
+     gutter, nor a focus ring (4px out), around a Remove whose padding hangs 8px out included. */
+  .table-wrap {
+    margin-inline: -12px;
+    padding-inline: 12px;
+  }
   .rules tr.missed td:first-child {
     box-shadow: none;
   }
+  /* The bar of a rule that missed is in the gutter left of the row, so that the row's fields stay where they were. */
   .rules tr.missed {
-    box-shadow: inset 4px 0 0 var(--signal);
-    padding-left: 10px;
+    margin-left: -6px;
+    padding-left: 6px;
+    box-shadow: inset 3px 0 0 var(--signal);
+  }
+  /* Remove starts its line here: its text is on the line's edge. */
+  .rules .rule-remove .link-button {
+    margin-left: -8px;
   }
   .rules td[data-label]::before {
     content: attr(data-label);
@@ -1573,4 +1693,16 @@ button.problem {
     font-size: 12px;
     color: var(--muted);
   }
+}
+
+/* The colours of text that a part of the page takes as a second class (a tag, an eyebrow, a field's note): last, so that they win over
+   the colour of that part. */
+.muted {
+  color: var(--muted);
+}
+.ok-text {
+  color: var(--ok);
+}
+.bad-text {
+  color: var(--bad);
 }

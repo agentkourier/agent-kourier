@@ -899,6 +899,12 @@ api.connect({
   },
 });
 
+// On a wide, tall window the header stays in view (app.css), and the editor and the scroll padding start under it. Its height changes
+// with the window's width and the state's text, so it is measured each time it changes.
+new ResizeObserver(([entry]) => {
+  document.documentElement.style.setProperty('--header-height', entry.borderBoxSize[0].blockSize + 'px');
+}).observe(document.querySelector('.top'), { box: 'border-box' });
+
 theme.setUp(document.getElementById('theme'));
 if (api.readToken()) {
   api.ask();
