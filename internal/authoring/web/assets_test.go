@@ -22,9 +22,11 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"github.com/agentkourier/agent-kourier/internal/authoring"
 	"github.com/agentkourier/agent-kourier/internal/broker/tryout"
 	chatwebhook "github.com/agentkourier/agent-kourier/internal/chat/webhook"
 	"github.com/agentkourier/agent-kourier/internal/limitsdoc"
+	"github.com/agentkourier/agent-kourier/internal/samples"
 )
 
 // embedded returns each file of the page by its path under assets.
@@ -895,7 +897,7 @@ func contrast(x, y colour) float64 {
 func TestStyleContrast(t *testing.T) {
 	css := string(embedded(t)["app.css"])
 	tokens := colourTokens(t, css)
-	navy := []string{".top", ".start-hero"}
+	navy := []string{".top", ".start-hero", ".objects-wrap"}
 	for _, r := range cssRules(css) {
 		if i := slices.Index(navy, r[0]); i >= 0 && strings.Contains(r[1], "color-scheme: dark;") && strings.Contains(r[1], "background: var(--stage);") {
 			navy = slices.Delete(navy, i, i+1)
@@ -923,7 +925,7 @@ func TestStyleContrast(t *testing.T) {
 			// a file's tag and its more lines muted, a file changed on disk bad, and its diff on the code ground. The first turn is a
 			// bubble on the selected ground.
 			{"text", []string{"ground", "pane", "surface", "code", "hover", "dim-bg", "selected"}, "text"},
-			{"muted", []string{"ground", "pane", "surface", "code", "hover", "dim-bg"}, "a label, a note, a fact of the header, a rule's Remove"},
+			{"muted", []string{"ground", "pane", "surface", "code", "hover", "dim-bg", "selected"}, "a label, a note, a fact of the header, a rule's Remove, the summary of the event shown"},
 			// No link or outline button's words are on the pane: the save step's Cancel, on its bar on the pane, has a surface fill.
 			{"primary", []string{"ground", "surface", "hover"}, "a link or an outline button, and one hovered"},
 			{"on-primary", []string{"primary", "primary-hover"}, "the filled button, and it hovered"},
@@ -960,15 +962,19 @@ func TestStyleContrast(t *testing.T) {
 
 		// The header: the title, the facts, the state's pill and its mark, Save and the names of the last save; the start screen's
 		// panel: its headings and words, the picture's names, and its buttons (Start empty, Start from a recipe), drawn in outline on
-		// the navy and filled with the navy's panel colour when hovered.
+		// the navy and filled with the navy's panel colour when hovered. The route: each stop's name, kind and words on the navy, or
+		// on its panel colour while the stop is open or hovered, the words of the stop where the event ended in the colour of its
+		// outcome, and Add an object.
 		for _, p := range []struct {
 			text    string
 			grounds []string
 			what    string
 		}{
-			{"text", []string{"stage", "surface"}, "the title, a heading of the panel, the picture's names, and the names of the last save"},
-			{"muted", []string{"stage", "dim-bg"}, "a standing fact, the state's mark, the panel's words, and Save while its step is open"},
-			{"primary", []string{"stage", "stage-panel"}, "a button of the panel, and it hovered"},
+			{"text", []string{"stage", "stage-panel", "surface"}, "the title, a heading of the panel, the picture's names, the names of the last save, and a stop's name"},
+			{"muted", []string{"stage", "stage-panel", "dim-bg"}, "a standing fact, the state's mark, the panel's words, Save while its step is open, a stop's kind and the words of a stop the event did not reach"},
+			{"primary", []string{"stage", "stage-panel"}, "a button of the panel, and it hovered, and Add an object"},
+			{"ok", []string{"stage", "stage-panel"}, "the words of the stop where the event ended, as expected"},
+			{"bad", []string{"stage", "stage-panel"}, "the words of the stop where the event ended, not as expected"},
 			{"on-primary", []string{"primary", "primary-hover"}, "Save, and it hovered"},
 			{"ok", []string{"ok-bg"}, "the state when the check found no problem"},
 			{"bad", []string{"bad-bg"}, "the state when it found one"},
@@ -980,11 +986,15 @@ func TestStyleContrast(t *testing.T) {
 			}
 		}
 		for _, b := range []struct{ border, fill, around, what string }{
-			{"rule-strong", "stage", "stage", "a button of the panel's border"},
+			{"rule-strong", "stage", "stage", "a button of the panel's border, and a leg of the route the event did not go"},
 			{"rule-strong", "stage-panel", "stage", "a button of the panel's border, hovered"},
-			{"primary", "stage", "stage", "a focus ring, the picture's wings and its way"},
+			{"primary", "stage", "stage", "a focus ring, the picture's wings and its way, and a leg of the route the event went, with its head"},
+			{"primary", "stage-panel", "stage", "the ring of the open stop or object"},
+			{"primary", "stage-panel", "stage-panel", "the wings of the Binding's stop, open or hovered"},
 			{"text", "stage", "stage", "the theme switch's icon"},
-			{"text", "stage-panel", "stage-panel", "the icon of a kind's disc in the picture"},
+			{"text", "stage-panel", "stage-panel", "the icon of a kind's disc in the picture, and of a stop's disc"},
+			{"text", "stage", "stage-panel", "the icon of the open stop's disc"},
+			{"muted", "stage", "stage", "the icon of an object not on the route"},
 			{"text", "mark-body", "mark-body", "the icon of the Binding's disc, which has the mark's wings"},
 		} {
 			border := over(onNavy(b.border), onNavy(b.fill))
@@ -993,6 +1003,57 @@ func TestStyleContrast(t *testing.T) {
 					t.Errorf("%s, on the navy: %s, --%s over --%s, is %.2f:1 against --%s, want 3:1", theme, b.what, b.border, b.fill, c, next)
 				}
 			}
+		}
+	}
+}
+
+// TestRouteWordsEveryCode: every code the route can give has words of its own in js/route.js, in a switch (case 'code':) or a table
+// (code: ...): a stop, what the connection and the Binding did, and the drop and the reason of a connection that dropped the event.
+func TestRouteWordsEveryCode(t *testing.T) {
+	route := string(embedded(t)["js/route.js"])
+	// neverGiven are the webhook reasons try never gives: it checks no signature and reads its body from a file, and a drop with
+	// no reason of its own has none.
+	neverGiven := map[string]string{
+		"none":          "the reason of an outcome that has no other",
+		"unsigned":      "a signature reason: try checks no signature",
+		"bad_signature": "a signature reason: try checks no signature",
+		"stale":         "a signature reason: try checks no signature",
+		"unreadable":    "a body that could not be read: try reads a file",
+	}
+	codes := map[string]string{
+		"authoring.StopConnection":      authoring.StopConnection,
+		"authoring.StopBinding":         authoring.StopBinding,
+		"authoring.StopAgent":           authoring.StopAgent,
+		"authoring.ConnectionRead":      authoring.ConnectionRead,
+		"authoring.ConnectionHandedOn":  authoring.ConnectionHandedOn,
+		"authoring.ConnectionDropped":   authoring.ConnectionDropped,
+		"authoring.BindingOtherChannel": authoring.BindingOtherChannel,
+		"authoring.BindingThreadReply":  authoring.BindingThreadReply,
+		"authoring.BindingUnmatched":    authoring.BindingUnmatched,
+		"authoring.BindingExcluded":     authoring.BindingExcluded,
+		"authoring.BindingMatched":      authoring.BindingMatched,
+		"authoring.BindingClosed":       authoring.BindingClosed,
+		"authoring.BindingRefused":      authoring.BindingRefused,
+	}
+	for _, o := range []samples.Outcome{samples.OutcomeMalformed, samples.OutcomeUnmapped, samples.OutcomeIgnored, samples.OutcomeSelf, samples.OutcomeOtherBot} {
+		codes["the drop "+string(o)] = string(o)
+	}
+	seen := map[string]bool{}
+	for name, v := range stringConsts(t, goFiles(t, "internal/chat/webhook"), "reason") {
+		seen[v] = true
+		if _, ok := neverGiven[v]; !ok {
+			codes["webhook."+name] = v
+		}
+	}
+	for code := range neverGiven {
+		if !seen[code] {
+			t.Errorf("neverGiven names %q, which is no webhook reason any more", code)
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(codes)) {
+		v := codes[name]
+		if !strings.Contains(route, "'"+v+"'") && !regexp.MustCompile(`[\s{]`+regexp.QuoteMeta(v)+`: `).MatchString(route) {
+			t.Errorf("js/route.js does not word %s (%q)", name, v)
 		}
 	}
 }

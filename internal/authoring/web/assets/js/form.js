@@ -19,6 +19,7 @@
 
 import { clean, code, el, fill, plural, setAttr, setText } from './dom.js';
 import { icon } from './icons.js';
+import { marked } from './motion.js';
 import { summary as objectSummary } from './objects.js';
 
 // The reasons of a refused edit, as the server's handler gives them.
@@ -837,6 +838,8 @@ export function create(act) {
     el('span', { className: 'trigger-title', text: 'Trigger ' + i }),
     el('span', { className: 'trigger-summary', text: summaryOf(t) }),
     missed ? el('span', { className: unexpected(ctx) ? 'pill bad' : 'pill plain' }, icon('alert-circle-outline', 14), 'turned the event away') : null);
+    // The head holds the pill when the event shown was turned away here: the pill comes in when it comes or changes.
+    marked(head, 'holds', ctx.objectKey + '\n' + t.path, missed ? (unexpected(ctx) ? 'bad' : 'plain') : '');
     if (!open) {
       return el('li', { className: 'trigger' }, el('h3', { className: 'trigger-h' }, head));
     }

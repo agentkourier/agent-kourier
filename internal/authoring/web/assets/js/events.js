@@ -4,6 +4,7 @@
 
 import { el, fill, setAttr, setText, soft, textKeepingTabs } from './dom.js';
 import { icon, platformIcon } from './icons.js';
+import { marked } from './motion.js';
 import { pill } from './objects.js';
 import { eventStatus, render as renderReport } from './report.js';
 
@@ -50,16 +51,16 @@ export function parseHeaders(text) {
 // create makes the events pane. Its own-event form is made once and kept across draws, as the YAML view is, so that what is typed
 // in it keeps its undo history and its scroll, and a standing error in it is announced once; the rest is drawn anew from each State.
 // act holds what to call on the person's acts:
-//   choose(name), toggleFold(name, fold), toggleOthers(), showProblem(problem), showMiss(name, miss), toggleOwn(), ownKind(kind),
-//   sendOwn(kind, headers, body)
+//   choose(name), toReport(), toggleFold(name, fold), toggleOthers(), showProblem(problem), showMiss(name, miss), toggleOwn(),
+//   ownKind(kind), sendOwn(kind, headers, body)
 // and draw(st, open, ui) draws the pane for open, the open object of st, or says the page is waiting when open is null. ui holds
 // the page's choices: chosen, closed, othersOpen, waiting, folds, own: {open, kind, error}. folds holds the folds of a report the
 // person opened, each by foldKey: the event itself ('event'), and what was read from it ('decode', 'message').
 //
-// Each event is a disclosure: its report is drawn right under it, so that choosing one shows its report where the person is looking,
-// and the report is the next thing after the entry for a keyboard. The events with an expectation for this Binding come first,
-// then the person's own; the samples of the other integrations follow behind a disclosure of their own, open while one of them is
-// shown.
+// The events are a list that stays as it is when one is chosen, and the report of the one shown comes under it. Each event is a
+// disclosure of that report; the one shown has, next in the keyboard's order, a control that takes the focus to the report. The events
+// with an expectation for this Binding come first, then the person's own; the samples of the other integrations follow behind a
+// disclosure of their own, open while one of them is shown, in a box that scrolls.
 export function create(act) {
   const head = el('div', { className: 'events-body' });
   const own = ownForm(act);
@@ -113,12 +114,13 @@ function body(st, open, ui, act) {
   // Every event of the pane comes in on the open object's platform, as the State gives it; while it is not known, the disc says only
   // that this is an event to try.
   const from = platformIcon(open.summary.platform) || 'play-circle-outline';
-  const entry = (e) => eventEntry(e, from, shown !== null && e.name === shown.name, isConnection, ui, act);
+  const entry = (e) => eventEntry(e, open.object, from, shown !== null && e.name === shown.name, act);
   const first = open.events.filter((e) => e.expected || e.source === 'own');
   const others = open.events.filter((e) => !e.expected && e.source !== 'own');
+  const report = shown === null ? null : shownPart(shown, isConnection, ui, act);
   if (first.length === 0 || others.length === 0) {
     if (open.events.length > 0) {
-      out.push(el('ul', { className: 'event-list' }, open.events.map(entry)));
+      out.push(el('ul', { className: 'event-list' }, open.events.map(entry)), report);
     }
     return out;
   }
@@ -131,14 +133,15 @@ function body(st, open, ui, act) {
     on: { click: act.toggleOthers },
   }, icon(othersOpen ? 'eye-off-outline' : 'eye-outline', 18), 'Other example events (' + others.length + ')'));
   if (othersOpen) {
-    out.push(el('ul', { id: 'other-events', className: 'event-list' }, others.map(entry)));
+    out.push(el('ul', { id: 'other-events', className: 'event-list others' }, others.map(entry)));
   }
+  out.push(report);
   return out;
 }
 
-// lead is the line under the pane's title: how the events are tried, or, for an object with none, why. The server's notes say the
-// rest (a connection that no Binding uses, what the preview does not cover); a document of no kind gets no line, and while the set
-// does not load the No verdict box says why.
+// lead is the line under the pane's title: how the events are tried, or, for a connection with none, why (an AgentBackend has no
+// pane: main.js hides it). The server's notes say the rest (a connection that no Binding uses, what the preview does not cover); a
+// document of no kind gets no line, and while the set does not load the No verdict box says why.
 function lead(kind, open) {
   if (kind === 'ChatConnection' && open.summary.usedBy !== null && open.summary.usedBy.length === 0) {
     return ''; // the server's note says what the connection needs
@@ -149,8 +152,6 @@ function lead(kind, open) {
       : 'Against the files as they are now. Those that carry an expectation for this Binding run on every change; choose another to run it.';
   }
   switch (kind) {
-    case 'AgentBackend':
-      return 'A backend has no events to try.';
     case 'ChatConnection':
       if (open.notes.length > 0 || open.summary.usedBy === null) {
         return '';
@@ -162,9 +163,10 @@ function lead(kind, open) {
   return '';
 }
 
-// eventEntry is one event of the list: a button that shows or hides its report, with the disc of from, the icon of the platform it
-// comes in on, and the report under it when shown.
-function eventEntry(e, from, isShown, decodeOnly, ui, act) {
+// eventEntry is one event of the list of the object called object: a button that shows or hides its report, with the disc of from,
+// the icon of the platform it comes in on; and, for the event shown, the control that takes the focus to its report, seen only when it
+// has the focus. Its state comes in when it changes for that object, not when another object is opened.
+function eventEntry(e, object, from, isShown, act) {
   const key = 'event:' + e.name;
   const button = el('button', {
     type: 'button',
@@ -175,9 +177,15 @@ function eventEntry(e, from, isShown, decodeOnly, ui, act) {
   el('span', { className: 'disc' }, icon(from, 18)),
   el('span', { className: 'event-head' },
     el('span', { className: 'event-name' }, e.source === 'own' ? 'Your event' : soft(e.name)),
-    pill(eventStatus(e))),
+    marked(pill(eventStatus(e)), 'arrive', object + '\n' + e.name, eventStatus(e).text)),
   el('span', { className: 'event-summary', text: e.summary + (e.expected ? ' · expected for this Binding' : '') }));
-  return el('li', { className: isShown ? 'event-item shown-item' : 'event-item' }, button, isShown ? shownPart(e, decodeOnly, ui, act) : null);
+  return el('li', { className: 'event-item' }, button, isShown ? el('button', {
+    type: 'button',
+    className: 'link-button to-report',
+    text: 'Go to its report',
+    attrs: { 'data-key': 'to-report' },
+    on: { click: () => act.toReport() },
+  }) : null);
 }
 
 // place is a problem's place: file, line and path.
@@ -186,8 +194,8 @@ export function place(p) {
   return at.length > 0 ? at.join(' ') : p.part;
 }
 
-// shownPart is the report of e, the event shown, under its entry: the report's parts, with the event itself after what was read from
-// it; or, before e has a report, that it is running.
+// shownPart is the report of e, the event shown, under the list: its title, which takes the focus from the control on e's entry, and the
+// report's parts, with the event itself after what was read from it; or, before e has a report, that it is running.
 function shownPart(e, decodeOnly, ui, act) {
   const isOpen = (fold) => ui.folds.has(foldKey(e.name, fold));
   const bodyOpen = isOpen('event');
@@ -211,11 +219,9 @@ function shownPart(e, decodeOnly, ui, act) {
     toggle: (name) => act.toggleFold(e.name, name),
     key: (name) => foldButtonKey(e.name, name),
   };
-  return el('section', {
-    id: 'event-report',
-    className: 'shown',
-    attrs: { 'aria-label': 'Report of ' + (e.source === 'own' ? 'your event' : e.name) },
-  },
+  return el('section', { id: 'event-report', className: 'shown', attrs: { 'aria-labelledby': 'report-title' } },
+  el('h3', { id: 'report-title', className: 'report-title', tabIndex: -1, attrs: { 'data-key': 'report-title' } },
+    'Report of ', e.source === 'own' ? 'your event' : el('span', { className: 'event-name' }, soft(e.name))),
   e.report !== null
     ? renderReport(e.report, {
       decodeOnly, showMiss: decodeOnly ? null : (m) => act.showMiss(e.name, m), event, fold, key: (part) => 'report:' + part + ':' + e.name,

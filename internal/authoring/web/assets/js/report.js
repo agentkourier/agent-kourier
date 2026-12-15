@@ -13,6 +13,7 @@ const linkExtra = '-._~:/?#=&';
 
 import { code, el, plural } from './dom.js';
 import { icon } from './icons.js';
+import { marked } from './motion.js';
 
 // outcomeText is the outcome's word, and the trigger that took the input when one did.
 export function outcomeText(o) {
@@ -139,21 +140,21 @@ function foot(r, opts) {
     notEvaluated.length > 0 ? el('p', { text: 'Not evaluated here: ' + notEvaluated.join(', ') + '.' }) : null);
 }
 
-// foldPart is a part behind a disclosure: a heading that is a button, which shows or hides the part's body. fold is the page's state,
-// by name; with no fold the part is drawn open, under title.
+// foldPart is a part behind a disclosure: a heading that is a button, which shows or hides the part's body, and which unfolds when it
+// opens. fold is the page's state, by name; with no fold the part is drawn open, under title.
 function foldPart(name, title, label, fold, children) {
   if (fold === null) {
     return part(title, children);
   }
   const open = fold.isOpen(name);
   const id = 'report-' + name;
-  return el('section', { className: 'part' },
+  return marked(el('section', { className: 'part' },
     el('h3', { className: 'fold-h' }, el('button', {
       type: 'button', className: 'link-button fold',
       attrs: { 'aria-expanded': open ? 'true' : 'false', 'aria-controls': open ? id : false, 'data-key': fold.key(name) },
       on: { click: () => fold.toggle(name) },
     }, label)),
-    open ? el('div', { id, className: 'part fold-body' }, children) : null);
+    open ? el('div', { id, className: 'part fold-body' }, children) : null), 'unfold', fold.key(name), open ? 'open' : 'closed');
 }
 
 // message is the message as the Slack adapter hands it on, behind a disclosure unless fold is null.
