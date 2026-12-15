@@ -131,6 +131,11 @@ type OpenState struct {
 	// Agent is what the agent check of an open AgentBackend would do: null for another kind, when the check is not offered, and while
 	// the set does not load.
 	Agent *AgentPlan `json:"agent"`
+	// Route is the route of an open Binding, its connection, itself and its backend, for the page to draw the way of an event along.
+	// Null for another kind, while the set does not load, when the Binding's connection or backend is not in the set, and when the
+	// connection or backend is no object of State.Objects by its ID: one whose identity comes through a merge key ("<<"), which the
+	// node tree is not read through.
+	Route *Route `json:"route"`
 }
 
 // Summary is what is shown of an open object beside its YAML.
@@ -169,6 +174,9 @@ type EventState struct {
 	// Report is the engine's report of the run, as agent-kourier try --json gives it: tryout.ProblemReport for a request the engine
 	// does not run. Null when the event did not run.
 	Report *tryout.Report `json:"report"`
+	// Way is how far the event went along the route and what each stop did with it, read from Report alone. Null when the event did
+	// not run, and when Report is a report of problems: a request the engine did not run.
+	Way *Way `json:"way"`
 	// Ran says the event ran in this check: it is expected, or it was chosen, and the set loads.
 	Ran bool `json:"ran"`
 	// Input is what the event is, for the page to show beside its report: set for the event chosen (State's event), whether or not it
