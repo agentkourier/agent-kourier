@@ -31,6 +31,11 @@ var (
 type Options struct {
 	// AgentCheck says the agent check can be offered (State.AgentCheck): the command was given the Secrets it reads.
 	AgentCheck bool
+	// Dir is the directory the files were read from, and the one Preview reads and Save writes: the command's --config. Empty for
+	// none, and then neither runs.
+	Dir string
+	// Create says the directory did not exist when the files were read: Save makes it.
+	Create bool
 }
 
 // Session is the set of config files a person is writing, held in memory, with the checks of it: the broker's own, through the
@@ -44,13 +49,16 @@ type Session struct {
 	opts Options
 	// samples are the built-in samples, read once: they are fixed in the binary.
 	samples []tryout.BuiltinSample
+	// fs is what Preview and Save read and write the directory with: the system's, or a test's that fails a step.
+	fs fileSystem
 
 	mu sync.Mutex
 	// files are the set, sorted by name. The bytes of a file are never changed in place: a change gives the file new ones, so
 	// that a check may read them without the lock.
 	files    []config.File
 	revision int64
-	// disk is the hash of each file as it was read from the directory, by name. It is never changed in place, for the same reason.
+	// disk is the hash of each file as it was read from the directory, or as the last save wrote it, by name. It is never changed in
+	// place, for the same reason: a save gives the session a new map.
 	disk map[string][sha256.Size]byte
 	own  *Event
 	// check is the check in flight, nil when there is none.
@@ -71,7 +79,7 @@ func New(files []config.File, opts Options) (*Session, error) {
 	if err != nil {
 		return nil, fmt.Errorf("start a session: %w", err)
 	}
-	s := &Session{opts: opts, samples: all, revision: 1, disk: map[string][sha256.Size]byte{}}
+	s := &Session{opts: opts, samples: all, fs: osFS{}, revision: 1, disk: map[string][sha256.Size]byte{}}
 	for _, f := range files {
 		if _, dup := s.disk[f.Name]; dup {
 			return nil, fmt.Errorf("start a session: %w: file %s is given more than once", ErrRefused, f.Name)

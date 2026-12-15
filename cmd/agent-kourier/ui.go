@@ -126,7 +126,7 @@ func uiCommand(args []string, stdout, stderr io.Writer, getenv func(string) stri
 }
 
 // uiSet is the set of files the command starts with: those of its directory. create says the directory does not exist, so that a
-// save makes it: the save step reads it, and nothing does yet.
+// save makes it (authoring.Options.Create).
 type uiSet struct {
 	files  []config.File
 	create bool
@@ -166,7 +166,7 @@ func serveUI(ctx context.Context, o uiOptions, stdout, stderr io.Writer, open op
 	set, err := readUISet(ctx, o.configDir)
 	var session *authoring.Session
 	if err == nil {
-		session, err = authoring.New(set.files, authoring.Options{AgentCheck: o.secrets != ""})
+		session, err = authoring.New(set.files, authoring.Options{AgentCheck: o.secrets != "", Dir: o.configDir, Create: set.create})
 	}
 	if err != nil {
 		// As try says it: the directory as the command line gave it, with anything shaped like a token taken out.

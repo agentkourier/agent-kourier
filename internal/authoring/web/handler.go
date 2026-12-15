@@ -8,6 +8,14 @@
 //	POST /api/change {revision, open, event, change}   the State after the change; 409 with the current State for an old revision
 //	                 change is {replaceFile: {name, text}}, {useRecipe: name} or {edit: {object, op, path, key, value, quoted}}
 //	POST /api/event  {kind, body, headers}   the person's own event, for the run: {"name": "own"}
+//	POST /api/save/preview {revision}   what a save would write:
+//	                 {files: [{name, new, conflict, diff, more, tooLarge, oldLines, newLines}], warnings}
+//	POST /api/save   {revision}   {written: [names]}; 412 with {conflicts: [{name, reason}]} when files changed on disk
+//
+// A preview or a save of an old revision is answered 409 with the current State, as a change is, and one the session refuses 422
+// with its reason. A save that found files changed on disk since they were read is answered 412 Precondition Failed: the request's
+// condition, the directory as the session read it, does not hold. It is not 409, which carries a State for the page to draw, nor 200,
+// which the page takes for a save that was done; the page tells a conflict, a refusal and a failure (500) apart by the status alone.
 package web
 
 import (
@@ -33,6 +41,8 @@ type Session interface {
 	Apply(ctx context.Context, revision int64, c authoring.Change) (int64, error)
 	SetEvent(e authoring.Event) error
 	State(ctx context.Context, open, event string) (*authoring.State, error)
+	Preview(ctx context.Context, revision int64) (*authoring.Preview, error)
+	Save(ctx context.Context, revision int64) ([]string, error)
 }
 
 // Options are what the handler is told of the server it runs in.
@@ -121,6 +131,10 @@ func routeOf(path string) (route, bool) {
 		return route{http.MethodPost, (*Handler).change}, true
 	case "/api/event":
 		return route{http.MethodPost, (*Handler).event}, true
+	case "/api/save/preview":
+		return route{http.MethodPost, (*Handler).preview}, true
+	case "/api/save":
+		return route{http.MethodPost, (*Handler).save}, true
 	}
 	return route{}, false
 }
@@ -451,6 +465,66 @@ func (h *Handler) event(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, eventAnswer{Name: authoring.OwnEvent})
+}
+
+// saveRequest is the body of POST /api/save/preview and POST /api/save: the revision of the set the person saw.
+type saveRequest struct {
+	Revision int64 `json:"revision"`
+}
+
+// saveAnswer is the body of the answer to a save that was done: the names of the files written, [] for none.
+type saveAnswer struct {
+	Written []string `json:"written"`
+}
+
+// conflictAnswer is the body of the answer to a save that found files changed on disk: it wrote nothing.
+type conflictAnswer struct {
+	Conflicts []authoring.Conflict `json:"conflicts"`
+}
+
+// preview serves POST /api/save/preview: what a save of the revision would write.
+func (h *Handler) preview(w http.ResponseWriter, r *http.Request) {
+	var req saveRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	p, err := h.session.Preview(r.Context(), req.Revision)
+	if err != nil {
+		h.notSaved(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, p)
+}
+
+// save serves POST /api/save: the save of the revision.
+func (h *Handler) save(w http.ResponseWriter, r *http.Request) {
+	var req saveRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	written, err := h.session.Save(r.Context(), req.Revision)
+	if err != nil {
+		h.notSaved(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, saveAnswer{Written: written})
+}
+
+// notSaved answers a preview or a save that the session did not make: 409 with the current State for an old revision, 412 with the
+// conflicts, 422 with the reason of a refusal, else 500.
+func (h *Handler) notSaved(w http.ResponseWriter, r *http.Request, err error) {
+	var conflict *authoring.ConflictError
+	switch {
+	case errors.Is(err, authoring.ErrStale):
+		st, err := h.session.State(r.Context(), "", "")
+		h.writeState(w, r, http.StatusConflict, st, err)
+	case errors.As(err, &conflict):
+		writeJSON(w, http.StatusPreconditionFailed, conflictAnswer{Conflicts: conflict.Conflicts})
+	case errors.Is(err, authoring.ErrRefused):
+		writeJSON(w, http.StatusUnprocessableEntity, refusal{Error: err.Error()})
+	default:
+		h.fail(w, r, err)
+	}
 }
 
 // writeState writes the answer of a check that gave st or err, with status when it gave st. A check that a newer one replaced
