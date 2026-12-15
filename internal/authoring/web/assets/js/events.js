@@ -3,7 +3,7 @@
 // the preview does not cover. While the set does not load there is no verdict, and the pane says where the problem is.
 
 import { el, fill, setAttr, setText, soft, textKeepingTabs } from './dom.js';
-import { icon } from './icons.js';
+import { icon, platformIcon } from './icons.js';
 import { pill } from './objects.js';
 import { eventStatus, render as renderReport } from './report.js';
 
@@ -110,7 +110,10 @@ function body(st, open, ui, act) {
   }
 
   const shown = ui.closed ? null : shownEvent(open, ui.chosen);
-  const entry = (e) => eventEntry(e, shown !== null && e.name === shown.name, isConnection, ui, act);
+  // Every event of the pane comes in on the open object's platform, as the State gives it; while it is not known, the disc says only
+  // that this is an event to try.
+  const from = platformIcon(open.summary.platform) || 'play-circle-outline';
+  const entry = (e) => eventEntry(e, from, shown !== null && e.name === shown.name, isConnection, ui, act);
   const first = open.events.filter((e) => e.expected || e.source === 'own');
   const others = open.events.filter((e) => !e.expected && e.source !== 'own');
   if (first.length === 0 || others.length === 0) {
@@ -159,8 +162,9 @@ function lead(kind, open) {
   return '';
 }
 
-// eventEntry is one event of the list: a button that shows or hides its report, and the report under it when shown.
-function eventEntry(e, isShown, decodeOnly, ui, act) {
+// eventEntry is one event of the list: a button that shows or hides its report, with the disc of from, the icon of the platform it
+// comes in on, and the report under it when shown.
+function eventEntry(e, from, isShown, decodeOnly, ui, act) {
   const key = 'event:' + e.name;
   const button = el('button', {
     type: 'button',
@@ -168,6 +172,7 @@ function eventEntry(e, isShown, decodeOnly, ui, act) {
     attrs: { 'aria-expanded': isShown ? 'true' : 'false', 'aria-controls': isShown ? 'event-report' : false, 'data-key': key },
     on: { click: () => act.choose(e.name) },
   },
+  el('span', { className: 'disc' }, icon(from, 18)),
   el('span', { className: 'event-head' },
     el('span', { className: 'event-name' }, e.source === 'own' ? 'Your event' : soft(e.name)),
     pill(eventStatus(e))),

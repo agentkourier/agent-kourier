@@ -96,13 +96,19 @@ with a dot, nor the files in a subdirectory. An entry with such a name that is n
 subdirectory named `old.yaml`, stops the start (exit code `2`). The command does not read the files again while it
 runs, except to compare them when you save.
 
-A directory that does not exist, or that holds no such file, opens as an empty set, on a start screen:
+A directory that does not exist, or that holds no such file, opens as an empty set, on a start screen. A panel says
+what a set is, with a picture of one, and how to start without a recipe. The recipes are beside it, or under it in a
+window narrower than 1100px:
 
 - **From a recipe.** The recipes carried in the binary, which are the `kourier/` files of the
   [shipped recipes](recipes.md). Those with example events come first, each with its events; the others follow as short
   cards under **Without example events**. Choosing one makes its files the set.
 - **From nothing.** **Start empty** opens the set with no file, and you
-  [add each object](#add-a-connection-a-backend-or-a-binding).
+  [add each object](#add-a-connection-a-backend-or-a-binding): first a ChatConnection and an AgentBackend, since the
+  form offers a Binding once the set has both. Until the first add, the panel stays and says so, and the add form takes
+  the recipes' place, with the focus on its first control; **Cancel** closes it, and **Add an object** opens it again.
+  **Start from a recipe**, on the panel, goes back to the recipes, with the focus on the first.
+- **Files you already have.** Start the command with their directory, `agent-kourier ui --config <directory>`.
 
 Nothing is written until you save. A save into a directory that did not exist creates it.
 
@@ -124,7 +130,8 @@ for text. The answer is the broker's own:
 - **The header.** What the check came to: no problem, the number of problems and of example events not as expected, or
   "No verdict" when the files do not load. While the set differs from the directory it says "Changed, not saved". After
   a save it says how many files the save wrote, such as "Saved 3 files", which opens on their names. A screen reader
-  hears the result whenever a check changes it, from a line that is hidden from the eye.
+  hears the result whenever a check changes it, from a line that is hidden from the eye. In a window at least 900px
+  wide the header is as tall whatever it says, so that a check does not move the page under it.
 
 The YAML view is the file's text with its line numbers, and a mark on each problem's line. Tab moves the focus out of
 it: indent with spaces.
@@ -136,7 +143,8 @@ a file, it has **Show the problem**, which opens the first problem as choosing i
 ## Try the example events
 
 Open a Binding. Its example events are the built-in samples for its connection's platform, the ones `try --samples`
-lists:
+lists, each with that platform's icon, a webhook's or a chat's. While the files do not load, a Binding's platform is not
+known, and its events have a plain icon:
 
 - The samples that carry an expectation for this Binding, by its namespace and name, are listed first. They run on
   every change, and the header counts them.
@@ -148,7 +156,7 @@ order of its own, which puts the result and its cause first:
 1. Whether the event came to what is expected of it, and the outcome, unless the expectation already says it.
 2. What each trigger did, and the fields and the thread of a match. Each place where a trigger turned the event away is
    a button, **Show in the form**, that opens the Binding's form at that rule.
-3. The first turn, in a box that scrolls, or why there is none.
+3. The first turn, drawn as the message the agent would get, in a bubble that scrolls, or why there is none.
 4. **What the connection read** for a webhook event, or **Message, as the Slack adapter hands it on** for a message,
    each with its number of fields, folded: open it to see the decode, or the message. When no trigger saw the event, because
    the connection dropped it or it is of another channel, what the connection read is the answer, and is shown open in
@@ -217,7 +225,7 @@ Some documents have no form that edits:
 
 ## Add a connection, a backend or a Binding
 
-**Add an object**, at the end of the objects row, adds one of:
+**Add an object**, at the end of the objects row, or beside or under the panel of a set with no file, adds one of:
 
 - a ChatConnection for Slack, for Microsoft Teams, the webhook connection of one of the webhook recipes, or an empty
   webhook connection;

@@ -4,6 +4,9 @@
  * Light: white ground, navy text, Kubernetes blue #326CE5 for the primary. Dark: near-black ground, #E6EAF2 text, #5B8DEF for the
  * primary: #326CE5 on #0B1020 is 3.98, so it is never a text colour there. #E5484D, the one signal colour, is a border only.
  *
+ * The header and the start screen's panel are the film's navy, --stage, in both themes, with the dark mark: color-scheme: dark on
+ * them makes every token they draw the dark theme's, whichever theme the page is in.
+ *
  * The work is on a tinted ground, the pane, and what a person works on is a white sheet on it: a trigger, an event, a recipe, a field,
  * a button. The primary is text on a sheet or on the ground, never on the pane (4.25 light) or the selected ground (4.28 light): a
  * link or a button that stands on the pane has a sheet of its own. Every pair of text and ground this sheet draws is at least 4.5:1
@@ -73,6 +76,10 @@
   --bad-band: light-dark(#fdecec, #3a1518);
   --signal: #e5484d;
   --dim-bg: light-dark(#eef1f8, #1b2335);
+  /* The navy, a disc on it, and the mark's body: drawn under color-scheme: dark, so one colour each. */
+  --stage: #0d1a3c;
+  --stage-panel: #122650;
+  --mark-body: #326ce5;
   --font: "Inter", -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --code-row: 20px;
@@ -85,25 +92,6 @@
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-}
-
-/* The mark: one variant per theme. */
-.mark-dark {
-  display: none;
-}
-:root[data-theme="dark"] .mark-light {
-  display: none;
-}
-:root[data-theme="dark"] .mark-dark {
-  display: inline-block;
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .mark-light {
-    display: none;
-  }
-  :root:not([data-theme="light"]) .mark-dark {
-    display: inline-block;
-  }
 }
 
 * {
@@ -192,68 +180,103 @@ a {
   top: 8px;
 }
 
-/* The header: the title and the theme switch on one row, at every width; the two standing facts and the state between them, or under
-   them on a narrow screen, wrapping in their own box, with the state and the save control at its right end. On a wide window that is
-   tall enough it stays in view (below, with the editor). */
+/*
+ * The header, navy in both themes: the title with the dark mark, the two standing facts, the state with the save control, and the
+ * theme switch. From 900px wide it is as tall as its row of controls whatever the state says, so that a check never moves the page:
+ * from 1200px it is that one row, where the state has a box as wide as its longest words and the facts the rest, on one line or two
+ * by the window's width alone (a state longer still takes what room the facts can spare on two lines); from 900px the state stands beside the title, and the facts take a line of their own under them. The
+ * state ends its box, and a pill longer than the box wraps in it rather than push the row taller. Below 900px each part has a row. On
+ * a wide window that is tall enough it stays in view (below, with the editor).
+ */
 .top {
+  color-scheme: dark;
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  grid-template-areas: "brand tags theme";
-  align-items: start;
-  gap: 8px 16px;
-  padding: 10px 20px;
-  border-bottom: 1px solid var(--rule);
-  background: var(--ground);
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "brand theme"
+    "facts facts"
+    "state state";
+  align-items: center;
+  gap: 0 16px;
+  padding: 8px 12px;
+  background: var(--stage);
+  color: var(--text);
+  box-shadow: 0 1px 0 rgba(230, 234, 242, 0.1);
 }
-.top .brand {
+.brand {
   grid-area: brand;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
 }
-.top-tags {
-  grid-area: tags;
-  min-height: 40px;
+.top-facts {
+  grid-area: facts;
+  min-width: 0;
+  margin-top: 4px;
+  display: flex;
+  align-items: center;
+  font-size: 12px;
+  color: var(--muted);
+}
+/* A rule between the two facts. */
+.top-facts > span + span {
+  min-width: 0;
+  margin-left: 12px;
+  padding-left: 12px;
+  border-left: 1px solid var(--rule);
+}
+.top-state {
+  grid-area: state;
+  position: relative;
+  min-width: 0;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  align-content: center;
-  gap: 8px;
+  gap: 8px 16px;
 }
 #theme {
   grid-area: theme;
 }
-@media (max-width: 719.98px) {
-  .top {
-    grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-areas:
-      "brand theme"
-      "tags tags";
-    padding: 8px 12px;
-  }
-  .top-tags {
-    min-height: 0;
-  }
+/* Below 900px the state's row is set apart only while it shows something: the start screen has no state. */
+.top-state:has(> :not(:empty):not([hidden])) {
+  margin-top: 8px;
 }
-/* Beside the title, the state and the save control end their row on the right, whichever row they wrap to; the margin after the
-   second standing fact keeps the facts on the left. */
-@media (min-width: 720px) {
-  .top-tags {
+@media (min-width: 900px) {
+  .top {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      "brand state theme"
+      "facts facts facts";
+    column-gap: 20px;
+    padding: 10px 20px;
+  }
+  .top-state,
+  .top-state:has(> :not(:empty):not([hidden])) {
+    min-height: 40px;
+    margin-top: 0;
+    flex-wrap: nowrap;
     justify-content: flex-end;
   }
-  .top-tags > .tag + .tag {
-    margin-right: auto;
+}
+@media (min-width: 1200px) {
+  .top {
+    grid-template-columns: auto minmax(18rem, 1fr) minmax(36rem, auto) auto;
+    grid-template-areas: "brand facts state theme";
+    column-gap: 16px;
+  }
+  .top-facts {
+    margin-top: 0;
   }
 }
-.brand {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
 .mark {
-  width: 40px;
-  height: 40px;
+  width: 48px;
+  height: 48px;
+  margin: -4px 0;
 }
 .brand-name {
   font-weight: 600;
-  font-size: 17px;
+  font-size: 18px;
   letter-spacing: -0.01em;
 }
 .brand-tool {
@@ -270,24 +293,12 @@ a {
   border-radius: 4px;
   padding: 2px 10px;
 }
-/* The header's standing facts are plain text: a box is for a state. */
-.top-tags > .tag {
-  border: 0;
-  padding: 0;
-}
-/* A rule between the two facts. */
-.top-tags > .tag + .tag {
-  border-left: 1px solid var(--rule);
-  border-radius: 0;
-  padding-left: 12px;
-  margin-left: 4px;
-}
 /* The state is the loudest thing beside Save. */
 .head-state {
+  min-width: 0;
   display: inline-flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 8px 16px;
 }
 .head-state .pill,
 .head-state .tag {
@@ -295,7 +306,13 @@ a {
   padding: 0 10px;
   border-radius: 6px;
 }
+.head-state .pill {
+  flex-shrink: 1;
+  min-width: 0;
+  white-space: normal;
+}
 .head-state .tag {
+  flex: 0 0 auto;
   border-color: transparent;
 }
 .icon-button {
@@ -323,10 +340,7 @@ a {
   white-space: nowrap;
   border: 0;
 }
-/* The mark of the last save says how many files it wrote, and opens on their names, under it. */
-.saved {
-  position: relative;
-}
+/* The mark of the last save says how many files it wrote, and opens on their names. */
 .saved > summary {
   min-height: 28px;
   cursor: pointer;
@@ -348,8 +362,8 @@ a {
   margin-bottom: -2px;
   transform: rotate(-135deg);
 }
-/* The names open under the mark, from its left edge on a narrow window, where the state starts its row, and from its right edge on a
-   wider one, where the state ends it. */
+/* Below 900px the names open under the state's row, from its left edge, so that they stay in the window wherever the mark falls in
+   the row; from 900px they open under the mark, from its right edge, where the state ends the row. */
 .saved-names {
   position: absolute;
   left: 0;
@@ -365,7 +379,10 @@ a {
   font-size: 12px;
   overflow-wrap: break-word;
 }
-@media (min-width: 720px) {
+@media (min-width: 900px) {
+  .saved {
+    position: relative;
+  }
   .saved-names {
     left: auto;
     right: 0;
@@ -474,8 +491,7 @@ a {
   align-self: flex-start;
 }
 /* A link button that starts a line has its text on the line's edge: its padding hangs out to the left. */
-.shown-event > .link-button,
-.start-again .link-button {
+.shown-event > .link-button {
   margin-left: -8px;
 }
 /* A link button on the pane is a sheet of its own. */
@@ -492,114 +508,317 @@ a {
   color: var(--muted);
 }
 
-/* The start screen: the recipes are sheets on the pane. */
+/*
+ * The start screen. On the left, a navy panel: what a set is, drawn as well as said, and the two ways to start with no recipe: Start
+ * empty, a button drawn in outline on it, and the command that opens files you already have. On the right, on the pane, every recipe
+ * as a sheet: those with example events one to a row, the name and platform, then each event with what it is; the others as short
+ * cards. Under 1100px the panel is a band over the recipes, what a set is beside the ways to start; under 760px it is one short
+ * column, so that the recipes come soon. A set started with no file keeps the panel, which says what to add first and has Start from
+ * a recipe, an outlined button too, with the add form, or the button that opens it, in the recipes' place; under 760px its panel has
+ * no picture, so that the form comes soon.
+ */
 .content:has(.start) {
   background: var(--pane);
 }
 .start {
-  width: 100%;
-  max-width: 1120px;
-  margin: 0 auto;
-  padding: 32px 20px 40px;
+  flex: 1 1 auto;
+  display: grid;
+  grid-template-columns: minmax(0, 27rem) minmax(0, 1fr);
+}
+.start-hero {
+  color-scheme: dark;
+  padding: 40px 36px 32px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-}
-/* Each section of the start screen is set apart from the last by more than the gap inside one. */
-.start > .eyebrow {
-  margin-top: 24px;
-  font-size: 16px;
-  letter-spacing: -0.01em;
+  gap: 28px;
+  background: var(--stage);
   color: var(--text);
 }
+.start-idea,
+.start-way {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+.start-ways {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+.start-hero .muted {
+  font-size: 13px;
+}
+.start-hero .button {
+  background: transparent;
+}
 .start h1 {
-  font-size: 28px;
+  font-size: 32px;
   font-weight: 600;
-  letter-spacing: -0.025em;
+  letter-spacing: -0.03em;
 }
 .lead {
   color: var(--muted);
   max-width: 70ch;
 }
+.start-body {
+  container: recipes / inline-size;
+  width: 100%;
+  max-width: 68rem;
+  padding: 24px 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+/* A heading of the start screen is in the text colour; a section of the recipes is set apart from the cards above it. */
+.start .eyebrow {
+  font-size: 14px;
+  color: var(--text);
+}
+.start-body > .eyebrow {
+  font-size: 16px;
+  letter-spacing: -0.01em;
+}
+.start-body > .recipes-short-title {
+  margin-top: 18px;
+}
+/* The add form of an empty set, or the button that opens it while it is closed. */
+.start-body > .button {
+  align-self: flex-start;
+  margin-top: 6px;
+}
+.start-body:has(> .add-form:not([hidden])) > .button {
+  display: none;
+}
+.start-body > .add-form {
+  width: 100%;
+  margin: 6px 0 0;
+}
+/* A disc is an icon on a rounded square: on a sheet, the platform a recipe or an event is on, in the primary on the selected ground,
+   and filled for the event shown; on the navy, a kind of the picture of a set. */
+.disc {
+  flex: 0 0 auto;
+  width: 36px;
+  height: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  background: var(--selected);
+  color: var(--primary);
+}
+/* The picture of a set: three stops and the way between them. The Binding carries the mark's wings: each three bars, 26, 22 and 18
+   long and 6 high, 3 apart, against a body of 56. */
+.picture {
+  margin: 18px 0 6px;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.stop {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+.stop-mark {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.stop-kind {
+  font-size: 12px;
+  font-weight: 600;
+}
+.picture .disc {
+  width: 56px;
+  height: 56px;
+  border-radius: 15px;
+  background: var(--stage-panel);
+  color: var(--text);
+}
+.winged .disc {
+  background: var(--mark-body);
+}
+.wing {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.wing.left {
+  align-items: flex-end;
+}
+.wing > span {
+  width: 26px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--primary);
+}
+.wing > span:nth-child(2) {
+  width: 22px;
+}
+.wing > span:nth-child(3) {
+  width: 18px;
+}
+/* The way between two stops: a line with a head, at the height of a disc's middle. */
+.way {
+  flex: 0 0 auto;
+  position: relative;
+  width: 22px;
+  height: 2px;
+  margin-top: 27px;
+  border-radius: 1px;
+  background: var(--primary);
+}
+.way::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  top: -3px;
+  width: 6px;
+  height: 6px;
+  border: solid var(--primary);
+  border-width: 2px 2px 0 0;
+  transform: rotate(45deg);
+}
 .recipes {
   list-style: none;
-  margin: 0;
+  margin: 6px 0 0;
   padding: 0;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
-  gap: 14px;
-  margin-top: 6px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
 }
 .recipe {
   width: 100%;
   height: 100%;
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 8px;
+  display: grid;
+  grid-template-columns: 15rem minmax(0, 1fr);
+  align-items: center;
+  gap: 8px 16px;
   text-align: left;
-  padding: 16px;
+  padding: 10px 16px;
   background: var(--surface);
   border: 0;
   border-radius: 10px;
   box-shadow: var(--lift);
   cursor: pointer;
 }
-.recipe .eyebrow {
-  font-size: 12px;
-  font-weight: 400;
-}
-.recipe .object-icon {
-  width: 32px;
-  height: 32px;
-  align-items: center;
-  justify-content: center;
-  border-radius: 8px;
-  background: var(--selected);
-}
-.recipe .tag {
-  border: 0;
-  padding: 0;
-}
+/* A recipe's platform's disc, beside its name and, under that, its platform and how many example events it carries. */
 .recipe-head {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
-  gap: 8px;
+  gap: 0 12px;
+}
+.recipe-head .disc {
+  grid-row: 1 / span 2;
 }
 .recipe-name {
   font-family: var(--mono);
   font-weight: 600;
-  flex: 1 1 auto;
   min-width: 0;
   overflow-wrap: break-word;
 }
-.recipes-short {
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr));
-  gap: 8px;
-}
-.recipes-short .recipe {
-  padding: 10px 14px;
-  justify-content: center;
-}
-/* The recipes without example events are a part of "From a recipe": set apart from the cards above, by less than a section. */
-.start > .recipes-short-title {
-  margin-top: 8px;
+.recipe-sub {
+  font-size: 12px;
+  color: var(--muted);
 }
 .recipe-events {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 2px;
   font-size: 12px;
   color: var(--muted);
 }
-/* An example event's name, and its summary under it. */
+/* An example event's name, and what it is beside it. */
 .recipe-event {
-  display: block;
+  display: grid;
+  grid-template-columns: 17.5rem minmax(0, 1fr);
+  gap: 0 12px;
 }
 .recipe-event code {
-  display: block;
   font-size: 12px;
   color: var(--text);
+}
+.recipes-short {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 13rem), 1fr));
+}
+.recipes-short .recipe {
+  display: block;
+  padding: 10px 12px;
+}
+@media (max-width: 1099.98px) {
+  .start {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+  }
+  .start-hero {
+    display: grid;
+    grid-template-columns: minmax(23rem, 1fr) minmax(0, 1fr);
+    gap: 24px 48px;
+    padding: 28px 32px;
+  }
+  .start-body {
+    max-width: none;
+  }
+}
+@media (max-width: 759.98px) {
+  .start-hero {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
+    padding: 20px;
+  }
+  .start-ways {
+    gap: 16px;
+  }
+  .start h1 {
+    font-size: 26px;
+  }
+  .start-none .picture {
+    display: none;
+  }
+  .start-body {
+    padding: 16px 20px 24px;
+  }
+}
+/* A card too narrow for an event's name and what it is side by side has one under the other; one narrower still has its events under
+   its name. */
+@container recipes (width < 55rem) {
+  .recipe-event {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@container recipes (width < 36rem) {
+  .recipe {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+/* On a phone the picture is smaller, to the same proportions. */
+@media (max-width: 559.98px) {
+  .picture {
+    margin: 8px 0 0;
+    gap: 6px;
+  }
+  .picture .disc {
+    width: 44px;
+    height: 44px;
+    border-radius: 12px;
+  }
+  .wing > span {
+    width: 20px;
+    height: 5px;
+  }
+  .wing > span:nth-child(2) {
+    width: 17px;
+  }
+  .wing > span:nth-child(3) {
+    width: 14px;
+  }
+  .way {
+    width: 14px;
+    margin-top: 21px;
+  }
 }
 .object-icon {
   color: var(--primary);
@@ -619,9 +838,9 @@ a {
   align-items: center;
   gap: 4px;
 }
-/* With no object, the words start where a tab's do. */
+/* With no object, the words start on the editor's edge, as the line under them does. */
 .objects > .muted {
-  padding: 0 12px;
+  padding: 0 8px;
 }
 .object-list {
   list-style: none;
@@ -686,8 +905,9 @@ a {
   border-color: transparent;
   background: transparent;
 }
-/* An event: its name, with its state beside it only when the whole name fits, else under it; then its summary. Each is a sheet, the
-   one shown lifted, with its report as a part of the same sheet. */
+/* An event, drawn as a message: the disc of the platform it comes in on, at its top, then its name, with its state at the end of the
+   line only when the whole name fits, else under it from the left, and its summary. Each is a sheet, the one shown lifted, with its
+   report as a part of the same sheet. */
 .event-item {
   border-radius: 10px;
   background: var(--surface);
@@ -699,15 +919,25 @@ a {
 .event {
   width: 100%;
   min-height: 44px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 2px 12px;
   padding: 10px 14px;
   text-align: left;
   border: 0;
   border-radius: 10px;
   background: transparent;
   cursor: pointer;
+}
+.event > .disc {
+  grid-row: 1 / span 2;
+  align-self: start;
+  margin-top: 2px;
+}
+.event.open > .disc {
+  background: var(--primary);
+  color: var(--on-primary);
 }
 .object-kind,
 .object-sub,
@@ -741,11 +971,10 @@ a {
   gap: 4px 10px;
 }
 .event-name {
-  flex: 0 1 auto;
+  flex: 1 1 auto;
   min-width: 0;
 }
 .event-head .pill {
-  margin-left: auto;
   max-width: 100%;
   white-space: normal;
 }
@@ -754,9 +983,6 @@ a {
    Binding uses. */
 .object-item > .link-button {
   align-self: center;
-}
-.start-again {
-  padding: 0 20px 8px;
 }
 .add-form .button[aria-disabled="true"] {
   opacity: 0.6;
@@ -1227,9 +1453,13 @@ button.problem {
   overflow-wrap: anywhere;
 }
 
-/* The first turn is capped, and scrolls: the report under it, and the events after it, stay in sight. */
+/* The first turn is the message the agent would get: a bubble, one corner its tail. It is capped, and scrolls: the report under it,
+   and the events after it, stay in sight. */
 .block.turn {
   max-height: 8rem;
+  padding: 10px 14px;
+  border-radius: 2px 12px 12px 12px;
+  background: var(--selected);
 }
 .shown-event {
   display: flex;
@@ -1410,6 +1640,9 @@ button.problem {
 .button:not(:disabled):hover,
 .link-button:not(:disabled):hover {
   background: var(--hover);
+}
+.start-hero .button:not(:disabled):hover {
+  background: var(--stage-panel);
 }
 .button.primary:not(:disabled):hover,
 .button.save-open:not(:disabled):hover {
@@ -1743,10 +1976,15 @@ select.form-input,
 }
 /* Only the colour of the ground: a disabled select keeps the sheet's chevron. */
 .form-input:disabled,
-.chip:disabled,
-.bform .link-button:disabled {
+.chip:disabled {
   background-color: var(--code);
   color: var(--muted);
+  cursor: not-allowed;
+}
+/* A link button that takes no press, a Remove in a form that takes no edit, is its words, dimmed as the add form's button that takes
+   no press is: it has no box. */
+.bform .link-button:disabled {
+  opacity: 0.6;
   cursor: not-allowed;
 }
 .form-input[aria-invalid="true"] {
@@ -1951,11 +2189,20 @@ select.form-input,
   font-size: inherit;
   font-weight: inherit;
 }
+/*
+ * A trigger's heading: its arrow and title, then what it holds, and the mark that it turned the event shown away at the end. The mark
+ * never makes the heading taller, so that a check moves no rule under it: in a narrow form what the trigger holds has a line of its
+ * own under the title, wide enough with the mark as without, and the title's line is as tall as the mark; from a form 46rem wide all
+ * is one line.
+ */
 .trigger-head {
   width: 100%;
   min-height: 46px;
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  grid-template-areas:
+    "arrow title mark"
+    ". summary summary";
   align-items: center;
   gap: 4px 10px;
   padding: 8px 16px;
@@ -1966,10 +2213,16 @@ select.form-input,
   text-align: left;
   cursor: pointer;
 }
+@container bform (width > 46rem) {
+  .trigger-head {
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
+    grid-template-areas: "arrow title summary mark";
+  }
+}
 /* The disclosure's arrow: drawn by the sheet (the icon set has no chevron), pointing right when closed and down when open. */
 .trigger-head::before {
   content: "";
-  flex: 0 0 auto;
+  grid-area: arrow;
   width: 7px;
   height: 7px;
   margin: 0 4px 0 2px;
@@ -1981,15 +2234,21 @@ select.form-input,
   transform: rotate(45deg);
 }
 .trigger-title {
+  grid-area: title;
   font-size: 14px;
   font-weight: 600;
+  line-height: 22px;
 }
 .trigger-summary {
-  flex: 1 1 12rem;
+  grid-area: summary;
   min-width: 0;
   font-size: 13px;
   color: var(--muted);
   overflow-wrap: break-word;
+}
+.trigger-head .pill {
+  grid-area: mark;
+  justify-self: end;
 }
 .trigger-body {
   display: flex;
@@ -2079,11 +2338,20 @@ select.form-input,
 }
 
 /*
- * Forced colours take away shadows and background images, and draw every border in one colour: a sheet's edge, drawn by its
- * shadow, is a border, the event shown has an outline, a select draws its own chevron, only the open tab has a bar, and only an added
- * or a removed line of a diff its left border.
+ * Forced colours take away shadows, background colours and images, and draw every border in one colour: a sheet's edge, drawn by its
+ * shadow, is a border, and so are the header's lower edge and a disc's; the event shown has an outline, a select draws its own
+ * chevron, only the open tab has a bar, and only an added or a removed line of a diff its left border. The wings and the way of the
+ * picture of a set, drawn as fills, are drawn in the text's colour.
  */
 @media (forced-colors: active) {
+  .top {
+    border-bottom: 1px solid CanvasText;
+  }
+  .wing > span,
+  .way {
+    background: CanvasText;
+  }
+  .disc,
   .trigger,
   .event-item,
   .recipe,

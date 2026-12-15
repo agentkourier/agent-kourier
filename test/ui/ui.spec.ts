@@ -107,7 +107,7 @@ async function openPage(page: Page, address: string): Promise<void> {
 
 // watch collects into problems what the page reports that it should not: a console error, an uncaught error and a
 // Content-Security-Policy violation. The browser logs a console error for every answer of 4xx or 5xx, so a test that
-// provokes a refusal on purpose (a 412 or 422 from the page's API) must allow that one error by name; none does yet.
+// provokes a refusal on purpose (a 412 or 422 from the page's API) must allow that one error by name (allowRefusal).
 async function watch(page: Page, problems: string[]): Promise<void> {
   page.on('console', (m) => {
     if (m.type() === 'error') {
@@ -155,6 +155,14 @@ const test = base.extend<{ ui: UI }>({
     { auto: true },
   ],
 });
+
+// allowRefusal takes out of problems the one console error that the browser logs for an answer of status from path of the page's API,
+// which the test provoked on purpose; it fails when there is not exactly one.
+function allowRefusal(problems: string[], status: number, path: string): void {
+  const at = problems.flatMap((p, i) => (p.startsWith('console: ') && p.includes(`status of ${status} `) && p.includes(`${path})`) ? [i] : []));
+  expect(at.length, `the console errors of a ${status} from ${path}, in ${JSON.stringify(problems)}`).toBe(1);
+  problems.splice(at[0], 1);
+}
 
 // yamlOf is the YAML view of file: a text area named for it.
 function yamlOf(page: Page, file: string) {
@@ -357,6 +365,215 @@ test('as expected and after a miss, the result and every expected event are in o
     ['the result', report.getByText('Not as the sample expects:', { exact: true })],
     ['the cause', report.getByRole('button', { name: /^trigger 0: match action .*Show in the form$/ })],
   ]));
+});
+
+// unservedBinding is a second Binding for the end of webhook-github's binding.yaml, whole but for its connection, which the set
+// does not have: the broker refuses it, a problem that leaves the set loading and the first Binding's events running.
+const unservedBinding = `---
+apiVersion: agentkourier.dev/v1alpha1
+kind: Binding
+metadata: {name: unserved, namespace: acme-webhooks}
+spec:
+  agent: {backendRef: {name: github-agent}, name: github-review-agent, namespace: github-agent}
+  identity: {userId: agent-kourier-github}
+  chat:
+    connectionRef: {name: missing}
+    channel: acme/gadgets
+    triggers:
+      - type: webhookEvent
+        match: {event: '^push$'}
+        promptTemplate: A push.
+        limits: {rateLimit: {maxRuns: 1, per: 1h, maxConcurrent: 1}, maxRunsPerDay: 1}
+`;
+
+// headerHeights are the header's height at each of widths, the window resized to each in turn, 900px tall.
+async function headerHeights(page: Page, widths: number[]): Promise<number[]> {
+  const out: number[] = [];
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: 900 });
+    out.push(await page.locator('header.top').evaluate((node) => node.getBoundingClientRect().height));
+  }
+  return out;
+}
+
+test("the header is as tall in every state at a given width from 900px up, so that a check moves nothing under it", async ({ page }) => {
+  const widths = [1440, 1200, 1100, 900];
+  const seen: [string, number[]][] = [];
+  const note = async (state: string) => seen.push([state, await headerHeights(page, widths)]);
+  await note('the start screen');
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  await expect(headState(page, 'Changed, not saved')).toBeVisible();
+  await note('no problem, changed');
+  const was = await actionOf(page).inputValue();
+  await actionOf(page).fill('^closed$');
+  await expect(headState(page, '2 of 3 example events not as expected')).toBeVisible();
+  await note('2 of 3 not as expected, changed');
+  await actionOf(page).fill(was);
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  await page.locator('[data-key="save-open"]').click();
+  await expect(page.locator('[data-key="save-confirm"]')).toHaveText('Save 3 files');
+  await page.locator('[data-key="save-confirm"]').click();
+  await expect(headState(page, 'Saved 3 files')).toBeVisible();
+  await expect(page.getByRole('banner').locator('details.saved')).not.toHaveAttribute('open');
+  await note('no problem, saved with its names closed');
+  await actionOf(page).fill('^closed$');
+  await expect(headState(page, '2 of 3 example events not as expected')).toBeVisible();
+  await note('2 of 3 not as expected, changed since the save');
+  await bindingView(page, 'YAML');
+  const yaml = yamlOf(page, 'binding.yaml');
+  await yaml.fill((await yaml.inputValue()) + unservedBinding);
+  await expect(headState(page, '1 problem, 2 of 3 example events not as expected')).toBeVisible();
+  await note('a problem and 2 of 3 not as expected, the longest verdict');
+  await yaml.fill((await yaml.inputValue()) + 'spec: [\n');
+  await expect(headState(page, 'No verdict: 1 problem stops the files loading')).toBeVisible();
+  await note('a problem that stops the files loading');
+  widths.forEach((width, i) => {
+    const heights = seen.map(([state, h]) => `${state}: ${h[i]}`);
+    expect(new Set(seen.map(([, h]) => h[i])).size, `the header's height at ${width}px, by state: ${heights.join('; ')}`).toBe(1);
+  });
+});
+
+// The names of the last save open in the window at every width, under a short verdict and under a long one.
+for (const miss of [false, true]) {
+  test(`the names of the last save open in the window, ${miss ? 'under a verdict of a miss' : 'with no problem'}`, async ({ page }) => {
+    await openRecipe(page, 'webhook-github');
+    await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+    const verdict = miss ? '2 of 3 example events not as expected' : 'No problem, 3 example events as expected';
+    if (miss) {
+      await actionOf(page).fill('^closed$');
+      await expect(headState(page, verdict)).toBeVisible();
+    }
+    await page.locator('[data-key="save-open"]').click();
+    await expect(page.locator('[data-key="save-confirm"]')).toHaveText('Save 3 files');
+    await page.locator('[data-key="save-confirm"]').click();
+    await expect(headState(page, 'Saved 3 files')).toBeVisible();
+    await expect(headState(page, verdict)).toBeVisible();
+    await headState(page, 'Saved 3 files').click();
+    const names = page.getByRole('banner').locator('.saved-names');
+    await expect(names).toBeVisible();
+    for (const width of [420, 560, 760, 900, 1100, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      const [scroll, inner, left, right] = await names.evaluate((node) => {
+        const box = node.getBoundingClientRect();
+        return [document.documentElement.scrollWidth, window.innerWidth, box.left, box.right];
+      });
+      expect(scroll, `the page's width at ${width}px, the names open`).toBe(inner);
+      expect(left >= 0 && right <= inner, `the names at ${width}px, from ${left} to ${right}`).toBe(true);
+    }
+  });
+}
+
+test('every recipe of the start screen is in one 1440x900 window', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const recipes = page.locator('[data-key^="recipe:"]');
+  expect(await recipes.count(), 'the recipes').toBeGreaterThan(6);
+  await inWindow(page, (await recipes.all()).map((node, i) => [`recipe ${i + 1}`, node] as [string, ReturnType<Page['locator']>]));
+});
+
+// The screen of a set with no file keeps the start screen's panel, with the add form in the recipes' place: no objects row, editor or
+// events pane, and one "Add an object" at most, the button that stands in the form's place while it is closed.
+test('an empty set has the add form beside the panel, and the focus goes where the person goes', async ({ page }) => {
+  await page.locator('[data-key="start-empty"]').click();
+  const form = page.getByRole('form', { name: 'Add an object' });
+  const toggle = page.getByRole('button', { name: 'Add an object' });
+  await expect(form).toBeVisible();
+  await expect(page.locator('[data-key="add-offer"]')).toBeFocused();
+  await expect(page.getByRole('heading', { level: 1, name: 'No file yet' })).toBeVisible();
+  await expect(toggle).toHaveCount(0);
+  await expect(page.getByRole('navigation', { name: 'Objects' })).toHaveCount(0);
+  await expect(page.locator('main.editor, .events-wrap')).toHaveCount(0);
+  await expect(page.getByText('No object yet.', { exact: true })).toHaveCount(0);
+  await form.locator('[data-key="add-cancel"]').click();
+  await expect(form).toBeHidden();
+  await expect(toggle).toHaveCount(1);
+  await expect(toggle).toBeFocused();
+  await toggle.click();
+  await expect(form).toBeVisible();
+  await expect(toggle).toHaveCount(0);
+  await expect(page.locator('[data-key="add-offer"]')).toBeFocused();
+  await page.locator('[data-key="start-from-recipe"]').click();
+  await expect(page.locator('[data-key^="recipe:"]').first()).toBeFocused();
+});
+
+test('in an empty set, a name the server refuses keeps the form open, with the focus on the name', async ({ page, ui }) => {
+  await page.locator('[data-key="start-empty"]').click();
+  const form = page.getByRole('form', { name: 'Add an object' });
+  const name = form.locator('[data-key="add-input:name"]');
+  await name.fill('Not A Name');
+  await form.locator('[data-key="add-submit"]').click();
+  await expect(form.getByRole('alert')).toContainText('Not added');
+  await expect(form).toBeVisible();
+  await expect(name).toBeFocused();
+  // Still the screen of an empty set: the panel's way back, and no editor.
+  await expect(page.locator('[data-key="start-from-recipe"]')).toBeVisible();
+  await expect(page.locator('main.editor')).toHaveCount(0);
+  allowRefusal(ui.problems, 422, '/api/change');
+});
+
+// discIcon is the shape of the icon a disc or a tab draws: the path of its SVG.
+async function discIcon(node: ReturnType<Page['locator']>): Promise<string> {
+  return (await node.locator('svg path').getAttribute('d')) ?? '';
+}
+
+// Each event's disc draws its connection's platform, which the State gives: the same icon as the recipe's card and the connection's
+// tab, both drawn from it, and another for a set on another platform.
+for (const [recipe, other] of [['webhook-github', 'custom-bot-trigger'], ['custom-bot-trigger', 'webhook-github']]) {
+  test(`each event of ${recipe} has the disc of its connection's platform`, async ({ page }) => {
+    const card = await discIcon(page.locator(`[data-key="recipe:${recipe}"] .disc`));
+    expect(card, 'the icon of a webhook set and of a Slack set').not.toBe(await discIcon(page.locator(`[data-key="recipe:${other}"] .disc`)));
+    await openRecipe(page, recipe);
+    await expect(page.getByRole('banner').getByText(/^No problem, \d example events as expected$/)).toBeVisible();
+    const tab = page.getByRole('navigation', { name: 'Objects' }).locator('[data-key^="object:"]').filter({ hasText: 'ChatConnection' });
+    expect(await discIcon(tab.locator('.object-icon')), "the connection's tab").toBe(card);
+    const events = page.locator('[data-key^="event:"]');
+    expect(await events.count(), 'the events').toBeGreaterThan(1);
+    for (const event of await events.all()) {
+      expect(await discIcon(event.locator('.disc')), `the disc of ${await event.getAttribute('data-key')}`).toBe(card);
+    }
+  });
+}
+
+// While the files do not load, the State has no platform for a Binding: each event's disc is the plain one of the pane, whatever
+// the event's name says.
+test("while the files do not load, each event's disc is the plain one", async ({ page }) => {
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  await bindingView(page, 'YAML');
+  const yaml = yamlOf(page, 'binding.yaml');
+  await yaml.fill((await yaml.inputValue()) + 'spec: [\n');
+  await expect(headState(page, 'No verdict: 1 problem stops the files loading')).toBeVisible();
+  const plain = await discIcon(page.locator('#events-title'));
+  const events = page.locator('[data-key^="event:"]');
+  expect(await events.count(), 'the events').toBeGreaterThan(1);
+  for (const event of await events.all()) {
+    const key = (await event.getAttribute('data-key')) ?? '';
+    expect(key.startsWith('event:github/'), key).toBe(true);
+    expect(await discIcon(event.locator('.disc')), `the disc of ${key}`).toBe(plain);
+  }
+});
+
+test("the mark that a trigger turned the event away moves no rule under the trigger's heading", async ({ page }) => {
+  const widths = [1440, 1200, 1100, 900];
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  const head = page.locator('[data-key="form:binding.yaml#1|trigger|spec.chat.triggers[0]"]');
+  const firstRule = page.locator('tr', { has: page.locator('[data-key="form:binding.yaml#1|match|spec.chat.triggers[0].match.event"]') });
+  // Where the first rule is under the heading, at each width.
+  const places = async () => {
+    const out: number[] = [];
+    for (const width of widths) {
+      await page.setViewportSize({ width, height: 900 });
+      out.push(await firstRule.evaluate((row, h) => row.getBoundingClientRect().top - h!.getBoundingClientRect().top, await head.elementHandle()));
+    }
+    return out;
+  };
+  await expect(head.locator('.pill')).toHaveCount(0);
+  const before = await places();
+  await actionOf(page).fill('^closed$');
+  await expect(headState(page, '2 of 3 example events not as expected')).toBeVisible();
+  await expect(head.getByText('turned the event away', { exact: true })).toBeVisible();
+  expect(await places(), `the first rule's place under the heading at ${widths.join(', ')}px`).toEqual(before);
 });
 
 test('every control the keyboard reaches in the form shows its whole focus ring', async ({ page }) => {

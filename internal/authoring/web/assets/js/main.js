@@ -48,7 +48,7 @@ const view = {
   saveNote: '', // a word for the next preview: why it was asked for again
   saved: null, // the names of the files the last save wrote, or null before one
   savedNote: false, // whether the status line is still to say what the last save wrote
-  started: false, // the person chose to start with no file: the main screen is shown for an empty set
+  started: false, // the person chose to start with no file: an empty set has the add form, not the recipes
   add: { open: false, offer: '', values: {}, error: '', pending: null, sending: false }, // the add form: addActs says what each holds
 };
 
@@ -116,10 +116,11 @@ const bindingForm = formView.create({
 });
 
 let skeleton = null;
+let none = null; // the screen of a set with no file, while it is shown
 const agentCheck = agent.create(); // placed after the summary, and drawn with it
 let yaml = null;
 let eventsPane = null;
-let screen = ''; // 'start' or 'main'
+let screen = ''; // 'start', 'empty' or 'main'
 
 // keyOf is the place of object o in the set, "<file>#<document>": unlike its ID, it is unique.
 function keyOf(o) {
@@ -407,6 +408,7 @@ function draw(st) {
   setText(statusLine, emptyStatus(st) || savedText() + 'Checked: ' + headline(st).text + '.');
   if (st.empty && !view.started) {
     skeleton = null;
+    none = null;
     yaml = null;
     keepFocus(() => fill(content, start.render(st, (name) => {
       view.recipe = name;
@@ -435,7 +437,7 @@ function draw(st) {
     }
   }
   drawMain(st);
-  enter('main');
+  enter(st.empty ? 'empty' : 'main');
 }
 
 // emptyStatus is what the status line says of an empty set, and '' for one that is not empty.
@@ -446,23 +448,23 @@ function emptyStatus(st) {
   return view.started ? 'The set has no file: add an object.' : 'The set has no file: start from a recipe.';
 }
 
-// startFromRecipe goes back to the start screen from the main screen of an empty set, and gives the focus to its first recipe.
+// startFromRecipe goes back to the start screen from the screen of an empty set, and gives the focus to its first recipe.
 function startFromRecipe() {
   view.started = false;
   view.add.open = false;
   view.add.error = '';
   draw(view.st);
-  const first = content.querySelector('button');
+  const first = content.querySelector('[data-key^="recipe:"]');
   if (first !== null) {
     first.focus();
   }
 }
 
-// startEmpty leaves the start screen for the main screen with no file, where the add form is open and has the focus. The server
+// startEmpty leaves the start screen for the screen of a set with no file, where the add form is open and has the focus. The server
 // still says whether the set is empty: this is only where the page looks.
 function startEmpty() {
   view.started = true;
-  view.fileOnly = true; // no object is open, and the events pane says to choose one
+  view.fileOnly = true; // no object is open: files that come another way than an add (another tab's, in a 409) show with none open
   view.add.open = true;
   draw(view.st);
   adder.focusForm('');
@@ -494,21 +496,32 @@ function reopen(st) {
   api.ask();
 }
 
-// drawMain draws the main screen: the objects row, the problems, the editor and the events pane.
+// drawMain draws the main screen: the objects row, the problems, the editor and the events pane; for a set with no file, the screen
+// of an empty set, which has only the add form to draw again.
 function drawMain(st) {
+  if (st.empty) {
+    if (none === null) {
+      skeleton = null;
+      yaml = null;
+      none = start.empty(startFromRecipe, adder.toggle, adder.form);
+      fill(content, none);
+    }
+    adder.update(st, view.add);
+    return;
+  }
+  none = null;
   if (skeleton === null) {
     yaml = yamlview.create(typed);
     eventsPane = events.create(eventActs);
     skeleton = {
       objects: el('div', {}),
-      back: el('div', {}),
       head: el('div', { className: 'editor-head' }),
       viewSwitch: el('div', { className: 'head-switch' }),
       summary: el('div', {}),
       problems: el('div', {}),
       events: el('div', { className: 'events-wrap' }, eventsPane.element),
     };
-    fill(content, el('div', { className: 'objects-wrap' }, skeleton.objects, skeleton.back, adder.form), el('div', { className: 'work' },
+    fill(content, el('div', { className: 'objects-wrap' }, skeleton.objects, adder.form), el('div', { className: 'work' },
       el('main', { className: 'editor', attrs: { 'aria-labelledby': 'editor-title' } },
         skeleton.head, skeleton.problems, skeleton.summary, yaml.element),
       skeleton.events));
@@ -524,9 +537,6 @@ function drawMain(st) {
   keepFocus(() => {
     fill(skeleton.objects, objects.render(st, view.key, (x) => openObject(x, x.line, false), (x) => add.besideOf(st, x, addActs), adder.toggle));
     adder.update(st, view.add);
-    fill(skeleton.back, st.empty ? el('p', { className: 'start-again' }, el('button', {
-      type: 'button', className: 'link-button', text: 'Start from a recipe', attrs: { 'data-key': 'start-from-recipe' }, on: { click: startFromRecipe },
-    })) : null);
     const where = o !== undefined && !view.fileOnly ? [o.namespace, o.platform].filter((x) => x !== '') : [];
     fill(skeleton.head, el('div', { className: 'editor-name' },
       el('h1', { id: 'editor-title', tabIndex: -1, attrs: { 'data-key': 'editor-title' }, text: editorTitle(o) }),
