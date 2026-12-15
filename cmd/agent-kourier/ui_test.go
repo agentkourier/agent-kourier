@@ -519,6 +519,10 @@ func (f failingSession) AgentCheckOffered() bool { return true }
 func (f failingSession) CheckAgent(context.Context, string) (*authoring.AgentCheck, error) {
 	return nil, f.err
 }
+func (f failingSession) Preview(context.Context, int64) (*authoring.Preview, error) {
+	return nil, f.err
+}
+func (f failingSession) Save(context.Context, int64) ([]string, error) { return nil, f.err }
 
 // A call that fails for a reason of its own is one JSON line on stderr, through the broker's handler: its error redacted, and the
 // token in no part of it.
@@ -684,6 +688,27 @@ func TestUIDirectory(t *testing.T) {
 	if code := run([]string{"try", "--config", many, "--sample", "github/pull_request.opened"}, "dev", &stdout, &stderr, env{}.get); code != exitUsage ||
 		stderr.String() != "agent-kourier try: config "+many+": it holds more than 256 config files, the most try reads\n" {
 		t.Errorf("try: %d %q", code, stderr.String())
+	}
+}
+
+// The page saves into --config: a directory that did not exist is made at the first save, and try then reads it as the page showed it.
+func TestUISavesIntoItsDirectory(t *testing.T) {
+	redirectDir(t)
+	dir := filepath.Join(t.TempDir(), "not", "yet")
+	r := startUI(t, uiOptions{configDir: dir, noOpen: true}, (&fakeOpener{}).open)
+	if code, body := r.post(t, "/api/change", `{"revision": 1, "open": "", "event": "", "change": {"useRecipe": "webhook-github"}}`); code != http.StatusOK {
+		t.Fatalf("use the recipe: %d %s", code, body)
+	}
+	if code, body := r.post(t, "/api/save", `{"revision": 2}`); code != http.StatusOK || string(body) != `{"written":["agentbackend.yaml","binding.yaml","chatconnection.yaml"]}`+"\n" {
+		t.Fatalf("save: %d %s", code, body)
+	}
+	if st := r.state(t, ""); st.Dirty {
+		t.Error("the set is dirty after the save")
+	}
+	r.end(t)
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"try", "--config", dir, "--sample", "github/pull_request.opened"}, "dev", &stdout, &stderr, env{}.get); code != exitOK {
+		t.Errorf("try on the saved directory: %d %s", code, stderr.String())
 	}
 }
 

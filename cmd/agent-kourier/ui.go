@@ -135,7 +135,7 @@ func uiCommand(args []string, stdout, stderr io.Writer, getenv func(string) stri
 }
 
 // uiSet is the set of files the command starts with: those of its directory. create says the directory does not exist, so that a
-// save makes it: the save step reads it, and nothing does yet.
+// save makes it (authoring.Options.Create).
 type uiSet struct {
 	files  []config.File
 	create bool
@@ -175,7 +175,7 @@ func serveUI(ctx context.Context, o uiOptions, stdout, stderr io.Writer, open op
 	set, err := readUISet(ctx, o.configDir)
 	var session *authoring.Session
 	if err == nil {
-		session, err = authoring.New(set.files, uiSessionOptions(o))
+		session, err = authoring.New(set.files, uiSessionOptions(o, set.create))
 	}
 	if err != nil {
 		// As try says it: the directory as the command line gave it, with anything shaped like a token taken out.
@@ -245,13 +245,14 @@ func serveUI(ctx context.Context, o uiOptions, stdout, stderr io.Writer, open op
 	}
 }
 
-// uiSessionOptions are the options of the session of o: the agent check, reading --secrets as try reads it and calling --agent-url,
-// when both were given, and none otherwise.
-func uiSessionOptions(o uiOptions) authoring.Options {
-	if o.secrets == "" || o.agentURL == "" {
-		return authoring.Options{}
+// uiSessionOptions are the options of the session of o: the directory it saves into, --config, which create says did not exist; and the
+// agent check, reading --secrets as try reads it and calling --agent-url, when both were given, and none otherwise.
+func uiSessionOptions(o uiOptions, create bool) authoring.Options {
+	opts := authoring.Options{Dir: o.configDir, Create: create}
+	if o.secrets != "" && o.agentURL != "" {
+		opts.Agent = &authoring.AgentOptions{URL: o.agentURL, Secrets: secretsDir{dir: o.secrets}}
 	}
-	return authoring.Options{Agent: &authoring.AgentOptions{URL: o.agentURL, Secrets: secretsDir{dir: o.secrets}}}
+	return opts
 }
 
 // uiLogger is the log of the page's server: a JSON line on w for each call that failed for a reason of its own. It is the broker's

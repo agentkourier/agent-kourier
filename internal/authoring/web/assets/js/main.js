@@ -1,7 +1,8 @@
 // The page of agent-kourier ui. It draws what the server's State says and decides nothing about a Binding: every problem, verdict
 // and report is the server's, which runs the broker's own code. What the page does choose is where to look: the object open (the
 // first Binding of the set until the person picks one), the event shown, the line in sight. Text typed in the YAML view waits in
-// edits, for each file, until it is sent: one file a request, the file typed in first going first.
+// edits, for each file, until it is sent: one file a request, the file typed in first going first. A save sends every file's waiting
+// text before it asks for the preview, so that the diff is of what the person sees.
 
 import * as add from './add.js';
 import * as agent from './agent.js';
@@ -11,6 +12,7 @@ import { code, el, fill, plural, setText } from './dom.js';
 import * as events from './events.js';
 import { icon } from './icons.js';
 import * as objects from './objects.js';
+import * as save from './save.js';
 import * as start from './start.js';
 import * as theme from './theme.js';
 import * as yamlview from './yamlview.js';
@@ -39,6 +41,11 @@ const view = {
   bodyOpen: false, // whether the event itself is shown
   recipe: '', // a recipe to start from, not sent yet
   own: { open: false, kind: '', error: '', pending: null }, // the own-event form's text is the form's
+  saveStep: '', // 'preview' or 'save': the save's request to send once no typed text waits
+  saveRevision: 0, // the revision of the set the preview shown is of: the save is of it, or of nothing
+  saveNote: '', // a word for the next preview: why it was asked for again
+  saved: null, // the names of the files the last save wrote, or null before one
+  savedNote: false, // whether the status line is still to say what the last save wrote
   started: false, // the person chose to start with no file: the main screen is shown for an empty set
   add: { open: false, offer: '', values: {}, error: '', pending: null, sending: false }, // the add form: addActs says what each holds
 };
@@ -46,6 +53,51 @@ const view = {
 // typedText is the text typed in the YAML view that the server does not have yet, and pause the timer that sends it.
 const typedText = edits.create();
 let pause = 0;
+
+// heldWhy is why the server did not take each file's text that is held: {why, status}.
+const heldWhy = new Map();
+
+// saveUI is the save's control and panel.
+const saveUI = save.create(headState, content, {
+  preview() {
+    window.clearTimeout(pause);
+    saveUI.open();
+    view.saveStep = 'preview';
+    api.ask();
+  },
+  save() {
+    saveUI.saving();
+    view.saveStep = 'save';
+    api.ask();
+  },
+  closed() {
+    view.saveStep = '';
+    view.saveNote = '';
+    api.ask(); // answers drawn while the panel was open may have been dropped: draw the set as it is
+  },
+});
+
+// leaving is whether the page asks before the tab is closed: while the set differs from the directory, or typed text is not sent.
+let leaving = false;
+
+function warnLeaving(e) {
+  e.preventDefault();
+  e.returnValue = '';
+}
+
+// guardLeaving asks before the tab closes only while there is something not saved.
+function guardLeaving() {
+  const unsaved = (view.st !== null && view.st.dirty) || typedText.waiting() || typedText.holding();
+  if (unsaved === leaving) {
+    return;
+  }
+  leaving = unsaved;
+  if (unsaved) {
+    window.addEventListener('beforeunload', warnLeaving);
+  } else {
+    window.removeEventListener('beforeunload', warnLeaving);
+  }
+}
 
 let skeleton = null;
 const agentCheck = agent.create(); // placed after the summary, and drawn with it
@@ -68,7 +120,8 @@ function hideAlert() {
   setText(alertLine, '');
 }
 
-// build is the request to send now: the person's own event, a recipe, the text typed, or else a fresh check of what is open.
+// build is the request to send now: the person's own event, a recipe, the text typed, the save's preview or the save, or else a fresh
+// check of what is open.
 function build() {
   if (view.own.pending !== null) {
     const body = view.own.pending;
@@ -82,6 +135,9 @@ function build() {
       const change = { add: view.add.pending };
       view.add.pending = null;
       view.add.sending = true;
+      if (view.saveStep !== '') {
+        api.ask(); // the save's preview, asked for while the add waited, goes in the request after it
+      }
       return { kind: 'state', method: 'POST', path: '/api/change', add: true, body: { revision: view.revision, open: view.open, event: '', change } };
     }
   }
@@ -95,15 +151,23 @@ function build() {
   }
   const next = typedText.take();
   if (next !== null) {
-    if (typedText.waiting()) {
-      api.ask(); // another file's text waits: it goes in the request after this one
-    } else {
+    if (typedText.waiting() || view.saveStep !== '') {
+      api.ask(); // another file's text, or the save, waits: it goes in the request after this one
+    }
+    if (!typedText.waiting()) {
       window.clearTimeout(pause);
     }
     return {
       kind: 'state', method: 'POST', path: '/api/change', typed: next,
       body: { revision: view.revision, open: view.open, event: view.chosen, change: { replaceFile: { name: next.file, text: next.wire } } },
     };
+  }
+  if (view.saveStep !== '') {
+    const step = view.saveStep;
+    view.saveStep = '';
+    return step === 'preview'
+      ? { kind: 'preview', method: 'POST', path: '/api/save/preview', body: { revision: view.revision } }
+      : { kind: 'save', method: 'POST', path: '/api/save', body: { revision: view.saveRevision } };
   }
   const query = new URLSearchParams({ open: view.open, event: view.chosen });
   return { kind: 'state', method: 'GET', path: '/api/state?' + query.toString() };
@@ -112,6 +176,7 @@ function build() {
 // typed is called on each change of the YAML view's text: the change is sent once the person has paused for the State's pause.
 function typed(text) {
   typedText.typed(view.file, text);
+  guardLeaving();
   window.clearTimeout(pause);
   pause = window.setTimeout(api.ask, view.st.pauseMs);
 }
@@ -210,21 +275,39 @@ function headline(st) {
 }
 
 function drawHeader(st) {
+  saveUI.show(st);
   if (st.empty) {
     fill(headState);
     return;
   }
   const h = headline(st);
-  const dirty = st.dirty
-    ? el('span', { className: 'tag', title: 'The files differ from the directory as it was read: nothing is written to it.' },
-      icon('pencil-outline', 14), 'Changed, not saved')
-    : null;
-  fill(headState, objects.pill(h), dirty);
+  let mark = null;
+  if (st.dirty) {
+    mark = el('span', { className: 'tag', title: 'The files differ from the directory as it was read or last saved: nothing is written to it until you save.' },
+      icon('pencil-outline', 14), 'Changed, not saved');
+  } else if (view.saved !== null) {
+    mark = el('span', { className: 'tag', title: 'The files are as the last save wrote them.' }, icon('check-circle-outline', 14), 'Saved');
+  }
+  fill(headState, objects.pill(h), mark);
 }
 
-// enter notes the screen drawn, and gives the content the focus when it is another, so that the keyboard starts at its top.
+// savedText says what the last save wrote, once, before the status line's word on the check.
+function savedText() {
+  if (!view.savedNote) {
+    return '';
+  }
+  view.savedNote = false;
+  return view.saved.length === 0 ? 'Saved: no file needed writing. ' : 'Saved ' + save.names(view.saved) + '. ';
+}
+
+// enter notes the screen drawn, and gives the content the focus when it is another, so that the keyboard starts at its top. Leaving
+// the start screen, which was scrolled to the recipe chosen, the page goes to its top and the new screen's heading has the focus.
 function enter(name) {
-  if (screen !== '' && screen !== name) {
+  if (screen === 'start' && name !== 'start') {
+    window.scrollTo(0, 0);
+    const heading = content.querySelector('h1');
+    (heading === null ? content : heading).focus({ preventScroll: true });
+  } else if (screen !== '' && screen !== name) {
     content.focus({ preventScroll: true });
   }
   screen = name;
@@ -237,7 +320,8 @@ function draw(st) {
     typedText.server(f.name, f.text);
   }
   drawHeader(st);
-  setText(statusLine, emptyStatus(st) || 'Checked: ' + headline(st).text + '.');
+  guardLeaving();
+  setText(statusLine, emptyStatus(st) || savedText() + 'Checked: ' + headline(st).text + '.');
   if (st.empty && !view.started) {
     skeleton = null;
     yaml = null;
@@ -350,7 +434,7 @@ function drawMain(st) {
       type: 'button', className: 'link-button', text: 'Start from a recipe', attrs: { 'data-key': 'start-from-recipe' }, on: { click: startFromRecipe },
     })) : null);
     fill(skeleton.head,
-      el('h1', { id: 'editor-title', text: editorTitle(o) }),
+      el('h1', { id: 'editor-title', tabIndex: -1, attrs: { 'data-key': 'editor-title' }, text: editorTitle(o) }),
       view.file === '' ? null : el('span', { className: 'file-name' }, icon('code-braces', 18), code(view.file)),
       file && file.changed ? el('span', { className: 'tag', text: 'changed' }) : null);
     const box = byKey('problems');
@@ -552,10 +636,56 @@ function addFailed(why, input) {
   }
 }
 
-// typedChangeFailed holds the text of req, a change of typed text the server did not apply, and says so with why.
-function typedChangeFailed(req, why) {
+// typedChangeFailed holds the text of req, a change of typed text the server did not take, says so with why, and asks for the files
+// again: a change that failed with 500 may have been applied before the check that answers it failed, and the page must learn the
+// revision it is at, or its next change is refused as stale and the newest keystrokes are dropped.
+function typedChangeFailed(req, why, status) {
   typedText.hold(req.typed.file, req.typed.text);
-  showAlert('Your change to ' + req.typed.file + ' was not applied: ' + why + ' What you typed stays in the view: change it to send it again.');
+  heldWhy.set(req.typed.file, { why, status });
+  showHeldAlert();
+  guardLeaving();
+  api.ask();
+}
+
+// heldOf is why the server did not take the text held for file.
+function heldOf(file) {
+  return heldWhy.get(file) || { why: '', status: 0 };
+}
+
+// showHeldAlert names each file whose text the server did not take, and why.
+function showHeldAlert() {
+  const files = typedText.heldFiles();
+  if (files.length === 0) {
+    hideAlert();
+    return;
+  }
+  const parts = files.map((f) => save.heldText(f, heldOf(f)));
+  showAlert(parts.join(' ') + ' What you typed stays in the view: change it to send it again.');
+}
+
+// staleSave says that the preview or the save of req was of an old revision, and asks for a new preview while the panel is open:
+// nothing was written.
+function staleSave(req) {
+  if (!saveUI.isOpen()) {
+    if (req.kind === 'save') {
+      showAlert('Not saved: the files changed since the preview, in another tab perhaps. Nothing was written.');
+    }
+    return;
+  }
+  view.saveNote = req.kind === 'save'
+    ? 'Not saved: the files changed since the preview, in another tab perhaps, and nothing was written. This preview is of them as they are now.'
+    : 'The files changed while the preview was asked for, in another tab perhaps. This preview is of them as they are now.';
+  view.saveStep = 'preview';
+  api.ask();
+}
+
+// notSaved says why a preview or a save did not happen: in the panel while it is open, else in the alert.
+function notSaved(text) {
+  if (saveUI.isOpen()) {
+    saveUI.notSaved(text);
+  } else {
+    showAlert(text);
+  }
 }
 
 // sentence is text as the end of a sentence: with a full stop.
@@ -568,9 +698,14 @@ api.connect({
   revision(n) {
     view.revision = n;
   },
+  passed(st) {
+    drawHeader(st); // the panel, open over the content, lists the files as this State has them: the header says so too
+  },
   state(st) {
     if (!typedText.holding()) {
       hideAlert(); // an alert about text the server did not take stays while that text is held
+    } else {
+      showHeldAlert(); // naming only the files still held
     }
     view.waiting = false;
     const added = finishAdd(st);
@@ -581,12 +716,55 @@ api.connect({
     }
     view.anchor = '';
   },
-  conflict(st) {
+  conflict(st, req) {
+    if (req.kind === 'preview' || req.kind === 'save') {
+      draw(st);
+      api.ask(); // st has no object open: ask for the one the page has
+      staleSave(req);
+      return;
+    }
     window.clearTimeout(pause);
+    const lost = req.typed !== undefined ? [req.typed.file] : [];
+    for (const f of typedText.files()) {
+      if (!lost.includes(f)) {
+        lost.push(f);
+      }
+    }
     typedText.forget();
+    heldWhy.clear();
     view.add.sending = false;
     draw(st);
-    showAlert('Your change was not applied: the files changed since the page last had them, in another tab perhaps. The page now shows them as they are.');
+    const what = lost.length === 0 ? 'Your change was' : 'Your ' + (lost.length === 1 ? 'change to ' : 'changes to ') + save.names(lost) +
+      (lost.length === 1 ? ' was' : ' were');
+    showAlert(what + ' not applied: the files changed since the page last had them, in another tab perhaps. The page now shows them as they are.');
+  },
+  superseded(req) {
+    staleSave(req);
+  },
+  previewed(p, req) {
+    if (!saveUI.isOpen()) {
+      return; // the panel was closed while the preview was on its way
+    }
+    view.saveRevision = req.body.revision;
+    const note = view.saveNote;
+    view.saveNote = '';
+    saveUI.preview({ files: p.files, warnings: note === '' ? p.warnings : [note].concat(p.warnings) }, new Map(typedText.heldFiles().map((f) => [f, heldOf(f)])));
+  },
+  saved(written) {
+    view.saved = written;
+    view.savedNote = true;
+    if (saveUI.isOpen()) {
+      saveUI.close(); // it asks for the files again, which are now the directory's
+    } else {
+      api.ask();
+    }
+  },
+  saveConflicts(list) {
+    if (saveUI.isOpen()) {
+      saveUI.conflicts(list);
+    } else {
+      showAlert('Not saved: ' + save.names(list.map((c) => String(c.name))) + ' changed on disk since the page read them. Nothing was written.');
+    }
   },
   refused(reason, req, input) {
     if (req.kind === 'event') {
@@ -597,7 +775,9 @@ api.connect({
     } else if (req.recipe !== undefined) {
       showAlert('The recipe ' + req.recipe + ' was not used: ' + sentence(reason));
     } else if (req.typed !== undefined) {
-      typedChangeFailed(req, sentence(reason));
+      typedChangeFailed(req, sentence(reason), 422);
+    } else if (req.kind === 'preview' || req.kind === 'save') {
+      notSaved('Not saved: ' + sentence(reason));
     } else {
       showAlert('The server refused the request: ' + sentence(reason));
     }
@@ -610,9 +790,11 @@ api.connect({
     view.own.error = '';
     api.ask();
   },
-  failed(text, req) {
+  failed(text, req, status) {
     if (req.typed !== undefined) {
-      typedChangeFailed(req, text);
+      typedChangeFailed(req, text, status);
+    } else if (req.kind === 'preview' || req.kind === 'save') {
+      notSaved(text);
     } else if (req.kind === 'event') {
       view.own.error = 'The event was not taken. ' + text;
       drawMain(view.st);

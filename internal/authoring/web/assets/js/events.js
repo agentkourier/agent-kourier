@@ -2,7 +2,7 @@
 // the report of the one shown, in try's parts, and the event itself on request; an event of the person's own; and the notes on what
 // the preview does not cover. While the set does not load there is no verdict, and the pane says where the problem is.
 
-import { code, el, fill, setAttr, setText, soft } from './dom.js';
+import { code, el, fill, setAttr, setText, soft, textKeepingTabs } from './dom.js';
 import { icon } from './icons.js';
 import { pill } from './objects.js';
 import { eventStatus, render as renderReport } from './report.js';
@@ -185,7 +185,7 @@ function shownPart(e, decodeOnly, ui, act) {
   if (ui.bodyOpen && e.input !== null) {
     const headers = e.input.headers.map((h) => h.name + ': ' + h.value).join('\n');
     wrap.appendChild(el('pre', { className: 'block', tabIndex: 0, attrs: { role: 'region', 'aria-label': 'The event' } },
-      headers === '' ? e.input.body : headers + '\n\n' + e.input.body));
+      textKeepingTabs(headers === '' ? e.input.body : headers + '\n\n' + e.input.body)));
   } else if (ui.bodyOpen) {
     wrap.appendChild(el('p', { className: 'muted', text: 'Loading the event…' }));
   }

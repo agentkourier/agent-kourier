@@ -1,7 +1,8 @@
 // Building the page: every element is made with createElement and every value is put in it as text, never as markup. File names,
 // object names, problem messages, event bodies and report values come from files and events a stranger may have written, so every
 // text the page shows goes through clean, as agent-kourier try's text report cleans its values: a control or format character
-// (a bidi override among them) is shown as a space, and cannot reorder or hide what is read. The style sheet also isolates the
+// (a bidi override among them) is shown as a space, and cannot reorder or hide what is read. The one exception is the tab of an
+// event's body shown as it is (textKeepingTabs). The style sheet also isolates the
 // direction of each name and value.
 
 // The plain properties el sets: none of them takes markup, a style or code.
@@ -18,6 +19,15 @@ const controlOrFormat = /(?!\n)[\p{Cc}\p{Cf}]/gu;
 // clean is text as the page shows it: each control or format character but the line feed replaced with a space.
 export function clean(text) {
   return String(text).replace(controlOrFormat, ' ');
+}
+
+// controlOrFormatButTab is controlOrFormat without the tab.
+const controlOrFormatButTab = /(?![\n\t])[\p{Cc}\p{Cf}]/gu;
+
+// textKeepingTabs is a text node of text cleaned as clean cleans it, but for the tab, which it keeps: for an event's body shown as it
+// is, where a tab lays out a column. A tab is white space in a text node, and cannot reorder or hide what is read.
+export function textKeepingTabs(text) {
+  return document.createTextNode(String(text).replace(controlOrFormatButTab, ' '));
 }
 
 // el makes an element of tag. props may hold: text (set as textContent), attrs (attributes, each a constant name), on (event
