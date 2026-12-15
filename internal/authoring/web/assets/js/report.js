@@ -51,8 +51,9 @@ function orDash(s) {
   return s === '' ? '-' : s;
 }
 
-// render draws report r. With decodeOnly, only the input's problems and the decode are drawn, as a ChatConnection shows them.
-export function render(r, decodeOnly) {
+// render draws report r. With decodeOnly, only the input's problems and the decode are drawn, as a ChatConnection shows them. With
+// showMiss, each place a trigger turned the input away is a button that calls showMiss(miss): the Binding's form opens there.
+export function render(r, decodeOnly, showMiss) {
   const out = el('div', { className: 'report' });
   if (r.problems.length > 0) {
     out.appendChild(part('Problems with the request: it did not run',
@@ -72,7 +73,7 @@ export function render(r, decodeOnly) {
     return out;
   }
   if (r.verdict !== null) {
-    out.appendChild(verdict(r));
+    out.appendChild(verdict(r, showMiss));
   }
   out.appendChild(turn(r));
   out.appendChild(el('p', { className: 'outcome' }, 'Outcome: ', mono(outcomeText(r.outcome))));
@@ -208,7 +209,7 @@ function fieldValue(f) {
   return el('span', {}, mono(orDash(f.value)), tried.length > 0 ? el('div', { className: 'muted', text: 'passed over:' }) : null, tried);
 }
 
-function verdict(r) {
+function verdict(r, showMiss) {
   const v = r.verdict;
   const children = [];
   if (v.trigger === null) {
@@ -217,8 +218,13 @@ function verdict(r) {
       children.push(el('p', { text: why }));
     }
     for (const m of v.why) {
-      children.push(el('div', { className: 'miss' }, icon('alert-circle-outline', 16),
-        el('span', {}, 'trigger ' + m.trigger + ': ', missText(m))));
+      const text = el('span', {}, 'trigger ' + m.trigger + ': ', missText(m));
+      children.push(showMiss ? el('button', {
+        type: 'button', className: 'miss miss-button',
+        attrs: { 'data-key': 'miss:' + m.trigger + ':' + m.step + ':' + m.detail },
+        on: { click: () => showMiss(m) },
+      }, icon('alert-circle-outline', 16), text, el('span', { className: 'miss-go', text: 'Show in the form' }))
+        : el('div', { className: 'miss' }, icon('alert-circle-outline', 16), text));
     }
   } else {
     children.push(el('div', { className: 'take' }, icon('check-circle-outline', 16),
