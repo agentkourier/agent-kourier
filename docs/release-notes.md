@@ -3,6 +3,55 @@
 What changed in each release, newest first, and what you must do about it. The steps for an upgrade are in
 [Upgrade](how-to/upgrade.md), which has a section for each change that needs one; this page says what changed and points to it.
 
+## Version 0.14.0 (unreleased)
+
+`agent-kourier ui`, which is experimental, serves a page on your own computer for writing a Binding, its ChatConnection
+and its AgentBackend as files, with the broker's checks after each change. The GitHub Release gains host binaries of
+`agent-kourier` for macOS and Linux.
+
+### Author in the browser (experimental)
+
+- **What it does.** `agent-kourier ui --config <dir>` serves one page on `127.0.0.1` from the binary. The page edits the
+  `.yaml` and `.yml` files of the directory and, after each change, shows the broker's problems at their line and what
+  each example event comes to, with the code `agent-kourier try` runs. It reads no cluster and no chat platform, and
+  writes to the directory only when a save is confirmed
+  ([Author in the browser](how-to/author-in-the-browser.md)).
+- **Where to start.** A directory that does not exist, or holds no resource file, opens on a start screen: the recipes
+  carried in the binary, or an empty set. Objects can be added, each in a file of its own: a ChatConnection on Slack or
+  Microsoft Teams, or from a webhook recipe, starts from that recipe's file; the others start from a short text whose
+  comments say what to replace.
+- **Example events.** A Binding's built-in samples run on every change when they carry an expectation for it; the others
+  run when chosen. An event of your own, a webhook event, a message case or a Slack message's JSON, runs as `try` runs
+  its input, and is kept in memory for the run. Microsoft Teams, and `mention` and `personMessage` triggers, are not
+  covered, and the page says so.
+- **The Binding form.** Backend, connection, channel and triggers: type, `from.id`, `match` and `exclude` rules,
+  `extract` entries, `promptTemplate` and `limits`. An edit changes only the lines of what it sets, and is refused, with
+  nothing changed, when the file would not read as the old one with that one change. Beside each rule the form shows the
+  chosen event's value and marks the rule that turned it away.
+- **Save.** A diff of every file that differs, and warnings for problems and missed expectations, before anything is
+  written. Every changed file or none, except a file a failed save could not put back, which the log names unless
+  the line is cut at [the bound on an error's text](reference/limits.md#what-the-broker-keeps-and-logs), and a save
+  cut short by the command dying or the computer stopping. A file changed on disk since it was read stops the
+  save, unless it changes in the moment between the last check and the rename onto it. Permission bits are kept, and
+  so is the group when you are in it; a symbolic link is not replaced.
+- **What protects it.** It listens on `127.0.0.1` only. The address it prints carries a token, new on every run, in its
+  fragment. The server refuses, with status 403, every request whose `Host` or `Origin` is not the page's own, and every
+  call of the page's API without the token.
+- **The agent check.** Only with `--secrets` and `--agent-url`, which must be a loopback URL. It fetches the agent's
+  card from that URL alone, never from the URL an AgentBackend names, and sends no turn. The cause of a failure is
+  redacted by the shape of a credential only, so an agent that puts a credential the check sent it (the Binding's token
+  or a header's value) into an error can have it shown on the page.
+- **Its bounds.** In [Limits](reference/limits.md#author-in-the-browser).
+
+### Host binaries
+
+- **What it adds.** The GitHub Release carries `agent-kourier_v<version>_<os>_<arch>.tar.gz` for `darwin` and `linux` on
+  `amd64` and `arm64`: the image's binary, built the same way, with its licence and notices. There is no Windows
+  binary, and the macOS binaries are neither signed with an Apple Developer ID nor notarized.
+- **How to verify one.** `checksums.txt` holds the archives' SHA-256 sums, and `checksums.txt.sigstore.json` is its cosign
+  signature, keyless, by the release workflow's identity, as the images are signed. The release fails if a binary does
+  not print the release's version ([The release](how-to/install-with-helm.md#the-release)).
+
 ## Version 0.13.0
 
 A webhook Binding can report how each of its turns ended to a Slack channel. On the experimental Claude Managed Agents

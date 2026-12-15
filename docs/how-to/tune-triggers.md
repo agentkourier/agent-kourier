@@ -7,7 +7,9 @@ history through the triggers and seen what each message would become, before goi
 and needs no cluster. It shows nothing of [another bot's mention](any-bot-trigger.md#let-another-agent-start-yours), which arrives as its own event and not in history.
 
 The dry run replays a channel's history. To try one message, or a webhook delivery, with no token and down to the first
-turn the agent would get, see [Try a sample before you go live](try-a-sample.md).
+turn the agent would get, see [Try a sample before you go live](try-a-sample.md). To edit the Binding in a page on your
+computer that runs those checks after each change, see [Author in the browser](author-in-the-browser.md)
+(experimental).
 
 ## Before you start
 
