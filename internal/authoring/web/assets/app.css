@@ -1232,3 +1232,345 @@ button.problem {
     margin: 12px;
   }
 }
+
+/*
+ * The Binding form (js/form.js), where the summary is: the switch between it and the YAML view, the Binding's references, and each
+ * trigger as a disclosure with its rules, extract entries, template and limits. Colours are the sheet's pairs: links and buttons in
+ * the primary sit on the surface or the ground, never on the selected or the bad ground; a miss is a mark of text and an icon on the
+ * bad ground, with a signal border, never a colour alone. In a narrow form each row of a table is a block of labelled lines.
+ */
+.bform {
+  container: bform / inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+.view-switch {
+  display: inline-flex;
+  align-self: flex-start;
+  border: 1px solid var(--rule-strong);
+  border-radius: 6px;
+  overflow: hidden;
+}
+.switch-button {
+  min-height: 40px;
+  padding: 0 14px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  background: var(--surface);
+  color: var(--muted);
+  cursor: pointer;
+}
+.switch-button + .switch-button {
+  border-left: 1px solid var(--rule-strong);
+}
+.switch-button[aria-pressed="true"] {
+  border-bottom-color: var(--primary);
+  color: var(--text);
+  font-weight: 600;
+}
+.switch-button:disabled {
+  cursor: not-allowed;
+  text-decoration: line-through;
+}
+.form-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--rule);
+  border-left: 4px solid var(--primary);
+  border-radius: 4px;
+  background: var(--surface);
+  font-size: 13px;
+}
+.bform button[aria-disabled='true'] {
+  opacity: 0.6;
+  cursor: progress;
+}
+.yaml-busy {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0 0 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--rule);
+  border-left: 4px solid var(--primary);
+  border-radius: 4px;
+  background: var(--surface);
+  font-size: 13px;
+}
+.form-note.bad {
+  border-left-color: var(--signal);
+  color: var(--bad);
+}
+.form-note-body {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.form-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px 14px;
+}
+.form-row.refs {
+  align-items: flex-start;
+}
+.form-field {
+  flex: 1 1 10rem;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.form-field.wide {
+  flex: 1 1 100%;
+}
+.form-label {
+  font-size: 12px;
+  color: var(--muted);
+}
+.form-input {
+  width: 100%;
+  min-height: 40px;
+  padding: 6px 10px;
+  border: 1px solid var(--rule-strong);
+  border-radius: 4px;
+  background: var(--surface);
+  font-family: var(--mono);
+  font-size: 13px;
+}
+.form-input:disabled,
+.chip:disabled,
+.bform .button:disabled,
+.bform .link-button:disabled {
+  background: var(--code);
+  color: var(--muted);
+  cursor: not-allowed;
+}
+.form-input[aria-invalid="true"] {
+  border-color: var(--signal);
+}
+.field-note {
+  font-size: 12px;
+}
+.form-caption {
+  margin: 0 0 4px;
+  text-align: left;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.form-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.rules {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.rules th {
+  text-align: left;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  border-bottom: 1px solid var(--rule);
+  padding: 4px 6px;
+}
+.rules td {
+  vertical-align: top;
+  padding: 6px;
+  border-bottom: 1px solid var(--rule);
+}
+.rules .rule-pattern {
+  width: 45%;
+}
+.rules .rule-field {
+  min-width: 9rem;
+}
+.rules .rule-value {
+  min-width: 8ch;
+}
+.rules tr.missed td:first-child {
+  box-shadow: inset 4px 0 0 var(--signal);
+}
+.miss-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: var(--bad-bg);
+  color: var(--bad);
+  font-size: 12px;
+  font-weight: 600;
+}
+.add-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px 12px;
+  padding-top: 4px;
+}
+.trigger-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.trigger {
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  background: var(--surface);
+}
+.trigger.missed {
+  border-left: 4px solid var(--signal);
+}
+.trigger-h {
+  margin: 0;
+  font-size: inherit;
+  font-weight: inherit;
+}
+.trigger-head {
+  width: 100%;
+  min-height: 44px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+/* The disclosure's arrow: drawn by the sheet (the icon set has no chevron), pointing right when closed and down when open. */
+.trigger-head::before {
+  content: "";
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  margin: 0 4px 0 2px;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: rotate(-45deg);
+}
+.trigger-head[aria-expanded="true"]::before {
+  transform: rotate(45deg);
+}
+.trigger-title {
+  font-weight: 600;
+}
+.trigger-summary {
+  flex: 1 1 12rem;
+  min-width: 0;
+  font-size: 12.5px;
+  color: var(--muted);
+  overflow-wrap: break-word;
+}
+.trigger-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 4px 12px 14px;
+  border-top: 1px solid var(--rule);
+}
+.remove-trigger {
+  align-self: flex-end;
+}
+.insert {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+}
+.chip {
+  min-height: 32px;
+  padding: 2px 8px;
+  border: 1px solid var(--rule-strong);
+  border-radius: 4px;
+  background: var(--code);
+  color: var(--text);
+  cursor: pointer;
+}
+.miss-button {
+  width: 100%;
+  flex-wrap: wrap;
+  border: 1px solid var(--rule);
+  background: var(--surface);
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.miss-button:hover {
+  border-color: var(--primary);
+}
+.miss-go {
+  margin-left: auto;
+  color: var(--primary);
+  font-weight: 600;
+}
+@container bform (max-width: 36rem) {
+  .rules thead {
+    display: none;
+  }
+  .rules,
+  .rules tbody,
+  .rules tr,
+  .rules td {
+    display: block;
+  }
+  .rules tr {
+    padding: 6px 0;
+    border-bottom: 1px solid var(--rule);
+  }
+  .rules td,
+  .rules .rule-pattern {
+    width: auto;
+    padding: 2px 0;
+    border: 0;
+  }
+  .rules caption {
+    display: block;
+  }
+  .rules tr.missed td:first-child {
+    box-shadow: none;
+  }
+  .rules tr.missed {
+    box-shadow: inset 4px 0 0 var(--signal);
+    padding-left: 10px;
+  }
+  .rules td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    font-size: 12px;
+    color: var(--muted);
+  }
+}

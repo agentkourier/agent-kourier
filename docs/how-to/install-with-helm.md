@@ -48,12 +48,14 @@ Agent Kourier reads its `ChatConnection`, `AgentBackend` and `Binding` resources
 
 ## The release
 
-Each release publishes a Helm chart and a container image for `linux/amd64` and `linux/arm64` to GHCR:
+Each release publishes a Helm chart and a container image for `linux/amd64` and `linux/arm64` to GHCR. Releases after
+0.13.0 also attach host binaries to their GitHub Release:
 
 | Artifact | Reference |
 |---|---|
 | Chart | `oci://ghcr.io/agentkourier/charts/agent-kourier`, version `0.13.0` |
 | Image | `ghcr.io/agentkourier/agent-kourier:v0.13.0` |
+| Host binaries | `agent-kourier_v<version>_<os>_<arch>.tar.gz` on the GitHub Release, for `darwin` and `linux` on `amd64` and `arm64`, with `checksums.txt` and `checksums.txt.sigstore.json` |
 
 The chart pins the image by digest, so you set no image values to install it. The
 [GitHub Release](https://github.com/agentkourier/agent-kourier/releases) of each version names both digests.
@@ -61,6 +63,12 @@ The chart pins the image by digest, so you set no image values to install it. Th
 From release 0.4.0 on, each release also publishes the images of two recipes' agents, tagged with the release:
 `ghcr.io/agentkourier/agent-kourier-prompt-agent` and `ghcr.io/agentkourier/agent-kourier-echo-agent`. The GitHub
 Release names their digests too.
+
+The host binaries are the image's binary, built the same way, for running `agent-kourier` on your own computer: `init`,
+`try`, `dry-run` and `ui`. The chart does not use them. Each archive holds `agent-kourier`, `LICENSE` and
+`THIRD_PARTY_NOTICES.md`. `checksums.txt` holds the SHA-256 of each archive, and `checksums.txt.sigstore.json` is the
+cosign signature of `checksums.txt`. There is no Windows binary. The macOS binaries are neither signed with an Apple
+Developer ID nor notarized.
 
 ### Verify the release
 
@@ -75,6 +83,25 @@ cosign verify ghcr.io/agentkourier/agent-kourier@sha256:<image digest> \
 
 The chart is `ghcr.io/agentkourier/charts/agent-kourier@sha256:<chart digest>`, checked the same way, and so are the
 agent images.
+
+A host binary is checked through `checksums.txt`: the signature of the file first, with the same identity, then the
+archive against it. Set `TAG` to the release's tag and `ARCHIVE` to the archive for your computer:
+
+```sh
+TAG=v<version>
+ARCHIVE=agent-kourier_${TAG}_linux_amd64.tar.gz   # or darwin_amd64, darwin_arm64, linux_arm64
+BASE=https://github.com/agentkourier/agent-kourier/releases/download/${TAG}
+curl -fsSLO "$BASE/$ARCHIVE" -O "$BASE/checksums.txt" -O "$BASE/checksums.txt.sigstore.json"
+
+cosign verify-blob checksums.txt --bundle checksums.txt.sigstore.json \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity "https://github.com/agentkourier/agent-kourier/.github/workflows/release.yml@refs/tags/${TAG}"
+sha256sum -c --ignore-missing checksums.txt
+tar -xzf "$ARCHIVE" agent-kourier && ./agent-kourier --version
+```
+
+`--ignore-missing` checks only the archives you downloaded. On a macOS without `sha256sum`,
+`shasum -a 256 -c --ignore-missing checksums.txt` does the same check. The binary prints the tag.
 
 ## Write the files with `init`
 

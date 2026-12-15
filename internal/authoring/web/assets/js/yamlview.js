@@ -8,7 +8,7 @@
 // Tab is left to the browser: it moves the focus out of the text area, as it does from any control, so a keyboard user is never
 // held in it. YAML indents with spaces, which the space bar types.
 
-import { el, fill, setAttr } from './dom.js';
+import { el, fill, setAttr, setText } from './dom.js';
 import { lf } from './edits.js';
 import { icon } from './icons.js';
 
@@ -54,6 +54,8 @@ export function create(onInput) {
   });
   const help = el('p', { id: 'yaml-help', className: 'hint' },
     'Tab moves to the next control: YAML indents with spaces. Lines with a problem are marked in the gutter; the problems list says what each is.');
+  const busyText = el('span', {});
+  const busy = el('p', { id: 'yaml-busy', className: 'yaml-busy', hidden: true }, icon('information-outline', 16), busyText);
   const root = el('div', { className: 'yaml' }, gutter, el('div', { className: 'yaml-body' }, bands, area));
 
   let marks = new Map(); // line -> messages
@@ -116,10 +118,17 @@ export function create(onInput) {
   }).observe(area);
 
   return {
-    element: el('div', { className: 'yaml-wrap' }, root, help),
+    element: el('div', { className: 'yaml-wrap' }, busy, root, help),
     // label names the text area for assistive technology.
     label(text) {
       setAttr(area, 'aria-label', text);
+    },
+    // setReadOnly makes the view take no typing while why is not '', and says why above it; '' makes it take typing again.
+    setReadOnly(why) {
+      area.readOnly = why !== '';
+      busy.hidden = why === '';
+      setText(busyText, why);
+      setAttr(area, 'aria-describedby', why === '' ? 'yaml-help' : 'yaml-busy yaml-help');
     },
     // value is the text in the view.
     value() {

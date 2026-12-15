@@ -160,6 +160,19 @@ function headState(page: Page, text: string) {
   return page.getByRole('banner').getByText(text, { exact: true });
 }
 
+// bindingView chooses the view of the open Binding: its form, the view a Binding opens in, or its YAML view. The page
+// keeps the choice for the rest of the run.
+async function bindingView(page: Page, view: 'Form' | 'YAML'): Promise<void> {
+  const button = page.getByRole('group', { name: 'View of this Binding' }).getByRole('button', { name: view, exact: true });
+  await button.click();
+  await expect(button).toHaveAttribute('aria-pressed', 'true');
+}
+
+// bindingForm is the form of the open Binding called name.
+function bindingForm(page: Page, name: string) {
+  return page.getByRole('region', { name: 'Binding ' + name });
+}
+
 // openRecipe chooses recipe on the start screen. A recipe's button is named by all the text of its card, so it is
 // found by its data-key.
 async function openRecipe(page: Page, recipe: string): Promise<void> {
@@ -176,13 +189,15 @@ test('the page loads with no console error and no policy violation', async ({ pa
 test('the start screen opens the webhook-github recipe', async ({ page }) => {
   await openRecipe(page, 'webhook-github');
   await expect(page.getByRole('heading', { level: 1, name: 'Binding github-reviews' })).toBeVisible();
-  await expect(yamlOf(page, 'binding.yaml')).toBeVisible();
+  await expect(page.locator('[data-key="form-view:form"]')).toHaveAttribute('aria-pressed', 'true'); // the form first
+  await expect(bindingForm(page, 'github-reviews').getByRole('list', { name: 'Triggers' })).toBeVisible();
   await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
 });
 
 test('an edit in the YAML view makes one example event miss, and the header says so', async ({ page }) => {
   await openRecipe(page, 'webhook-github');
   await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  await bindingView(page, 'YAML'); // the case types in the Binding's YAML, which it shows only once chosen
   // The comment trigger takes action created, which the sample comment carries; asked for edited, it misses.
   const from = "action: '^created$'";
   const yaml = yamlOf(page, 'binding.yaml');
@@ -198,7 +213,9 @@ test("a save writes the files, and the files on disk are the page's text", async
   await openRecipe(page, 'webhook-github');
   await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
   await expect(headState(page, 'Changed, not saved')).toBeVisible(); // the directory does not exist yet
-  // The page's text of each file: open each object, and read its file's YAML view, named "YAML of <file>".
+  // The page's text of each file: open each object, and read its file's YAML view, named "YAML of <file>". The Binding,
+  // open now, shows it only once chosen; the choice holds for the run, so it is made once, here.
+  await bindingView(page, 'YAML');
   const texts = new Map<string, string>();
   for (const object of await page.getByRole('navigation', { name: 'Objects' }).locator('[data-key^="object:"]').all()) {
     await object.click();
@@ -236,4 +253,48 @@ test('from an empty start, the add form adds a connection, a backend and a Bindi
   await expect(page.getByRole('heading', { level: 1, name: /^Binding / })).toBeVisible();
   await expect(page.getByRole('navigation', { name: 'Objects' }).locator('[data-key^="object:"]')).toHaveCount(3);
   await expect(headState(page, 'No problem')).toBeVisible();
+});
+
+test('an edit in the form makes two events miss, a miss leads to its rule, and undoing it clears it', async ({ page }) => {
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  // The form is the Binding's view, and the YAML view is hidden while it is shown; the switch shows one and hides the other,
+  // both ways.
+  const yaml = yamlOf(page, 'binding.yaml');
+  const channel = bindingForm(page, 'github-reviews').getByRole('textbox', { name: 'Channel', exact: true });
+  await expect(yaml, 'the YAML view while the form is shown').toBeHidden();
+  await expect(channel).toBeVisible();
+  await bindingView(page, 'YAML');
+  await expect(yaml).toBeVisible();
+  await expect(channel, 'the form while the YAML view is shown').toBeHidden();
+  await bindingView(page, 'Form');
+  await expect(yaml, 'the YAML view once the form is shown again').toBeHidden();
+  await expect(channel).toBeVisible();
+  // The first trigger's action pattern. Every trigger's is named "Pattern of the rule on action", so it is found by its
+  // data-key: the file and document of the Binding, the table, and the rule's path.
+  const action = page.locator('[data-key="form:binding.yaml#1|match|spec.chat.triggers[0].match.action"]');
+  const was = await action.inputValue();
+  await action.fill('^closed$');
+  await expect(headState(page, '2 of 3 example events not as expected')).toBeVisible();
+  // The page shows the report of the first event not as expected, the opened pull request, on its own; the report names
+  // the miss, and following it puts the focus on the rule that turned the event away.
+  const report = page.getByRole('region', { name: 'Report of github/pull_request.opened' });
+  await expect(report).toBeVisible();
+  // Trigger 1, for comments, turns the event away too: its miss is the second button.
+  await report.getByRole('button', { name: /^trigger 0: match action .*Show in the form$/ }).click();
+  await expect(action).toBeFocused();
+  await action.fill(was);
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+});
+
+test('a save pressed at once after an edit in the form writes that edit', async ({ page, ui }) => {
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  await bindingForm(page, 'github-reviews').getByRole('textbox', { name: 'Channel', exact: true }).fill('acme/gadgets');
+  await page.locator('[data-key="save-open"]').click(); // no wait: the save must send the form's edit first
+  const confirm = page.locator('[data-key="save-confirm"]');
+  await expect(confirm).toHaveText('Save 3 files');
+  await confirm.click();
+  await expect(headState(page, 'Saved')).toBeVisible();
+  expect(await readFile(path.join(ui.dir, 'binding.yaml'), 'utf8')).toMatch(/^\s*channel: acme\/gadgets\b/m);
 });

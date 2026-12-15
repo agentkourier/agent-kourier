@@ -139,5 +139,7 @@ Next:
   and [Start investigations from any bot's messages](../how-to/any-bot-trigger.md) does it for another alerting tool.
 - [Chat triggers](../reference/chat-triggers.md) lists the fields of a `botMessage` trigger and how its threads,
   cooldown and limits work.
+- [Author in the browser](../how-to/author-in-the-browser.md) edits a trigger in a page on your computer and shows what
+  each example event, such as an Alertmanager post, comes to after each change (experimental).
 - [Why a broker](../explanation/why-a-broker.md) explains why Agent Kourier reads alerts from Slack and stays out of
   the paging path.
