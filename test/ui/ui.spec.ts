@@ -132,6 +132,7 @@ const test = base.extend<{ ui: UI }>({
       const parent = await mkdtemp(path.join(tmpdir(), 'agent-kourier-ui-test-'));
       const dir = path.join(parent, 'kourier');
       const problems: string[] = [];
+      let reported: string[] = [];
       let server: Server | null = null;
       let ended = '';
       try {
@@ -140,10 +141,15 @@ const test = base.extend<{ ui: UI }>({
         await openPage(page, server.address);
         await use({ dir, problems });
       } finally {
+        // What the page reports counts until the server begins to stop, and nothing after: the page is still open while the
+        // server stops, and a request it makes then, as the check it makes after a save, is refused, which says nothing of
+        // the page. A round trip to the page first brings in what it reported before (the browser's events come in order).
+        await page.evaluate(() => undefined).catch(() => undefined);
+        reported = [...problems];
         ended = server === null ? '' : await server.stop();
         await rm(parent, { recursive: true, force: true });
       }
-      expect(problems, 'what the page reported').toEqual([]);
+      expect(reported, 'what the page reported').toEqual([]);
       expect(ended, `how agent-kourier ui ended after SIGTERM; stderr: ${scrub(server?.stderr() ?? '')}`).toBe('exit 0');
     },
     { auto: true },
