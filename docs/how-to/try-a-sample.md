@@ -12,11 +12,14 @@ input through the Binding on your own machine and seen what the live broker woul
 chat platform and no token. It posts nothing, starts no session and sends no request unless you ask it to
 [check the agent](#check-the-agent). Where [Tune triggers with a dry run](tune-triggers.md) replays a Slack channel's
 history, `try` takes one input: a Slack bot's message, such as an Alertmanager post, or a webhook delivery.
+[Author in the browser](author-in-the-browser.md) runs the same checks in a page on your computer after each change
+to the files (experimental).
 
 ## Before you start
 
 - The `agent-kourier` binary, or Go at the version in `go.mod` and a checkout of the repository (then run
-  `go run ./cmd/agent-kourier try ...`).
+  `go run ./cmd/agent-kourier try ...`). Releases after 0.13.0 attach the binary for macOS and Linux to the GitHub
+  Release ([The release](install-with-helm.md#the-release)).
 - A directory with the Binding, its ChatConnection and its AgentBackend, as YAML. `try` reads its `.yaml` and `.yml`
   files (not those whose names start with a dot, nor those in a subdirectory) and resolves them as the broker does, so a
   Binding the broker would refuse is refused here too, with the broker's reason. It reads no Secret unless you
