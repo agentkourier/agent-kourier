@@ -258,8 +258,18 @@ test('from an empty start, the add form adds a connection, a backend and a Bindi
 test('an edit in the form makes two events miss, a miss leads to its rule, and undoing it clears it', async ({ page }) => {
   await openRecipe(page, 'webhook-github');
   await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
-  // The form is the Binding's view, and the YAML view is hidden while it is shown.
-  await expect.soft(yamlOf(page, 'binding.yaml'), 'the YAML view while the form is shown').toBeHidden();
+  // The form is the Binding's view, and the YAML view is hidden while it is shown; the switch shows one and hides the other,
+  // both ways.
+  const yaml = yamlOf(page, 'binding.yaml');
+  const channel = bindingForm(page, 'github-reviews').getByRole('textbox', { name: 'Channel', exact: true });
+  await expect(yaml, 'the YAML view while the form is shown').toBeHidden();
+  await expect(channel).toBeVisible();
+  await bindingView(page, 'YAML');
+  await expect(yaml).toBeVisible();
+  await expect(channel, 'the form while the YAML view is shown').toBeHidden();
+  await bindingView(page, 'Form');
+  await expect(yaml, 'the YAML view once the form is shown again').toBeHidden();
+  await expect(channel).toBeVisible();
   // The first trigger's action pattern. Every trigger's is named "Pattern of the rule on action", so it is found by its
   // data-key: the file and document of the Binding, the table, and the rule's path.
   const action = page.locator('[data-key="form:binding.yaml#1|match|spec.chat.triggers[0].match.action"]');

@@ -485,6 +485,7 @@ function drawMain(st) {
   const file = st.files.find((f) => f.name === view.file);
   const o = st.objects.find((x) => keyOf(x) === view.key);
   const open = st.open !== null && st.open.object === view.open && !view.fileOnly ? st.open : null;
+  let formShown = false; // the form is shown in the YAML view's place
   keepFocus(() => {
     fill(skeleton.objects, objects.render(st, view.key, (x) => openObject(x, x.line, false), (x) => add.besideOf(st, x, addActs)));
     adder.update(st, view.add);
@@ -504,13 +505,13 @@ function drawMain(st) {
     }
     fill(skeleton.summary, open !== null ? objects.summary(open) : null);
     agentCheck.draw(st, open);
-    bindingForm.draw(st, open, o, { fileOnly: view.fileOnly, chosen: markedEvent(open), summary: skeleton.summary, yaml: yaml.element });
+    formShown = bindingForm.draw(st, open, o, { fileOnly: view.fileOnly, chosen: markedEvent(open), summary: skeleton.summary });
     eventsPane.draw(st, open, {
       fileOnly: view.fileOnly, chosen: view.chosen, closed: view.closed, othersOpen: view.othersOpen, waiting: view.waiting,
       bodyOpen: view.bodyOpen, own: view.own,
     });
   });
-  drawYAML(st, file);
+  drawYAML(st, file, formShown);
 }
 
 // markedEvent is the event whose values and marks the form of open shows: the one whose report the events pane shows, when it is
@@ -528,8 +529,10 @@ function editorTitle(o) {
   return view.file === '' ? 'No file yet' : 'File ' + view.file;
 }
 
-function drawYAML(st, file) {
-  yaml.element.hidden = file === undefined; // a set with no file has no text to edit
+// drawYAML draws file in the YAML view, and alone decides whether the view shows: not for a set with no file, which has no text to
+// edit, nor while the form is shown in its place (formShown).
+function drawYAML(st, file, formShown) {
+  yaml.element.hidden = file === undefined || formShown;
   if (file === undefined) {
     return;
   }

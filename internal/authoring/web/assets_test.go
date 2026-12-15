@@ -784,3 +784,27 @@ func TestSaveWaitsForTheFormsEdits(t *testing.T) {
 		t.Error("js/form.js enqueue does not tell the page an edit was made")
 	}
 }
+
+// One place decides whether the YAML view shows: drawYAML, from whether there is a file and whether the form is shown in its place,
+// which bindingForm.draw returns. A second writer of its hidden state would undo the first on every draw, whichever runs last.
+func TestYAMLViewShowsByOneRule(t *testing.T) {
+	files := embedded(t)
+	writes := regexp.MustCompile(`\byaml(?:\.element)?\.hidden\s*=`)
+	total := 0
+	for name, data := range files {
+		if path.Ext(name) == ".js" {
+			total += len(writes.FindAllIndex(data, -1))
+		}
+	}
+	main := string(files["js/main.js"])
+	if total != 1 {
+		t.Errorf("the scripts set whether the YAML view shows in %d places, want one", total)
+	}
+	fn := regexp.MustCompile(`(?s)\nfunction drawYAML\([^)]*\) \{\n(.*?)\n\}\n`).FindStringSubmatch(main)
+	if fn == nil || !regexp.MustCompile(`yaml\.element\.hidden = file === undefined \|\| formShown;`).MatchString(fn[1]) {
+		t.Error("js/main.js drawYAML does not hide the YAML view for no file and for a form shown in its place")
+	}
+	if !regexp.MustCompile(`formShown = bindingForm\.draw\(`).MatchString(main) {
+		t.Error("js/main.js does not take from bindingForm.draw whether the form is shown")
+	}
+}

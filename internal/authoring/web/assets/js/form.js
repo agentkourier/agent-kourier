@@ -1091,11 +1091,11 @@ export function create(act) {
   }
 
   return {
-    // draw draws, in place of the summary, the open Binding's view switch and its form or summary, and shows the YAML view or hides
-    // it. st is the State drawn; open is its open object when it is the one the page has open, else null; o is that object as
-    // st.objects has it; ui holds {fileOnly, chosen, summary, yaml}: the event whose report the events pane shows and that st was
-    // asked for, whose values and marks the form shows ('' for none), and the elements of the summary and the YAML view. Another
-    // kind of object, or a file shown with none open, leaves the summary as it is and shows the YAML view.
+    // draw draws, in place of the summary, the open Binding's view switch and its form or summary, and returns whether the form is
+    // shown, in the YAML view's place: the page hides the YAML view then, and shows it otherwise. st is the State drawn; open is its open object when it is the one the page has open, else null; o is that object as
+    // st.objects has it; ui holds {fileOnly, chosen, summary}: the event whose report the events pane shows and that st was asked
+    // for, whose values and marks the form shows ('' for none), and the element of the summary. Another kind of object, or a file
+    // shown with none open, leaves the summary as it is and shows no form.
     draw(st, open, o, ui) {
       const fresh = st !== lastSt;
       lastSt = st;
@@ -1115,11 +1115,10 @@ export function create(act) {
       }
       prune();
       if (ui.fileOnly || o === undefined || o.kind !== 'Binding') {
-        ui.yaml.hidden = false;
         root = null;
         goal = null;
         target = null;
-        return;
+        return false;
       }
       const form = open === null ? null : open.form;
       const ctx = {
@@ -1143,7 +1142,6 @@ export function create(act) {
         settledFocus = '';
       }
       const showForm = mode === 'form' && (open === null || form !== null);
-      ui.yaml.hidden = showForm;
       const parts = [viewSwitch(ctx, open === null || form !== null)];
       if (open === null) {
         parts.push(showForm ? el('p', { className: 'muted', text: 'Checking…' }) : null);
@@ -1159,6 +1157,7 @@ export function create(act) {
       if (focus.length > 0) {
         focusLater(focus);
       }
+      return showForm;
     },
 
     // take is the edit to send now, as {body, edit, ...}: main.js sends body as the change, at revision, the set's newest; null when
