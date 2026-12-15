@@ -9,7 +9,11 @@ tasks
 spike
 hack
 **/*.test
+# What a local run of the browser test (test/ui) leaves.
+test/ui/test-results
+test/ui/playwright-report
 # At any depth: a pattern without **/ matches only at the root of the context.
+**/node_modules
 **/.env
 **/.env.*
 **/*.pem

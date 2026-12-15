@@ -396,3 +396,34 @@ func TestCheckAgentConcurrently(t *testing.T) {
 		}
 	}
 }
+
+// LoopbackProblem takes an http or https URL of a loopback host, with any port and path, and says what is wrong with anything else:
+// the rule CheckAgent holds AgentURL to.
+func TestLoopbackProblem(t *testing.T) {
+	const (
+		notURL   = "it must be an http or https URL with a host"
+		noExtras = "it must have no credentials, query or fragment"
+	)
+	for _, tc := range []struct{ url, want string }{
+		{"http://127.0.0.1:8080", ""},
+		{"https://localhost", ""},
+		{"http://[::1]:9000/api/a2a/agents/x", ""},
+		{"https://agent.staging.example.com", "it must name a loopback host (127.0.0.1, ::1 or localhost), not agent.staging.example.com"},
+		{"http://127.0.0.2:8080", "it must name a loopback host (127.0.0.1, ::1 or localhost), not 127.0.0.2"},
+		{"http://localhost.example.com", "it must name a loopback host (127.0.0.1, ::1 or localhost), not localhost.example.com"},
+		{"http://user:pass@127.0.0.1:8080", noExtras},
+		{"http://user@localhost", noExtras},
+		{"http://127.0.0.1:8080/?a=b", noExtras},
+		{"http://127.0.0.1:8080/?", noExtras},
+		{"http://127.0.0.1:8080/#here", noExtras},
+		{"ftp://localhost", notURL},
+		{"file:///etc/hosts", notURL},
+		{"127.0.0.1:8080", notURL},
+		{"", notURL},
+		{"http://", notURL},
+	} {
+		if got := tryout.LoopbackProblem(tc.url); got != tc.want {
+			t.Errorf("LoopbackProblem(%q) = %q; want %q", tc.url, got, tc.want)
+		}
+	}
+}

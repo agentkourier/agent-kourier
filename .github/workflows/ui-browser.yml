@@ -1,0 +1,91 @@
+# The browser test of agent-kourier ui (test/ui): builds the binary, then opens the page in Chromium with Playwright
+# against it. It runs on a pull request or a push to main that changes the page and its server (internal/authoring), the
+# command (cmd/agent-kourier/ui*.go), what the binary carries that the cases read (the recipes' kourier files and the
+# example events of internal/samples), the Go module's requirements (go.mod, go.sum), the test or this workflow.
+#
+# It is a workflow of its own, not a job of ci.yml, security.yml or codeql.yml: the release gate
+# (hack/release/check-ci.sh) requires every job of those to succeed on main's push run, and this one runs only when its
+# paths change. It is not a required check, so it gates neither a merge nor a release.
+#
+# Playwright is pinned by test/ui/package-lock.json, which Renovate does not update (renovate.json ignores **/test/** and
+# enables no npm manager): the pin moves by hand with docs/brand/film's. Nothing caches node_modules or the browser: each
+# run installs both from the lockfile and from Playwright's own download.
+name: ui-browser
+
+on:
+  pull_request:
+    paths:
+      - internal/authoring/**
+      - cmd/agent-kourier/ui*.go
+      - examples/recipes/*/kourier/**
+      - internal/samples/**
+      - go.mod
+      - go.sum
+      - test/ui/**
+      - .github/workflows/ui-browser.yml
+  push:
+    branches: [main]
+    paths:
+      - internal/authoring/**
+      - cmd/agent-kourier/ui*.go
+      - examples/recipes/*/kourier/**
+      - internal/samples/**
+      - go.mod
+      - go.sum
+      - test/ui/**
+      - .github/workflows/ui-browser.yml
+
+# Nothing by default; the job asks for what it uses.
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # Not measured on a runner yet. Locally the tests take a few seconds; the build, the browser's download and its system
+  # packages take the rest, and 15 minutes leaves room for a build on a cold Go cache.
+  browser:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: read # checkout
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Go as ci.yml's lint job sets it up. This job restores lint's Go caches (module, build and golangci-lint's: the
+      # paths must be lint's for its entry to match), whose make build is this job's, and saves none.
+      - id: setup-go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - id: go-env
+        name: Locate the Go caches
+        run: |
+          echo "modcache=$(go env GOMODCACHE)" >>"${GITHUB_OUTPUT}"
+          echo "gocache=$(go env GOCACHE)" >>"${GITHUB_OUTPUT}"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ steps.go-env.outputs.modcache }}
+            ${{ steps.go-env.outputs.gocache }}
+            ~/.cache/golangci-lint
+          key: go-lint-${{ runner.os }}-go${{ steps.setup-go.outputs.go-version }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+          restore-keys: go-lint-${{ runner.os }}-
+      - run: make build
+      # Node 26, the active LTS line; the lockfile's packages ask for 20 or later. No package-manager cache.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          package-manager-cache: false
+      - name: Install Playwright from the lockfile
+        working-directory: test/ui
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Install Chromium and its system packages
+        working-directory: test/ui
+        run: npx playwright install --with-deps chromium
+      - name: Open the page in Chromium
+        working-directory: test/ui
+        run: npx playwright test

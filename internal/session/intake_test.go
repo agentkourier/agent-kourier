@@ -30,7 +30,7 @@ var (
 )
 
 // spyStore counts touches and fails a named call ("touch", "upsert", "enqueue", "set" for
-// SetSessionTask, "get" for GetSession or "mark" for MarkReplyDelivered), once or every time, over a real SQLite store.
+// SetSessionTask, "get" for GetSession, "next" for NextReply or "mark" for MarkReplyDelivered), once or every time, over a real SQLite store.
 type spyStore struct {
 	Store
 	mu         sync.Mutex
@@ -107,6 +107,9 @@ func (s *spyStore) NextReply(ctx context.Context, k Key) (store.Reply, error) {
 	s.mu.Unlock()
 	if hook != nil {
 		hook()
+	}
+	if err := s.failOnce("next"); err != nil {
+		return store.Reply{}, err
 	}
 	return s.Store.NextReply(ctx, k)
 }

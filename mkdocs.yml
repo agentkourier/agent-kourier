@@ -152,6 +152,7 @@ nav:
       - Start investigations from any bot's messages: how-to/any-bot-trigger.md
       - Tune triggers with a dry run: how-to/tune-triggers.md
       - Try a sample before you go live: how-to/try-a-sample.md
+      - Author in the browser: how-to/author-in-the-browser.md
       - Webhooks:
           - Start agents from webhooks: how-to/receive-webhooks.md
           - GitHub: how-to/webhooks/github.md

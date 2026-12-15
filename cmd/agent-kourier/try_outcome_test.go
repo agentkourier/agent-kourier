@@ -432,7 +432,7 @@ func TestTryNamedCharactersAreTheOnesChecked(t *testing.T) {
 		}
 	}
 	// An id value's check, which the decode makes: the same body as badsha.json, one byte of its head SHA changed.
-	config, err := readConfigDir(t.Context(), githubConfig)
+	config, err := readConfigDir(t.Context(), githubConfig, "try")
 	if err != nil {
 		t.Fatal(err)
 	}

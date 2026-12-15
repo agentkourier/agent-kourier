@@ -1,0 +1,399 @@
+package authoring
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/agentkourier/agent-kourier/examples/recipes"
+	"github.com/agentkourier/agent-kourier/internal/broker/tryout"
+	"github.com/agentkourier/agent-kourier/internal/config"
+	"github.com/agentkourier/agent-kourier/internal/samples"
+)
+
+// CheckPause is how long the page is to wait after a change in the text before it asks for a check, so that typing does not ask for
+// one on every key. The page reads it from State.PauseMS.
+const CheckPause = 300 * time.Millisecond
+
+// State is what the page shows of a session's set after a check. Every problem, verdict and report in it is the engine's
+// (tryout.Inspect, tryout.Run); it holds the text of the files, the names of the objects and those reports, and no Secret value.
+type State struct {
+	// Revision is the revision of the set that was checked.
+	Revision int64 `json:"revision"`
+	// Dirty says a file of the set differs from the directory as it was read: changed, or not in it.
+	Dirty bool `json:"dirty"`
+	// Empty says the set has no file.
+	Empty bool `json:"empty"`
+	// Experimental is always true: the page is.
+	Experimental bool `json:"experimental"`
+	// AgentCheck says the agent check is offered: the session was given Options.Agent.
+	AgentCheck bool `json:"agentCheck"`
+	// PauseMS is CheckPause in milliseconds.
+	PauseMS int64 `json:"pauseMs"`
+	// Files are the set's files, sorted by name.
+	Files []FileState `json:"files"`
+	// Objects are the documents of the files, in the order of the files and then of the documents.
+	Objects []ObjectState `json:"objects"`
+	// Problems are every problem the broker's loader finds in the set or, when it loads, every rejection its reference check gives a
+	// Binding, in the engine's order. That includes the rejection of the report of a Binding the broker serves without its report
+	// (spec.chat.report): the Binding is marked ObjectProblem, while its events run and count as any served Binding's, and their
+	// reports carry the note that agent-kourier try prints for it.
+	Problems []Problem `json:"problems"`
+	// Blocked says the set does not load: its problems are the loader's, and no event runs until they are fixed.
+	Blocked bool `json:"blocked"`
+	// Recipes are the recipes carried in the binary, to start from: only while the set is empty, null otherwise.
+	Recipes []RecipeState `json:"recipes"`
+	// Add is what can be added to the set now (Add), each kind in each variant with the inputs it takes: a ChatConnection and an
+	// AgentBackend always, and a Binding of each dialect that a backend of the set has, while the set has a connection it can be
+	// added on.
+	Add []AddOffer `json:"add"`
+	// Open is the object the check was asked for: null when none was, or the set has no object of that ID.
+	Open   *OpenState `json:"open"`
+	Counts Counts     `json:"counts"`
+}
+
+// FileState is one file of the set.
+type FileState struct {
+	Name string `json:"name"`
+	Text string `json:"text"`
+	// Changed says the text differs from the file as it was read from the directory, or that the directory did not have it.
+	Changed bool `json:"changed"`
+}
+
+// The states of an object, ObjectState.State.
+const (
+	// ObjectOK is an object with no problem.
+	ObjectOK = "ok"
+	// ObjectProblem is an object that a problem is about.
+	ObjectProblem = "problem"
+	// ObjectUnused is a ChatConnection or AgentBackend with no problem that no Binding of the set names, by the engine's reading.
+	// While the set does not load it is not known, and no object is unused; nor is one whose kind, namespace or name the node tree
+	// does not give (one that comes through a merge key), since it cannot be matched with what the engine read.
+	ObjectUnused = "unused"
+)
+
+// ObjectState is one document of a file of the set, with its state.
+type ObjectState struct {
+	Object
+	// Platform is the platform of a ChatConnection, and of a Binding's connection, as the engine reads it when the set loads and a
+	// Binding names the connection; else a ChatConnection's spec.platform as its file writes it (empty when it comes through a merge
+	// key, "<<", which the node tree is not read through), and a Binding's is empty. Empty for an AgentBackend.
+	Platform string `json:"platform"`
+	// State is ObjectOK, ObjectProblem or ObjectUnused.
+	State string `json:"state"`
+	// Problems is how many of State.Problems are about the object.
+	Problems int `json:"problems"`
+}
+
+// Problem is a problem of the engine (tryout.Problem) with where it is in the set. A rejection of a Binding is given the Binding's
+// file and document.
+type Problem struct {
+	tryout.Problem
+	// Line is the line of the file that the problem marks, from 1: the line of its path, or of the nearest part of it the text has;
+	// for one with no path, the line its YAML error names, else the document's first line. It is 1 for a problem of a whole file,
+	// and 0 for one of no file.
+	Line int `json:"line"`
+	// Object is the ID of the object of the problem's document (Object.ID), empty for a problem of no document.
+	Object string `json:"object"`
+}
+
+// RecipeState is a recipe to start from, with the built-in samples for its Binding.
+type RecipeState struct {
+	Name string `json:"name"`
+	// Platform is the platform of its ChatConnection, as its file writes it.
+	Platform string        `json:"platform"`
+	Events   []RecipeEvent `json:"events"`
+}
+
+// RecipeEvent is a built-in sample of a recipe.
+type RecipeEvent struct {
+	Name    string `json:"name"`
+	Summary string `json:"summary"`
+}
+
+// OpenState is the object the check was asked for: what is shown of it, the events that can be tried on it with their reports, and
+// what the page says of what it does not cover.
+type OpenState struct {
+	// Object is the object's ID.
+	Object  string  `json:"object"`
+	Summary Summary `json:"summary"`
+	// Form is the form of a Binding, null for another kind and for a Binding whose document does not parse. Beside its rules it shows
+	// what the report of the chosen event says of them.
+	Form *Form `json:"form"`
+	// Events are, for a Binding, the built-in samples of its connection's platform, those that carry an expect for it first, and then
+	// the person's own event; for a webhook ChatConnection, the webhook samples and the person's own event, tried on a Binding of the
+	// connection. Empty for any other object.
+	Events []EventState `json:"events"`
+	// Notes say what the preview does not cover for the object, or what it needs.
+	Notes []string `json:"notes"`
+	// Agent is what the agent check of an open AgentBackend would do: null for another kind, when the check is not offered, and while
+	// the set does not load.
+	Agent *AgentPlan `json:"agent"`
+}
+
+// Summary is what is shown of an open object beside its YAML.
+type Summary struct {
+	// Kind is the object's kind.
+	Kind string `json:"kind"`
+	// Binding is a Binding as the engine reads it; null for another kind, and while the set does not load.
+	Binding *tryout.BindingInfo `json:"binding"`
+	// Platform is a ChatConnection's spec.platform, and a Binding's connection's, as State.Objects gives it.
+	Platform string `json:"platform"`
+	// Dialect and URL are an AgentBackend's spec.dialect and spec.url as its file writes them.
+	Dialect string `json:"dialect"`
+	URL     string `json:"url"`
+	// UsedBy are the Bindings that name a ChatConnection or an AgentBackend, "namespace/name", by the engine's reading; null for a
+	// Binding, and while the set does not load.
+	UsedBy []string `json:"usedBy"`
+}
+
+// The sources of an event, EventState.Source.
+const (
+	// SourceSample is a built-in sample.
+	SourceSample = "sample"
+	// SourceOwn is the person's own event.
+	SourceOwn = "own"
+)
+
+// EventState is one event that can be tried on the open object.
+type EventState struct {
+	// Name is a sample's name, or OwnEvent.
+	Name    string `json:"name"`
+	Summary string `json:"summary"`
+	// Source is SourceSample or SourceOwn.
+	Source string `json:"source"`
+	// Expected says the sample carries an expect for the open Binding: it runs on every check, and its report compares its outcome.
+	Expected bool `json:"expected"`
+	// Report is the engine's report of the run, as agent-kourier try --json gives it: tryout.ProblemReport for a request the engine
+	// does not run. Null when the event did not run.
+	Report *tryout.Report `json:"report"`
+	// Ran says the event ran in this check: it is expected, or it was chosen, and the set loads.
+	Ran bool `json:"ran"`
+	// Input is what the event is, for the page to show beside its report: set for the event chosen (State's event), whether or not it
+	// ran, and null for every other.
+	Input *EventInput `json:"input"`
+}
+
+// EventInput is an event as it is given to the engine: a webhook sample's body and headers, a message sample's case, or the person's
+// own event.
+type EventInput struct {
+	// Kind is EventWebhook for a webhook sample and EventCase for a message sample; the person's own event's Kind for it.
+	Kind string `json:"kind"`
+	// Body is the body, the case or the message's JSON, as text.
+	Body string `json:"body"`
+	// Headers are a webhook event's headers: [] for an event that has none.
+	Headers []samples.Header `json:"headers"`
+}
+
+// Counts are the numbers the page's header shows.
+type Counts struct {
+	// Problems is len(State.Problems).
+	Problems int `json:"problems"`
+	// EventsExpected is how many events of the open Binding carry an expect for it, and EventsMissed how many of those ran and did
+	// not come to it: their report's expect did not hold, or the engine did not run them.
+	EventsExpected int `json:"eventsExpected"`
+	EventsMissed   int `json:"eventsMissed"`
+}
+
+// check is one check of a set: the session's set as it was when the check began, and what the check has read of it.
+type check struct {
+	opts     Options
+	samples  []tryout.BuiltinSample
+	files    []config.File
+	revision int64
+	disk     map[string][sha256.Size]byte
+	own      *Event
+
+	// docs are the documents of each file, by its name, each parsed once.
+	docs map[string][]parsedDocument
+	// objects are the objects of the documents, in State's order.
+	objects []ObjectState
+	// inspection is the engine's reading of the set, nil while it does not load.
+	inspection *tryout.Inspection
+}
+
+// state checks the set and builds its State.
+func (c *check) state(ctx context.Context, open, event string) (*State, error) {
+	st := &State{Revision: c.revision, Empty: len(c.files) == 0, Experimental: true, AgentCheck: c.opts.Agent != nil,
+		PauseMS: CheckPause.Milliseconds(), Files: make([]FileState, 0, len(c.files)), Problems: []Problem{}}
+	c.docs = map[string][]parsedDocument{}
+	c.objects = []ObjectState{}
+	for _, f := range c.files {
+		hash, read := c.disk[f.Name]
+		fs := FileState{Name: f.Name, Text: string(f.Data), Changed: !read || hash != sha256.Sum256(f.Data)}
+		st.Files = append(st.Files, fs)
+		st.Dirty = st.Dirty || fs.Changed
+		c.docs[f.Name] = parseFile(f.Data)
+		for _, d := range c.docs[f.Name] {
+			o := ObjectState{Object: d.object(f.Name), State: ObjectOK}
+			if o.Kind == kindChatConnection {
+				o.Platform = text(value(d.readable, "spec"), "platform")
+			}
+			c.objects = append(c.objects, o)
+		}
+	}
+
+	var problems []tryout.Problem
+	inspection, err := tryout.Inspect(ctx, c.files)
+	var ie *tryout.InputError
+	switch {
+	case errors.As(err, &ie):
+		st.Blocked, problems = true, ie.Problems
+	case err != nil:
+		return nil, fmt.Errorf("inspect the set: %w", err)
+	default:
+		c.inspection = inspection
+		for _, b := range inspection.Bindings {
+			o := c.object(kindBinding + "/" + b.Name)
+			for _, p := range b.Rejections {
+				if o != nil && p.File == "" {
+					p.File, p.Document = o.File, o.Document
+				}
+				problems = append(problems, p)
+			}
+			if o != nil {
+				o.Platform = b.Platform
+			}
+		}
+	}
+	for _, p := range problems {
+		st.Problems = append(st.Problems, c.place(p))
+	}
+	c.states()
+	st.Objects = c.objects
+	if st.Add, err = c.addOffers(); err != nil {
+		return nil, err
+	}
+
+	if st.Empty {
+		st.Recipes = c.recipes()
+	}
+	if st.Open, err = c.open(ctx, open, event); err != nil {
+		return nil, err
+	}
+	if o := c.object(open); st.Open != nil && o.Kind == kindBinding {
+		st.Open.Form = c.form(o, chosenReport(st.Open.Events, event))
+	}
+	st.Counts.Problems = len(st.Problems)
+	if st.Open != nil {
+		for _, e := range st.Open.Events {
+			if !e.Expected {
+				continue
+			}
+			st.Counts.EventsExpected++
+			if e.Ran && (e.Report.Expect == nil || !e.Report.Expect.Held) {
+				st.Counts.EventsMissed++
+			}
+		}
+	}
+	return st, nil
+}
+
+// chosenReport returns the report of the event called event among events, nil when it did not run.
+func chosenReport(events []EventState, event string) *tryout.Report {
+	for _, e := range events {
+		if e.Name == event && e.Ran {
+			return e.Report
+		}
+	}
+	return nil
+}
+
+// place is the Problem of p with its line, and its object, and counts it against the object.
+func (c *check) place(p tryout.Problem) Problem {
+	out := Problem{Problem: p}
+	docs, ok := c.docs[p.File]
+	switch {
+	case !ok:
+		return out
+	case p.Document < 1 || p.Document > len(docs):
+		out.Line = 1
+		return out
+	}
+	d := docs[p.Document-1] // config.Documents numbers them from 1, one by one
+	out.Line = d.problemLine(p.Path, p.Message)
+	for i := range c.objects {
+		if o := &c.objects[i]; o.File == p.File && o.Document == p.Document {
+			out.Object = o.ID
+			o.Problems++
+		}
+	}
+	return out
+}
+
+// states sets the state of each object: a problem when one is about it, else unused when it is a ChatConnection or AgentBackend that
+// no Binding names, as the engine reads the set. A ChatConnection that a Binding names takes the platform the engine read.
+func (c *check) states() {
+	used, platforms := map[string]bool{}, map[string]string{}
+	if c.inspection != nil {
+		for _, b := range c.inspection.Bindings {
+			if b.Connection != "" {
+				used[kindChatConnection+"/"+b.Connection] = true
+				platforms[kindChatConnection+"/"+b.Connection] = b.Platform
+			}
+			if b.Backend != "" {
+				used[kindAgentBackend+"/"+b.Backend] = true
+			}
+		}
+	}
+	for i := range c.objects {
+		o := &c.objects[i]
+		if p, ok := platforms[o.ID]; ok && o.Kind == kindChatConnection {
+			o.Platform = p
+		}
+		read := o.Kind != "" && o.Namespace != "" && o.Name != ""
+		switch {
+		case o.Problems > 0:
+			o.State = ObjectProblem
+		case c.inspection != nil && read && (o.Kind == kindChatConnection || o.Kind == kindAgentBackend) && !used[o.ID]:
+			o.State = ObjectUnused
+		}
+	}
+}
+
+// object returns the first object whose ID is id, or nil.
+func (c *check) object(id string) *ObjectState {
+	for i := range c.objects {
+		if c.objects[i].ID == id {
+			return &c.objects[i]
+		}
+	}
+	return nil
+}
+
+// document returns the parsed document of o.
+func (c *check) document(o *ObjectState) parsedDocument {
+	return c.docs[o.File][o.Document-1]
+}
+
+// recipes are the recipes to start from, each with the platform its ChatConnection's file writes and the samples for its Binding.
+func (c *check) recipes() []RecipeState {
+	all := recipes.All()
+	out := make([]RecipeState, 0, len(all))
+	for _, r := range all {
+		rs := RecipeState{Name: r.Name, Events: []RecipeEvent{}}
+		for _, f := range r.Files {
+			for _, d := range parseFile(f.Data) {
+				if root := d.readable; rs.Platform == "" && text(root, "kind") == kindChatConnection {
+					rs.Platform = text(value(root, "spec"), "platform")
+				}
+			}
+		}
+		for _, s := range c.samples {
+			if s.Recipe == r.Name {
+				rs.Events = append(rs.Events, RecipeEvent{Name: s.Name, Summary: s.Summary})
+			}
+		}
+		out = append(out, rs)
+	}
+	return out
+}
+
+// The kinds of the objects the loader reads.
+const (
+	kindBinding        = "Binding"
+	kindChatConnection = "ChatConnection"
+	kindAgentBackend   = "AgentBackend"
+)

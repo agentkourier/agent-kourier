@@ -55,10 +55,12 @@ var cmaManagedRefusals = func() []refusal {
 	allowlist := func(entry string) []string {
 		return []string{"--set-json", "addons.cma.managedAgents.allowlist=" + entry}
 	}
-	// d is the location of team-a's agentDefinitions, r of its agentReferences, and e of its environmentRefs.
+	// d is the location of team-a's agentDefinitions, r of its agentReferences, e of its environmentRefs,
+	// and o of its ownEnvironmentRefs.
 	d := p + "/allowlist/team-a/agentDefinitions"
 	r := p + "/allowlist/team-a/agentReferences"
 	e := p + "/allowlist/team-a/environmentRefs"
+	o := p + "/allowlist/team-a/ownEnvironmentRefs"
 	envRefs := make([]string, 65)
 	for i := range envRefs {
 		envRefs[i] = fmt.Sprintf(`{"namespace":"platform","name":"env-%d"}`, i)
@@ -114,8 +116,8 @@ var cmaManagedRefusals = func() []refusal {
 			"at '" + d + "/mcpServerHosts/0'", managed},
 		{"an agentDefinitions key the add-on does not read", allowlist(`{"team-a":{"agentDefinitions":{"models":["m"],"tools":[]}}}`),
 			"at '" + d + "': additional properties 'tools' not allowed", managed},
-		// An entry's agentReferences, of agentDefinitions' shape, and its environmentRefs, which addons/cma/config's
-		// TestChartManagedAgentsLimits holds to the add-on's parser.
+		// An entry's agentReferences, of agentDefinitions' shape, its environmentRefs and its ownEnvironmentRefs, which
+		// addons/cma/config's TestChartManagedAgentsLimits holds to the add-on's parser.
 		{"agentReferences without models", allowlist(`{"team-a":{"agentReferences":{"mcpServerHosts":["mcp.example.com"]}}}`),
 			"at '" + r + "': missing property 'models'", managed},
 		{"agentReferences with no model", allowlist(`{"team-a":{"agentReferences":{"models":[]}}}`), "at '" + r + "/models': minItems", managed},
@@ -143,11 +145,16 @@ var cmaManagedRefusals = func() []refusal {
 			"at '" + e + "/0/namespace'", managed},
 		{"an environmentRef name that is not an object name", allowlist(`{"team-a":{"environmentRefs":[{"namespace":"platform","name":"Shared_env"}]}}`),
 			"at '" + e + "/0/name'", managed},
+		{"an ownEnvironmentRefs that is a string", allowlist(`{"team-a":{"ownEnvironmentRefs":"true"}}`), "at '" + o + "': got string, want boolean", managed},
+		{"an ownEnvironmentRefs that is a list", allowlist(`{"team-a":{"ownEnvironmentRefs":[{"name":"shared"}]}}`), "at '" + o + "': got array, want boolean", managed},
 		// The add-on refuses an entry in the namespace's own namespace, which the schema cannot say: the render refuses it, by
-		// the namespace key and the entry's position.
+		// the namespace key and the entry's position, whether or not ownEnvironmentRefs lets the namespace reference its own.
 		{"an environmentRef in the entry's own namespace",
 			allowlist(`{"team-a":{"environmentRefs":[{"namespace":"platform","name":"shared"}]},"team-b":{"environmentRefs":[{"namespace":"team-a","name":"x"},{"namespace":"team-b","name":"shared"}]}}`),
 			"addons.cma.managedAgents.allowlist.team-b.environmentRefs entry 2 names team-b, the entry's own namespace", managed},
+		{"an environmentRef in the entry's own namespace beside ownEnvironmentRefs",
+			allowlist(`{"team-a":{"ownEnvironmentRefs":true,"environmentRefs":[{"namespace":"team-a","name":"shared"}]}}`),
+			"Remove the entry, and set ownEnvironmentRefs: true to let the namespace reference its own Environments", managed},
 		{"an environmentRef name longer than 253", allowlist(`{"team-a":{"environmentRefs":[{"namespace":"platform","name":"` + strings.Repeat("a", 254) + `"}]}}`),
 			"at '" + e + "/0/name'", managed},
 		// The two integer settings' bounds, which addons/cma/config's TestChartManagedAgentsLimits holds to the add-on's.
@@ -233,7 +240,8 @@ func TestCMAManagedAgents(t *testing.T) {
 	if len(cm.Data) != 1 {
 		t.Fatalf("ConfigMap data %v; want the one key allowlist.json", cm.Data)
 	}
-	// An entry's values are lists of IDs and, for agentReferences and environmentRefs, objects and lists of objects.
+	// An entry's values are lists of IDs and, for agentReferences and environmentRefs, objects and lists of objects, and for
+	// ownEnvironmentRefs, a boolean.
 	var got map[string]map[string]any
 	if err := json.Unmarshal([]byte(cm.Data["allowlist.json"]), &got); err != nil {
 		t.Fatalf("allowlist.json %q: %v", cm.Data["allowlist.json"], err)
@@ -292,7 +300,9 @@ func TestCMAManagedAgents(t *testing.T) {
 	wantRules := []rbacv1.PolicyRule{
 		{APIGroups: []string{"cma.agentkourier.dev"}, Resources: []string{"claudemanagedagents"}, Verbs: []string{"list", "watch"}},
 		{APIGroups: []string{"cma.agentkourier.dev"}, Resources: []string{"claudemanagedagents/status"}, Verbs: []string{"patch"}},
-		{APIGroups: []string{"apiextensions.k8s.io"}, Resources: []string{"customresourcedefinitions"}, ResourceNames: []string{cmaCRD}, Verbs: []string{"get"}},
+		{APIGroups: []string{"managedagents.anthropic.m.agentkourier.dev"}, Resources: []string{"agents", "environments"}, Verbs: []string{"list", "watch"}},
+		{APIGroups: []string{"apiextensions.k8s.io"}, Resources: []string{"customresourcedefinitions"}, ResourceNames: []string{cmaCRD,
+			"agents.managedagents.anthropic.m.agentkourier.dev", "environments.managedagents.anthropic.m.agentkourier.dev"}, Verbs: []string{"get"}},
 	}
 	if !equality.Semantic.DeepEqual(role.Rules, wantRules) {
 		t.Errorf("ClusterRole rules:\n%s", diff(t, wantRules, role.Rules))

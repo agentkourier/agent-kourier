@@ -41,7 +41,7 @@ func TestAllowlistLimitsPage(t *testing.T) {
 	limitsdoc.Count(t, "cma.allowlist-mcp-hosts", maxAllowlistMCPHosts)
 	limitsdoc.Count(t, "cma.allowlist-host-length", maxHostLength)
 	limitsdoc.Count(t, "cma.allowlist-environment-refs", maxAllowlistEnvironmentRefs)
-	limitsdoc.Count(t, "cma.allowlist-resource-name-length", maxResourceNameLength)
+	limitsdoc.Count(t, "cma.allowlist-resource-name-length", v1alpha1.MaxObjectNameLength)
 }
 
 // TestChartVaultLimit holds the chart's schema to the add-on's limit: addons.cma.vaultIds has maxItems maxVaultIDs, so
@@ -114,7 +114,7 @@ type definitionsSchema struct {
 // an entry's agentDefinitions and agentReferences: no key but models, required with 1 to maxAllowlistModels model IDs, and
 // mcpServerHosts, with at most maxAllowlistMCPHosts hosts, each list unique and each entry of the parser's shape and length; and its
 // environmentRefs: at most maxAllowlistEnvironmentRefs, unique, each of a namespace and a name, both required, of the parser's
-// shapes and lengths. The allowlist file's
+// shapes and lengths; and its ownEnvironmentRefs: a boolean. The allowlist file's
 // size, 1 MiB, is not a rule the schema can state; the chart's values comment says it. It also holds the defaults that
 // values.yaml writes for the two integer settings to the add-on's.
 func TestChartManagedAgentsLimits(t *testing.T) {
@@ -185,12 +185,18 @@ func TestChartManagedAgentsLimits(t *testing.T) {
 			t.Errorf("values.schema.json addons.cma.managedAgents.allowlist.*.%s.items.maxLength = %v, want %d (v1alpha1.MaxIDLength)", key, deref(got), v1alpha1.MaxIDLength)
 		}
 	}
-	if len(entry) != 6 {
-		t.Errorf("values.schema.json addons.cma.managedAgents.allowlist entries have %d keys, want the six the add-on reads", len(entry))
+	if len(entry) != len(entryKeys) {
+		t.Errorf("values.schema.json addons.cma.managedAgents.allowlist entries have %d keys, want the %d the add-on reads", len(entry), len(entryKeys))
 	}
 	chartDefinitionsLimits(t, agentDefinitionsKey, entry[agentDefinitionsKey])
 	chartDefinitionsLimits(t, agentReferencesKey, entry[agentReferencesKey])
 	chartEnvironmentRefsLimits(t, entry[environmentRefsKey], m.Allowlist.PropertyNames.Pattern)
+	var own struct {
+		Type string `json:"type"`
+	}
+	if err := json.Unmarshal(entry[ownEnvironmentRefsKey], &own); err != nil || own.Type != "boolean" {
+		t.Errorf("values.schema.json addons.cma.managedAgents.allowlist.*.%s is type %q (%v), want a boolean", ownEnvironmentRefsKey, own.Type, err)
+	}
 
 	c, err := parse(env(nil))
 	if err != nil {
@@ -262,8 +268,8 @@ func chartDefinitionsLimits(t *testing.T, key string, raw json.RawMessage) {
 
 // chartEnvironmentRefsLimits holds raw, the schema of an allowlist entry's environmentRefs, to the parser's rules: at most
 // maxAllowlistEnvironmentRefs entries, none twice, each an object of a namespace, of the shape of the allowlist's namespace
-// names (namespacePattern, the schema's propertyNames for them) and at most 63 characters, and a name of resourceNamePattern
-// and at most maxResourceNameLength characters, both required and no other key.
+// names (namespacePattern, the schema's propertyNames for them) and at most 63 characters, and a name of
+// v1alpha1.ObjectNamePattern and at most v1alpha1.MaxObjectNameLength characters, both required and no other key.
 func chartEnvironmentRefsLimits(t *testing.T, raw json.RawMessage, namespacePattern string) {
 	t.Helper()
 	const at = "values.schema.json addons.cma.managedAgents.allowlist.*." + environmentRefsKey
@@ -305,7 +311,7 @@ func chartEnvironmentRefsLimits(t *testing.T, raw json.RawMessage, namespacePatt
 		lengthName                string
 	}{
 		{refNamespaceKey, namespacePattern, "the allowlist's propertyNames", 63, "a namespace name's"},
-		{refNameKey, resourceNamePattern, "resourceNamePattern", maxResourceNameLength, "maxResourceNameLength"},
+		{refNameKey, v1alpha1.ObjectNamePattern, "v1alpha1.ObjectNamePattern", v1alpha1.MaxObjectNameLength, "v1alpha1.MaxObjectNameLength"},
 	} {
 		f, ok := s.Items.Properties[tc.key]
 		switch {

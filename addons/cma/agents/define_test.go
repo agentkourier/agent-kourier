@@ -38,9 +38,10 @@ func (c *fakeClock) advance(d time.Duration) {
 	c.now = c.now.Add(d)
 }
 
-// fakeWorkspace is a workspace in memory that records each call in the journal ("ws list", "ws create <owner>", "ws
-// update <id>", "ws archive <id>"). A call fails with its error while one is set. An update that changes the definition
-// makes a new version. An agent archived (by the add-on or outside it) is listed no more, and its update is refused.
+// fakeWorkspace is a workspace in memory that records each call in the journal ("ws list", "ws get <id>", "ws create
+// <owner>", "ws update <id>", "ws archive <id>"). A call fails with its error while one is set. An update that changes
+// the definition makes a new version. An agent archived (by the add-on or outside it) is listed no more, and its update
+// is refused.
 type fakeWorkspace struct {
 	j     *journal
 	clock *fakeClock
@@ -51,7 +52,15 @@ type fakeWorkspace struct {
 	defs                                      map[string]Definition
 	archived                                  map[string]bool
 	listErr, createErr, updateErr, archiveErr error
+	getErr                                    error
 	foreign                                   int
+	// details are the agents as Get reads them: one not set is an agent that every test's allowlist allows.
+	details map[string]AgentDetail
+	// getGate, when set, holds each Get until it is closed or the call is cut; getting counts those held, and most is
+	// the most that were at once.
+	getGate       chan struct{}
+	held          string // the one agent whose Gets getGate holds; "" for every one
+	getting, most int
 	// hidden are agents the next listing leaves out, once each.
 	hidden map[string]bool
 	// updateGate, when set, holds each update until it is closed.
@@ -62,7 +71,7 @@ type fakeWorkspace struct {
 
 func newFakeWorkspace(j *journal, clock *fakeClock, seed ...WorkspaceAgent) *fakeWorkspace {
 	w := &fakeWorkspace{j: j, clock: clock, agents: map[string]WorkspaceAgent{}, defs: map[string]Definition{}, archived: map[string]bool{},
-		foreign: -1, hidden: map[string]bool{}}
+		details: map[string]AgentDetail{}, foreign: -1, hidden: map[string]bool{}}
 	for _, a := range seed {
 		w.agents[a.ID] = a
 	}
@@ -84,6 +93,39 @@ func (w *fakeWorkspace) List(context.Context) ([]WorkspaceAgent, error) {
 	}
 	clear(w.hidden)
 	return out, nil
+}
+
+func (w *fakeWorkspace) Get(ctx context.Context, id string) (AgentDetail, error) {
+	w.j.add("ws get %s", id)
+	w.mu.Lock()
+	gate := w.getGate
+	if w.held != "" && w.held != id {
+		gate = nil
+	}
+	if gate != nil {
+		w.getting++
+		w.most = max(w.most, w.getting)
+	}
+	w.mu.Unlock()
+	if gate != nil {
+		select {
+		case <-gate:
+		case <-ctx.Done():
+		}
+		w.set(func(w *fakeWorkspace) { w.getting-- })
+	}
+	if err := ctx.Err(); err != nil {
+		return AgentDetail{}, &WorkspaceError{Err: err}
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.getErr != nil {
+		return AgentDetail{}, w.getErr
+	}
+	if d, ok := w.details[id]; ok {
+		return d, nil
+	}
+	return AgentDetail{WorkspaceAgent: WorkspaceAgent{ID: id, Version: 1}, Model: "claude-opus-5-5"}, nil
 }
 
 func (w *fakeWorkspace) Create(_ context.Context, def Definition) (WorkspaceAgent, error) {
@@ -549,7 +591,8 @@ func TestATakeoverReindexesAndArchivesTheDuplicate(t *testing.T) {
 // A deleted object's agent is archived only once two sweeps at least SweepGap apart found it, and a failed archive is
 // tried at the next sweep.
 func TestADeletedAgentIsArchivedAfterTheSweepGap(t *testing.T) {
-	r := newManagerRig(t, object("team-a", "one", t0, definedSpec(modelOK)))
+	// No tick of the loop's falls in the test: each would try a failed archive again.
+	r := newManagerRigWith(t, rigOptions{retry: time.Hour}, object("team-a", "one", t0, definedSpec(modelOK)))
 	r.waitFor(t, "routed", func() bool { return r.routed("team-a/one") })
 	if err := r.dyn.Tracker().Delete(GVR, "team-a", "one"); err != nil {
 		t.Fatal(err)

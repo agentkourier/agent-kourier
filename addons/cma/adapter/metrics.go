@@ -26,7 +26,7 @@ func TelemetrySpec() telemetry.Spec {
 		Name:            "cma",
 		Calls:           "backend",
 		TurnsHelp:       "Turns of a CMA session the adapter ran, by how they ended: completed, input_required (paused on a tool approval), failed, canceled, timeout (no session event for TOOL_RESULT_TIMEOUT while the turn waited on a sandbox tool's result, or on the session to resume after a requires_action idle that came straight after one), time_limit_reached (past the agent's turn time limit), budget_reached (the session reached its budget, the agent's turn spend limit) or interrupted (failed by the leader after a restart or a takeover).",
-		OperationHelp:   "Duration of the adapter's calls to the Managed Agents API (create_session, stream (opening it), send, list_sessions, archive; get_session and update_session, which read and set a session's budget for turn limits; and, for the agents it defines, create_agent, update_agent, list_agents, archive_agent), by outcome: success, cancelled, timeout, the HTTP status the API answered, or error.",
+		OperationHelp:   "Duration of the adapter's calls to the Managed Agents API (create_session, stream (opening it), send, list_sessions, archive; get_session and update_session, which read and set a session's budget for turn limits; for the agents it defines, create_agent, update_agent, list_agents, archive_agent; and get_agent, which reads an agent that a ClaudeManagedAgent references), by outcome: success, cancelled, timeout, the HTTP status the API answered, or error.",
 		AuthRefusedHelp: "A2A requests the caller check refused (401), by reason: missing (no token in the header) or invalid (not an accepted token, or an Authorization header that is not Bearer).",
 		ErrorTurns:      []telemetry.TurnOutcome{turnTimeout, turnTimeLimitReached, turnBudgetReached},
 	}
@@ -123,14 +123,14 @@ type agentGauges struct {
 
 // agentStates are the states of agentkourier_cma_agents, each reported, at zero too.
 var agentStates = []string{agents.StateServed, agents.StatePending, agents.StateInvalidSpec, agents.StateIDNotAllowed,
-	agents.StateAgentLimitReached}
+	agents.StateIDClaimed, agents.StateReferenceNotReady, agents.StateAgentLimitReached}
 
 var (
 	agentSessionsDesc = prometheus.NewDesc("agentkourier_cma_agent_sessions",
 		"A2A contexts that have a CMA session in this replica's map, by agent (legacy, or a ClaudeManagedAgent's namespace/name): the leader's are every context the store holds; a standby's are none.",
 		[]string{"agent"}, nil)
 	agentsDesc = prometheus.NewDesc("agentkourier_cma_agents",
-		"Agents by state: served (the legacy agent, and each ClaudeManagedAgent this replica routes to), pending (a ClaudeManagedAgent accepted whose sessions the leader has not yet restored, or, for one that defines its agent, whose agent it has not yet made), and invalid_spec, id_not_allowed and agent_limit_reached (a ClaudeManagedAgent not accepted, for the reason its Accepted condition names).",
+		"Agents by state: served (the legacy agent, and each ClaudeManagedAgent this replica routes to), pending (a ClaudeManagedAgent accepted whose sessions the leader has not yet restored, or, for one that defines its agent, whose agent it has not yet made), and invalid_spec, id_not_allowed, id_claimed, reference_not_ready and agent_limit_reached (a ClaudeManagedAgent not accepted, for the reason its Accepted condition names).",
 		[]string{"state"}, nil)
 )
 

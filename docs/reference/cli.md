@@ -4,7 +4,7 @@ This page lists the `agent-kourier` binary's environment variables, flags, subco
 `cmd/agent-kourier` reads them.
 
 The broker is configured by environment variables, which the Helm chart sets from its values. It takes one flag,
-`--version`, and three subcommands, `dry-run`, `try` and `init`.
+`--version`, and four subcommands, `dry-run`, `try`, `init` and `ui`.
 
 ## Environment
 
@@ -59,7 +59,7 @@ timings mean for a takeover.
 | 5 | It was the leader and lost the lease, met a stale epoch, or had a chat write or an agent call refused because its lease was past the renew deadline. It ends at once, and Kubernetes restarts it as a standby. |
 
 These are the broker's. `agent-kourier try` gives `5` and `6` meanings of its own: see
-[its exit codes](#agent-kourier-try).
+[its exit codes](#agent-kourier-try). `agent-kourier ui` has [its own](#agent-kourier-ui).
 
 ## `agent-kourier dry-run`
 
@@ -96,7 +96,7 @@ Give exactly one input: `--input`, `--body` or `--sample`. `-` as the file of `-
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `--config` | `$AGENTKOURIER_CONFIG_DIR` | The directory of resource files (`*.yaml` and `*.yml`; a name that starts with a dot is skipped, and so is a subdirectory), loaded and resolved as the broker does. At most 256 files and 16 MiB in all. A directory whose files hold no resource is refused. A Binding the broker would refuse is refused, with the broker's reason. |
+| `--config` | `$AGENTKOURIER_CONFIG_DIR` | The directory of resource files (`*.yaml` and `*.yml`; a name that starts with a dot is skipped, files in a subdirectory are not read, and an entry named `*.yaml` or `*.yml` that is not a regular file, such as a subdirectory, is refused with exit code 2), loaded and resolved as the broker does. At most 256 files and 16 MiB in all. A directory whose files hold no resource is refused. A Binding the broker would refuse is refused, with the broker's reason. |
 | `--binding` | the input's own, else the only one | The Binding, as `namespace/name`. Left out, it is the Binding a case file or a sample names, else the config's only Binding; a config with several is refused, and the error lists them. |
 | `--input` | | A message case file (YAML): one bot's message, and optionally its `binding` and `expect`. At most 2 MiB. Only for a Binding on a Slack connection. |
 | `--body` | | An input as the platform sends it, at most 1 MiB. On a webhook connection, the event's JSON body. On a Slack connection, one message as `conversations.history` returns it, run through the Slack adapter's own conversion. |
@@ -208,3 +208,44 @@ Exit codes:
 - 1 when Slack rejects the token.
 - 2 for a wrong option, answer, token file, values or resources, or an existing file.
 - 4 for any other failure, such as Slack refusing the channel read.
+
+## `agent-kourier ui`
+
+Experimental. Serves a page on this computer for writing the Bindings, AgentBackends and ChatConnections of one
+directory, and checks them with the code `agent-kourier try` runs. It listens on `127.0.0.1` only, over IPv4, and reads
+no cluster and no chat platform. It writes to the directory only when a save is confirmed in the page. How to use it is
+in [Author in the browser](../how-to/author-in-the-browser.md).
+
+```text
+agent-kourier ui [--config <dir>] [--port <n>] [--no-open] [--secrets <dir> [--agent-url <url>]]
+```
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--config` | `$AGENTKOURIER_CONFIG_DIR`, else `kourier/` in the working directory | The directory of resource files, read as `try` reads its `--config`: `*.yaml` and `*.yml`, not a name that starts with a dot, and not the files in a subdirectory, within try's bounds on a config. An entry named `*.yaml` or `*.yml` that is not a regular file, such as a subdirectory, stops the start (exit code 2). A directory that does not exist, or holds no such file, is an empty set, and a save creates the directory. An empty value is refused. |
+| `--port` | `0` | The port on `127.0.0.1`; `0` takes any free port. From `0` to `65535`. |
+| `--no-open` | `false` | Print the address and open no browser. Without it, the command opens the address with `open` on macOS and `xdg-open` on Linux, through a file that only its user can read, which it removes when it stops, so that the token is on no command line. |
+| `--secrets` | | The directory of the Secrets that the page's agent check reads, as for `try --secrets`. It must be a directory. |
+| `--agent-url` | | With `--secrets`: the agent's URL, an `http` or `https` URL whose host is `127.0.0.1`, `::1` or `localhost`, with no credentials, query or fragment, such as a `kubectl port-forward`. It takes the place of the AgentBackend's whole URL, path included, so it carries the path that URL has. The page offers the agent check only with both flags, and the check calls this URL only, never the URL an AgentBackend names. An agent at another address is checked with `try --agent`. |
+
+The command takes options only: an argument is refused. As `try` does, it takes anything shaped like a Slack token out
+of an error before it prints it. `--help` prints the usage on standard error and exits `0`.
+
+At start it prints one line on standard output, the page's address, which holds a token new on every run, in the
+fragment:
+
+```text
+agent-kourier ui (experimental): http://127.0.0.1:<port>/#t=<token>
+```
+
+When the browser cannot be opened, it says so on standard error and keeps serving. It serves until it gets SIGINT
+(Ctrl-C), SIGTERM or SIGHUP; it then waits for the requests in flight, cuts those still running past the bound in
+[Limits](limits.md#author-in-the-browser), and exits. The page's files are its own, and its API is private to the page,
+with no version. What the server refuses, and the bounds it holds requests to, are in
+[Limits](limits.md#author-in-the-browser).
+
+| Exit code | Meaning |
+|---|---|
+| 0 | Stopped by SIGINT, SIGTERM or SIGHUP, also when requests still in flight were cut. `--help`. |
+| 2 | A wrong command line, such as an argument, an empty `--config`, `--agent-url` without `--secrets` or not a loopback URL, or a `--secrets` that is not a directory; or a `--config` that cannot be read or is past try's bounds on a config. Nothing is served. |
+| 4 | The port cannot be listened on, or anything else, such as the server failing. |

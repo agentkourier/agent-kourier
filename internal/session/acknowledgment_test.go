@@ -435,14 +435,15 @@ func TestFailedSettlementKeepsAcknowledgmentUntilDeliveryIsRecorded(t *testing.T
 	f.agent.script = func(context.Context, int, agent.Handler) error { return agent.ErrForbidden }
 	sink := f.live()
 	f.st.fail["mark"] = errors.New("delivery write unavailable")
+	waiting, goOn := f.heldWaits()
 	if _, err := f.submit(inbound("1")); err != nil {
 		t.Fatal(err)
 	}
-	f.retired(t)
+	waiting()
 	if got := sink.noticesOf(NoticeUnacknowledged); len(got) != 0 {
 		t.Fatalf("acknowledgment removed after failed settlement = %+v; want it retained for retry", got)
 	}
-	f.m.start(key)
+	goOn()
 	f.retired(t)
 	if got := sink.noticesOf(NoticeUnacknowledged); !sameAcknowledgments(got, []Notice{{
 		ID: inbound("1").MessageID + "/acknowledgment", Kind: NoticeUnacknowledged, MessageRef: "1", Reaction: "eyes",

@@ -15,7 +15,7 @@ not have them; link them in from the main checkout (`ln -s <main checkout>/tasks
 Directories appear when the work package that owns them lands; do not create empty ones.
 
 ```
-cmd/agent-kourier/      entrypoint: the broker, the dry-run, init and try subcommands, --version
+cmd/agent-kourier/      entrypoint: the broker, the dry-run, init, try and ui subcommands, --version
 api/v1alpha1/           resource types (Binding, AgentBackend, ChatConnection) and their validation
 internal/config         the config sources' shared core: the file loader, Binding resolution (all or nothing, or one object at a time), reload and its report
 internal/config/crsource   the custom resource source (AGENTKOURIER_CONFIG_SOURCE=crds): informers of the three kinds, the last good generation of each object
@@ -32,6 +32,8 @@ internal/chat/teams     Microsoft Teams adapter (http mode): Bot Framework token
 internal/chat/lanes     the per-channel lanes in which the Slack and Teams adapters hold what they took on, and their bounds; it reports a shed, and what a shed means stays in each adapter (a leaf: imports nothing of the module)
 internal/trigger        message intake: chat.triggers matched (spec 8.2), trigger threads and limits, bot mentions, Submit to the session manager, the dry run's Replay
 internal/samples        the inputs built into agent-kourier try (embedded message cases and webhook bodies, and their index) and the message case format
+internal/authoring      the local authoring page's editing and checking, with no HTTP: the objects of its config files and the line of a path in their YAML; the Session, which holds the set in memory with its revisions, checks it through try's engine (tryout) and gives the State the page draws, with each Binding's example events (the built-in samples) and the person's own event
+internal/authoring/web  the page's server for agent-kourier ui: the handler of its private API over a Session, the guards (Host, Origin, the run's token, JSON bodies and their bound), the headers of every response, and the page's files, embedded; no logic about Bindings, and of this module it imports internal/authoring alone
 internal/store          SQLite and Postgres persistence, leader fencing
 internal/outbox         durable outbound posting (the versioned neutral message)
 internal/queue          durable work queue worker
@@ -52,6 +54,7 @@ charts/agent-kourier    Helm chart
 addons/cma              add-on: A2A server in front of a Claude Managed Agents agent, on the kit's runtime (separate module, released with the broker)
 addons/ax               add-on: AX Task launcher and result wrapper, on the kit's A2A runtime (separate module)
 addons/kit              the add-ons' shared Go module (each requires it through replace ../kit; released with them): limitsdoc (the guards of the add-ons' limits markers; the kit.* ones are guarded in the kit), telemetry (metrics, traces and the JSON log), store (connections, migrations, the lease and its fence; no SQLite driver), auth (the caller check), auth/oidc (its OIDC verifier, apart so that only AX links go-oidc), cluster (the leader election, a standby's forward to the leader, the leadership-lost exit), settings (the environment every add-on shares, and an add-on's own variables), runtime (Main and Run: an add-on's backend served over A2A with its optional hooks, the replay of a resent message, the check of a message before its turn, the turns' outcomes, the leader's takeover, the upkeep and the stop order), kittest (the cases every add-on runs under runtime.Run on each store; kittest/echo is its reference backend, whose marked sections docs/how-to/write-an-add-on.md includes; tests only). Add-on images build from addons/
+examples/recipes        the recipes, and also a Go package of the root module that embeds each recipe's kourier/*.yaml (All, Lookup); being a Go package's tree, nothing under it, its READMEs included, lets CI skip a job (hack/ci/docs-only.sh); docs-agent/agent is a module of its own, outside the embed
 docs/                   the documentation site (mkdocs; docs/brand is the brand kit and is not published)
 test/{fakeslack,stubagent,e2e,fixtures,kindmanifests,chart,...}
 test/crdcorpus          valid and invalid objects that the CRD schemas and the broker's Validate must treat alike (`make crd-corpus` sends them to a real API server)
@@ -88,7 +91,8 @@ golangci-lint runs as `go tool golangci-lint`, never a global install.
   `e2e-full-down`, `e2e-ax-down` and `e2e-down` (all) tear them down. `e2e-fast` / `e2e-full` / `e2e-ax` run the E2E tests in that tier
   as an in-cluster Job (`hack/kind/e2e-run.sh`). `make e2e-cma` brings up the CMA tier, a cluster of its own (`agent-kourier-cma`), or
   reuses it, and runs its scenario (`hack/kind/cma/run.sh`: one CMA add-on serving two teams' `ClaudeManagedAgent`s on a fake Managed
-  Agents API, then the API types' validation table and corpus on the API server); CI does not run it. `e2e-cma-down` deletes it, and
+  Agents API, then the API types' validation table and corpus on the API server, then references to the `Agent`s and `Environment`s of
+  Crossplane's provider-claude-managed-agents, whose v0.1.0 CRDs are copied in `hack/kind/cma/provider-crds`, with no provider); CI does not run it. `e2e-cma-down` deletes it, and
   `e2e-down` deletes it too.
 - `E2E_CONFIG_SOURCE=crds make e2e-fast-up` (or `e2e-full-up`) runs the tier on custom resources: the CRDs first, then the same config as CRs and the
   release upgraded with `hack/kind/crds-values.yaml`, as the chart README says to move. The default, `files`, is the ConfigMap route, which each tier's values name (`config.source: files`) because the chart's own default is `crds`. The bring-up moves a tier
