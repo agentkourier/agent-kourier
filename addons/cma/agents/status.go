@@ -21,7 +21,8 @@ import (
 // The status writer tells each ClaudeManagedAgent's team what became of it: status.url, status.agentId,
 // status.environmentId and status.agentVersion, and the conditions Accepted, Ready and, for an agent the spec defines,
 // Synced, which only the leader writes, by server-side apply of the status subresource. Each message is fixed text the
-// add-on composes, naming fields and never a value of the spec, cut to maxMessage bytes.
+// add-on composes, naming fields and never a value of the spec but the object that a reference names (references.go),
+// cut to maxMessage bytes.
 const (
 	// FieldManager is the field manager of every status write. It is fixed, so that every replica that ever led owns
 	// the same fields, and a write by the next leader is an update and not a conflict.
@@ -42,7 +43,7 @@ const (
 	ConditionAccepted = "Accepted"
 	ConditionReady    = "Ready"
 
-	// ReasonAccepted: the object is valid, the allowlist lets its namespace name every ID, and it holds a place.
+	// ReasonAccepted: the object is valid, its namespace may use every ID it names or references, and it holds a place.
 	ReasonAccepted = "Accepted"
 	// ReasonServed: the leader serves the agent at status.url.
 	ReasonServed = "Served"
@@ -54,7 +55,7 @@ const (
 
 // The messages of the conditions the writer composes beside the reasons of refusal (served.go).
 const (
-	acceptedText    = "The spec is valid, the operator's allowlist lets this namespace name each of its IDs, and the agent holds a place."
+	acceptedText    = "The spec is valid, this namespace may use each ID it names or references, and the agent holds a place."
 	servedText      = "The add-on serves the agent at status.url."
 	pendingText     = "The add-on has not yet restored the agent's sessions; it tries again, and serves the agent once it has."
 	unmadeText      = "The add-on has not yet made the agent in the workspace: see the Synced condition. It serves the agent once it has."

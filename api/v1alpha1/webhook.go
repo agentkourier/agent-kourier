@@ -504,8 +504,8 @@ func (p *problems) webhookEventTrigger(path string, t *Trigger, b *regexBudget) 
 	}{{"match", t.Match}, {"exclude", t.Exclude}} {
 		at := path + "." + m.name
 		// The schema's maxProperties is the field's, whatever the type: six, one for each message field of the other triggers.
-		if len(m.entries) > len(messageFields()) {
-			p.add(at, "has %d entries, maximum is %d", len(m.entries), len(messageFields()))
+		if len(m.entries) > len(MessageFields()) {
+			p.add(at, "has %d entries, maximum is %d", len(m.entries), len(MessageFields()))
 			continue
 		}
 		for i, f := range slices.Sorted(maps.Keys(m.entries)) {
@@ -551,9 +551,8 @@ func checkWebhookPromptTemplate(name, text string) error {
 	if err != nil {
 		return err
 	}
-	// An event has a channel and the connection's fields, and none of a message's state, key, link or source.
 	for _, v := range refs.View {
-		if v != "Channel" {
+		if !slices.Contains(PromptViewNames(TriggerWebhookEvent), v) {
 			return fmt.Errorf("reads .%s, which a webhookEvent trigger does not have: it reads .Channel and .Fields.<name> alone", v)
 		}
 	}

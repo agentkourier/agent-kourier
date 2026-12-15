@@ -115,8 +115,8 @@ func TestARecoveredTurnIsReportedOnceUnderTheTurnThatBeganItsTask(t *testing.T) 
 }
 
 // A turn that fails without a task (fail) or whose reply is too large (tooLarge) is reported before its row is marked delivered,
-// so that a crash, or a mark that fails, between the two does not lose the report; finish then reports nothing more. A mark that
-// fails leaves the turn queued for a second attempt, whose report is of the same turn, which the outbox takes as the same post.
+// so that a crash, or a mark that fails, between the two does not lose the report; finish then reports nothing more, and a mark that
+// fails is made again alone.
 // (A reply too large after the agent named a task has had its row marked once already, when the task was recorded: tooLarge marks it
 // again, and the report comes before that mark.)
 func TestAFailedTurnIsReportedBeforeItsRowIsMarkedDelivered(t *testing.T) {
@@ -150,10 +150,6 @@ func TestAFailedTurnIsReportedBeforeItsRowIsMarkedDelivered(t *testing.T) {
 			if _, err := f.submit(inbound("1")); err != nil {
 				t.Fatal(err)
 			}
-			if tc.failing { // the runner retires on the failed mark, leaving the turn queued; the next wake takes it up again
-				f.retired(t)
-				f.m.start(key)
-			}
 			testutil.Eventually(t, "the turn's row to be marked delivered", func() bool {
 				_, err := f.raw.NextReply(t.Context(), key)
 				return errors.Is(err, store.ErrNotFound)
@@ -176,8 +172,8 @@ func TestAFailedTurnIsReportedBeforeItsRowIsMarkedDelivered(t *testing.T) {
 					}
 				}
 			}
-			if want := map[bool]int{false: 1, true: 2}[tc.failing]; reports != want {
-				t.Errorf("calls = %q: %d reports; want %d, one for each attempt that ended the turn (finish adds none)", seq, reports, want)
+			if reports != 1 {
+				t.Errorf("calls = %q: %d reports; want one (finish adds none, and a mark that fails is made again alone)", seq, reports)
 			}
 		})
 	}

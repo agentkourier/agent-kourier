@@ -55,6 +55,28 @@ func TemplateRefs(tmpl *template.Template) (PromptRefs, error) {
 	return w.refs(), nil
 }
 
+// PromptViewNames returns the names of the PromptView fields other than Fields that the prompt template of a trigger of type t may
+// read, in PromptView's order: each of them for botMessage and personMessage; Channel alone for webhookEvent, since an event has a
+// channel and none of a message's state, key, link or source; and none for mention, which takes no template, or for a type that is
+// not one. The entries of Fields that a template may read are not here: they are the trigger's extract names, or a webhook
+// connection's id fields. Validate reads this list for a webhookEvent trigger, and anything that offers the names reads it. It
+// returns a new slice on each call.
+func PromptViewNames(t TriggerType) []string {
+	switch t {
+	case TriggerBotMessage, TriggerPersonMessage:
+		var names []string
+		for f := range reflect.TypeFor[PromptView]().Fields() {
+			if f.Name != "Fields" {
+				names = append(names, f.Name)
+			}
+		}
+		return names
+	case TriggerWebhookEvent:
+		return []string{"Channel"}
+	}
+	return nil
+}
+
 // refWalker walks parse trees and collects what they read of a PromptView. The first problem
 // it finds stops it.
 type refWalker struct {

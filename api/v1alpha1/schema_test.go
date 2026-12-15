@@ -417,8 +417,8 @@ func TestSchemaCapsEqualTheBrokersCaps(t *testing.T) {
 		// A closeWhen key must be an extract's, so this bound refuses nothing that the extract cap does not.
 		{"closeWhen entries", bindings.at(t, trigger+".thread.closeWhen"), "maxProperties", maxExtract},
 		// Only six message fields exist, and the broker refuses any other key.
-		{"match entries", bindings.at(t, trigger+".match"), "maxProperties", len(messageFields())},
-		{"exclude entries", bindings.at(t, trigger+".exclude"), "maxProperties", len(messageFields())},
+		{"match entries", bindings.at(t, trigger+".match"), "maxProperties", len(MessageFields())},
+		{"exclude entries", bindings.at(t, trigger+".exclude"), "maxProperties", len(MessageFields())},
 		{"headers", backends.at(t, "spec.headers"), "maxItems", maxHeaders},
 		{"header name", backends.at(t, "spec.headers[].name"), "maxLength", maxHeaderNameLen},
 		// The broker counts bytes and the schema characters, so the schema is never the stricter of the two.

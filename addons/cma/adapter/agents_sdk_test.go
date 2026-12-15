@@ -8,6 +8,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -459,6 +460,23 @@ func TestSDKAgentsRefusedWrite(t *testing.T) {
 	}
 }
 
+// A 404 that is not the API's, such as that of a proxy in front of it, has no error type, so that a caller can tell it
+// from the API's answer that the agent does not exist.
+func TestSDKAgentsGetOfA404ThatIsNotTheAPIs(t *testing.T) {
+	for name, body := range map[string]string{"HTML": "<html>404 page not found</html>", "nothing": "", "other JSON": `{"message":"no Route matched"}`} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = io.WriteString(w, body)
+		}))
+		_, err := (&SDKAgents{Client: clientOf(srv.URL)}).Get(t.Context(), "agent_1")
+		srv.Close()
+		want := agents.WorkspaceError{Refused: true, Status: http.StatusNotFound}
+		if wsErr := (*agents.WorkspaceError)(nil); !errors.As(err, &wsErr) || *wsErr != want {
+			t.Errorf("%s: Get = %#v, want %+v", name, err, want)
+		}
+	}
+}
+
 // Every failure is a WorkspaceError: a 4xx is refused, but for 408, 409 and 429, which a retry may get past, as it may
 // a 5xx or no answer at all. The error type is kept only when it is a plain identifier.
 func TestSDKAgentsErrorClasses(t *testing.T) {
@@ -492,10 +510,11 @@ func TestSDKAgentsErrorClasses(t *testing.T) {
 		if tc.keep {
 			want.Type = tc.kind
 		}
-		calls := map[string]error{"create": nil, "update": nil, "list": nil, "archive": nil}
+		calls := map[string]error{"create": nil, "update": nil, "list": nil, "get": nil, "archive": nil}
 		_, calls["create"] = ws.Create(t.Context(), fullDefinition())
 		_, calls["update"] = ws.Update(t.Context(), "agent_1", fullDefinition())
 		_, calls["list"] = ws.List(t.Context())
+		_, calls["get"] = ws.Get(t.Context(), "agent_1")
 		if tc.status != http.StatusNotFound { // an archive of an agent that is gone is done
 			calls["archive"] = ws.Archive(t.Context(), "agent_1")
 		} else {
@@ -609,6 +628,90 @@ func TestSDKAgentsLeavesOutEmptyDomainLists(t *testing.T) {
 	}
 }
 
+// An agent is read with its tags and what the operator's allowlist bounds: its model, its MCP servers' hosts and whether
+// it is multiagent. One archived is read still, and says so.
+func TestSDKAgentsGet(t *testing.T) {
+	ws, fake, _ := workspace(t)
+	def := fullDefinition()
+	created, err := ws.Create(t.Context(), def)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := agents.AgentDetail{WorkspaceAgent: created, Model: def.Model.ID, MCPHosts: []string{"mcp.github.example.com", "mcp.docs.example.com"}}
+	read := func() agents.AgentDetail {
+		t.Helper()
+		got, err := ws.Get(t.Context(), created.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if got := read(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("Get = %+v, want %+v", got, want)
+	}
+	fake.ChangeAgent(created.ID, func(a *fakecma.Agent) {
+		a.Model.ID, a.MCPServers, a.Multiagent = "claude-opus-5-5", nil, json.RawMessage(`{"type":"coordinator","agents":[]}`)
+	})
+	if err := ws.Archive(t.Context(), created.ID); err != nil {
+		t.Fatal(err)
+	}
+	want.Version, want.Model, want.MCPHosts, want.Multiagent, want.Archived = 2, "claude-opus-5-5", nil, true, true
+	if got := read(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("after the change Get = %+v, want %+v", got, want)
+	}
+}
+
+// What the API answers and the add-on cannot interpret counts as the most it may mean: an MCP server that is not one
+// reached by an http or https URL is unknown, and any multiagent but an explicit null is one. An answer that is not the
+// agent's is an error, and no agent.
+func TestSDKAgentsGetOfWhatItCannotInterpret(t *testing.T) {
+	const url = `{"type":"url","name":"a","url":"https://mcp.example.com:8443/mcp"}`
+	for _, tc := range []struct {
+		name    string
+		fields  string // after the ID and the model
+		hosts   []string
+		unknown bool
+		multi   bool
+	}{
+		{"plain", `"mcp_servers":[],"multiagent":null`, nil, false, false},
+		{"a port is dropped", `"mcp_servers":[` + url + `],"multiagent":null`, []string{"mcp.example.com"}, false, false},
+		{"servers null", `"mcp_servers":null,"multiagent":null`, nil, false, false},
+		{"servers left out", `"multiagent":null`, nil, true, false},
+		{"servers of another shape", `"mcp_servers":{"a":` + url + `},"multiagent":null`, nil, true, false},
+		{"a server of another type", `"mcp_servers":[` + url + `,{"type":"tunnel","name":"b","tunnel_id":"t1"}],"multiagent":null`, []string{"mcp.example.com"}, true, false},
+		{"a server of another type with a URL", `"mcp_servers":[{"type":"stdio","name":"b","url":"https://mcp.example.com"}],"multiagent":null`, nil, true, false},
+		{"a server with no type", `"mcp_servers":[{"name":"b","url":"https://mcp.example.com"}],"multiagent":null`, nil, true, false},
+		{"a server that is no object", `"mcp_servers":["https://mcp.example.com"],"multiagent":null`, nil, true, false},
+		{"no URL", `"mcp_servers":[{"type":"url","name":"b"}],"multiagent":null`, nil, true, false},
+		{"no host", `"mcp_servers":[{"type":"url","name":"b","url":"https:///mcp"}],"multiagent":null`, nil, true, false},
+		{"another scheme", `"mcp_servers":[{"type":"url","name":"b","url":"ssh://mcp.example.com"}],"multiagent":null`, nil, true, false},
+		{"a URL that does not parse", `"mcp_servers":[{"type":"url","name":"b","url":"https://%zz"}],"multiagent":null`, nil, true, false},
+		{"multiagent of a known type", `"mcp_servers":[],"multiagent":{"type":"coordinator","agents":[]}`, nil, false, true},
+		{"multiagent of an unknown type", `"mcp_servers":[],"multiagent":{"type":"swarm"}`, nil, false, true},
+		{"multiagent of another shape", `"mcp_servers":[],"multiagent":true`, nil, false, true},
+		{"multiagent left out", `"mcp_servers":[]`, nil, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, `{"type":"agent","id":"agent_1","version":3,"model":{"id":"claude-opus-5-5"},`+tc.fields+`}`)
+			}))
+			defer srv.Close()
+			ws := &SDKAgents{Client: clientOf(srv.URL)}
+			got, err := ws.Get(t.Context(), "agent_1")
+			want := agents.AgentDetail{WorkspaceAgent: agents.WorkspaceAgent{ID: "agent_1", Version: 3}, Model: "claude-opus-5-5",
+				MCPHosts: tc.hosts, UnknownMCP: tc.unknown, Multiagent: tc.multi}
+			if err != nil || !reflect.DeepEqual(got, want) {
+				t.Fatalf("Get = %+v, %v; want %+v", got, err, want)
+			}
+			wsErr := (*agents.WorkspaceError)(nil)
+			if _, err := ws.Get(t.Context(), "agent_2"); !errors.As(err, &wsErr) || wsErr.Status != 0 {
+				t.Fatalf("an answer that is another agent's = %v, want an unrefused WorkspaceError", err)
+			}
+		})
+	}
+}
+
 // The workspace's calls are timed by operation, each under its outcome: the HTTP status the API answered when it
 // failed.
 func TestObserveWorkspace(t *testing.T) {
@@ -626,6 +729,12 @@ func TestObserveWorkspace(t *testing.T) {
 	if _, err := observed.List(ctx); err != nil {
 		t.Fatal(err)
 	}
+	if got, err := observed.Get(ctx, created.ID); err != nil || got.ID != created.ID {
+		t.Fatalf("Get = %+v, %v", got, err)
+	}
+	if _, err := observed.Get(ctx, "agent_unknown"); err == nil {
+		t.Fatal("a read of an unknown agent took")
+	}
 	if err := observed.Archive(ctx, created.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -639,6 +748,8 @@ func TestObserveWorkspace(t *testing.T) {
 		name + `{operation="create_agent",outcome="400"}`:      "1",
 		name + `{operation="update_agent",outcome="success"}`:  "1",
 		name + `{operation="list_agents",outcome="success"}`:   "1",
+		name + `{operation="get_agent",outcome="success"}`:     "1",
+		name + `{operation="get_agent",outcome="404"}`:         "1",
 		name + `{operation="archive_agent",outcome="success"}`: "1",
 	})
 }

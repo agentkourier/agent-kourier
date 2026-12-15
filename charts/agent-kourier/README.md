@@ -50,7 +50,7 @@ config:
 Then install the published chart with it:
 
 ```sh
-helm install agent-kourier oci://ghcr.io/agentkourier/charts/agent-kourier --version 0.12.0 \
+helm install agent-kourier oci://ghcr.io/agentkourier/charts/agent-kourier --version 0.13.0 \
   -n agent-kourier --create-namespace -f my-values.yaml
 ```
 
@@ -75,7 +75,7 @@ one broker. To serve fewer, uncomment `config:` and the list, the selector, or b
 ```
 
 ```sh
-helm install agent-kourier oci://ghcr.io/agentkourier/charts/agent-kourier --version 0.12.0 \
+helm install agent-kourier oci://ghcr.io/agentkourier/charts/agent-kourier --version 0.13.0 \
   -n agent-kourier --create-namespace -f my-values.yaml
 kubectl -n team-a create secret generic team-a-slack --from-env-file="$HOME/.config/team-a/slack-secret.env"   # botToken= and appToken= lines
 kubectl -n team-a create role agent-kourier-secrets-team-a --verb=list,watch --resource=secrets --resource-name=team-a-slack
@@ -152,7 +152,7 @@ The rest are the kind tiers' Agent Kourier, which `hack/kind` installs with this
 | CronJob, ServiceAccount, Role, RoleBinding `<fullname>-token-refresh` | `tokenRefresh.enabled` | keeps a Binding's Dex ID token fresh |
 | Deployment, Service, ServiceAccount `<fullname>-cma` | `addons.cma.enabled` | the Claude Managed Agents add-on, an A2A server in front of CMA agents: the `ClaudeManagedAgent`s it accepts, with `addons.cma.managedAgents.enabled`, and the single agent of `addons.cma.agentId` (deprecated). Its pods are labelled `app.kubernetes.io/name: agent-kourier-cma`, which none of the broker's selectors match. The Service is ClusterIP on port 8090. The pod mounts the ServiceAccount's token only with `managedAgents.enabled`, and the chart grants the ServiceAccount nothing but the ClusterRole below. With `addons.cma.store.type: sqlite` (strategy Recreate), also the PersistentVolumeClaim `<fullname>-cma-data`, kept on `helm uninstall`. With `postgres` (strategy RollingUpdate) and two replicas or more, a PodDisruptionBudget with `maxUnavailable: 1`. With `networkPolicy.enabled` a NetworkPolicy, and with `serviceMonitor.enabled` a ServiceMonitor, of its own |
 | CustomResourceDefinition `claudemanagedagents` of `cma.agentkourier.dev` | `addons.cma.managedAgents.enabled`, unless `crds.install` is `false` | the generated file of `files/addons/cma/crds`; kept on `helm uninstall` and when managed agents are turned off (`helm.sh/resource-policy: keep`). Render it from one release only |
-| ClusterRole and ClusterRoleBinding `<fullname>-cma-<namespace>` | `addons.cma.managedAgents.enabled` (`rbac.create`) | bound to the add-on's ServiceAccount: `list` and `watch` on `claudemanagedagents` and `patch` on `claudemanagedagents/status` in every namespace, and `get` on that one CRD by name. No Secret |
+| ClusterRole and ClusterRoleBinding `<fullname>-cma-<namespace>` | `addons.cma.managedAgents.enabled` (`rbac.create`) | bound to the add-on's ServiceAccount: in every namespace, `list` and `watch` on `claudemanagedagents` and on the `agents` and `environments` of `managedagents.anthropic.m.agentkourier.dev`, and `patch` on `claudemanagedagents/status`; and `get` on those three CRDs by name. No Secret |
 | ConfigMap `<fullname>-cma-allowlist` | `addons.cma.managedAgents.enabled` | the allowlist, `addons.cma.managedAgents.allowlist`, as JSON, mounted as the file `CMA_ALLOWLIST_FILE` names; the pod is not rolled on a change, since the add-on reads the file again |
 | Deployment, Service, ServiceAccount `<fullname>-ax` | `addons.ax.enabled` | The AX Task launcher. Its Service listens on port 8090 and serves A2A and the authenticated callback routes. SQLite uses the claim `<fullname>-ax-data`. Postgres supports standby replicas. An optional Ingress exposes the two exact callback routes. |
 
@@ -762,7 +762,7 @@ for obj in serviceaccount/agent-kourier role/agent-kourier-secrets rolebinding/a
   kubectl -n agent-kourier annotate --overwrite "$obj" meta.helm.sh/release-name=agent-kourier meta.helm.sh/release-namespace=agent-kourier
   kubectl -n agent-kourier label --overwrite "$obj" app.kubernetes.io/managed-by=Helm
 done
-helm install agent-kourier oci://ghcr.io/agentkourier/charts/agent-kourier --version 0.12.0 -n agent-kourier -f my-values.yaml
+helm install agent-kourier oci://ghcr.io/agentkourier/charts/agent-kourier --version 0.13.0 -n agent-kourier -f my-values.yaml
 ```
 
 Or leave the volume out of the release: `--set persistence.existingClaim=agent-kourier-data`, and nothing the chart manages can delete it.

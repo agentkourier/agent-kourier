@@ -91,7 +91,7 @@ func regexTrigger(o *Binding, n int, match, exclude map[MessageField]string) Tri
 
 func fields(n int, expr string) map[MessageField]string {
 	m := map[MessageField]string{}
-	for _, f := range messageFields()[:n] {
+	for _, f := range MessageFields()[:n] {
 		m[f] = expr
 	}
 	return m
@@ -146,7 +146,7 @@ func hostileBinding(t *testing.T, regex func(group string) string) *Binding {
 	zero := int32(0)
 	for i := 1; i < maxTriggers; i++ {
 		m, x := map[MessageField]string{}, map[MessageField]string{}
-		for _, f := range messageFields() {
+		for _, f := range MessageFields() {
 			m[f], x[f] = regex(""), regex("")
 		}
 		ex := map[string]Extract{}
@@ -203,7 +203,7 @@ func TestValidateOfAHostileBindingIsCheap(t *testing.T) {
 			if len(got) != 1 || !strings.Contains(got[0], tc.contains) {
 				t.Fatalf("Validate() problems = %q, want the one that names %q", got, tc.contains)
 			}
-			t.Logf("Validate of a Binding at every cap, %s: %s (%d regexes of 512 bytes)", tc.name, elapsed, (maxTriggers-1)*(2*len(messageFields())+maxExtract))
+			t.Logf("Validate of a Binding at every cap, %s: %s (%d regexes of 512 bytes)", tc.name, elapsed, (maxTriggers-1)*(2*len(MessageFields())+maxExtract))
 			if elapsed > 10*time.Second {
 				t.Errorf("Validate took %s; it must stop at the first regex past a budget", elapsed)
 			}

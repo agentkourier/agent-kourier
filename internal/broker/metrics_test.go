@@ -152,7 +152,7 @@ func TestMetricLabelsAreBounded(t *testing.T) {
 // as operators write them into alert rules. They are literals, not session.TurnOutcomes(): a test that iterates the list it checks
 // passes when an outcome is dropped from it, and a dropped outcome is counted as "other", which no alert on its name sees.
 var turnOutcomeLabels = []string{"completed", "failed", "rejected", "canceled", "credentials_rejected", "forbidden", "unreachable",
-	"session_gone", "binding_gone", "wedged", "uncancellable", "pause_ended", "answer_rejected", "refused", "no_final", "response_too_large",
+	"agent_error", "session_gone", "binding_gone", "wedged", "uncancellable", "pause_ended", "answer_rejected", "refused", "no_final", "response_too_large",
 	"lookup_incomplete"}
 
 // Every outcome the session manager can report is its own label, and one it cannot is "other".

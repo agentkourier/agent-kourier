@@ -119,8 +119,8 @@ func TestTheOverlayRefusesABindingWhoseReportConnectionIsNotServed(t *testing.T)
 	refused.set(map[string]string{"team-a/slack": refusedMessage(v1alpha1.PlatformSlack)})
 	got := refused.overlay(config.Report{Snapshot: snap}).Rejections
 	want := config.Rejection{Namespace: "sre", Name: "pr-review", Reason: config.ReasonConnectionNotServed,
-		Message:    "spec.chat.report.connectionRef: ChatConnection team-a/slack is not served by this broker: " + refusedMessage(v1alpha1.PlatformSlack),
-		Generation: 3, Served: 3}
+		Message: "spec.chat.report.connectionRef: ChatConnection team-a/slack is not served by this broker: " + refusedMessage(v1alpha1.PlatformSlack),
+		Path:    "spec.chat.report.connectionRef", Generation: 3, Served: 3}
 	if len(got) != 1 || got[0] != want {
 		t.Errorf("overlay = %+v; want %+v", got, want)
 	}

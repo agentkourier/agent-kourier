@@ -50,12 +50,18 @@ thread. Replies and questions come back in the same thread, and the session surv
 </div>
 </div>
 
-!!! note "Status: v0.12.0"
-    The current release is `0.12.0`: install the published chart and image with [Install with Helm](how-to/install-with-helm.md).
+!!! note "Status: v0.13.0"
+    The current release is `0.13.0`: install the published chart and image with [Install with Helm](how-to/install-with-helm.md).
     The `v1alpha1` resource format can change before 1.0. The [release notes](release-notes.md) say what changed in each release.
 
-    New in 0.12.0: `agent-kourier try` runs a Slack bot's message or a webhook delivery through a Binding on your own
-    machine, with the broker's own code, and shows which trigger takes it and the first turn the agent would get
+    New in 0.13.0: a webhook Binding can report how each of its turns ended to a Slack channel
+    ([Report each turn's ending to Slack](how-to/receive-webhooks.md#report-each-turns-ending-to-slack)), and a `ClaudeManagedAgent`
+    can limit what each turn spends and how long it runs
+    ([Turn limits](reference/claude-managed-agents.md#turn-limits)) and reference an agent that Crossplane declares
+    ([Reference agents that Crossplane declares](how-to/connect-claude-managed-agents.md#reference-agents-that-crossplane-declares)).
+    In 0.12.0 `agent-kourier try` began running a Slack
+    bot's message or a webhook delivery through a Binding on your own machine, with the broker's own code, to show which
+    trigger takes it and the first turn the agent would get
     ([Try a sample before you go live](how-to/try-a-sample.md)). In 0.11.0 one experimental Claude Managed Agents add-on
     began serving the agents of many teams, each declared as a `ClaudeManagedAgent` in its team's namespace, and a
     resource could define its agent, which the add-on then makes and keeps in sync

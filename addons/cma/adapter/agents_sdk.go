@@ -6,11 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"regexp"
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
 	"github.com/anthropics/anthropic-sdk-go/v2/option"
 	"github.com/anthropics/anthropic-sdk-go/v2/packages/param"
+	"github.com/anthropics/anthropic-sdk-go/v2/packages/respjson"
 
 	"github.com/agentkourier/agent-kourier/addons/cma/agents"
 )
@@ -66,6 +68,18 @@ func (s *SDKAgents) List(ctx context.Context) ([]agents.WorkspaceAgent, error) {
 		return nil, workspaceError(err)
 	}
 	return out, nil
+}
+
+// Get implements agents.Workspace. An answer that is not agent id's is a failed call, and says nothing of the agent.
+func (s *SDKAgents) Get(ctx context.Context, id string) (agents.AgentDetail, error) {
+	agent, err := s.Client.Beta.Agents.Get(ctx, id, anthropic.BetaAgentGetParams{})
+	if err != nil {
+		return agents.AgentDetail{}, workspaceError(err)
+	}
+	if agent.ID != id {
+		return agents.AgentDetail{}, &agents.WorkspaceError{Err: errors.New("the answer is not the agent asked for")}
+	}
+	return agentDetail(agent), nil
 }
 
 // Create implements agents.Workspace.
@@ -143,6 +157,26 @@ func (s *SDKAgents) Archive(ctx context.Context, id string) error {
 func workspaceAgent(agent *anthropic.BetaManagedAgentsAgent) agents.WorkspaceAgent {
 	return agents.WorkspaceAgent{ID: agent.ID, Version: agent.Version, Owner: agent.Metadata[kourierOwnerKey],
 		Install: agent.Metadata[kourierInstallKey], Created: agent.CreatedAt}
+}
+
+// agentDetail is what the add-on checks of agent. The API documents mcp_servers as always there and multiagent as null for
+// an agent that works alone, so any other answer is one the add-on cannot interpret, and counts as the most it may mean.
+func agentDetail(agent *anthropic.BetaManagedAgentsAgent) agents.AgentDetail {
+	out := agents.AgentDetail{WorkspaceAgent: workspaceAgent(agent), Archived: agent.JSON.ArchivedAt.Valid(), Model: string(agent.Model.ID),
+		UnknownMCP: !agent.JSON.MCPServers.Valid() && agent.JSON.MCPServers.Raw() != respjson.Null,
+		Multiagent: agent.JSON.Multiagent.Raw() != respjson.Null}
+	for _, srv := range agent.MCPServers {
+		host := ""
+		if u, err := url.Parse(srv.URL); err == nil && (u.Scheme == "https" || u.Scheme == "http") && srv.Type == srv.Type.Default() {
+			host = u.Hostname()
+		}
+		if host == "" {
+			out.UnknownMCP = true
+			continue
+		}
+		out.MCPHosts = append(out.MCPHosts, host)
+	}
+	return out
 }
 
 // workspaceError classes err, an SDK call's: refused for a 4xx but 408, 409 and 429, and with the API's error type

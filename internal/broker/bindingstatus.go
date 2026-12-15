@@ -486,12 +486,13 @@ func (w *statusWriter) unservedBindings(ctx context.Context, rep config.Report) 
 		}
 		left = append(slices.Clone(left), stopped...)
 	}
+	const path = "spec.chat.connectionRef"
 	out := map[string]config.Rejection{}
 	for _, u := range left {
-		message := fmt.Sprintf("spec.chat.connectionRef: ChatConnection %s/%s is not served by this broker: %s", u.Namespace, u.Name, u.Message)
+		message := fmt.Sprintf("%s: ChatConnection %s/%s is not served by this broker: %s", path, u.Namespace, u.Name, u.Message)
 		for _, key := range u.Admitted { // a Binding that the connection does not admit is told nothing of it
 			namespace, name, _ := strings.Cut(key, "/")
-			out[key] = config.Rejection{Namespace: namespace, Name: name, Reason: config.ReasonConnectionNotServed, Message: message}
+			out[key] = config.Rejection{Namespace: namespace, Name: name, Reason: config.ReasonConnectionNotServed, Message: message, Path: path}
 		}
 	}
 	return out

@@ -13,7 +13,8 @@ import (
 
 type replay []*model.LLMResponse
 
-func (replay) Name() string { return "replay" }
+func (replay) Name() string                     { return "replay" }
+func (replay) Capabilities() model.Capabilities { return model.Capabilities{} }
 func (r replay) GenerateContent(context.Context, *model.LLMRequest, bool) iter.Seq2[*model.LLMResponse, error] {
 	return func(yield func(*model.LLMResponse, error) bool) {
 		for _, resp := range r {

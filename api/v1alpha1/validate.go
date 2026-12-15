@@ -129,11 +129,11 @@ func IsReservedHeader(name string) bool {
 	return false
 }
 
-// problems collects validation failures, each prefixed with the path of the field.
+// problems collects validation failures, each a *FieldError, so that its text is prefixed with the path of the field.
 type problems []error
 
 func (p *problems) add(path, format string, args ...any) {
-	*p = append(*p, fmt.Errorf("%s: %s", path, fmt.Sprintf(format, args...)))
+	*p = append(*p, &FieldError{Path: path, Message: fmt.Sprintf(format, args...)})
 }
 
 func (p *problems) required(path, v string) {
@@ -592,9 +592,9 @@ func (p *problems) regex(path, expr string, b *regexBudget) []string {
 
 // messageField checks that f names a field of a chat message.
 func (p *problems) messageField(path string, f MessageField) {
-	if !slices.Contains(messageFields(), f) {
-		names := make([]string, 0, len(messageFields()))
-		for _, n := range messageFields() {
+	if !slices.Contains(MessageFields(), f) {
+		names := make([]string, 0, len(MessageFields()))
+		for _, n := range MessageFields() {
 			names = append(names, string(n))
 		}
 		p.add(path, "unsupported message field %q, must be one of %s", f, strings.Join(names, ", "))
@@ -689,7 +689,7 @@ func (p *problems) personMessageTrigger(path string, t *Trigger, b *regexBudget)
 	}{{"match", t.Match}, {"exclude", t.Exclude}} {
 		p.fieldRegexes(path+"."+m.name, m.entries, b)
 		for _, f := range slices.Sorted(maps.Keys(m.entries)) {
-			if f != FieldText && slices.Contains(messageFields(), f) {
+			if f != FieldText && slices.Contains(MessageFields(), f) {
 				p.add(path+"."+m.name+"."+string(f), "a person's message has only the field %s", FieldText)
 			}
 		}

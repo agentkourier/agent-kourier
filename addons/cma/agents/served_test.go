@@ -55,6 +55,13 @@ func spec(agent, environment string, vaults ...string) map[string]any {
 // allowlist writes content as an allowlist file and loads it.
 func allowlist(t *testing.T, content string) *config.Allowlist {
 	t.Helper()
+	a, _ := allowlistFile(t, content)
+	return a
+}
+
+// allowlistFile is allowlist, with the file's path.
+func allowlistFile(t *testing.T, content string) (*config.Allowlist, string) {
+	t.Helper()
 	path := filepath.Join(t.TempDir(), "allowlist.json")
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
@@ -63,7 +70,7 @@ func allowlist(t *testing.T, content string) *config.Allowlist {
 	if err != nil {
 		t.Fatalf("LoadAllowlist: %v", err)
 	}
-	return a
+	return a, path
 }
 
 const teamAAllowlist = `{"team-a": {"agentIds": ["agent_a1", "agent_a2"], "environmentIds": ["env_a"], "vaultIds": ["vlt_a1"],
@@ -108,16 +115,10 @@ func TestSelectServedDecidesEachObjectAlone(t *testing.T) {
 			"does not let this namespace use the model in spec.agent.model.id; use the host of spec.agent.mcpServers[0].url; name the ID in spec.environmentId."},
 		{"a defined agent that is not valid", object("team-a", "six", t0, map[string]any{"agent": map[string]any{},
 			"environmentId": "env_a", "callerTokenDigests": []any{digestA}}), ReasonInvalidSpec, "spec.agent.model: required."},
-		// References are not served yet: a resource that sets one is refused as one naming an ID not listed.
-		{"an agent reference", object("team-a", "seven", t0, map[string]any{"agentRef": map[string]any{"name": "supervisor"},
-			"environmentId": "env_a", "callerTokenDigests": []any{digestA}}), ReasonIDNotAllowed, "the ID in spec.agentId."},
-		{"an environment reference", object("team-a", "seven", t0, map[string]any{"agentId": "agent_a1",
-			"environmentRef": map[string]any{"name": "sre"}, "callerTokenDigests": []any{digestA}}), ReasonIDNotAllowed,
-			"the ID in spec.environmentId."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			good := object("team-a", "neighbour", t0.Add(time.Hour), spec("agent_a1", "env_a"))
-			sel := selectServed([]*unstructured.Unstructured{tc.obj, good}, allow, false, 100, nil)
+			sel := selectServed([]*unstructured.Unstructured{tc.obj, good}, allow, references{}, false, 100, nil)
 			key := tc.obj.GetNamespace() + "/" + tc.obj.GetName()
 			v := sel.verdicts[key]
 			if v.reason != tc.reason || !strings.Contains(v.message, tc.text) {
@@ -142,7 +143,7 @@ func TestSelectServedDecidesEachObjectAlone(t *testing.T) {
 func TestSelectServedKeepsTheSpec(t *testing.T) {
 	obj := object("team-a", "one", t0, spec("agent_a1", "env_a", "vlt_a1"))
 	obj.Object["spec"].(map[string]any)["callerTokenDigests"] = []any{digestB, digestA}
-	sel := selectServed([]*unstructured.Unstructured{obj}, allowlist(t, teamAAllowlist).Current(), false, 100, nil)
+	sel := selectServed([]*unstructured.Unstructured{obj}, allowlist(t, teamAAllowlist).Current(), references{}, false, 100, nil)
 	got := sel.served["team-a/one"]
 	if got.AgentID != "agent_a1" || got.EnvironmentID != "env_a" || len(got.VaultIDs) != 1 || got.UID != obj.GetUID() ||
 		len(got.Digests) != 2 || got.Digests[0] != digestA || got.Key() != "team-a/one" {
@@ -161,7 +162,7 @@ func TestSelectServedReadsTheTurnLimits(t *testing.T) {
 		object("team-a", "timed", t0, timed),
 		object("team-a", "unlimited", t0, spec("agent_a1", "env_a")),
 	}
-	sel := selectServed(objs, allowlist(t, teamAAllowlist).Current(), false, 100, nil)
+	sel := selectServed(objs, allowlist(t, teamAAllowlist).Current(), references{}, false, 100, nil)
 	for key, want := range map[string]TurnLimits{
 		"team-a/limited":   {MaxListCostCents: 2050, Timeout: time.Hour},
 		"team-a/timed":     {Timeout: time.Minute},
@@ -185,7 +186,7 @@ func TestSelectServedServesTheOldestUpToTheCap(t *testing.T) {
 		legacy bool
 		served int
 	}{{false, 100}, {true, 99}} {
-		sel := selectServed(objs, allow, tc.legacy, 100, nil)
+		sel := selectServed(objs, allow, references{}, tc.legacy, 100, nil)
 		if len(sel.served) != tc.served {
 			t.Fatalf("legacy %v: served %d, want %d", tc.legacy, len(sel.served), tc.served)
 		}
@@ -199,7 +200,7 @@ func TestSelectServedServesTheOldestUpToTheCap(t *testing.T) {
 	}
 	// An invalid object takes no place.
 	objs = append(objs[:100], object("team-a", "zz-invalid", t0, map[string]any{}))
-	if sel := selectServed(objs, allow, false, 100, nil); len(sel.served) != 100 {
+	if sel := selectServed(objs, allow, references{}, false, 100, nil); len(sel.served) != 100 {
 		t.Fatalf("served %d with an invalid object, want 100", len(sel.served))
 	}
 }
@@ -223,8 +224,8 @@ func TestServedAgentsKeepTheirPlaces(t *testing.T) {
 	older := object("team-a", "older", t0, spec("agent_a1", "env_a"))
 	newer := object("team-a", "newer", t0.Add(time.Hour), spec("agent_a1", "env_a"))
 	newest := object("team-a", "newest", t0.Add(2*time.Hour), spec("agent_a1", "env_a"))
-	holding := map[string]types.UID{"team-a/newer": newer.GetUID(), "team-a/newest": newest.GetUID()}
-	sel := selectServed([]*unstructured.Unstructured{older, newer, newest}, allow, false, 2, holding)
+	holding := map[string]seat{"team-a/newer": {uid: newer.GetUID()}, "team-a/newest": {uid: newest.GetUID()}}
+	sel := selectServed([]*unstructured.Unstructured{older, newer, newest}, allow, references{}, false, 2, holding)
 	if _, ok := sel.served["team-a/older"]; ok || sel.verdicts["team-a/older"].reason != ReasonAgentLimitReached {
 		t.Fatalf("the older agent accepted later = %q, want it to wait with AgentLimitReached", sel.verdicts["team-a/older"].reason)
 	}
@@ -234,13 +235,13 @@ func TestServedAgentsKeepTheirPlaces(t *testing.T) {
 		}
 	}
 	// A place held under another uid is not held: the object was re-made.
-	holding["team-a/newest"] = "uid-of-an-earlier-object"
-	if sel := selectServed([]*unstructured.Unstructured{older, newer, newest}, allow, false, 2, holding); sel.verdicts["team-a/newest"].reason != ReasonAgentLimitReached {
+	holding["team-a/newest"] = seat{uid: "uid-of-an-earlier-object"}
+	if sel := selectServed([]*unstructured.Unstructured{older, newer, newest}, allow, references{}, false, 2, holding); sel.verdicts["team-a/newest"].reason != ReasonAgentLimitReached {
 		t.Fatalf("a re-made agent kept its predecessor's place: %q", sel.verdicts["team-a/newest"].reason)
 	}
 	// The newest leaves: its place goes to the oldest that waits.
 	delete(holding, "team-a/newest")
-	sel = selectServed([]*unstructured.Unstructured{older, newer}, allow, false, 2, holding)
+	sel = selectServed([]*unstructured.Unstructured{older, newer}, allow, references{}, false, 2, holding)
 	if len(sel.served) != 2 {
 		t.Fatalf("served %d, want the free place taken", len(sel.served))
 	}
@@ -255,11 +256,11 @@ func TestALoweredLimitKeepsTheOldestHolders(t *testing.T) {
 	oldest := object("team-a", "z-oldest", t0.Add(time.Hour), spec("agent_a1", "env_a"))
 	middle := object("team-a", "y-middle", t0.Add(2*time.Hour), spec("agent_a1", "env_a"))
 	newest := object("team-a", "b-newest", t0.Add(3*time.Hour), spec("agent_a1", "env_a"))
-	holding := map[string]types.UID{}
+	holding := map[string]seat{}
 	for _, o := range []*unstructured.Unstructured{oldest, middle, newest} {
-		holding["team-a/"+o.GetName()] = o.GetUID()
+		holding["team-a/"+o.GetName()] = seat{uid: o.GetUID()}
 	}
-	sel := selectServed([]*unstructured.Unstructured{newest, waiting, middle, oldest}, allow, false, 2, holding)
+	sel := selectServed([]*unstructured.Unstructured{newest, waiting, middle, oldest}, allow, references{}, false, 2, holding)
 	if got := slices.Sorted(maps.Keys(sel.served)); !slices.Equal(got, []string{"team-a/y-middle", "team-a/z-oldest"}) {
 		t.Fatalf("served %v, want the two oldest holders", got)
 	}
@@ -275,8 +276,8 @@ func TestADeletedObjectIsGone(t *testing.T) {
 	obj := object("team-a", "one", t0, spec("agent_a1", "env_a"))
 	now := metav1.NewTime(t0.Add(time.Minute))
 	obj.SetDeletionTimestamp(&now)
-	sel := selectServed([]*unstructured.Unstructured{obj}, allowlist(t, teamAAllowlist).Current(), false, 100,
-		map[string]types.UID{"team-a/one": obj.GetUID()})
+	sel := selectServed([]*unstructured.Unstructured{obj}, allowlist(t, teamAAllowlist).Current(), references{}, false, 100,
+		map[string]seat{"team-a/one": {uid: obj.GetUID()}})
 	if _, ok := sel.served["team-a/one"]; ok {
 		t.Fatal("an object being deleted is served")
 	}

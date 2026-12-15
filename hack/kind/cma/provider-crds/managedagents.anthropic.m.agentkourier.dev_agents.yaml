@@ -1,0 +1,2478 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.20.1
+  name: agents.managedagents.anthropic.m.agentkourier.dev
+spec:
+  group: managedagents.anthropic.m.agentkourier.dev
+  names:
+    categories:
+    - crossplane
+    - managed
+    - anthropic
+    kind: Agent
+    listKind: AgentList
+    plural: agents
+    singular: agent
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .status.conditions[?(@.type=='Synced')].status
+      name: SYNCED
+      type: string
+    - jsonPath: .status.conditions[?(@.type=='Ready')].status
+      name: READY
+      type: string
+    - jsonPath: .metadata.annotations.crossplane\.io/external-name
+      name: EXTERNAL-NAME
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: AGE
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: Agent is the Schema for the Agents API. A Managed Agents agent.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: AgentSpec defines the desired state of Agent
+            properties:
+              forProvider:
+                properties:
+                  betas:
+                    description: |-
+                      beta header, in addition to managed-agents-2026-04-01 (always sent) and the provider's betas. Changing only this list updates the resource in place.
+                      Values to send in the `anthropic-beta` header, in addition to `managed-agents-2026-04-01` (always sent) and the provider's `betas`. Changing only this list updates the resource in place.
+                    items:
+                      type: string
+                    type: array
+                  deletionProtection:
+                    description: 'Whether the provider refuses to delete the agent.
+                      Left unset, it is false in this provider, unlike upstream: deleting
+                      the resource archives the agent. Set it to true to have the
+                      provider refuse the delete. To delete a protected agent, set
+                      this to false in spec.forProvider or remove it, wait until status.atProvider.deletionProtection
+                      is false, then delete the resource.'
+                    type: boolean
+                  description:
+                    description: |-
+                      (String) Description of what the agent does.
+                      Description of what the agent does.
+                    type: string
+                  executionIdentity:
+                    description: '(Attributes) Execution principal for runs of this
+                      agent. Omitting it, sending null, or sending {"type": "service_account"}
+                      stores the default. (see below for nested schema)'
+                    properties:
+                      awsRole:
+                        description: (Attributes) (see below for nested schema)
+                        properties:
+                          roleArn:
+                            description: |-
+                              agent-runner". Maximum 2048 characters.
+                              The IAM role's ARN, e.g. "arn:aws:iam::123456789012:role/my-agent-runner". Maximum 2048 characters.
+                            type: string
+                        type: object
+                      serviceAccount:
+                        description: (Attributes) (see below for nested schema)
+                        type: object
+                    type: object
+                  mcpServers:
+                    description: (Attributes List) MCP servers this agent connects
+                      to. Maximum 20. Names must be unique within the array. Every
+                      server must be referenced by an mcp_toolset in tools; unreferenced
+                      servers are rejected. See the MCP connector guide. (see below
+                      for nested schema)
+                    items:
+                      properties:
+                        url:
+                          description: (Attributes) (see below for nested schema)
+                          properties:
+                            name:
+                              description: |-
+                                readable name for the agent.
+                                Unique name for this server, referenced by mcp_toolset configurations. 1-255 characters.
+                              type: string
+                            urlSecretRef:
+                              description: |-
+                                (Attributes) (see below for nested schema)
+                                Endpoint URL for the MCP server.
+                              properties:
+                                key:
+                                  type: string
+                                name:
+                                  description: Name of the secret.
+                                  type: string
+                              required:
+                              - key
+                              - name
+                              type: object
+                          type: object
+                      type: object
+                    type: array
+                  metadata:
+                    additionalProperties:
+                      type: string
+                    description: |-
+                      value metadata. Maximum 16 pairs, keys up to 64 chars, values up to 512 chars.
+                      Arbitrary key-value metadata. Maximum 16 pairs, keys up to 64 chars, values up to 512 chars.
+                    type: object
+                    x-kubernetes-map-type: granular
+                  model:
+                    description: opus-5-5, or a model_config object for additional
+                      configuration control (see below for nested schema)
+                    properties:
+                      effort:
+                        description: |-
+                          model default; on update, omitting it leaves the stored value unchanged.
+                          Available values: "low", "medium", "high", "xhigh", "max".
+                          How hard Claude works on each inference call. Accepts a bare level string (`"high"`) or `{"type": "high"}`. On create, omitting it resolves the per-model default; on update, omitting it leaves the stored value unchanged.
+                          Available values: "low", "medium", "high", "xhigh", "max".
+                        type: string
+                      id:
+                        description: |-
+                          (String) The ID of this resource.
+                          The model that will power your agent.
+
+                          See [models](https://docs.anthropic.com/en/docs/models-overview) for additional details and options.
+                        type: string
+                      inferenceGeo:
+                        description: |-
+                          object replacement — omitting inference_geo clears it.
+                          Geographic region for model inference. When unset, requests fall through to the workspace's default_inference_geo. On update, `model` is whole-object replacement — omitting inference_geo clears it.
+                        type: string
+                      speed:
+                        description: |-
+                          (String) Inference speed mode. fast provides significantly faster output token generation at premium pricing. Defaults to standard. Not all models support fast; invalid combinations are rejected at create time.
+                          Available values: "standard", "fast".
+                          Inference speed mode. `fast` provides significantly faster output token generation at premium pricing. Defaults to `standard`. Not all models support `fast`; invalid combinations are rejected at create time.
+                          Available values: "standard", "fast".
+                        type: string
+                    type: object
+                  multiagent:
+                    description: (Attributes) Multiagent orchestration configuration.
+                      (see below for nested schema)
+                    properties:
+                      coordinator:
+                        description: (Attributes) (see below for nested schema)
+                        properties:
+                          agents:
+                            description: invocation. Entries must reference distinct
+                              agents (after resolving self and string forms); at most
+                              one self. Referenced agents must exist, must not be
+                              archived, and must not themselves have multiagent set
+                              (depth limit 1). (see below for nested schema)
+                            items:
+                              properties:
+                                advisor:
+                                  description: (Attributes) (see below for nested
+                                    schema)
+                                  properties:
+                                    model:
+                                      description: |-
+                                        opus-5-5, or a model_config object for additional configuration control (see below for nested schema)
+                                        A Claude model id. The model must be permitted as an advisor for this agent's model.
+                                      type: string
+                                  type: object
+                                agent:
+                                  description: (Attributes) (see below for nested
+                                    schema)
+                                  properties:
+                                    id:
+                                      description: |-
+                                        (String) The ID of this resource.
+                                        The `agent` ID.
+                                      type: string
+                                    version:
+                                      description: |-
+                                        (Number) The agent's current version. Starts at 1 and increments when the agent is modified.
+                                        The specific `agent` version to use. Omit to use the latest version. Must be at least 1 if specified.
+                                      type: number
+                                  type: object
+                                self:
+                                  description: (see below for nested schema)
+                                  type: object
+                              type: object
+                            type: array
+                        type: object
+                      multiagent20261001:
+                        description: (Attributes) (see below for nested schema)
+                        properties:
+                          advisor:
+                            description: (Attributes) (see below for nested schema)
+                            properties:
+                              disabled:
+                                description: (Attributes) (see below for nested schema)
+                                type: object
+                              enabled:
+                                description: (Attributes) (see below for nested schema)
+                                properties:
+                                  model:
+                                    description: |-
+                                      opus-5-5, or a model_config object for additional configuration control (see below for nested schema)
+                                      A Claude model id. The model must be permitted as an advisor for this agent's model.
+                                    type: string
+                                type: object
+                            type: object
+                          subagents:
+                            description: (Attributes) Whether the agent can spawn
+                              session threads. Defaults to enabled. (see below for
+                              nested schema)
+                            properties:
+                              disabled:
+                                description: (Attributes) (see below for nested schema)
+                                type: object
+                              enabled:
+                                description: (Attributes) (see below for nested schema)
+                                properties:
+                                  inlineAgents:
+                                    description: |-
+                                      (String) Whether the agent can define inline agents when it spawns session threads. Defaults to enabled.
+                                      Available values: "enabled", "disabled".
+                                      Whether the agent can define inline agents when it spawns session threads. Defaults to enabled.
+                                      Available values: "enabled", "disabled".
+                                    type: string
+                                  predefinedAgents:
+                                    description: (Attributes List) Predefined agents
+                                      that this agent can spawn as session threads.
+                                      At most 20. Defaults to null. Null and an empty
+                                      list both mean no predefined agents. This list
+                                      is separate from workflows.predefined_agents,
+                                      and an agent in one list is not added to the
+                                      other. (see below for nested schema)
+                                    items:
+                                      properties:
+                                        agent:
+                                          description: (Attributes) (see below for
+                                            nested schema)
+                                          properties:
+                                            id:
+                                              description: |-
+                                                (String) The ID of this resource.
+                                                The `agent` ID.
+                                              type: string
+                                            version:
+                                              description: |-
+                                                (Number) The agent's current version. Starts at 1 and increments when the agent is modified.
+                                                The specific `agent` version to use. Omit to use the latest version. Must be at least 1 if specified.
+                                              type: number
+                                          type: object
+                                        self:
+                                          description: (see below for nested schema)
+                                          type: object
+                                      type: object
+                                    type: array
+                                type: object
+                            type: object
+                          workflows:
+                            description: (Attributes) Whether the agent can start
+                              workflow runs. Defaults to enabled. (see below for nested
+                              schema)
+                            properties:
+                              disabled:
+                                description: (Attributes) (see below for nested schema)
+                                type: object
+                              enabled:
+                                description: (Attributes) (see below for nested schema)
+                                properties:
+                                  inlineAgents:
+                                    description: |-
+                                      (String) Whether the agent can define inline agents when it spawns session threads. Defaults to enabled.
+                                      Available values: "enabled", "disabled".
+                                      Whether a run's plan can define inline agents. Defaults to enabled.
+                                      Available values: "enabled", "disabled".
+                                    type: string
+                                  predefinedAgents:
+                                    description: (Attributes List) Predefined agents
+                                      that this agent can spawn as session threads.
+                                      At most 20. Defaults to null. Null and an empty
+                                      list both mean no predefined agents. This list
+                                      is separate from workflows.predefined_agents,
+                                      and an agent in one list is not added to the
+                                      other. (see below for nested schema)
+                                    items:
+                                      properties:
+                                        agent:
+                                          description: (Attributes) (see below for
+                                            nested schema)
+                                          properties:
+                                            id:
+                                              description: |-
+                                                (String) The ID of this resource.
+                                                The `agent` ID.
+                                              type: string
+                                            version:
+                                              description: |-
+                                                (Number) The agent's current version. Starts at 1 and increments when the agent is modified.
+                                                The specific `agent` version to use. Omit to use the latest version. Must be at least 1 if specified.
+                                              type: number
+                                          type: object
+                                        self:
+                                          description: (see below for nested schema)
+                                          type: object
+                                      type: object
+                                    type: array
+                                type: object
+                            type: object
+                        type: object
+                    type: object
+                  name:
+                    description: |-
+                      readable name for the agent.
+                      Human-readable name for the agent.
+                    type: string
+                  skills:
+                    description: (Attributes List) Skills available to the agent.
+                      (see below for nested schema)
+                    items:
+                      properties:
+                        anthropic:
+                          description: (Attributes) (see below for nested schema)
+                          properties:
+                            skillId:
+                              description: |-
+                                (String) Identifier of the Anthropic skill (e.g., "xlsx").
+                                Identifier of the Anthropic skill (e.g., "xlsx").
+                              type: string
+                            version:
+                              description: |-
+                                (Number) The agent's current version. Starts at 1 and increments when the agent is modified.
+                                Version to pin. Defaults to latest if omitted.
+                              type: string
+                          type: object
+                        custom:
+                          description: (Attributes) (see below for nested schema)
+                          properties:
+                            skillId:
+                              description: |-
+                                (String) Identifier of the Anthropic skill (e.g., "xlsx").
+                                Tagged ID of the custom skill (e.g., "skill_01XJ5...").
+                              type: string
+                            version:
+                              description: |-
+                                (Number) The agent's current version. Starts at 1 and increments when the agent is modified.
+                                Version to pin. Defaults to latest if omitted.
+                              type: string
+                          type: object
+                      type: object
+                    type: array
+                  system:
+                    description: |-
+                      (String) System prompt for the agent.
+                      System prompt for the agent.
+                    type: string
+                  tools:
+                    description: (Attributes List) Tool configurations available to
+                      the agent. Maximum of 256 tools across all toolsets allowed.
+                      (see below for nested schema)
+                    items:
+                      properties:
+                        agentToolset20260401:
+                          description: (Attributes) (see below for nested schema)
+                          properties:
+                            configs:
+                              description: tool configuration overrides. (see below
+                                for nested schema)
+                              items:
+                                properties:
+                                  bash:
+                                    description: (Attributes) (see below for nested
+                                      schema)
+                                    properties:
+                                      enabled:
+                                        description: |-
+                                          (Attributes) (see below for nested schema)
+                                          Whether this tool is enabled and available to Claude. Overrides the default_config setting.
+                                        type: boolean
+                                      permissionPolicy:
+                                        description: |-
+                                          approved or require confirmation.
+                                          Available values: "always_allow", "always_ask", "auto".
+                                          Permission policy for this tool. Controls whether tool calls are auto-approved or require confirmation.
+                                          Available values: "always_allow", "always_ask", "auto".
+                                        type: string
+                                    type: object
+                                  edit:
+                                    description: (Attributes) (see below for nested
+                                      schema)
+                                    properties:
+                                      enabled:
+                                        description: |-
+                                          (Attributes) (see below for nested schema)
+                                          Whether this tool is enabled and available to Claude. Overrides the default_config setting.
+                                        type: boolean
+                                      permissionPolicy:
+                                        description: |-
+                                          approved or require confirmation.
+                                          Available values: "always_allow", "always_ask", "auto".
+                                          Permission policy for this tool. Controls whether tool calls are auto-approved or require confirmation.
+                                          Available values: "always_allow", "always_ask", "auto".
+                                        type: string
+                                    type: object
+                                  glob:
+                                    description: (Attributes) (see below for nested
+                                      schema)
+                                    properties:
+                                      enabled:
+                                        description: |-
+                                          (Attributes) (see below for nested schema)
+                                          Whether this tool is enabled and available to Claude. Overrides the default_config setting.
+                                        type: boolean
+                                      permissionPolicy:
+                                        description: |-
+                                          approved or require confirmation.
+                                          Available values: "always_allow", "always_ask", "auto".
+                                          Permission policy for this tool. Controls whether tool calls are auto-approved or require confirmation.
+                                          Available values: "always_allow", "always_ask", "auto".
+                                        type: string
+                                    type: object
+                                  grep:
+                                    description: (Attributes) (see below for nested
+                                      schema)
+                                    properties:
+                                      enabled:
+                                        description: |-
+                                          (Attributes) (see below for nested schema)
+                                          Whether this tool is enabled and available to Claude. Overrides the default_config setting.
+                                        type: boolean
+                                      permissionPolicy:
+                                        description: |-
+                                          approved or require confirmation.
+                                          Available values: "always_allow", "always_ask", "auto".
+                                          Permission policy for this tool. Controls whether tool calls are auto-approved or require confirmation.
+                                          Available values: "always_allow", "always_ask", "auto".
+                                        type: string
+                                    type: object
+                                  read:
+                                    description: (Attributes) (see below for nested
+                                      schema)
+                                    properties:
+                                      enabled:
+                                        description: |-
+                                          (Attributes) (see below for nested schema)
+                                          Whether this tool is enabled and available to Claude. Overrides the default_config setting.
+                                        type: boolean
+                                      permissionPolicy:
+                                        description: |-
+                                          approved or require confirmation.
+                                          Available values: "always_allow", "always_ask", "auto".
+                                          Permission policy for this tool. Controls whether tool calls are auto-approved or require confirmation.
+                                          Available values: "always_allow", "always_ask", "auto".
+                                        type: string
+                                    type: object
+                                  webFetch:
+                                    description: (Attributes) (see below for nested
+                                      schema)
+                                    properties:
+                                      allowedDomains:
+                                        description: |-
+                                          (List of String) Only fetch URLs whose host is one of these domains or a subdomain of one. Each entry is a plain hostname like "docs.example.com" (no scheme, port, or path). At most 64 entries; an empty list is rejected (omit the field instead). Cannot be combined with blocked_domains.
+                                          Only fetch URLs whose host is one of these domains or a subdomain of one. Each entry is a plain hostname like "docs.example.com" (no scheme, port, or path). At most 64 entries; an empty list is rejected (omit the field instead). Cannot be combined with blocked_domains.
+                                        items:
+                                          type: string
+                                        type: array
+                                      blockedDomains:
+                                        description: |-
+                                          (List of String) Never fetch URLs whose host is one of these domains or a subdomain of one. Each entry is a plain hostname like "ads.example.com" (no scheme, port, or path). At most 64 entries; an empty list is rejected (omit the field instead). Cannot be combined with allowed_domains.
+                                          Never fetch URLs whose host is one of these domains or a subdomain of one. Each entry is a plain hostname like "ads.example.com" (no scheme, port, or path). At most 64 entries; an empty list is rejected (omit the field instead). Cannot be combined with allowed_domains.
+                                        items:
+                                          type: string
+                                        type: array
+                                      enabled:
+                                        description: |-
+                                          (Attributes) (see below for nested schema)
+                                          Whether this tool is enabled and available to Claude. Overrides the default_config setting.
+                                        type: boolean
+                                      maxContentTokens:
+                                        description: |-
+                                          (Number) Maximum number of tokens of fetched text content to include in context per call. Does not apply to binary content such as PDFs.
+                                          Maximum number of tokens of fetched text content to include in context per call. Does not apply to binary content such as PDFs.
+                                        type: number
+                                      permissionPolicy:
+                                        description: |-
+                                          approved or require confirmation.
+                                          Available values: "always_allow", "always_ask", "auto".
+                                          Permission policy for this tool. Controls whether tool calls are auto-approved or require confirmation.
+                                          Available values: "always_allow", "always_ask", "auto".
+                                        type: string
+                                      urlSources:
+                                        description: (Attributes) Which sources contribute
+                                          URLs the tool may fetch. Omit to allow every
+                                          source. (see below for nested schema)
+                                        properties:
+                                          clientToolResults:
+                                            description: '(Attributes) Which custom
+                                              tools'' results contribute URLs that
+                                              may be fetched: "all" (the default),
+                                              "none", or an only or except list. Each
+                                              name in a list must be a custom tool
+                                              in the same tools array. (see below
+                                              for nested schema)'
+                                            properties:
+                                              all:
+                                                description: (Attributes) (see below
+                                                  for nested schema)
+                                                type: object
+                                              except:
+                                                description: (Attributes) (see below
+                                                  for nested schema)
+                                                properties:
+                                                  tools:
+                                                    description: (Attributes List)
+                                                      Tool configurations available
+                                                      to the agent. Maximum of 256
+                                                      tools across all toolsets allowed.
+                                                      (see below for nested schema)
+                                                    items:
+                                                      properties:
+                                                        name:
+                                                          description: |-
+                                                            readable name for the agent.
+                                                            Name of the tool. Compared exactly, so upper and lower case letters are different.
+                                                          type: string
+                                                      type: object
+                                                    type: array
+                                                type: object
+                                              none:
+                                                description: (Attributes) (see below
+                                                  for nested schema)
+                                                type: object
+                                              only:
+                                                description: (Attributes) (see below
+                                                  for nested schema)
+                                                properties:
+                                                  tools:
+                                                    description: (Attributes List)
+                                                      Tool configurations available
+                                                      to the agent. Maximum of 256
+                                                      tools across all toolsets allowed.
+                                                      (see below for nested schema)
+                                                    items:
+                                                      properties:
+                                                        name:
+                                                          description: |-
+                                                            readable name for the agent.
+                                                            Name of the tool. Compared exactly, so upper and lower case letters are different.
+                                                          type: string
+                                                      type: object
+                                                    type: array
+                                                type: object
+                                            type: object
+                                          serverToolResults:
+                                            description: '(Attributes) Which of the
+                                              web_search and web_fetch tools'' results
+                                              contribute URLs that may be fetched:
+                                              "all" (the default), "none", or an only
+                                              or except list. Each name in a list
+                                              must be "web_search" or "web_fetch".
+                                              (see below for nested schema)'
+                                            properties:
+                                              all:
+                                                description: (Attributes) (see below
+                                                  for nested schema)
+                                                type: object
+                                              except:
+                                                description: (Attributes) (see below
+                                                  for nested schema)
+                                                properties:
+                                                  tools:
+                                                    description: (Attributes List)
+                                                      Tool configurations available
+                                                      to the agent. Maximum of 256
+                                                      tools across all toolsets allowed.
+                                                      (see below for nested schema)
+                                                    items:
+                                                      properties:
+                                                        name:
+                                                          description: |-
+                                                            readable name for the agent.
+                                                            Name of the tool. Compared exactly, so upper and lower case letters are different.
+                                                          type: string
+                                                      type: object
+                                                    type: array
+                                                type: object
+                                              none:
+                                                description: (Attributes) (see below
+                                                  for nested schema)
+                                                type: object
+                                              only:
+                                                description: (Attributes) (see below
+                                                  for nested schema)
+                                                properties:
+                                                  tools:
+                                                    description: (Attributes List)
+                                                      Tool configurations available
+                                                      to the agent. Maximum of 256
+                                                      tools across all toolsets allowed.
+                                                      (see below for nested schema)
+                                                    items:
+                                                      properties:
+                                                        name:
+                                                          description: |-
+                                                            readable name for the agent.
+                                                            Name of the tool. Compared exactly, so upper and lower case letters are different.
+                                                          type: string
+                                                      type: object
+                                                    type: array
+                                                type: object
+                                            type: object
+                                          userInput:
+                                            description: |-
+                                              (String) Whether URLs in the text of user messages may be fetched: "all" (the default) or "none".
+                                              Available values: "all", "none".
+                                              Whether URLs in the text of user messages may be fetched: "all" (the default) or "none".
+                                              Available values: "all", "none".
+                                            type: string
+                                        type: object
+                                    type: object
+                                  webSearch:
+                                    description: (Attributes) (see below for nested
+                                      schema)
+                                    properties:
+                                      allowedDomains:
+                                        description: |-
+                                          (List of String) Only fetch URLs whose host is one of these domains or a subdomain of one. Each entry is a plain hostname like "docs.example.com" (no scheme, port, or path). At most 64 entries; an empty list is rejected (omit the field instead). Cannot be combined with blocked_domains.
+                                          Only return search results whose host is one of these domains or a subdomain of one. Each entry is a plain hostname like "docs.example.com" (no scheme or port; an optional path suffix is accepted). At most 64 entries; an empty list is rejected (omit the field instead). Cannot be combined with blocked_domains.
+                                        items:
+                                          type: string
+                                        type: array
+                                      blockedDomains:
+                                        description: |-
+                                          (List of String) Never fetch URLs whose host is one of these domains or a subdomain of one. Each entry is a plain hostname like "ads.example.com" (no scheme, port, or path). At most 64 entries; an empty list is rejected (omit the field instead). Cannot be combined with allowed_domains.
+                                          Never return search results whose host is one of these domains or a subdomain of one. Each entry is a plain hostname like "ads.example.com" (no scheme or port; an optional path suffix is accepted). At most 64 entries; an empty list is rejected (omit the field instead). Cannot be combined with allowed_domains.
+                                        items:
+                                          type: string
+                                        type: array
+                                      enabled:
+                                        description: |-
+                                          (Attributes) (see below for nested schema)
+                                          Whether this tool is enabled and available to Claude. Overrides the default_config setting.
+                                        type: boolean
+                                      permissionPolicy:
+                                        description: |-
+                                          approved or require confirmation.
+                                          Available values: "always_allow", "always_ask", "auto".
+                                          Permission policy for this tool. Controls whether tool calls are auto-approved or require confirmation.
+                                          Available values: "always_allow", "always_ask", "auto".
+                                        type: string
+                                      userLocation:
+                                        description: (Attributes) Approximate user
+                                          location for search result localization.
+                                          (see below for nested schema)
+                                        properties:
+                                          city:
+                                            description: |-
+                                              (String) City name.
+                                              City name.
+                                            type: string
+                                          country:
+                                            description: |-
+                                              letter ISO 3166-1 country code, uppercase.
+                                              Two-letter ISO 3166-1 country code, uppercase.
+                                            type: string
+                                          region:
+                                            description: |-
+                                              (String) Region or state name.
+                                              Region or state name.
+                                            type: string
+                                          timezone:
+                                            description: |-
+                                              (String) IANA timezone identifier, e.g. "America/Los_Angeles".
+                                              IANA timezone identifier, e.g. "America/Los_Angeles".
+                                            type: string
+                                        type: object
+                                    type: object
+                                  write:
+                                    description: (Attributes) (see below for nested
+                                      schema)
+                                    properties:
+                                      enabled:
+                                        description: |-
+                                          (Attributes) (see below for nested schema)
+                                          Whether this tool is enabled and available to Claude. Overrides the default_config setting.
+                                        type: boolean
+                                      permissionPolicy:
+                                        description: |-
+                                          approved or require confirmation.
+                                          Available values: "always_allow", "always_ask", "auto".
+                                          Permission policy for this tool. Controls whether tool calls are auto-approved or require confirmation.
+                                          Available values: "always_allow", "always_ask", "auto".
+                                        type: string
+                                    type: object
+                                type: object
+                              type: array
+                            defaultConfig:
+                              description: (Attributes) Default configuration applied
+                                to all tools in this set. (see below for nested schema)
+                              properties:
+                                enabled:
+                                  description: |-
+                                    (Attributes) (see below for nested schema)
+                                    Whether tools are enabled and available to Claude by default. Defaults to true if not specified.
+                                  type: boolean
+                                permissionPolicy:
+                                  description: |-
+                                    approved or require confirmation.
+                                    Available values: "always_allow", "always_ask", "auto".
+                                    Default permission policy for tools. Controls whether tool calls are auto-approved or require confirmation.
+                                    Available values: "always_allow", "always_ask", "auto".
+                                  type: string
+                              type: object
+                          type: object
+                        custom:
+                          description: (Attributes) (see below for nested schema)
+                          properties:
+                            description:
+                              description: |-
+                                (String) Description of what the agent does.
+                                Description of what the tool does, shown to the agent to help it decide when to use the tool.
+                              type: string
+                            inputSchema:
+                              description: |-
+                                (String) JSON Schema defining the expected input parameters for the tool.
+                                JSON Schema defining the expected input parameters for the tool.
+                              type: string
+                            name:
+                              description: |-
+                                readable name for the agent.
+                                Unique name for the tool. 1-128 characters; letters, digits, underscores, and hyphens.
+                              type: string
+                          type: object
+                        mcpToolset:
+                          description: (Attributes) (see below for nested schema)
+                          properties:
+                            configs:
+                              description: tool configuration overrides. (see below
+                                for nested schema)
+                              items:
+                                properties:
+                                  enabled:
+                                    description: |-
+                                      (Attributes) (see below for nested schema)
+                                      Whether this tool is enabled. Overrides the `default_config` setting.
+                                    type: boolean
+                                  name:
+                                    description: |-
+                                      readable name for the agent.
+                                      Name of the MCP tool to configure. 1-128 characters.
+                                    type: string
+                                  permissionPolicy:
+                                    description: |-
+                                      approved or require confirmation.
+                                      Available values: "always_allow", "always_ask", "auto".
+                                      Permission policy for this tool. Overrides the `default_config` setting.
+                                      Available values: "always_allow", "always_ask", "auto".
+                                    type: string
+                                type: object
+                              type: array
+                            defaultConfig:
+                              description: (Attributes) Default configuration applied
+                                to all tools in this set. (see below for nested schema)
+                              properties:
+                                enabled:
+                                  description: |-
+                                    (Attributes) (see below for nested schema)
+                                    Whether tools are enabled by default. Defaults to true if not specified.
+                                  type: boolean
+                                permissionPolicy:
+                                  description: |-
+                                    approved or require confirmation.
+                                    Available values: "always_allow", "always_ask", "auto".
+                                    Default permission policy for tools from this server.
+                                    Available values: "always_allow", "always_ask", "auto".
+                                  type: string
+                              type: object
+                            mcpServerName:
+                              description: |-
+                                255 characters.
+                                Name of the MCP server. Must match a server name from the mcp_servers array. 1-255 characters.
+                              type: string
+                          type: object
+                      type: object
+                    type: array
+                type: object
+              initProvider:
+                description: |-
+                  THIS IS A BETA FIELD. It will be honored
+                  unless the Management Policies feature flag is disabled.
+                  InitProvider holds the same fields as ForProvider, with the exception
+                  of Identifier and other resource reference fields. The fields that are
+                  in InitProvider are merged into ForProvider when the resource is created.
+                  The same fields are also added to the terraform ignore_changes hook, to
+                  avoid updating them after creation. This is useful for fields that are
+                  required on creation, but we do not desire to update them after creation,
+                  for example because of an external controller is managing them, like an
+                  autoscaler.
+                properties:
+                  betas:
+                    description: |-
+                      beta header, in addition to managed-agents-2026-04-01 (always sent) and the provider's betas. Changing only this list updates the resource in place.
+                      Values to send in the `anthropic-beta` header, in addition to `managed-agents-2026-04-01` (always sent) and the provider's `betas`. Changing only this list updates the resource in place.
+                    items:
+                      type: string
+                    type: array
+                  deletionProtection:
+                    description: 'Whether the provider refuses to delete the agent.
+                      Left unset, it is false in this provider, unlike upstream: deleting
+                      the resource archives the agent. Set it to true to have the
+                      provider refuse the delete. To delete a protected agent, set
+                      this to false in spec.forProvider or remove it, wait until status.atProvider.deletionProtection
+                      is false, then delete the resource.'
+                    type: boolean
+                  description:
+                    description: |-
+                      (String) Description of what the agent does.
+                      Description of what the agent does.
+                    type: string
+                  executionIdentity:
+                    description: '(Attributes) Execution principal for runs of this
+                      agent. Omitting it, sending null, or sending {"type": "service_account"}
+                      stores the default. (see below for nested schema)'
+                    properties:
+                      awsRole:
+                        description: (Attributes) (see below for nested schema)
+                        properties:
+                          roleArn:
+                            description: |-
+                              agent-runner". Maximum 2048 characters.
+                              The IAM role's ARN, e.g. "arn:aws:iam::123456789012:role/my-agent-runner". Maximum 2048 characters.
+                            type: string
+                        type: object
+                      serviceAccount:
+                        description: (Attributes) (see below for nested schema)
+                        type: object
+                    type: object
+                  mcpServers:
+                    description: (Attributes List) MCP servers this agent connects
+                      to. Maximum 20. Names must be unique within the array. Every
+                      server must be referenced by an mcp_toolset in tools; unreferenced
+                      servers are rejected. See the MCP connector guide. (see below
+                      for nested schema)
+                    items:
+                      properties:
+                        url:
+                          description: (Attributes) (see below for nested schema)
+                          properties:
+                            name:
+                              description: |-
+                                readable name for the agent.
+                                Unique name for this server, referenced by mcp_toolset configurations. 1-255 characters.
+                              type: string
+                            urlSecretRef:
+                              description: |-
+                                (Attributes) (see below for nested schema)
+                                Endpoint URL for the MCP server.
+                              properties:
+                                key:
+                                  type: string
+                                name:
+                                  description: Name of the secret.
+                                  type: string
+                              required:
+                              - key
+                              - name
+                              type: object
+                          type: object
+                      type: object
+                    type: array
+                  metadata:
+                    additionalProperties:
+                      type: string
+                    description: |-
+                      value metadata. Maximum 16 pairs, keys up to 64 chars, values up to 512 chars.
+                      Arbitrary key-value metadata. Maximum 16 pairs, keys up to 64 chars, values up to 512 chars.
+                    type: object
+                    x-kubernetes-map-type: granular
+                  model:
+                    description: opus-5-5, or a model_config object for additional
+                      configuration control (see below for nested schema)
+                    properties:
+                      effort:
+                        description: |-
+                          model default; on update, omitting it leaves the stored value unchanged.
+                          Available values: "low", "medium", "high", "xhigh", "max".
+                          How hard Claude works on each inference call. Accepts a bare level string (`"high"`) or `{"type": "high"}`. On create, omitting it resolves the per-model default; on update, omitting it leaves the stored value unchanged.
+                          Available values: "low", "medium", "high", "xhigh", "max".
+                        type: string
+                      id:
+                        description: |-
+                          (String) The ID of this resource.
+                          The model that will power your agent.
+
+                          See [models](https://docs.anthropic.com/en/docs/models-overview) for additional details and options.
+                        type: string
+                      inferenceGeo:
+                        description: |-
+                          object replacement — omitting inference_geo clears it.
+                          Geographic region for model inference. When unset, requests fall through to the workspace's default_inference_geo. On update, `model` is whole-object replacement — omitting inference_geo clears it.
+                        type: string
+                      speed:
+                        description: |-
+                          (String) Inference speed mode. fast provides significantly faster output token generation at premium pricing. Defaults to standard. Not all models support fast; invalid combinations are rejected at create time.
+                          Available values: "standard", "fast".
+                          Inference speed mode. `fast` provides significantly faster output token generation at premium pricing. Defaults to `standard`. Not all models support `fast`; invalid combinations are rejected at create time.
+                          Available values: "standard", "fast".
+                        type: string
+                    type: object
+                  multiagent:
+                    description: (Attributes) Multiagent orchestration configuration.
+                      (see below for nested schema)
+                    properties:
+                      coordinator:
+                        description: (Attributes) (see below for nested schema)
+                        properties:
+                          agents:
+                            description: invocation. Entries must reference distinct
+                              agents (after resolving self and string forms); at most
+                              one self. Referenced agents must exist, must not be
+                              archived, and must not themselves have multiagent set
+                              (depth limit 1). (see below for nested schema)
+                            items:
+                              properties:
+                                advisor:
+                                  description: (Attributes) (see below for nested
+                                    schema)
+                                  properties:
+                                    model:
+                                      description: |-
+                                        opus-5-5, or a model_config object for additional configuration control (see below for nested schema)
+                                        A Claude model id. The model must be permitted as an advisor for this agent's model.
+                                      type: string
+                                  type: object
+                                agent:
+                                  description: (Attributes) (see below for nested
+                                    schema)
+                                  properties:
+                                    id:
+                                      description: |-
+                                        (String) The ID of this resource.
+                                        The `agent` ID.
+                                      type: string
+                                    version:
+                                      description: |-
+                                        (Number) The agent's current version. Starts at 1 and increments when the agent is modified.
+                                        The specific `agent` version to use. Omit to use the latest version. Must be at least 1 if specified.
+                                      type: number
+                                  type: object
+                                self:
+                                  description: (see below for nested schema)
+                                  type: object
+                              type: object
+                            type: array
+                        type: object
+                      multiagent20261001:
+                        description: (Attributes) (see below for nested schema)
+                        properties:
+                          advisor:
+                            description: (Attributes) (see below for nested schema)
+                            properties:
+                              disabled:
+                                description: (Attributes) (see below for nested schema)
+                                type: object
+                              enabled:
+                                description: (Attributes) (see below for nested schema)
+                                properties:
+                                  model:
+                                    description: |-
+                                      opus-5-5, or a model_config object for additional configuration control (see below for nested schema)
+                                      A Claude model id. The model must be permitted as an advisor for this agent's model.
+                                    type: string
+                                type: object
+                            type: object
+                          subagents:
+                            description: (Attributes) Whether the agent can spawn
+                              session threads. Defaults to enabled. (see below for
+                              nested schema)
+                            properties:
+                              disabled:
+                                description: (Attributes) (see below for nested schema)
+                                type: object
+                              enabled:
+                                description: (Attributes) (see below for nested schema)
+                                properties:
+                                  inlineAgents:
+                                    description: |-
+                                      (String) Whether the agent can define inline agents when it spawns session threads. Defaults to enabled.
+                                      Available values: "enabled", "disabled".
+                                      Whether the agent can define inline agents when it spawns session threads. Defaults to enabled.
+                                      Available values: "enabled", "disabled".
+                                    type: string
+                                  predefinedAgents:
+                                    description: (Attributes List) Predefined agents
+                                      that this agent can spawn as session threads.
+                                      At most 20. Defaults to null. Null and an empty
+                                      list both mean no predefined agents. This list
+                                      is separate from workflows.predefined_agents,
+                                      and an agent in one list is not added to the
+                                      other. (see below for nested schema)
+                                    items:
+                                      properties:
+                                        agent:
+                                          description: (Attributes) (see below for
+                                            nested schema)
+                                          properties:
+                                            id:
+                                              description: |-
+                                                (String) The ID of this resource.
+                                                The `agent` ID.
+                                              type: string
+                                            version:
+                                              description: |-
+                                                (Number) The agent's current version. Starts at 1 and increments when the agent is modified.
+                                                The specific `agent` version to use. Omit to use the latest version. Must be at least 1 if specified.
+                                              type: number
+                                          type: object
+                                        self:
+                                          description: (see below for nested schema)
+                                          type: object
+                                      type: object
+                                    type: array
+                                type: object
+                            type: object
+                          workflows:
+                            description: (Attributes) Whether the agent can start
+                              workflow runs. Defaults to enabled. (see below for nested
+                              schema)
+                            properties:
+                              disabled:
+                                description: (Attributes) (see below for nested schema)
+                                type: object
+                              enabled:
+                                description: (Attributes) (see below for nested schema)
+                                properties:
+                                  inlineAgents:
+                                    description: |-
+                                      (String) Whether the agent can define inline agents when it spawns session threads. Defaults to enabled.
+                                      Available values: "enabled", "disabled".
+                                      Whether a run's plan can define inline agents. Defaults to enabled.
+                                      Available values: "enabled", "disabled".
+                                    type: string
+                                  predefinedAgents:
+                                    description: (Attributes List) Predefined agents
+                                      that this agent can spawn as session threads.
+                                      At most 20. Defaults to null. Null and an empty
+                                      list both mean no predefined agents. This list
+                                      is separate from workflows.predefined_agents,
+                                      and an agent in one list is not added to the
+                                      other. (see below for nested schema)
+                                    items:
+                                      properties:
+                                        agent:
+                                          description: (Attributes) (see below for
+                                            nested schema)
+                                          properties:
+                                            id:
+                                              description: |-
+                                                (String) The ID of this resource.
+                                                The `agent` ID.
+                                              type: string
+                                            version:
+                                              description: |-
+                                                (Number) The agent's current version. Starts at 1 and increments when the agent is modified.
+                                                The specific `agent` version to use. Omit to use the latest version. Must be at least 1 if specified.
+                                              type: number
+                                          type: object
+                                        self:
+                                          description: (see below for nested schema)
+                                          type: object
+                                      type: object
+                                    type: array
+                                type: object
+                            type: object
+                        type: object
+                    type: object
+                  name:
+                    description: |-
+                      readable name for the agent.
+                      Human-readable name for the agent.
+                    type: string
+                  skills:
+                    description: (Attributes List) Skills available to the agent.
+                      (see below for nested schema)
+                    items:
+                      properties:
+                        anthropic:
+                          description: (Attributes) (see below for nested schema)
+                          properties:
+                            skillId:
+                              description: |-
+                                (String) Identifier of the Anthropic skill (e.g., "xlsx").
+                                Identifier of the Anthropic skill (e.g., "xlsx").
+                              type: string
+                            version:
+                              description: |-
+                                (Number) The agent's current version. Starts at 1 and increments when the agent is modified.
+                                Version to pin. Defaults to latest if omitted.
+                              type: string
+                          type: object
+                        custom:
+                          description: (Attributes) (see below for nested schema)
+                          properties:
+                            skillId:
+                              description: |-
+                                (String) Identifier of the Anthropic skill (e.g., "xlsx").
+                                Tagged ID of the custom skill (e.g., "skill_01XJ5...").
+                              type: string
+                            version:
+                              description: |-
+                                (Number) The agent's current version. Starts at 1 and increments when the agent is modified.
+                                Version to pin. Defaults to latest if omitted.
+                              type: string
+                          type: object
+                      type: object
+                    type: array
+                  system:
+                    description: |-
+                      (String) System prompt for the agent.
+                      System prompt for the agent.
+                    type: string
+                  tools:
+                    description: (Attributes List) Tool configurations available to
+                      the agent. Maximum of 256 tools across all toolsets allowed.
+                      (see below for nested schema)
+                    items:
+                      properties:
+                        agentToolset20260401:
+                          description: (Attributes) (see below for nested schema)
+                          properties:
+                            configs:
+                              description: tool configuration overrides. (see below
+                                for nested schema)
+                              items:
+                                properties:
+                                  bash:
+                                    description: (Attributes) (see below for nested
+                                      schema)
+                                    properties:
+                                      enabled:
+                                        description: |-
+                                          (Attributes) (see below for nested schema)
+                                          Whether this tool is enabled and available to Claude. Overrides the default_config setting.
+                                        type: boolean
+                                      permissionPolicy:
+                                        description: |-
+                                          approved or require confirmation.
+                                          Available values: "always_allow", "always_ask", "auto".
+                                          Permission policy for this tool. Controls whether tool calls are auto-approved or require confirmation.
+                                          Available values: "always_allow", "always_ask", "auto".
+                                        type: string
+                                    type: object
+                                  edit:
+                                    description: (Attributes) (see below for nested
+                                      schema)
+                                    properties:
+                                      enabled:
+                                        description: |-
+                                          (Attributes) (see below for nested schema)
+                                          Whether this tool is enabled and available to Claude. Overrides the default_config setting.
+                                        type: boolean
+                                      permissionPolicy:
+                                        description: |-
+                                          approved or require confirmation.
+                                          Available values: "always_allow", "always_ask", "auto".
+                                          Permission policy for this tool. Controls whether tool calls are auto-approved or require confirmation.
+                                          Available values: "always_allow", "always_ask", "auto".
+                                        type: string
+                                    type: object
+                                  glob:
+                                    description: (Attributes) (see below for nested
+                                      schema)
+                                    properties:
+                                      enabled:
+                                        description: |-
+                                          (Attributes) (see below for nested schema)
+                                          Whether this tool is enabled and available to Claude. Overrides the default_config setting.
+                                        type: boolean
+                                      permissionPolicy:
+                                        description: |-
+                                          approved or require confirmation.
+                                          Available values: "always_allow", "always_ask", "auto".
+                                          Permission policy for this tool. Controls whether tool calls are auto-approved or require confirmation.
+                                          Available values: "always_allow", "always_ask", "auto".
+                                        type: string
+                                    type: object
+                                  grep:
+                                    description: (Attributes) (see below for nested
+                                      schema)
+                                    properties:
+                                      enabled:
+                                        description: |-
+                                          (Attributes) (see below for nested schema)
+                                          Whether this tool is enabled and available to Claude. Overrides the default_config setting.
+                                        type: boolean
+                                      permissionPolicy:
+                                        description: |-
+                                          approved or require confirmation.
+                                          Available values: "always_allow", "always_ask", "auto".
+                                          Permission policy for this tool. Controls whether tool calls are auto-approved or require confirmation.
+                                          Available values: "always_allow", "always_ask", "auto".
+                                        type: string
+                                    type: object
+                                  read:
+                                    description: (Attributes) (see below for nested
+                                      schema)
+                                    properties:
+                                      enabled:
+                                        description: |-
+                                          (Attributes) (see below for nested schema)
+                                          Whether this tool is enabled and available to Claude. Overrides the default_config setting.
+                                        type: boolean
+                                      permissionPolicy:
+                                        description: |-
+                                          approved or require confirmation.
+                                          Available values: "always_allow", "always_ask", "auto".
+                                          Permission policy for this tool. Controls whether tool calls are auto-approved or require confirmation.
+                                          Available values: "always_allow", "always_ask", "auto".
+                                        type: string
+                                    type: object
+                                  webFetch:
+                                    description: (Attributes) (see below for nested
+                                      schema)
+                                    properties:
+                                      allowedDomains:
+                                        description: |-
+                                          (List of String) Only fetch URLs whose host is one of these domains or a subdomain of one. Each entry is a plain hostname like "docs.example.com" (no scheme, port, or path). At most 64 entries; an empty list is rejected (omit the field instead). Cannot be combined with blocked_domains.
+                                          Only fetch URLs whose host is one of these domains or a subdomain of one. Each entry is a plain hostname like "docs.example.com" (no scheme, port, or path). At most 64 entries; an empty list is rejected (omit the field instead). Cannot be combined with blocked_domains.
+                                        items:
+                                          type: string
+                                        type: array
+                                      blockedDomains:
+                                        description: |-
+                                          (List of String) Never fetch URLs whose host is one of these domains or a subdomain of one. Each entry is a plain hostname like "ads.example.com" (no scheme, port, or path). At most 64 entries; an empty list is rejected (omit the field instead). Cannot be combined with allowed_domains.
+                                          Never fetch URLs whose host is one of these domains or a subdomain of one. Each entry is a plain hostname like "ads.example.com" (no scheme, port, or path). At most 64 entries; an empty list is rejected (omit the field instead). Cannot be combined with allowed_domains.
+                                        items:
+                                          type: string
+                                        type: array
+                                      enabled:
+                                        description: |-
+                                          (Attributes) (see below for nested schema)
+                                          Whether this tool is enabled and available to Claude. Overrides the default_config setting.
+                                        type: boolean
+                                      maxContentTokens:
+                                        description: |-
+                                          (Number) Maximum number of tokens of fetched text content to include in context per call. Does not apply to binary content such as PDFs.
+                                          Maximum number of tokens of fetched text content to include in context per call. Does not apply to binary content such as PDFs.
+                                        type: number
+                                      permissionPolicy:
+                                        description: |-
+                                          approved or require confirmation.
+                                          Available values: "always_allow", "always_ask", "auto".
+                                          Permission policy for this tool. Controls whether tool calls are auto-approved or require confirmation.
+                                          Available values: "always_allow", "always_ask", "auto".
+                                        type: string
+                                      urlSources:
+                                        description: (Attributes) Which sources contribute
+                                          URLs the tool may fetch. Omit to allow every
+                                          source. (see below for nested schema)
+                                        properties:
+                                          clientToolResults:
+                                            description: '(Attributes) Which custom
+                                              tools'' results contribute URLs that
+                                              may be fetched: "all" (the default),
+                                              "none", or an only or except list. Each
+                                              name in a list must be a custom tool
+                                              in the same tools array. (see below
+                                              for nested schema)'
+                                            properties:
+                                              all:
+                                                description: (Attributes) (see below
+                                                  for nested schema)
+                                                type: object
+                                              except:
+                                                description: (Attributes) (see below
+                                                  for nested schema)
+                                                properties:
+                                                  tools:
+                                                    description: (Attributes List)
+                                                      Tool configurations available
+                                                      to the agent. Maximum of 256
+                                                      tools across all toolsets allowed.
+                                                      (see below for nested schema)
+                                                    items:
+                                                      properties:
+                                                        name:
+                                                          description: |-
+                                                            readable name for the agent.
+                                                            Name of the tool. Compared exactly, so upper and lower case letters are different.
+                                                          type: string
+                                                      type: object
+                                                    type: array
+                                                type: object
+                                              none:
+                                                description: (Attributes) (see below
+                                                  for nested schema)
+                                                type: object
+                                              only:
+                                                description: (Attributes) (see below
+                                                  for nested schema)
+                                                properties:
+                                                  tools:
+                                                    description: (Attributes List)
+                                                      Tool configurations available
+                                                      to the agent. Maximum of 256
+                                                      tools across all toolsets allowed.
+                                                      (see below for nested schema)
+                                                    items:
+                                                      properties:
+                                                        name:
+                                                          description: |-
+                                                            readable name for the agent.
+                                                            Name of the tool. Compared exactly, so upper and lower case letters are different.
+                                                          type: string
+                                                      type: object
+                                                    type: array
+                                                type: object
+                                            type: object
+                                          serverToolResults:
+                                            description: '(Attributes) Which of the
+                                              web_search and web_fetch tools'' results
+                                              contribute URLs that may be fetched:
+                                              "all" (the default), "none", or an only
+                                              or except list. Each name in a list
+                                              must be "web_search" or "web_fetch".
+                                              (see below for nested schema)'
+                                            properties:
+                                              all:
+                                                description: (Attributes) (see below
+                                                  for nested schema)
+                                                type: object
+                                              except:
+                                                description: (Attributes) (see below
+                                                  for nested schema)
+                                                properties:
+                                                  tools:
+                                                    description: (Attributes List)
+                                                      Tool configurations available
+                                                      to the agent. Maximum of 256
+                                                      tools across all toolsets allowed.
+                                                      (see below for nested schema)
+                                                    items:
+                                                      properties:
+                                                        name:
+                                                          description: |-
+                                                            readable name for the agent.
+                                                            Name of the tool. Compared exactly, so upper and lower case letters are different.
+                                                          type: string
+                                                      type: object
+                                                    type: array
+                                                type: object
+                                              none:
+                                                description: (Attributes) (see below
+                                                  for nested schema)
+                                                type: object
+                                              only:
+                                                description: (Attributes) (see below
+                                                  for nested schema)
+                                                properties:
+                                                  tools:
+                                                    description: (Attributes List)
+                                                      Tool configurations available
+                                                      to the agent. Maximum of 256
+                                                      tools across all toolsets allowed.
+                                                      (see below for nested schema)
+                                                    items:
+                                                      properties:
+                                                        name:
+                                                          description: |-
+                                                            readable name for the agent.
+                                                            Name of the tool. Compared exactly, so upper and lower case letters are different.
+                                                          type: string
+                                                      type: object
+                                                    type: array
+                                                type: object
+                                            type: object
+                                          userInput:
+                                            description: |-
+                                              (String) Whether URLs in the text of user messages may be fetched: "all" (the default) or "none".
+                                              Available values: "all", "none".
+                                              Whether URLs in the text of user messages may be fetched: "all" (the default) or "none".
+                                              Available values: "all", "none".
+                                            type: string
+                                        type: object
+                                    type: object
+                                  webSearch:
+                                    description: (Attributes) (see below for nested
+                                      schema)
+                                    properties:
+                                      allowedDomains:
+                                        description: |-
+                                          (List of String) Only fetch URLs whose host is one of these domains or a subdomain of one. Each entry is a plain hostname like "docs.example.com" (no scheme, port, or path). At most 64 entries; an empty list is rejected (omit the field instead). Cannot be combined with blocked_domains.
+                                          Only return search results whose host is one of these domains or a subdomain of one. Each entry is a plain hostname like "docs.example.com" (no scheme or port; an optional path suffix is accepted). At most 64 entries; an empty list is rejected (omit the field instead). Cannot be combined with blocked_domains.
+                                        items:
+                                          type: string
+                                        type: array
+                                      blockedDomains:
+                                        description: |-
+                                          (List of String) Never fetch URLs whose host is one of these domains or a subdomain of one. Each entry is a plain hostname like "ads.example.com" (no scheme, port, or path). At most 64 entries; an empty list is rejected (omit the field instead). Cannot be combined with allowed_domains.
+                                          Never return search results whose host is one of these domains or a subdomain of one. Each entry is a plain hostname like "ads.example.com" (no scheme or port; an optional path suffix is accepted). At most 64 entries; an empty list is rejected (omit the field instead). Cannot be combined with allowed_domains.
+                                        items:
+                                          type: string
+                                        type: array
+                                      enabled:
+                                        description: |-
+                                          (Attributes) (see below for nested schema)
+                                          Whether this tool is enabled and available to Claude. Overrides the default_config setting.
+                                        type: boolean
+                                      permissionPolicy:
+                                        description: |-
+                                          approved or require confirmation.
+                                          Available values: "always_allow", "always_ask", "auto".
+                                          Permission policy for this tool. Controls whether tool calls are auto-approved or require confirmation.
+                                          Available values: "always_allow", "always_ask", "auto".
+                                        type: string
+                                      userLocation:
+                                        description: (Attributes) Approximate user
+                                          location for search result localization.
+                                          (see below for nested schema)
+                                        properties:
+                                          city:
+                                            description: |-
+                                              (String) City name.
+                                              City name.
+                                            type: string
+                                          country:
+                                            description: |-
+                                              letter ISO 3166-1 country code, uppercase.
+                                              Two-letter ISO 3166-1 country code, uppercase.
+                                            type: string
+                                          region:
+                                            description: |-
+                                              (String) Region or state name.
+                                              Region or state name.
+                                            type: string
+                                          timezone:
+                                            description: |-
+                                              (String) IANA timezone identifier, e.g. "America/Los_Angeles".
+                                              IANA timezone identifier, e.g. "America/Los_Angeles".
+                                            type: string
+                                        type: object
+                                    type: object
+                                  write:
+                                    description: (Attributes) (see below for nested
+                                      schema)
+                                    properties:
+                                      enabled:
+                                        description: |-
+                                          (Attributes) (see below for nested schema)
+                                          Whether this tool is enabled and available to Claude. Overrides the default_config setting.
+                                        type: boolean
+                                      permissionPolicy:
+                                        description: |-
+                                          approved or require confirmation.
+                                          Available values: "always_allow", "always_ask", "auto".
+                                          Permission policy for this tool. Controls whether tool calls are auto-approved or require confirmation.
+                                          Available values: "always_allow", "always_ask", "auto".
+                                        type: string
+                                    type: object
+                                type: object
+                              type: array
+                            defaultConfig:
+                              description: (Attributes) Default configuration applied
+                                to all tools in this set. (see below for nested schema)
+                              properties:
+                                enabled:
+                                  description: |-
+                                    (Attributes) (see below for nested schema)
+                                    Whether tools are enabled and available to Claude by default. Defaults to true if not specified.
+                                  type: boolean
+                                permissionPolicy:
+                                  description: |-
+                                    approved or require confirmation.
+                                    Available values: "always_allow", "always_ask", "auto".
+                                    Default permission policy for tools. Controls whether tool calls are auto-approved or require confirmation.
+                                    Available values: "always_allow", "always_ask", "auto".
+                                  type: string
+                              type: object
+                          type: object
+                        custom:
+                          description: (Attributes) (see below for nested schema)
+                          properties:
+                            description:
+                              description: |-
+                                (String) Description of what the agent does.
+                                Description of what the tool does, shown to the agent to help it decide when to use the tool.
+                              type: string
+                            inputSchema:
+                              description: |-
+                                (String) JSON Schema defining the expected input parameters for the tool.
+                                JSON Schema defining the expected input parameters for the tool.
+                              type: string
+                            name:
+                              description: |-
+                                readable name for the agent.
+                                Unique name for the tool. 1-128 characters; letters, digits, underscores, and hyphens.
+                              type: string
+                          type: object
+                        mcpToolset:
+                          description: (Attributes) (see below for nested schema)
+                          properties:
+                            configs:
+                              description: tool configuration overrides. (see below
+                                for nested schema)
+                              items:
+                                properties:
+                                  enabled:
+                                    description: |-
+                                      (Attributes) (see below for nested schema)
+                                      Whether this tool is enabled. Overrides the `default_config` setting.
+                                    type: boolean
+                                  name:
+                                    description: |-
+                                      readable name for the agent.
+                                      Name of the MCP tool to configure. 1-128 characters.
+                                    type: string
+                                  permissionPolicy:
+                                    description: |-
+                                      approved or require confirmation.
+                                      Available values: "always_allow", "always_ask", "auto".
+                                      Permission policy for this tool. Overrides the `default_config` setting.
+                                      Available values: "always_allow", "always_ask", "auto".
+                                    type: string
+                                type: object
+                              type: array
+                            defaultConfig:
+                              description: (Attributes) Default configuration applied
+                                to all tools in this set. (see below for nested schema)
+                              properties:
+                                enabled:
+                                  description: |-
+                                    (Attributes) (see below for nested schema)
+                                    Whether tools are enabled by default. Defaults to true if not specified.
+                                  type: boolean
+                                permissionPolicy:
+                                  description: |-
+                                    approved or require confirmation.
+                                    Available values: "always_allow", "always_ask", "auto".
+                                    Default permission policy for tools from this server.
+                                    Available values: "always_allow", "always_ask", "auto".
+                                  type: string
+                              type: object
+                            mcpServerName:
+                              description: |-
+                                255 characters.
+                                Name of the MCP server. Must match a server name from the mcp_servers array. 1-255 characters.
+                              type: string
+                          type: object
+                      type: object
+                    type: array
+                type: object
+              managementPolicies:
+                default:
+                - '*'
+                description: |-
+                  THIS IS A BETA FIELD. It is on by default but can be opted out
+                  through a Crossplane feature flag.
+                  ManagementPolicies specify the array of actions Crossplane is allowed to
+                  take on the managed and external resources.
+                  See the design doc for more information: https://github.com/crossplane/crossplane/blob/499895a25d1a1a0ba1604944ef98ac7a1a71f197/design/design-doc-observe-only-resources.md?plain=1#L223
+                  and this one: https://github.com/crossplane/crossplane/blob/444267e84783136daa93568b364a5f01228cacbe/design/one-pager-ignore-changes.md
+                items:
+                  description: |-
+                    A ManagementAction represents an action that the Crossplane controllers
+                    can take on an external resource.
+                  enum:
+                  - Observe
+                  - Create
+                  - Update
+                  - Delete
+                  - LateInitialize
+                  - '*'
+                  type: string
+                type: array
+              providerConfigRef:
+                default:
+                  kind: ClusterProviderConfig
+                  name: default
+                description: |-
+                  ProviderConfigReference specifies how the provider that will be used to
+                  create, observe, update, and delete this managed resource should be
+                  configured.
+                properties:
+                  kind:
+                    description: Kind of the referenced object.
+                    type: string
+                  name:
+                    description: Name of the referenced object.
+                    type: string
+                required:
+                - kind
+                - name
+                type: object
+              writeConnectionSecretToRef:
+                description: |-
+                  WriteConnectionSecretToReference specifies the namespace and name of a
+                  Secret to which any connection details for this managed resource should
+                  be written. Connection details frequently include the endpoint, username,
+                  and password required to connect to the managed resource.
+                properties:
+                  name:
+                    description: Name of the secret.
+                    type: string
+                required:
+                - name
+                type: object
+            required:
+            - forProvider
+            type: object
+            x-kubernetes-validations:
+            - message: spec.forProvider.model is a required parameter
+              rule: '!(''*'' in self.managementPolicies || ''Create'' in self.managementPolicies
+                || ''Update'' in self.managementPolicies) || has(self.forProvider.model)
+                || (has(self.initProvider) && has(self.initProvider.model))'
+            - message: spec.forProvider.name is a required parameter
+              rule: '!(''*'' in self.managementPolicies || ''Create'' in self.managementPolicies
+                || ''Update'' in self.managementPolicies) || has(self.forProvider.name)
+                || (has(self.initProvider) && has(self.initProvider.name))'
+          status:
+            description: AgentStatus defines the observed state of Agent.
+            properties:
+              atProvider:
+                properties:
+                  archivedAt:
+                    description: |-
+                      (String) When the agent was archived. Null if not archived.
+                      When the agent was archived. Null if not archived.
+                    type: string
+                  betas:
+                    description: |-
+                      beta header, in addition to managed-agents-2026-04-01 (always sent) and the provider's betas. Changing only this list updates the resource in place.
+                      Values to send in the `anthropic-beta` header, in addition to `managed-agents-2026-04-01` (always sent) and the provider's `betas`. Changing only this list updates the resource in place.
+                    items:
+                      type: string
+                    type: array
+                  createdAt:
+                    description: |-
+                      (String) A timestamp in RFC 3339 format
+                      A timestamp in RFC 3339 format
+                    type: string
+                  deletionProtection:
+                    description: 'Whether the provider refuses to delete the agent.
+                      Left unset, it is false in this provider, unlike upstream: deleting
+                      the resource archives the agent. Set it to true to have the
+                      provider refuse the delete. To delete a protected agent, set
+                      this to false in spec.forProvider or remove it, wait until status.atProvider.deletionProtection
+                      is false, then delete the resource.'
+                    type: boolean
+                  description:
+                    description: |-
+                      (String) Description of what the agent does.
+                      Description of what the agent does.
+                    type: string
+                  executionIdentity:
+                    description: '(Attributes) Execution principal for runs of this
+                      agent. Omitting it, sending null, or sending {"type": "service_account"}
+                      stores the default. (see below for nested schema)'
+                    properties:
+                      awsRole:
+                        description: (Attributes) (see below for nested schema)
+                        properties:
+                          roleArn:
+                            description: |-
+                              agent-runner". Maximum 2048 characters.
+                              The IAM role's ARN, e.g. "arn:aws:iam::123456789012:role/my-agent-runner". Maximum 2048 characters.
+                            type: string
+                        type: object
+                      serviceAccount:
+                        description: (Attributes) (see below for nested schema)
+                        type: object
+                    type: object
+                  id:
+                    description: (String) The ID of this resource.
+                    type: string
+                  mcpServers:
+                    description: (Attributes List) MCP servers this agent connects
+                      to. Maximum 20. Names must be unique within the array. Every
+                      server must be referenced by an mcp_toolset in tools; unreferenced
+                      servers are rejected. See the MCP connector guide. (see below
+                      for nested schema)
+                    items:
+                      properties:
+                        url:
+                          description: (Attributes) (see below for nested schema)
+                          properties:
+                            name:
+                              description: |-
+                                readable name for the agent.
+                                Unique name for this server, referenced by mcp_toolset configurations. 1-255 characters.
+                              type: string
+                          type: object
+                      type: object
+                    type: array
+                  metadata:
+                    additionalProperties:
+                      type: string
+                    description: |-
+                      value metadata. Maximum 16 pairs, keys up to 64 chars, values up to 512 chars.
+                      Arbitrary key-value metadata. Maximum 16 pairs, keys up to 64 chars, values up to 512 chars.
+                    type: object
+                    x-kubernetes-map-type: granular
+                  model:
+                    description: opus-5-5, or a model_config object for additional
+                      configuration control (see below for nested schema)
+                    properties:
+                      effort:
+                        description: |-
+                          model default; on update, omitting it leaves the stored value unchanged.
+                          Available values: "low", "medium", "high", "xhigh", "max".
+                          How hard Claude works on each inference call. Accepts a bare level string (`"high"`) or `{"type": "high"}`. On create, omitting it resolves the per-model default; on update, omitting it leaves the stored value unchanged.
+                          Available values: "low", "medium", "high", "xhigh", "max".
+                        type: string
+                      id:
+                        description: |-
+                          (String) The ID of this resource.
+                          The model that will power your agent.
+
+                          See [models](https://docs.anthropic.com/en/docs/models-overview) for additional details and options.
+                        type: string
+                      inferenceGeo:
+                        description: |-
+                          object replacement — omitting inference_geo clears it.
+                          Geographic region for model inference. When unset, requests fall through to the workspace's default_inference_geo. On update, `model` is whole-object replacement — omitting inference_geo clears it.
+                        type: string
+                      speed:
+                        description: |-
+                          (String) Inference speed mode. fast provides significantly faster output token generation at premium pricing. Defaults to standard. Not all models support fast; invalid combinations are rejected at create time.
+                          Available values: "standard", "fast".
+                          Inference speed mode. `fast` provides significantly faster output token generation at premium pricing. Defaults to `standard`. Not all models support `fast`; invalid combinations are rejected at create time.
+                          Available values: "standard", "fast".
+                        type: string
+                    type: object
+                  multiagent:
+                    description: (Attributes) Multiagent orchestration configuration.
+                      (see below for nested schema)
+                    properties:
+                      coordinator:
+                        description: (Attributes) (see below for nested schema)
+                        properties:
+                          agents:
+                            description: invocation. Entries must reference distinct
+                              agents (after resolving self and string forms); at most
+                              one self. Referenced agents must exist, must not be
+                              archived, and must not themselves have multiagent set
+                              (depth limit 1). (see below for nested schema)
+                            items:
+                              properties:
+                                advisor:
+                                  description: (Attributes) (see below for nested
+                                    schema)
+                                  properties:
+                                    model:
+                                      description: |-
+                                        opus-5-5, or a model_config object for additional configuration control (see below for nested schema)
+                                        A Claude model id. The model must be permitted as an advisor for this agent's model.
+                                      type: string
+                                  type: object
+                                agent:
+                                  description: (Attributes) (see below for nested
+                                    schema)
+                                  properties:
+                                    id:
+                                      description: |-
+                                        (String) The ID of this resource.
+                                        The `agent` ID.
+                                      type: string
+                                    version:
+                                      description: |-
+                                        (Number) The agent's current version. Starts at 1 and increments when the agent is modified.
+                                        The specific `agent` version to use. Omit to use the latest version. Must be at least 1 if specified.
+                                      type: number
+                                  type: object
+                                self:
+                                  description: (see below for nested schema)
+                                  type: object
+                              type: object
+                            type: array
+                        type: object
+                      multiagent20261001:
+                        description: (Attributes) (see below for nested schema)
+                        properties:
+                          advisor:
+                            description: (Attributes) (see below for nested schema)
+                            properties:
+                              disabled:
+                                description: (Attributes) (see below for nested schema)
+                                type: object
+                              enabled:
+                                description: (Attributes) (see below for nested schema)
+                                properties:
+                                  model:
+                                    description: |-
+                                      opus-5-5, or a model_config object for additional configuration control (see below for nested schema)
+                                      A Claude model id. The model must be permitted as an advisor for this agent's model.
+                                    type: string
+                                type: object
+                            type: object
+                          subagents:
+                            description: (Attributes) Whether the agent can spawn
+                              session threads. Defaults to enabled. (see below for
+                              nested schema)
+                            properties:
+                              disabled:
+                                description: (Attributes) (see below for nested schema)
+                                type: object
+                              enabled:
+                                description: (Attributes) (see below for nested schema)
+                                properties:
+                                  inlineAgents:
+                                    description: |-
+                                      (String) Whether the agent can define inline agents when it spawns session threads. Defaults to enabled.
+                                      Available values: "enabled", "disabled".
+                                      Whether the agent can define inline agents when it spawns session threads. Defaults to enabled.
+                                      Available values: "enabled", "disabled".
+                                    type: string
+                                  predefinedAgents:
+                                    description: (Attributes List) Predefined agents
+                                      that this agent can spawn as session threads.
+                                      At most 20. Defaults to null. Null and an empty
+                                      list both mean no predefined agents. This list
+                                      is separate from workflows.predefined_agents,
+                                      and an agent in one list is not added to the
+                                      other. (see below for nested schema)
+                                    items:
+                                      properties:
+                                        agent:
+                                          description: (Attributes) (see below for
+                                            nested schema)
+                                          properties:
+                                            id:
+                                              description: |-
+                                                (String) The ID of this resource.
+                                                The `agent` ID.
+                                              type: string
+                                            version:
+                                              description: |-
+                                                (Number) The agent's current version. Starts at 1 and increments when the agent is modified.
+                                                The specific `agent` version to use. Omit to use the latest version. Must be at least 1 if specified.
+                                              type: number
+                                          type: object
+                                        self:
+                                          description: (see below for nested schema)
+                                          type: object
+                                      type: object
+                                    type: array
+                                type: object
+                            type: object
+                          workflows:
+                            description: (Attributes) Whether the agent can start
+                              workflow runs. Defaults to enabled. (see below for nested
+                              schema)
+                            properties:
+                              disabled:
+                                description: (Attributes) (see below for nested schema)
+                                type: object
+                              enabled:
+                                description: (Attributes) (see below for nested schema)
+                                properties:
+                                  inlineAgents:
+                                    description: |-
+                                      (String) Whether the agent can define inline agents when it spawns session threads. Defaults to enabled.
+                                      Available values: "enabled", "disabled".
+                                      Whether a run's plan can define inline agents. Defaults to enabled.
+                                      Available values: "enabled", "disabled".
+                                    type: string
+                                  predefinedAgents:
+                                    description: (Attributes List) Predefined agents
+                                      that this agent can spawn as session threads.
+                                      At most 20. Defaults to null. Null and an empty
+                                      list both mean no predefined agents. This list
+                                      is separate from workflows.predefined_agents,
+                                      and an agent in one list is not added to the
+                                      other. (see below for nested schema)
+                                    items:
+                                      properties:
+                                        agent:
+                                          description: (Attributes) (see below for
+                                            nested schema)
+                                          properties:
+                                            id:
+                                              description: |-
+                                                (String) The ID of this resource.
+                                                The `agent` ID.
+                                              type: string
+                                            version:
+                                              description: |-
+                                                (Number) The agent's current version. Starts at 1 and increments when the agent is modified.
+                                                The specific `agent` version to use. Omit to use the latest version. Must be at least 1 if specified.
+                                              type: number
+                                          type: object
+                                        self:
+                                          description: (see below for nested schema)
+                                          type: object
+                                      type: object
+                                    type: array
+                                type: object
+                            type: object
+                        type: object
+                    type: object
+                  name:
+                    description: |-
+                      readable name for the agent.
+                      Human-readable name for the agent.
+                    type: string
+                  skills:
+                    description: (Attributes List) Skills available to the agent.
+                      (see below for nested schema)
+                    items:
+                      properties:
+                        anthropic:
+                          description: (Attributes) (see below for nested schema)
+                          properties:
+                            skillId:
+                              description: |-
+                                (String) Identifier of the Anthropic skill (e.g., "xlsx").
+                                Identifier of the Anthropic skill (e.g., "xlsx").
+                              type: string
+                            version:
+                              description: |-
+                                (Number) The agent's current version. Starts at 1 and increments when the agent is modified.
+                                Version to pin. Defaults to latest if omitted.
+                              type: string
+                          type: object
+                        custom:
+                          description: (Attributes) (see below for nested schema)
+                          properties:
+                            skillId:
+                              description: |-
+                                (String) Identifier of the Anthropic skill (e.g., "xlsx").
+                                Tagged ID of the custom skill (e.g., "skill_01XJ5...").
+                              type: string
+                            version:
+                              description: |-
+                                (Number) The agent's current version. Starts at 1 and increments when the agent is modified.
+                                Version to pin. Defaults to latest if omitted.
+                              type: string
+                          type: object
+                      type: object
+                    type: array
+                  system:
+                    description: |-
+                      (String) System prompt for the agent.
+                      System prompt for the agent.
+                    type: string
+                  tools:
+                    description: (Attributes List) Tool configurations available to
+                      the agent. Maximum of 256 tools across all toolsets allowed.
+                      (see below for nested schema)
+                    items:
+                      properties:
+                        agentToolset20260401:
+                          description: (Attributes) (see below for nested schema)
+                          properties:
+                            configs:
+                              description: tool configuration overrides. (see below
+                                for nested schema)
+                              items:
+                                properties:
+                                  bash:
+                                    description: (Attributes) (see below for nested
+                                      schema)
+                                    properties:
+                                      enabled:
+                                        description: |-
+                                          (Attributes) (see below for nested schema)
+                                          Whether this tool is enabled and available to Claude. Overrides the default_config setting.
+                                        type: boolean
+                                      permissionPolicy:
+                                        description: |-
+                                          approved or require confirmation.
+                                          Available values: "always_allow", "always_ask", "auto".
+                                          Permission policy for this tool. Controls whether tool calls are auto-approved or require confirmation.
+                                          Available values: "always_allow", "always_ask", "auto".
+                                        type: string
+                                    type: object
+                                  edit:
+                                    description: (Attributes) (see below for nested
+                                      schema)
+                                    properties:
+                                      enabled:
+                                        description: |-
+                                          (Attributes) (see below for nested schema)
+                                          Whether this tool is enabled and available to Claude. Overrides the default_config setting.
+                                        type: boolean
+                                      permissionPolicy:
+                                        description: |-
+                                          approved or require confirmation.
+                                          Available values: "always_allow", "always_ask", "auto".
+                                          Permission policy for this tool. Controls whether tool calls are auto-approved or require confirmation.
+                                          Available values: "always_allow", "always_ask", "auto".
+                                        type: string
+                                    type: object
+                                  glob:
+                                    description: (Attributes) (see below for nested
+                                      schema)
+                                    properties:
+                                      enabled:
+                                        description: |-
+                                          (Attributes) (see below for nested schema)
+                                          Whether this tool is enabled and available to Claude. Overrides the default_config setting.
+                                        type: boolean
+                                      permissionPolicy:
+                                        description: |-
+                                          approved or require confirmation.
+                                          Available values: "always_allow", "always_ask", "auto".
+                                          Permission policy for this tool. Controls whether tool calls are auto-approved or require confirmation.
+                                          Available values: "always_allow", "always_ask", "auto".
+                                        type: string
+                                    type: object
+                                  grep:
+                                    description: (Attributes) (see below for nested
+                                      schema)
+                                    properties:
+                                      enabled:
+                                        description: |-
+                                          (Attributes) (see below for nested schema)
+                                          Whether this tool is enabled and available to Claude. Overrides the default_config setting.
+                                        type: boolean
+                                      permissionPolicy:
+                                        description: |-
+                                          approved or require confirmation.
+                                          Available values: "always_allow", "always_ask", "auto".
+                                          Permission policy for this tool. Controls whether tool calls are auto-approved or require confirmation.
+                                          Available values: "always_allow", "always_ask", "auto".
+                                        type: string
+                                    type: object
+                                  read:
+                                    description: (Attributes) (see below for nested
+                                      schema)
+                                    properties:
+                                      enabled:
+                                        description: |-
+                                          (Attributes) (see below for nested schema)
+                                          Whether this tool is enabled and available to Claude. Overrides the default_config setting.
+                                        type: boolean
+                                      permissionPolicy:
+                                        description: |-
+                                          approved or require confirmation.
+                                          Available values: "always_allow", "always_ask", "auto".
+                                          Permission policy for this tool. Controls whether tool calls are auto-approved or require confirmation.
+                                          Available values: "always_allow", "always_ask", "auto".
+                                        type: string
+                                    type: object
+                                  webFetch:
+                                    description: (Attributes) (see below for nested
+                                      schema)
+                                    properties:
+                                      allowedDomains:
+                                        description: |-
+                                          (List of String) Only fetch URLs whose host is one of these domains or a subdomain of one. Each entry is a plain hostname like "docs.example.com" (no scheme, port, or path). At most 64 entries; an empty list is rejected (omit the field instead). Cannot be combined with blocked_domains.
+                                          Only fetch URLs whose host is one of these domains or a subdomain of one. Each entry is a plain hostname like "docs.example.com" (no scheme, port, or path). At most 64 entries; an empty list is rejected (omit the field instead). Cannot be combined with blocked_domains.
+                                        items:
+                                          type: string
+                                        type: array
+                                      blockedDomains:
+                                        description: |-
+                                          (List of String) Never fetch URLs whose host is one of these domains or a subdomain of one. Each entry is a plain hostname like "ads.example.com" (no scheme, port, or path). At most 64 entries; an empty list is rejected (omit the field instead). Cannot be combined with allowed_domains.
+                                          Never fetch URLs whose host is one of these domains or a subdomain of one. Each entry is a plain hostname like "ads.example.com" (no scheme, port, or path). At most 64 entries; an empty list is rejected (omit the field instead). Cannot be combined with allowed_domains.
+                                        items:
+                                          type: string
+                                        type: array
+                                      enabled:
+                                        description: |-
+                                          (Attributes) (see below for nested schema)
+                                          Whether this tool is enabled and available to Claude. Overrides the default_config setting.
+                                        type: boolean
+                                      maxContentTokens:
+                                        description: |-
+                                          (Number) Maximum number of tokens of fetched text content to include in context per call. Does not apply to binary content such as PDFs.
+                                          Maximum number of tokens of fetched text content to include in context per call. Does not apply to binary content such as PDFs.
+                                        type: number
+                                      permissionPolicy:
+                                        description: |-
+                                          approved or require confirmation.
+                                          Available values: "always_allow", "always_ask", "auto".
+                                          Permission policy for this tool. Controls whether tool calls are auto-approved or require confirmation.
+                                          Available values: "always_allow", "always_ask", "auto".
+                                        type: string
+                                      urlSources:
+                                        description: (Attributes) Which sources contribute
+                                          URLs the tool may fetch. Omit to allow every
+                                          source. (see below for nested schema)
+                                        properties:
+                                          clientToolResults:
+                                            description: '(Attributes) Which custom
+                                              tools'' results contribute URLs that
+                                              may be fetched: "all" (the default),
+                                              "none", or an only or except list. Each
+                                              name in a list must be a custom tool
+                                              in the same tools array. (see below
+                                              for nested schema)'
+                                            properties:
+                                              all:
+                                                description: (Attributes) (see below
+                                                  for nested schema)
+                                                type: object
+                                              except:
+                                                description: (Attributes) (see below
+                                                  for nested schema)
+                                                properties:
+                                                  tools:
+                                                    description: (Attributes List)
+                                                      Tool configurations available
+                                                      to the agent. Maximum of 256
+                                                      tools across all toolsets allowed.
+                                                      (see below for nested schema)
+                                                    items:
+                                                      properties:
+                                                        name:
+                                                          description: |-
+                                                            readable name for the agent.
+                                                            Name of the tool. Compared exactly, so upper and lower case letters are different.
+                                                          type: string
+                                                      type: object
+                                                    type: array
+                                                type: object
+                                              none:
+                                                description: (Attributes) (see below
+                                                  for nested schema)
+                                                type: object
+                                              only:
+                                                description: (Attributes) (see below
+                                                  for nested schema)
+                                                properties:
+                                                  tools:
+                                                    description: (Attributes List)
+                                                      Tool configurations available
+                                                      to the agent. Maximum of 256
+                                                      tools across all toolsets allowed.
+                                                      (see below for nested schema)
+                                                    items:
+                                                      properties:
+                                                        name:
+                                                          description: |-
+                                                            readable name for the agent.
+                                                            Name of the tool. Compared exactly, so upper and lower case letters are different.
+                                                          type: string
+                                                      type: object
+                                                    type: array
+                                                type: object
+                                            type: object
+                                          serverToolResults:
+                                            description: '(Attributes) Which of the
+                                              web_search and web_fetch tools'' results
+                                              contribute URLs that may be fetched:
+                                              "all" (the default), "none", or an only
+                                              or except list. Each name in a list
+                                              must be "web_search" or "web_fetch".
+                                              (see below for nested schema)'
+                                            properties:
+                                              all:
+                                                description: (Attributes) (see below
+                                                  for nested schema)
+                                                type: object
+                                              except:
+                                                description: (Attributes) (see below
+                                                  for nested schema)
+                                                properties:
+                                                  tools:
+                                                    description: (Attributes List)
+                                                      Tool configurations available
+                                                      to the agent. Maximum of 256
+                                                      tools across all toolsets allowed.
+                                                      (see below for nested schema)
+                                                    items:
+                                                      properties:
+                                                        name:
+                                                          description: |-
+                                                            readable name for the agent.
+                                                            Name of the tool. Compared exactly, so upper and lower case letters are different.
+                                                          type: string
+                                                      type: object
+                                                    type: array
+                                                type: object
+                                              none:
+                                                description: (Attributes) (see below
+                                                  for nested schema)
+                                                type: object
+                                              only:
+                                                description: (Attributes) (see below
+                                                  for nested schema)
+                                                properties:
+                                                  tools:
+                                                    description: (Attributes List)
+                                                      Tool configurations available
+                                                      to the agent. Maximum of 256
+                                                      tools across all toolsets allowed.
+                                                      (see below for nested schema)
+                                                    items:
+                                                      properties:
+                                                        name:
+                                                          description: |-
+                                                            readable name for the agent.
+                                                            Name of the tool. Compared exactly, so upper and lower case letters are different.
+                                                          type: string
+                                                      type: object
+                                                    type: array
+                                                type: object
+                                            type: object
+                                          userInput:
+                                            description: |-
+                                              (String) Whether URLs in the text of user messages may be fetched: "all" (the default) or "none".
+                                              Available values: "all", "none".
+                                              Whether URLs in the text of user messages may be fetched: "all" (the default) or "none".
+                                              Available values: "all", "none".
+                                            type: string
+                                        type: object
+                                    type: object
+                                  webSearch:
+                                    description: (Attributes) (see below for nested
+                                      schema)
+                                    properties:
+                                      allowedDomains:
+                                        description: |-
+                                          (List of String) Only fetch URLs whose host is one of these domains or a subdomain of one. Each entry is a plain hostname like "docs.example.com" (no scheme, port, or path). At most 64 entries; an empty list is rejected (omit the field instead). Cannot be combined with blocked_domains.
+                                          Only return search results whose host is one of these domains or a subdomain of one. Each entry is a plain hostname like "docs.example.com" (no scheme or port; an optional path suffix is accepted). At most 64 entries; an empty list is rejected (omit the field instead). Cannot be combined with blocked_domains.
+                                        items:
+                                          type: string
+                                        type: array
+                                      blockedDomains:
+                                        description: |-
+                                          (List of String) Never fetch URLs whose host is one of these domains or a subdomain of one. Each entry is a plain hostname like "ads.example.com" (no scheme, port, or path). At most 64 entries; an empty list is rejected (omit the field instead). Cannot be combined with allowed_domains.
+                                          Never return search results whose host is one of these domains or a subdomain of one. Each entry is a plain hostname like "ads.example.com" (no scheme or port; an optional path suffix is accepted). At most 64 entries; an empty list is rejected (omit the field instead). Cannot be combined with allowed_domains.
+                                        items:
+                                          type: string
+                                        type: array
+                                      enabled:
+                                        description: |-
+                                          (Attributes) (see below for nested schema)
+                                          Whether this tool is enabled and available to Claude. Overrides the default_config setting.
+                                        type: boolean
+                                      permissionPolicy:
+                                        description: |-
+                                          approved or require confirmation.
+                                          Available values: "always_allow", "always_ask", "auto".
+                                          Permission policy for this tool. Controls whether tool calls are auto-approved or require confirmation.
+                                          Available values: "always_allow", "always_ask", "auto".
+                                        type: string
+                                      userLocation:
+                                        description: (Attributes) Approximate user
+                                          location for search result localization.
+                                          (see below for nested schema)
+                                        properties:
+                                          city:
+                                            description: |-
+                                              (String) City name.
+                                              City name.
+                                            type: string
+                                          country:
+                                            description: |-
+                                              letter ISO 3166-1 country code, uppercase.
+                                              Two-letter ISO 3166-1 country code, uppercase.
+                                            type: string
+                                          region:
+                                            description: |-
+                                              (String) Region or state name.
+                                              Region or state name.
+                                            type: string
+                                          timezone:
+                                            description: |-
+                                              (String) IANA timezone identifier, e.g. "America/Los_Angeles".
+                                              IANA timezone identifier, e.g. "America/Los_Angeles".
+                                            type: string
+                                        type: object
+                                    type: object
+                                  write:
+                                    description: (Attributes) (see below for nested
+                                      schema)
+                                    properties:
+                                      enabled:
+                                        description: |-
+                                          (Attributes) (see below for nested schema)
+                                          Whether this tool is enabled and available to Claude. Overrides the default_config setting.
+                                        type: boolean
+                                      permissionPolicy:
+                                        description: |-
+                                          approved or require confirmation.
+                                          Available values: "always_allow", "always_ask", "auto".
+                                          Permission policy for this tool. Controls whether tool calls are auto-approved or require confirmation.
+                                          Available values: "always_allow", "always_ask", "auto".
+                                        type: string
+                                    type: object
+                                type: object
+                              type: array
+                            defaultConfig:
+                              description: (Attributes) Default configuration applied
+                                to all tools in this set. (see below for nested schema)
+                              properties:
+                                enabled:
+                                  description: |-
+                                    (Attributes) (see below for nested schema)
+                                    Whether tools are enabled and available to Claude by default. Defaults to true if not specified.
+                                  type: boolean
+                                permissionPolicy:
+                                  description: |-
+                                    approved or require confirmation.
+                                    Available values: "always_allow", "always_ask", "auto".
+                                    Default permission policy for tools. Controls whether tool calls are auto-approved or require confirmation.
+                                    Available values: "always_allow", "always_ask", "auto".
+                                  type: string
+                              type: object
+                          type: object
+                        custom:
+                          description: (Attributes) (see below for nested schema)
+                          properties:
+                            description:
+                              description: |-
+                                (String) Description of what the agent does.
+                                Description of what the tool does, shown to the agent to help it decide when to use the tool.
+                              type: string
+                            inputSchema:
+                              description: |-
+                                (String) JSON Schema defining the expected input parameters for the tool.
+                                JSON Schema defining the expected input parameters for the tool.
+                              type: string
+                            name:
+                              description: |-
+                                readable name for the agent.
+                                Unique name for the tool. 1-128 characters; letters, digits, underscores, and hyphens.
+                              type: string
+                          type: object
+                        mcpToolset:
+                          description: (Attributes) (see below for nested schema)
+                          properties:
+                            configs:
+                              description: tool configuration overrides. (see below
+                                for nested schema)
+                              items:
+                                properties:
+                                  enabled:
+                                    description: |-
+                                      (Attributes) (see below for nested schema)
+                                      Whether this tool is enabled. Overrides the `default_config` setting.
+                                    type: boolean
+                                  name:
+                                    description: |-
+                                      readable name for the agent.
+                                      Name of the MCP tool to configure. 1-128 characters.
+                                    type: string
+                                  permissionPolicy:
+                                    description: |-
+                                      approved or require confirmation.
+                                      Available values: "always_allow", "always_ask", "auto".
+                                      Permission policy for this tool. Overrides the `default_config` setting.
+                                      Available values: "always_allow", "always_ask", "auto".
+                                    type: string
+                                type: object
+                              type: array
+                            defaultConfig:
+                              description: (Attributes) Default configuration applied
+                                to all tools in this set. (see below for nested schema)
+                              properties:
+                                enabled:
+                                  description: |-
+                                    (Attributes) (see below for nested schema)
+                                    Whether tools are enabled by default. Defaults to true if not specified.
+                                  type: boolean
+                                permissionPolicy:
+                                  description: |-
+                                    approved or require confirmation.
+                                    Available values: "always_allow", "always_ask", "auto".
+                                    Default permission policy for tools from this server.
+                                    Available values: "always_allow", "always_ask", "auto".
+                                  type: string
+                              type: object
+                            mcpServerName:
+                              description: |-
+                                255 characters.
+                                Name of the MCP server. Must match a server name from the mcp_servers array. 1-255 characters.
+                              type: string
+                          type: object
+                      type: object
+                    type: array
+                  updatedAt:
+                    description: |-
+                      (String) A timestamp in RFC 3339 format
+                      A timestamp in RFC 3339 format
+                    type: string
+                  version:
+                    description: |-
+                      (Number) The agent's current version. Starts at 1 and increments when the agent is modified.
+                      The agent's current version. Starts at 1 and increments when the agent is modified.
+                    type: number
+                type: object
+              conditions:
+                description: Conditions of the resource.
+                items:
+                  description: A Condition that may apply to a resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        LastTransitionTime is the last time this condition transitioned from one
+                        status to another.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        A Message containing details about this condition's last transition from
+                        one status to another, if any.
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        ObservedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      type: integer
+                    reason:
+                      description: A Reason for this condition's last transition from
+                        one status to another.
+                      type: string
+                    status:
+                      description: Status of this condition; is it currently True,
+                        False, or Unknown?
+                      type: string
+                    type:
+                      description: |-
+                        Type of this condition. At most one of each condition type may apply to
+                        a resource at any point in time.
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              lastHandledReconcileAt:
+                description: |-
+                  LastHandledReconcileAt holds the value of the most recent
+                  reconcile-requested-at annotation token that the controller has
+                  processed. Users can compare this to the annotation to determine
+                  whether a reconcile request has been handled.
+                type: string
+              observedGeneration:
+                description: |-
+                  ObservedGeneration is the latest metadata.generation
+                  which resulted in either a ready state, or stalled due to error
+                  it can not recover from without human intervention.
+                format: int64
+                type: integer
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

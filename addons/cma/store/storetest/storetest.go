@@ -7,6 +7,7 @@ package storetest
 import (
 	"context"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -357,6 +358,8 @@ func testClaimRefusals(t *testing.T, h Harness) {
 	} {
 		if got, err := s.Claim(context.Background(), tc.kind, tc.id, tc.namespace, clk.Now()); err == nil {
 			t.Errorf("Claim(%q, %q, %q) = %q, want a refusal", tc.kind, tc.id, tc.namespace, got)
+		} else if strings.Contains(err.Error(), "_1") || strings.Contains(err.Error(), "team-a") {
+			t.Errorf("Claim(%q, %q, %q) fails with %q, which quotes the ID or the namespace", tc.kind, tc.id, tc.namespace, err)
 		}
 	}
 	if got := claims(t, s); len(got) != 0 {
@@ -364,8 +367,8 @@ func testClaimRefusals(t *testing.T, h Harness) {
 	}
 }
 
-// LapseClaims deletes the claims last seen before its cutoff, and only those, and counts them; the lapsed IDs are free
-// for the next namespace that claims them.
+// LapseClaims deletes the claims of its kind last seen before its cutoff, and only those, and counts them; the lapsed IDs
+// are free for the next namespace that claims them.
 func testLapseClaims(t *testing.T, h Harness) {
 	s, clk := open(t, h)
 	ctx := context.Background()
@@ -378,19 +381,23 @@ func testLapseClaims(t *testing.T, h Harness) {
 	// Another namespace's sighting of an ID does not keep its holder's claim alive.
 	mustClaim(t, s, store.ClaimAgent, "agent_old", "team-b", t0.Add(2*time.Hour), "team-a")
 
-	n, err := s.LapseClaims(ctx, t0.Add(time.Hour))
-	if err != nil || n != 2 {
-		t.Fatalf("LapseClaims = %d, %v; want the 2 claims last seen before the cutoff", n, err)
+	n, err := s.LapseClaims(ctx, store.ClaimAgent, t0.Add(time.Hour))
+	if err != nil || n != 1 {
+		t.Fatalf("LapseClaims = %d, %v; want the agent's claim last seen before the cutoff", n, err)
 	}
 	want := []store.Claim{
 		{Kind: store.ClaimAgent, ID: "agent_edge", Namespace: "team-a", FirstSeen: t0.Add(time.Hour), LastSeen: t0.Add(time.Hour)},
 		{Kind: store.ClaimAgent, ID: "agent_touched", Namespace: "team-a", FirstSeen: t0, LastSeen: t0.Add(time.Hour)},
+		{Kind: store.ClaimEnvironment, ID: "env_old", Namespace: "team-a", FirstSeen: t0, LastSeen: t0},
 	}
 	if got := claims(t, s); !equalClaims(got, want) {
 		t.Fatalf("claims after LapseClaims = %+v, want %+v", got, want)
 	}
-	if n, err := s.LapseClaims(ctx, t0.Add(time.Hour)); err != nil || n != 0 {
+	if n, err := s.LapseClaims(ctx, store.ClaimAgent, t0.Add(time.Hour)); err != nil || n != 0 {
 		t.Fatalf("a second LapseClaims = %d, %v; want none", n, err)
+	}
+	if n, err := s.LapseClaims(ctx, store.ClaimEnvironment, t0.Add(time.Hour)); err != nil || n != 1 {
+		t.Fatalf("LapseClaims of the environments = %d, %v; want 1", n, err)
 	}
 	mustClaim(t, s, store.ClaimAgent, "agent_old", "team-b", t0.Add(3*time.Hour), "team-b")
 }

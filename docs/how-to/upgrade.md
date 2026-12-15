@@ -4,7 +4,7 @@ For an operator running the Helm chart: at the end, Agent Kourier runs a newer r
 audit log intact, and you know how to roll back.
 
 Each release publishes a signed multi-arch image and a chart whose default image is that image by digest, as
-[Install with Helm](install-with-helm.md#the-release) describes. The current release is `0.12.0`. To run a build that is not
+[Install with Helm](install-with-helm.md#the-release) describes. The current release is `0.13.0`. To run a build that is not
 released, see [Build from source](install-with-helm.md#build-from-source).
 
 The [release notes](../release-notes.md) say what each release changed and what is breaking. 0.2.0 makes custom resources the chart's default, so a
@@ -1850,3 +1850,57 @@ schema are 0.10.1's ([release notes](../release-notes.md#version-0110)).
   `archived an agent the add-on made that no object defines` for each, and counts it in
   `agentkourier_cma_agent_writes_total{op="archive",outcome="ok"}` ([Archiving: sweeps](../reference/claude-managed-agents.md#archiving-sweeps)).
   Or archive the agents in the Claude console afterwards.
+
+## Upgrade to the release with turn reports and turn limits
+
+An ordinary upgrade: no values key, metric or label is removed or renamed, and Agent Kourier runs no migration
+([release notes](../release-notes.md#version-0130)).
+
+- **The Binding CRD gains `chat.report`**, and its schema hash changes. The chart applies it with the release when
+  `crds.install` is true, or unset on `config.source: crds`. If you apply the CRDs yourself, apply
+  `charts/agent-kourier/files/crds` again. Until you do, the API server does not know the field, the broker logs a warning,
+  `the schema hash of a CRD is not the one this broker was built with`, and `agentkourier_crd_schema_state` says the same.
+- **With managed agents on, the `ClaudeManagedAgent` CRD gains `turnLimits`, `agentRef` and `environmentRef`**, and
+  `environmentId` is no longer required on its own: each resource names exactly one of it and `environmentRef`. Every
+  resource you have stays valid. The chart applies this CRD with the release, whatever `config.source` is, unless
+  `crds.install` is `false`. If you apply it yourself, apply `charts/agent-kourier/files/addons/cma/crds` **before** you upgrade the
+  release. With the old CRD the add-on still serves your resources, but the API server refuses its writes of their status,
+  which now has `environmentId`: a new resource gets no `url` and no `Ready` condition, and the add-on logs
+  `a ClaudeManagedAgent status write failed`.
+- **The Claude Managed Agents add-on migrates its own database** at its first start: it adds `id_claims`, which says
+  which namespace holds an ID that a reference gives, and `cma_schema_migrations`, which records the migration.
+- **With managed agents on, the add-on's ClusterRole gains rights**: `list` and `watch` on `agents` and `environments` of
+  `managedagents.anthropic.m.agentkourier.dev`, and `get` on those two CRDs by name. The chart grants them. With
+  `rbac.create: false`, grant them yourself before a resource uses `agentRef` or `environmentRef`: without them the add-on
+  serves every other resource, and refuses those with `ReferenceNotReady`. It also logs a warning for each of the two kinds,
+  whether or not the provider is installed. It finds the rights within a minute once they are granted, with no restart.
+- **An agent with declared people is told its mention cap** in the first prompt of each new session. Nothing to do.
+- **An alert on the outcome `unreachable`** of `agentkourier_turn_outcomes_total` needs `agent_error` beside it, to see the turns
+  given up on because the agent answered with an error.
+
+### Roll back from the release with turn reports and turn limits
+
+- **Take `maxListCost` away first, if you set it.** A session keeps the budget it has, and 0.12.0 never raises one: once the
+  session's whole spend reaches it, each later turn of that session fails. With `maxListCost` removed while this release
+  runs, the add-on removes a session's budget before that session's next turn. A session that gets no message before the
+  rollback keeps its budget: archive it in Claude Managed Agents before you roll back, and its context's next message starts a
+  new session, without the old one's history. Claude Managed Agents takes a budget only when a session is created, so after
+  a later upgrade a session whose budget was removed runs without a spend ceiling until it is archived.
+- **Turn limits stop.** 0.12.0 does not read `turnLimits`: it serves the agent without them, and no turn has a time limit.
+- **Name the IDs again**, if a `ClaudeManagedAgent` uses `agentRef` or `environmentRef`. 0.12.0 does not know them: it refuses
+  the resource with `InvalidSpec`, and archives its sessions. Do this while this release still runs, in this order:
+
+    1. Note the `agentId` and `environmentId` in each such resource's status. In one upgrade of the release, list them in
+       the `agentIds` and `environmentIds` of every namespace that uses them: an ID listed for one namespace is refused to
+       another that reaches it through its own `Agent` or `Environment`.
+    2. Wait until every replica of the add-on logs `reloaded the allowlist`, which takes about a minute. A resource edited
+       before that is refused with `IDNotAllowed`: its running turns fail, and its sessions are archived.
+    3. In each resource, set `agentId` in place of `agentRef`, and `environmentId` in place of `environmentRef`, in one edit.
+       A move to the same IDs ends no session and no running turn.
+
+    Keep the IDs in the values you roll back with. `helm rollback` takes the old revision's values, whose allowlist does not
+    list them: use `helm upgrade` with the chart of 0.12.0 instead.
+- **Then take `agentReferences`, `environmentRefs` and `ownEnvironmentRefs` out of the allowlist**, if you set them. The values schema of 0.12.0
+  refuses them, so the chart does not render.
+- **Reports stop.** 0.12.0 does not read `chat.report`, and serves the Binding without it.
+- **The databases need nothing.** The add-on of 0.12.0 opens the database this release has written.
