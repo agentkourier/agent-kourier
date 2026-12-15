@@ -434,7 +434,15 @@ test('a rule that turned the event away is red only when the event did not come 
   const head = page.locator('[data-key="form:binding.yaml#1|trigger|spec.chat.triggers[0]"]');
   const excludeRow = page.locator('tr', { has: excludeOf(page) });
   const actionRow = page.locator('tr', { has: actionOf(page) });
-  const muted = await page.locator('.form-label').first().evaluate((node) => getComputedStyle(node).color);
+  // The muted colour, read from a span of the class muted that the test adds and takes away, which no draw replaces: a node of
+  // the form, read while the form draws again, is detached and has no colour.
+  const muted = await page.evaluate(() => {
+    const probe = document.body.appendChild(document.createElement('span'));
+    probe.className = 'muted';
+    const colour = getComputedStyle(probe).color;
+    probe.remove();
+    return colour;
+  });
   // The draft pull request is excluded, as its expectation says: trigger 0's exclude turned it away, which the form says in words
   // and an icon, in no red.
   await page.locator('[data-key="event:github/pull_request.draft"]').click();
