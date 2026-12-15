@@ -23,3 +23,7 @@
 # ant apply's lockfile for the PR review agent: it records the Anthropic organization and workspace, so it lives in the
 # maintainer's internal repository and is linked in (hack/review/README.md).
 /hack/review/claude-lock.json
+# The browser test of agent-kourier ui (test/ui): npm's install, and what Playwright writes on a run.
+/test/ui/node_modules/
+/test/ui/test-results/
+/test/ui/playwright-report/
