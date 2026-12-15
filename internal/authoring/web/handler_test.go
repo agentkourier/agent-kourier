@@ -51,6 +51,23 @@ type fakeSession struct {
 	written []string
 	saveErr error
 	calls   int
+	// agentCheck says the session offers the agent check, which answers check or checkErr, and records the backend asked for.
+	agentCheck bool
+	check      *authoring.AgentCheck
+	checkErr   error
+	backend    string
+}
+
+func (f *fakeSession) AgentCheckOffered() bool {
+	return f.agentCheck
+}
+
+func (f *fakeSession) CheckAgent(_ context.Context, backend string) (*authoring.AgentCheck, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls++
+	f.backend = backend
+	return f.check, f.checkErr
 }
 
 func (f *fakeSession) Apply(_ context.Context, _ int64, _ authoring.Change) (int64, error) {

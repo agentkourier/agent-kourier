@@ -45,6 +45,7 @@ func (c *check) open(ctx context.Context, id, event string) (*OpenState, error) 
 	case kindAgentBackend:
 		out.Summary.UsedBy = c.usedBy(func(b tryout.BindingInfo) string { return b.Backend }, o)
 		out.Summary.Dialect, out.Summary.URL = text(spec, "dialect"), text(spec, "url")
+		out.Agent = c.agentPlan(o.ID)
 	}
 	if err != nil {
 		return nil, err

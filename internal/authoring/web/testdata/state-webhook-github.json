@@ -312,6 +312,9 @@
         "platform": "webhook",
         "channel": "acme/widgets",
         "backend": "acme-webhooks/github-agent",
+        "secretFiles": [
+          "acme-webhooks/github-review-agent-bearer/token"
+        ],
         "fields": [
           "event",
           "action",
@@ -1397,7 +1400,8 @@
         "input": null
       }
     ],
-    "notes": []
+    "notes": [],
+    "agent": null
   },
   "counts": {
     "problems": 0,
