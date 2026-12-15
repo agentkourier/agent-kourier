@@ -52,6 +52,13 @@ and its AgentBackend as files, with the broker's checks after each change. The G
   signature, keyless, by the release workflow's identity, as the images are signed. The release fails if a binary does
   not print the release's version ([The release](how-to/install-with-helm.md#the-release)).
 
+### Other changes
+
+- **`try --config` refuses a FIFO named `*.yaml` or `*.yml`**, with exit code 2, as it refuses any other entry that is not a
+  regular file. It used to wait at the start until the FIFO had a writer.
+- **`try` prints a config file's name without its control and format characters** (a terminal escape, a right-to-left
+  override), each replaced by a space, in its problems on standard error. It used to print the name as the directory held it.
+
 ## Version 0.13.0
 
 A webhook Binding can report how each of its turns ended to a Slack channel. On the experimental Claude Managed Agents
