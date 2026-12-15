@@ -427,7 +427,7 @@ export function create(act) {
     } else if (h && h.line > 0) {
       parts.push(yamlButton(ctx, h.line, role));
     }
-    return el('div', { className: opts.wide ? 'form-field wide' : 'form-field' }, parts);
+    return el('div', { className: 'form-field' }, parts);
   }
 
   // typedValue sends text, typed in the control k of the scalar s, after the pause: as a whole number with opts.number, which waits,
@@ -507,7 +507,7 @@ export function create(act) {
       return el('span', { className: 'muted', text: 'no event chosen' });
     }
     const shown = value === null ? el('span', { className: 'muted', text: 'not in this event' }) : code(value === '' ? '""' : value);
-    return [shown, missed ? el('span', { className: 'miss-mark' }, icon('alert-circle-outline', 16), 'Turned the event away') : null];
+    return [shown, missed ? el('span', { className: 'miss-mark' }, icon('alert-circle-outline', 14), 'Turned it away') : null];
   }
 
   // offersOf is what the choices offer a trigger of type: {ruleFields, extractFields, templateNames}, or null for a type the
@@ -516,7 +516,7 @@ export function create(act) {
     return ctx.form.choices.types.find((x) => x.type === type) || null;
   }
 
-  // rulesTable is a trigger's match or exclude rules: field, must match, the chosen event's value; each can be removed, and one added.
+  // rulesTable is a trigger's match or exclude rules: field, pattern, the chosen event's value; each can be removed, and one added.
   function rulesTable(ctx, t, which, rules, offers, caption) {
     const fields = offers === null ? [] : offers.ruleFields;
     const rows = rules.rules.map((r) => {
@@ -551,7 +551,7 @@ export function create(act) {
       });
       return el('tr', { className: r.missed && ctx.chosen !== '' ? 'missed' : '' },
         el('td', { className: 'rule-field', attrs: { 'data-label': 'Field' } }, fieldControl),
-        el('td', { className: 'rule-pattern', attrs: { 'data-label': 'Must match' } }, pattern),
+        el('td', { className: 'rule-pattern', attrs: { 'data-label': 'Pattern' } }, pattern),
         el('td', { className: 'rule-value', attrs: { 'data-label': 'In this event' } }, valueCell(ctx, r.value, r.missed)),
         el('td', { className: 'rule-remove' }, remove));
     });
@@ -559,7 +559,7 @@ export function create(act) {
       ? el('p', { className: 'muted', text: 'No rule.' })
       : el('div', { className: 'table-wrap' }, el('table', { className: 'rules' },
         el('caption', { className: 'form-caption', text: caption }),
-        el('thead', {}, el('tr', {}, ['Field', 'Must match', 'In this event'].map((h) => el('th', { scope: 'col', text: h })),
+        el('thead', {}, el('tr', {}, ['Field', 'Pattern', 'In this event'].map((h) => el('th', { scope: 'col', text: h })),
           el('th', { scope: 'col' }, el('span', { className: 'sr-only', text: 'Remove' })))),
         el('tbody', {}, rows)));
     const addable = fields.filter((f) => !rules.rules.some((r) => r.field === f));
@@ -599,7 +599,7 @@ export function create(act) {
     };
     return el('div', { className: 'add-row', attrs: { role: 'group', 'aria-label': 'Add a rule to ' + which } },
       el('div', { className: 'form-field' }, el('label', { htmlFor: fieldId, className: 'form-label', text: 'Field' }), select),
-      el('div', { className: 'form-field wide' }, el('label', { htmlFor: patternId, className: 'form-label', text: 'Must match' }), pattern),
+      el('div', { className: 'form-field wide' }, el('label', { htmlFor: patternId, className: 'form-label', text: 'Pattern' }), pattern),
       el('button', {
         type: 'button', className: 'button', text: 'Add the rule', disabled: ctx.lock !== null,
         attrs: pressable(dk + ':add'), on: { click: add },
@@ -723,7 +723,7 @@ export function create(act) {
     const s = t.promptTemplate;
     const k = key(ctx, 'template', s.path);
     return scalarField(ctx, 'template', 'Prompt template', s, {
-      area: true, rows: 5, quoted: true, wide: true,
+      area: true, rows: 5, quoted: true,
       extra: (area) => (names.length === 0 ? null : el('div', { className: 'insert', attrs: { role: 'group', 'aria-label': 'Insert a field into the template' } },
         el('span', { className: 'muted', text: 'Insert a field:' }),
         names.map((n) => el('button', {
@@ -945,12 +945,7 @@ export function create(act) {
       refField(ctx, 'connection', 'Connection', f.connection, f.choices.connections),
       refField(ctx, 'backend', 'Agent backend', f.backend, f.choices.backends),
       scalarField(ctx, 'channel', 'Channel', f.channel, {})));
-    parts.push(el('p', {
-      className: 'muted',
-      text: 'A trigger says which events start a turn; the first trigger that takes an event wins. ' + (ctx.chosen === ''
-        ? 'Choose an event under Example events to see, beside each rule, the value it has for the rule\'s field.'
-        : 'Beside each rule is the value the chosen event has for its field.'),
-    }));
+    parts.push(el('h2', { className: 'form-heading' }, 'Triggers', el('span', { className: 'form-heading-note', text: 'first match wins' })));
     if (f.triggers.items.length === 0) {
       parts.push(el('p', { className: 'muted', text: 'This Binding lists no trigger.' }));
     } else {
@@ -1091,11 +1086,12 @@ export function create(act) {
   }
 
   return {
-    // draw draws, in place of the summary, the open Binding's view switch and its form or summary, and returns whether the form is
-    // shown, in the YAML view's place: the page hides the YAML view then, and shows it otherwise. st is the State drawn; open is its open object when it is the one the page has open, else null; o is that object as
-    // st.objects has it; ui holds {fileOnly, chosen, summary}: the event whose report the events pane shows and that st was asked
-    // for, whose values and marks the form shows ('' for none), and the element of the summary. Another kind of object, or a file
-    // shown with none open, leaves the summary as it is and shows no form.
+    // draw draws, in place of the summary, the open Binding's form or summary, and its view switch on the editor's heading line, and
+    // returns whether the form is shown, in the YAML view's place: the page hides the YAML view then, and shows it otherwise. st is
+    // the State drawn; open is its open object when it is the one the page has open, else null; o is that object as st.objects has
+    // it; ui holds {fileOnly, chosen, summary, viewSwitch}: the event whose report the events pane shows and that st was asked for,
+    // whose values and marks the form shows ('' for none), the element of the summary and that of the switch. Another kind of
+    // object, or a file shown with none open, leaves the summary as it is, and shows no form and no switch.
     draw(st, open, o, ui) {
       const fresh = st !== lastSt;
       lastSt = st;
@@ -1115,6 +1111,7 @@ export function create(act) {
       }
       prune();
       if (ui.fileOnly || o === undefined || o.kind !== 'Binding') {
+        fill(ui.viewSwitch);
         root = null;
         goal = null;
         target = null;
@@ -1142,11 +1139,12 @@ export function create(act) {
         settledFocus = '';
       }
       const showForm = mode === 'form' && (open === null || form !== null);
-      const parts = [viewSwitch(ctx, open === null || form !== null)];
+      fill(ui.viewSwitch, viewSwitch(ctx, open === null || form !== null));
+      const parts = [];
       if (open === null) {
         parts.push(showForm ? el('p', { className: 'muted', text: 'Checking…' }) : null);
       } else if (form === null) {
-        parts.push(note(ctx, 'This Binding\'s YAML does not parse, so it has no form until it does: fix it in the YAML view.', 0, 'no-form', true));
+        parts.push(el('p', { className: 'muted', text: 'The form returns when the YAML parses.' }));
       } else if (showForm) {
         parts.push(formBody(ctx));
       } else {

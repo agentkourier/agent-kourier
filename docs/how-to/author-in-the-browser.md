@@ -99,7 +99,8 @@ runs, except to compare them when you save.
 A directory that does not exist, or that holds no such file, opens as an empty set, on a start screen:
 
 - **From a recipe.** The recipes carried in the binary, which are the `kourier/` files of the
-  [shipped recipes](recipes.md), each with the example events it has. Choosing one makes its files the set.
+  [shipped recipes](recipes.md). Those with example events come first, each with its events; the others follow as short
+  cards under **Without example events**. Choosing one makes its files the set.
 - **From nothing.** **Start empty** opens the set with no file, and you
   [add each object](#add-a-connection-a-backend-or-a-binding).
 
@@ -110,20 +111,27 @@ Nothing is written until you save. A save into a directory that did not exist cr
 After each change the page asks its server for a check: at once for a choice or a button, and once typing has paused
 for text. The answer is the broker's own:
 
-- **Objects.** A row of every object of the files, each with its state: no problem, the number of its problems, or
-  unused, for a ChatConnection or an AgentBackend that no Binding names.
+- **Objects.** One row of buttons, one for each object of the files, which wraps, with **Add an object** at its end. A
+  button names the object's kind and name. When another object has the same kind and name, it adds the namespace, or,
+  when the namespace does not tell them apart, the file too, and the document in a file of several. An object with no
+  problem shows a check mark. One with problems shows their number, and a ChatConnection or an AgentBackend that no
+  Binding names says "unused". The editor's heading names the open object and its file, and its namespace and platform
+  when it has them.
 - **Problems.** Every problem the broker's loader finds or, once the files load, every reason its reference check gives
-  for refusing a Binding. Each is marked at its line: the line of its path in the file, or of the nearest part of the
-  path that the file has, as for a required field that is missing. A YAML error is marked at the line it names. Choose a
-  problem to open its object there.
+  for refusing a Binding, listed at the top of the editor; with none, there is no list. Each is marked at its line: the
+  line of its path in the file, or of the nearest part of the path that the file has, as for a required field that is
+  missing. A YAML error is marked at the line it names. Choose a problem to open its object there.
 - **The header.** What the check came to: no problem, the number of problems and of example events not as expected, or
-  "No verdict" when the files do not load. While the set differs from the directory it says "Changed, not saved".
+  "No verdict" when the files do not load. While the set differs from the directory it says "Changed, not saved". After
+  a save it says how many files the save wrote, such as "Saved 3 files", which opens on their names. A screen reader
+  hears the result whenever a check changes it, from a line that is hidden from the eye.
 
 The YAML view is the file's text with its line numbers, and a mark on each problem's line. Tab moves the focus out of
 it: indent with spaces.
 
-A problem that stops the loader stops every example event, as it stops `try`. The events pane says "No verdict", with
-a button to show the problem.
+A problem that stops the loader stops every example event, as it stops `try`. Its message is said once, in the list
+at the top of the editor. The events pane says "No verdict" and that no event runs until it is fixed. For a problem in
+a file, it has **Show the problem**, which opens the first problem as choosing it in the list does.
 
 ## Try the example events
 
@@ -134,10 +142,23 @@ lists:
   every change, and the header counts them.
 - The others run when you choose one, with no expectation.
 
-A report has the parts of `try`'s report: what the connection decoded, what each trigger did, the fields and the
-thread, the first turn or why there is none, and the outcome ([Read the report](try-a-sample.md#read-the-report)). Each
-place where a trigger turned the event away is a button, **Show in the form**, that opens the Binding's form at that
-rule. **Show the event** shows the event: a webhook event's headers and body, or a message case.
+A report has the parts and the words of `try`'s report ([Read the report](try-a-sample.md#read-the-report)), in an
+order of its own, which puts the result and its cause first:
+
+1. Whether the event came to what is expected of it, and the outcome, unless the expectation already says it.
+2. What each trigger did, and the fields and the thread of a match. Each place where a trigger turned the event away is
+   a button, **Show in the form**, that opens the Binding's form at that rule.
+3. The first turn, in a box that scrolls, or why there is none.
+4. **What the connection read** for a webhook event, or **Message, as the Slack adapter hands it on** for a message,
+   each with its number of fields, folded: open it to see the decode, or the message. When no trigger saw the event, because
+   the connection dropped it or it is of another channel, what the connection read is the answer, and is shown open in
+   the triggers' place. A message that the Slack adapter drops is shown open too.
+5. **Show the event**, which shows the event: a webhook event's headers and body, or a message case.
+6. In small text, what was not checked or not evaluated, such as the signature and rate limits.
+
+The page checks again after every change, and draws the report anew: a fold you opened stays open for that event until
+you open another object. The focus stays where it was, on a fold, on the event's text or in the first turn's box, and
+the first turn's box keeps its scroll.
 
 Open a webhook ChatConnection, and choose an event, to see each field the connection decodes from it: its kind, where
 it was read from and its value. The event is tried on a Binding that uses the connection: the first, by name, that the
@@ -159,11 +180,16 @@ The page does not cover what `try` does not:
 
 ## Edit a Binding in the form
 
-A Binding has two views, **Form** and **YAML**. The form edits:
+A Binding has two views, **Form** and **YAML**, switched at the end of the editor's heading. The form edits:
 
 - its backend, its connection and its channel;
 - its triggers, added and removed, and for each its type, a `botMessage` trigger's `from.id`, its `match` and `exclude`
   rules, its `extract` entries, its `promptTemplate`, and its `limits`.
+
+The form has the connection, the backend and the channel first, then the triggers under **Triggers**, first match
+wins. Each trigger opens and closes, the first open at the start. Its `match` and `exclude` rules are two tables,
+"Match, every rule must hold" and "Exclude, any rule turns the event away", each with the columns Field, Pattern and In
+this event, and, while a field is left to add, a row under it that adds a rule.
 
 A trigger's `thread` is shown, and is edited in the YAML view. What the form offers comes from the broker's own lists:
 the trigger types of the connection's platform, the fields a rule may read, and the names a template may read.
@@ -180,7 +206,8 @@ held, and the page does not run a regular expression itself.
 
 Some documents have no form that edits:
 
-- A Binding whose YAML does not parse has no form until it does.
+- A Binding whose YAML does not parse has no form until it does: the page says "The form returns when the YAML
+  parses."
 - A Binding with a merge key (`<<`), a tagged, complex or null key, two keys the loader reads as one, a carriage return
   inside a line, a byte order mark, or a line break other than a line feed (U+0085, U+2028 or U+2029) has a form that
   shows the values and takes no edit. The form says why.
@@ -188,7 +215,7 @@ Some documents have no form that edits:
 
 ## Add a connection, a backend or a Binding
 
-**Add an object**, under the objects, adds one of:
+**Add an object**, at the end of the objects row, adds one of:
 
 - a ChatConnection for Slack, for Microsoft Teams, the webhook connection of one of the webhook recipes, or an empty
   webhook connection;

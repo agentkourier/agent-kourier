@@ -230,8 +230,24 @@ test("a save writes the files, and the files on disk are the page's text", async
   const confirm = page.locator('[data-key="save-confirm"]');
   await expect(confirm).toHaveText('Save 3 files'); // once the preview is in: one per file, all new
   await confirm.click();
-  await expect(headState(page, 'Saved')).toBeVisible();
+  // The header says how many files the save wrote, and opens on their names.
+  const saved = headState(page, 'Saved 3 files');
+  await expect(saved).toBeVisible();
   await expect(page.getByRole('region', { name: 'Save to the directory' })).toBeHidden();
+  await saved.click();
+  const savedNames = page.getByRole('banner').getByText(names.join(', ').replace(/, ([^,]*)$/, ' and $1') + '.', { exact: true });
+  await expect(savedNames).toBeVisible();
+  // A check draws the header anew: the mark keeps the focus, and stays open. The event is chosen from a script, which moves no focus,
+  // and its report, which comes with the check, says the check has come: the ChatConnection, open last, shows what it read.
+  const mark = page.locator('[data-key="saved"]');
+  await expect(mark).toBeFocused();
+  const other = page.locator('[data-key^="event:"]').nth(1);
+  const otherName = ((await other.getAttribute('data-key')) ?? '').slice('event:'.length);
+  await other.evaluate((node: HTMLElement) => node.click());
+  await expect(page.getByRole('region', { name: 'Report of ' + otherName })
+    .getByRole('heading', { name: 'Decode: what the connection read from the event' })).toBeVisible();
+  await expect(mark).toBeFocused();
+  await expect(savedNames).toBeVisible();
   expect((await readdir(ui.dir)).sort(), 'the files in the directory, and no temporary file').toEqual(names);
   for (const [file, text] of texts) {
     expect(await readFile(path.join(ui.dir, file), 'utf8'), file).toBe(text);
@@ -295,6 +311,191 @@ test('a save pressed at once after an edit in the form writes that edit', async 
   const confirm = page.locator('[data-key="save-confirm"]');
   await expect(confirm).toHaveText('Save 3 files');
   await confirm.click();
-  await expect(headState(page, 'Saved')).toBeVisible();
+  await expect(headState(page, 'Saved 3 files')).toBeVisible();
   expect(await readFile(path.join(ui.dir, 'binding.yaml'), 'utf8')).toMatch(/^\s*channel: acme\/gadgets\b/m);
+});
+
+// actionOf is the pattern of trigger 0's match rule on action, in the form of the webhook-github recipe's Binding. Every
+// trigger's is named "Pattern of the rule on action", so it is found by its data-key.
+function actionOf(page: Page) {
+  return page.locator('[data-key="form:binding.yaml#1|match|spec.chat.triggers[0].match.action"]');
+}
+
+// inWindow checks that each node is wholly in the window, with the page at its top.
+async function inWindow(page: Page, nodes: [string, ReturnType<Page['locator']>][]): Promise<void> {
+  expect(await page.evaluate(() => window.scrollY), 'the page scrolled').toBe(0);
+  for (const [what, node] of nodes) {
+    await expect(node, what).toBeInViewport({ ratio: 1 });
+  }
+}
+
+test('as expected and after a miss, the result and every expected event are in one 1440x900 window', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  const report = page.getByRole('region', { name: 'Report of github/pull_request.opened' });
+  const events = page.locator('[data-key^="event:"]'); // the three that carry an expectation; the others are behind a disclosure
+  await expect(events).toHaveCount(3);
+  const all = (first: [string, ReturnType<Page['locator']>][]) =>
+    first.concat([['event 1', events.nth(0)], ['event 2', events.nth(1)], ['event 3', events.nth(2)]]);
+  // As expected: the expectation held, then what took the event.
+  await inWindow(page, all([
+    ['the result', report.getByText(/^As the sample expects: /)],
+    ['the trigger that took it', report.getByText('trigger 0 (webhookEvent) takes it', { exact: true })],
+  ]));
+  await actionOf(page).fill('^closed$');
+  await expect(headState(page, '2 of 3 example events not as expected')).toBeVisible();
+  // After a miss: the report leads with its result and its cause; what the connection read is folded under them.
+  await expect(report.getByRole('button', { name: /^What the connection read \(\d+ fields\)$/ })).toHaveAttribute('aria-expanded', 'false');
+  await inWindow(page, all([
+    ['the result', report.getByText('Not as the sample expects:', { exact: true })],
+    ['the cause', report.getByRole('button', { name: /^trigger 0: match action .*Show in the form$/ })],
+  ]));
+});
+
+// tryOwn tries an event of the person's own, of kind (the value of its choice), and returns the report of it.
+async function tryOwn(page: Page, kind: string, body: string, headers = '') {
+  await page.getByRole('button', { name: 'Try an event of your own' }).click();
+  await page.getByLabel('Kind').selectOption(kind);
+  if (headers !== '') {
+    await page.getByLabel('Headers, one "Name: value" a line').fill(headers);
+  }
+  await page.getByLabel('The body').fill(body);
+  await page.getByRole('button', { name: 'Try it', exact: true }).click();
+  return page.getByRole('region', { name: 'Report of your event' });
+}
+
+test('an event the connection drops says its outcome, with what the connection read open in the cause\'s place', async ({ page }) => {
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  const report = await tryOwn(page, 'webhook', '{"action":"opened"}', 'X-GitHub-Event: pull_request');
+  await expect(report.locator('.outcome')).toHaveText('Outcome: unmapped');
+  await expect(report.getByRole('heading', { name: 'Decode: what the connection read from the event' })).toBeVisible();
+  await expect(report.getByText(/^unmapped \(no_channel\): the connection drops the event/)).toBeVisible();
+  await expect(report.getByRole('button', { name: /^What the connection read/ })).toHaveCount(0);
+});
+
+test('an event with no expectation that a trigger takes says its outcome, and folds what the connection read', async ({ page }) => {
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  const report = await tryOwn(page, 'webhook',
+    '{"action":"opened","repository":{"full_name":"acme/widgets"},"sender":{"login":"octocat"},"pull_request":{"number":7,"draft":false}}',
+    'X-GitHub-Event: pull_request');
+  await expect(report.locator('.outcome')).toHaveText('Outcome: matched by trigger 0');
+  await expect(report.getByText('trigger 0 (webhookEvent) takes it', { exact: true })).toBeVisible();
+  await expect(report.getByRole('button', { name: /^What the connection read \(\d+ fields\)$/ })).toHaveAttribute('aria-expanded', 'false');
+});
+
+test('a ChatConnection shows what the connection read open, with no fold', async ({ page }) => {
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  await page.locator('[data-key="object:chatconnection.yaml#1"]').click();
+  await page.locator('[data-key="event:github/pull_request.opened"]').click();
+  const report = page.getByRole('region', { name: 'Report of github/pull_request.opened' });
+  await expect(report.getByRole('heading', { name: 'Decode: what the connection read from the event' })).toBeVisible();
+  await expect(report.getByRole('table')).toBeVisible();
+  await expect(report.getByRole('button', { name: /^What the connection read/ })).toHaveCount(0);
+});
+
+test('a message the Slack adapter drops shows the message open', async ({ page }) => {
+  await openRecipe(page, 'custom-bot-trigger');
+  await expect(headState(page, 'No problem, 2 example events as expected')).toBeVisible();
+  const report = await tryOwn(page, 'slackJSON', '{"type":"message","subtype":"channel_join","user":"U1","text":"joined","ts":"1700000000.000200"}');
+  await expect(report.locator('.outcome')).toHaveText('Outcome: ignored');
+  await expect(report.getByRole('heading', { name: 'Message, as the Slack adapter hands it on' })).toBeVisible();
+  await expect(report.getByRole('button', { name: /^Message, as the Slack adapter hands it on/ })).toHaveCount(0);
+});
+
+test('a fold of the report that the person opened stays open, with the focus on it, over a check', async ({ page }) => {
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  const report = page.getByRole('region', { name: 'Report of github/pull_request.opened' });
+  const fold = report.getByRole('button', { name: /^What the connection read \(\d+ fields\)$/ });
+  await expect(fold).toHaveAttribute('aria-expanded', 'false');
+  await expect(report.getByRole('table')).toHaveCount(0);
+  await fold.click();
+  await expect(fold).toHaveAttribute('aria-expanded', 'true');
+  await expect(report.getByRole('table')).toBeVisible();
+  // An edit made while the focus stays on the fold: every check draws the pane anew.
+  await fold.focus();
+  await actionOf(page).evaluate((node: HTMLInputElement) => {
+    node.value = '^closed$';
+    node.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await expect(headState(page, '2 of 3 example events not as expected')).toBeVisible();
+  await expect(report.getByRole('button', { name: /^trigger 0: match action / })).toBeVisible();
+  await expect(fold).toHaveAttribute('aria-expanded', 'true');
+  await expect(fold).toBeFocused();
+  await expect(report.getByRole('table')).toBeVisible();
+});
+
+// excludeOf is the pattern of trigger 0's exclude rule on draft, in the form of the webhook-github recipe's Binding: an edit of
+// it changes no event's result.
+function excludeOf(page: Page) {
+  return page.locator('[data-key="form:binding.yaml#1|exclude|spec.chat.triggers[0].exclude.draft"]');
+}
+
+test("the event's text and the first turn's box keep the focus, and the turn its scroll, over a check", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  const report = page.getByRole('region', { name: 'Report of github/pull_request.opened' });
+  await report.getByRole('button', { name: 'Show the event' }).click();
+  // The event's text is as tall as it is, and does not scroll; the first turn's box is capped, and does.
+  const boxes = [['the event', report.getByRole('region', { name: 'The event' }), 0], ['the first turn', report.getByRole('region', { name: 'First turn' }), 30]] as const;
+  let pattern = '^true$';
+  for (const [what, box, scroll] of boxes) {
+    await box.focus();
+    await box.evaluate((node, top) => {
+      node.scrollTop = top;
+      node.setAttribute('data-test-drawn', 'before');
+    }, scroll);
+    expect(await box.evaluate((node) => node.scrollTop), `${what} scrolled`).toBe(scroll);
+    pattern = pattern === '^true$' ? '^(true)$' : '^true$';
+    await excludeOf(page).evaluate((node: HTMLInputElement, value) => {
+      node.value = value;
+      node.dispatchEvent(new Event('input', { bubbles: true }));
+    }, pattern);
+    // The check draws the report anew: the box is another element, which has the focus and the scroll of the one before.
+    await expect(box, `${what} drawn anew`).not.toHaveAttribute('data-test-drawn', 'before', { timeout: 10_000 });
+    await expect(box, what).toBeFocused();
+    expect(await box.evaluate((node) => node.scrollTop), `${what}'s scroll`).toBe(scroll);
+  }
+});
+
+test('the status line announces each check, and is hidden from the eye only', async ({ page }) => {
+  await openRecipe(page, 'webhook-github');
+  const status = page.getByRole('status').filter({ hasText: /^Checked: / }); // in the accessibility tree, not only in the page
+  await expect(status).toHaveText('Checked: No problem, 3 example events as expected.');
+  await expect(status).toHaveAttribute('aria-live', 'polite');
+  const look = await status.evaluate((node) => {
+    const s = getComputedStyle(node);
+    const r = node.getBoundingClientRect();
+    return { display: s.display, visibility: s.visibility, clip: s.clipPath, width: r.width, height: r.height };
+  });
+  expect(look).toEqual({ display: 'block', visibility: 'visible', clip: 'inset(50%)', width: 1, height: 1 });
+  await actionOf(page).fill('^closed$');
+  await expect(status).toHaveText('Checked: 2 of 3 example events not as expected.');
+});
+
+test("a YAML error's message is said once, at the editor, and the events pane says No verdict", async ({ page }) => {
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  await bindingView(page, 'YAML');
+  const yaml = yamlOf(page, 'binding.yaml');
+  await yaml.fill((await yaml.inputValue()) + 'spec: [\n');
+  await expect(headState(page, 'No verdict: 1 problem stops the files loading')).toBeVisible();
+  // The problem at the editor: its place, then its message.
+  const problem = page.locator('[data-key="problem:0"]');
+  const message = await problem.evaluate((node) => {
+    const text = node.querySelector('span')!.textContent!;
+    return text.slice(node.querySelector('code')!.textContent!.length + 1);
+  });
+  expect(message.length, 'the message').toBeGreaterThan(10);
+  const shown = await page.evaluate(() => document.body.innerText);
+  expect(shown.split(message).length - 1, `how many times the page shows "${message}"`).toBe(1);
+  const noVerdict = page.getByRole('group', { name: 'No verdict' });
+  await expect(noVerdict).toContainText('The files do not load, so no event runs until the problem is fixed.');
+  await noVerdict.getByRole('button', { name: 'Show the problem' }).click();
+  await expect(yaml).toBeFocused();
 });

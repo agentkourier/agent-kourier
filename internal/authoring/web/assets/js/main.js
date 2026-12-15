@@ -8,7 +8,7 @@ import * as add from './add.js';
 import * as agent from './agent.js';
 import * as api from './api.js';
 import * as edits from './edits.js';
-import { code, el, fill, plural, setText } from './dom.js';
+import { code, el, fill, plural, setText, soft } from './dom.js';
 import * as events from './events.js';
 import * as formView from './form.js';
 import { icon } from './icons.js';
@@ -40,7 +40,7 @@ const view = {
   othersOpen: false, // whether the samples of the other integrations are listed
   waiting: false, // an event was chosen and its answer has not come
   anchor: '', // the key of the control the person acted on last: the page keeps it where it was on the screen
-  bodyOpen: false, // whether the event itself is shown
+  folds: new Set(), // the folds of a report the person opened, each by events.foldKey: they belong to their event
   recipe: '', // a recipe to start from, not sent yet
   own: { open: false, kind: '', error: '', pending: null }, // the own-event form's text is the form's
   saveStep: '', // 'preview' or 'save': the save's request to send once no typed text waits
@@ -238,7 +238,7 @@ function openObject(o, line, focus) {
   view.chosen = '';
   view.closed = false;
   view.othersOpen = false;
-  view.bodyOpen = false;
+  view.folds = new Set();
   view.line = line;
   view.focusLine = focus;
   drawMain(view.st);
@@ -275,8 +275,12 @@ function byKey(key) {
 
 // keepFocus runs draw, and gives the focus back to the control that had it, found again by its key, with its selection. The control
 // that had the focus, or with none the one the person acted on last, stays where it was on the screen: a report opened or closed above it
-// scrolls the page by as much, so that what the person looks at does not move.
+// scrolls the page by as much, so that what the person looks at does not move. A box of text that scrolls (a pre with a key: the event,
+// the first turn) keeps its scroll, found again by its key, whether or not it had the focus.
 function keepFocus(draw) {
+  const scrolled = [...document.querySelectorAll('pre[data-key]')]
+    .filter((n) => n.scrollTop > 0 || n.scrollLeft > 0)
+    .map((n) => [n.dataset.key, n.scrollTop, n.scrollLeft]);
   const had = document.activeElement;
   const key = had && had.dataset ? had.dataset.key : undefined;
   const selection = had && typeof had.selectionStart === 'number' ? [had.selectionStart, had.selectionEnd] : null;
@@ -285,6 +289,13 @@ function keepFocus(draw) {
   const anchor = anchorKey === '' ? null : byKey(anchorKey);
   const top = anchor === null ? null : anchor.getBoundingClientRect().top;
   draw();
+  for (const [k, top, left] of scrolled) {
+    const again = byKey(k);
+    if (again !== null) {
+      again.scrollTop = top;
+      again.scrollLeft = left;
+    }
+  }
   const node = key === undefined || document.activeElement === had ? null : byKey(key);
   if (node !== null) {
     node.focus({ preventScroll: true });
@@ -335,9 +346,32 @@ function drawHeader(st) {
     mark = el('span', { className: 'tag', title: 'The files differ from the directory as it was read or last saved: nothing is written to it until you save.' },
       icon('pencil-outline', 14), 'Changed, not saved');
   } else if (view.saved !== null) {
-    mark = el('span', { className: 'tag', title: 'The files are as the last save wrote them.' }, icon('check-circle-outline', 14), 'Saved');
+    mark = savedMark(view.saved);
   }
+  // The mark of the last save is the same element across draws: one that had the focus gets it back once it is in the header again.
+  const had = document.activeElement;
   fill(headState, objects.pill(h), mark);
+  if (had !== null && had !== document.activeElement && had.isConnected) {
+    had.focus({ preventScroll: true });
+  }
+}
+
+// savedShown is the mark of the last save, made once so that it stays open or closed as the person left it across draws: it says
+// how many files the save wrote, and opens on their names.
+const savedShown = {
+  summary: el('summary', { className: 'tag', attrs: { 'data-key': 'saved' } }),
+  names: el('p', { className: 'saved-names' }),
+};
+savedShown.element = el('details', { className: 'saved' }, savedShown.summary, savedShown.names);
+
+// savedMark is the header's mark for a save that wrote written, the names of its files.
+function savedMark(written) {
+  if (written.length === 0) {
+    return el('span', { className: 'tag', title: 'The files are as the last save wrote them.' }, icon('check-circle-outline', 14), 'Saved: no file needed writing');
+  }
+  fill(savedShown.summary, icon('check-circle-outline', 14), 'Saved ' + plural(written.length, 'file', 'files'));
+  setText(savedShown.names, save.names(written) + '.');
+  return savedShown.element;
 }
 
 // savedText says what the last save wrote, once, before the status line's word on the check.
@@ -469,11 +503,12 @@ function drawMain(st) {
       objects: el('div', {}),
       back: el('div', {}),
       head: el('div', { className: 'editor-head' }),
+      viewSwitch: el('div', { className: 'head-switch' }),
       summary: el('div', {}),
       problems: el('div', {}),
       events: el('div', { className: 'events-wrap' }, eventsPane.element),
     };
-    fill(content, el('div', { className: 'objects-wrap' }, skeleton.objects, skeleton.back, adder.element), el('div', { className: 'work' },
+    fill(content, el('div', { className: 'objects-wrap' }, skeleton.objects, skeleton.back, adder.form), el('div', { className: 'work' },
       el('main', { className: 'editor', attrs: { 'aria-labelledby': 'editor-title' } },
         skeleton.head, skeleton.problems, skeleton.summary, yaml.element),
       skeleton.events));
@@ -487,15 +522,21 @@ function drawMain(st) {
   const open = st.open !== null && st.open.object === view.open && !view.fileOnly ? st.open : null;
   let formShown = false; // the form is shown in the YAML view's place
   keepFocus(() => {
-    fill(skeleton.objects, objects.render(st, view.key, (x) => openObject(x, x.line, false), (x) => add.besideOf(st, x, addActs)));
+    fill(skeleton.objects, objects.render(st, view.key, (x) => openObject(x, x.line, false), (x) => add.besideOf(st, x, addActs), adder.toggle));
     adder.update(st, view.add);
     fill(skeleton.back, st.empty ? el('p', { className: 'start-again' }, el('button', {
       type: 'button', className: 'link-button', text: 'Start from a recipe', attrs: { 'data-key': 'start-from-recipe' }, on: { click: startFromRecipe },
     })) : null);
-    fill(skeleton.head,
+    const where = o !== undefined && !view.fileOnly ? [o.namespace, o.platform].filter((x) => x !== '') : [];
+    fill(skeleton.head, el('div', { className: 'editor-name' },
       el('h1', { id: 'editor-title', tabIndex: -1, attrs: { 'data-key': 'editor-title' }, text: editorTitle(o) }),
       view.file === '' ? null : el('span', { className: 'file-name' }, icon('code-braces', 18), code(view.file)),
-      file && file.changed ? el('span', { className: 'tag', text: 'changed' }) : null);
+      // The namespace, the platform and the file's changed mark have a line of their own, as tall with the mark as without: the
+      // first edit moves nothing under the heading.
+      view.file === '' ? null : el('p', { className: 'editor-line' },
+        where.length === 0 ? null : el('span', { className: 'editor-where' }, soft(where.join(' · '))),
+        file && file.changed ? el('span', { className: 'tag', text: 'changed' }) : null)),
+    skeleton.viewSwitch);
     const box = byKey('problems');
     const scrolled = box === null ? 0 : box.scrollTop;
     fill(skeleton.problems, problemList(st));
@@ -505,10 +546,12 @@ function drawMain(st) {
     }
     fill(skeleton.summary, open !== null ? objects.summary(open) : null);
     agentCheck.draw(st, open);
-    formShown = bindingForm.draw(st, open, o, { fileOnly: view.fileOnly, chosen: markedEvent(open), summary: skeleton.summary });
+    formShown = bindingForm.draw(st, open, o, {
+      fileOnly: view.fileOnly, chosen: markedEvent(open), summary: skeleton.summary, viewSwitch: skeleton.viewSwitch,
+    });
     eventsPane.draw(st, open, {
       fileOnly: view.fileOnly, chosen: view.chosen, closed: view.closed, othersOpen: view.othersOpen, waiting: view.waiting,
-      bodyOpen: view.bodyOpen, own: view.own,
+      folds: view.folds, own: view.own,
     });
   });
   drawYAML(st, file, formShown);
@@ -554,10 +597,10 @@ function drawYAML(st, file, formShown) {
   }
 }
 
-// problemList is the problems of st, in a box of its own that scrolls.
+// problemList is the problems of st, in a box of its own that scrolls; null for none, which the header says.
 function problemList(st) {
   if (st.problems.length === 0) {
-    return el('p', { className: 'ok-text problems-none' }, icon('check-circle-outline', 16), 'No problem in the files.');
+    return null;
   }
   const items = st.problems.map((p, i) => {
     const text = [code(events.place(p)), ' ', p.message, p.reason ? el('span', { className: 'muted', text: ' (' + p.reason + ')' }) : null];
@@ -605,10 +648,15 @@ const eventActs = {
     }
     drawMain(view.st);
   },
-  toggleBody(name) {
-    view.anchor = 'toggle-body';
-    view.bodyOpen = !view.bodyOpen;
-    if (view.bodyOpen && view.chosen !== name) {
+  toggleFold(name, fold) {
+    const k = events.foldKey(name, fold);
+    view.anchor = events.foldButtonKey(name, fold);
+    if (view.folds.has(k)) {
+      view.folds.delete(k);
+    } else {
+      view.folds.add(k);
+    }
+    if (fold === 'event' && view.folds.has(k) && view.chosen !== name) {
       view.chosen = name; // the server sends the event itself for the event chosen
       api.ask();
     }
@@ -699,7 +747,7 @@ function finishAdd(st) {
   view.chosen = '';
   view.closed = false;
   view.othersOpen = false;
-  view.bodyOpen = false;
+  view.folds = new Set();
   view.line = o.line;
   view.focusLine = false;
   return view.key;
@@ -842,6 +890,7 @@ api.connect({
   saved(written) {
     view.saved = written;
     view.savedNote = true;
+    savedShown.element.open = false; // the names of a new save wait, closed, until asked for
     if (saveUI.isOpen()) {
       saveUI.close(); // it asks for the files again, which are now the directory's
     } else {
