@@ -166,6 +166,19 @@
         "examples/recipes/prompt-agent/**"
       ],
       "groupName": "prompt-agent Python dependencies"
+    },
+    {
+      "description": "fastmcp N requires fastmcp-slim==N, and pydantic-ai-slim[mcp] 2.81.0 requires fastmcp-slim below 4.2.6, so the prompt-agent's test MCP server (requirements-dev.in) stays below 4.2.6 until pydantic-ai-slim lifts that bound",
+      "matchManagers": [
+        "pip-compile"
+      ],
+      "matchFileNames": [
+        "examples/recipes/prompt-agent/**"
+      ],
+      "matchPackageNames": [
+        "fastmcp"
+      ],
+      "allowedVersions": "<4.2.6"
     }
   ],
   "pip-compile": {
