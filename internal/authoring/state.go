@@ -28,7 +28,7 @@ type State struct {
 	Empty bool `json:"empty"`
 	// Experimental is always true: the page is.
 	Experimental bool `json:"experimental"`
-	// AgentCheck says the agent check can be offered (Options.AgentCheck).
+	// AgentCheck says the agent check is offered: the session was given Options.Agent.
 	AgentCheck bool `json:"agentCheck"`
 	// PauseMS is CheckPause in milliseconds.
 	PauseMS int64 `json:"pauseMs"`
@@ -128,6 +128,9 @@ type OpenState struct {
 	Events []EventState `json:"events"`
 	// Notes say what the preview does not cover for the object, or what it needs.
 	Notes []string `json:"notes"`
+	// Agent is what the agent check of an open AgentBackend would do: null for another kind, when the check is not offered, and while
+	// the set does not load.
+	Agent *AgentPlan `json:"agent"`
 }
 
 // Summary is what is shown of an open object beside its YAML.
@@ -213,7 +216,7 @@ type check struct {
 
 // state checks the set and builds its State.
 func (c *check) state(ctx context.Context, open, event string) (*State, error) {
-	st := &State{Revision: c.revision, Empty: len(c.files) == 0, Experimental: true, AgentCheck: c.opts.AgentCheck,
+	st := &State{Revision: c.revision, Empty: len(c.files) == 0, Experimental: true, AgentCheck: c.opts.Agent != nil,
 		PauseMS: CheckPause.Milliseconds(), Files: make([]FileState, 0, len(c.files)), Problems: []Problem{}}
 	c.docs = map[string][]parsedDocument{}
 	c.objects = []ObjectState{}

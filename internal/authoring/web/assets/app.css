@@ -771,6 +771,31 @@ button.problem {
   border-radius: 6px;
   padding: 12px 14px;
 }
+/* The agent check of an open AgentBackend: what it calls and reads, its button, and the report. */
+.agent-check {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  padding: 12px 14px;
+  font-size: 13px;
+}
+.agent-check .button {
+  align-self: flex-start;
+}
+.agent-check .button[aria-disabled='true'] {
+  cursor: progress;
+  opacity: 0.7;
+}
+.agent-status:empty {
+  display: none;
+}
+/* A result of the agent check that is of an earlier version of the files. */
+.agent-stale {
+  background: var(--code);
+}
 
 /* The YAML view: a gutter and a text area whose rows are var(--code-row) tall. */
 .yaml {

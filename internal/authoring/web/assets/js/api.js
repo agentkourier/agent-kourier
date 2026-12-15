@@ -164,10 +164,10 @@ async function exchange(req) {
   handlers.failed(failure(status, raw, req), req, status);
 }
 
-// refusal is the reason in the server's error for a refused change or event: the error wraps the session's word "refused", and
-// what follows its first "refused: " is the reason ("apply a change: refused: the set has no file x.yaml" is "the set has no file
+// refusal is the reason in the server's error for a refused change, event or agent check: the error wraps the session's word "refused",
+// and what follows its first "refused: " is the reason ("apply a change: refused: the set has no file x.yaml" is "the set has no file
 // x.yaml"), which may itself hold the word.
-function refusal(error) {
+export function refusal(error) {
   const at = error.indexOf('refused: ');
   return at < 0 ? error : error.slice(at + 'refused: '.length);
 }
@@ -199,4 +199,27 @@ function failure(status, said, req) {
         : 'The check failed on the server (500). The command\'s log says why.';
   }
   return 'The server answered with status ' + status + '.' + server;
+}
+
+// post sends body to path, a call whose answer is not a State (the agent check), on its own, beside the requests that go one at a time:
+// it waits for none of them, and none of them waits for it. It returns the answer's status, 0 when the server did not answer, and its body as
+// JSON, or null when it is none.
+export async function post(path, body) {
+  const init = {
+    method: 'POST', headers: { [tokenHeader]: token, 'Content-Type': 'application/json' }, cache: 'no-store', credentials: 'omit',
+    body: JSON.stringify(body),
+  };
+  let response;
+  try {
+    response = await window.fetch(path, init);
+  } catch (e) {
+    return { status: 0, body: null };
+  }
+  let parsed = null;
+  try {
+    parsed = JSON.parse(await response.text());
+  } catch (e) {
+    parsed = null;
+  }
+  return { status: response.status, body: parsed !== null && typeof parsed === 'object' ? parsed : null };
 }

@@ -31,9 +31,9 @@ func TestInspect(t *testing.T) {
 	want := &tryout.Inspection{Bindings: []tryout.BindingInfo{
 		{Name: "acme-webhooks/github-reviews", Connection: "acme-webhooks/github", Platform: "webhook", Channel: "acme/widgets",
 			Fields:  []string{"event", "action", "number", "prNumber", "draft", "repo", "headSHA", "baseSHA", "title", "body", "headRef", "url", "comment"},
-			Backend: "acme-webhooks/github-agent", Rejections: []tryout.Problem{}},
+			Backend: "acme-webhooks/github-agent", SecretFiles: []string{githubToken}, Rejections: []tryout.Problem{}},
 		{Name: "agent-kourier/sre-triage", Connection: "agent-kourier/slack", Platform: "slack", Channel: "CREPLACESRE",
-			Backend: "agent-kourier/agents", Rejections: []tryout.Problem{}},
+			Backend: "agent-kourier/agents", SecretFiles: []string{"agent-kourier/sre-triage-token/token"}, Rejections: []tryout.Problem{}},
 	}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Inspect = %+v;\nwant %+v", got, want)
@@ -217,5 +217,36 @@ func TestSamples(t *testing.T) {
 	}
 	if _, err := tryout.Sample("github/nope"); !errors.Is(err, samples.ErrNotFound) {
 		t.Errorf("Sample of no sample = %v; want samples.ErrNotFound", err)
+	}
+}
+
+// Inspect names the files of the Secrets the agent check reads for each Binding, as CheckAgent reads them: the token's in the Binding's
+// namespace, then each header Secret's in the AgentBackend's, under the key each names; only the token's when the config does not hold
+// the backend, and none for a Binding that reads none.
+func TestInspectNamesTheSecretFiles(t *testing.T) {
+	withHeader := edit(t, configFiles(t, githubRecipe), "agentbackend.yaml", "namespace: acme-webhooks}", "namespace: agents}")
+	withHeader = edit(t, withHeader, "agentbackend.yaml", "  dialect: a2a\n",
+		"  dialect: a2a\n  allowedNamespaces: [acme-webhooks]\n  headers:\n    - {name: X-Team, valueSecretRef: {name: team-header, key: value}}\n")
+	withHeader = edit(t, withHeader, "binding.yaml", "backendRef: {name: github-agent}", "backendRef: {name: github-agent, namespace: agents}")
+	noToken := edit(t, configFiles(t, githubRecipe), "binding.yaml", "    tokenSecretRef: {name: github-review-agent-bearer}\n", "")
+	noBackend := edit(t, configFiles(t, githubRecipe), "binding.yaml", "backendRef: {name: github-agent}", "backendRef: {name: elsewhere}")
+	for _, tc := range []struct {
+		name  string
+		files []config.File
+		want  []string
+	}{
+		{"a token and a header", withHeader, []string{githubToken, "agents/team-header/value"}},
+		{"no token", noToken, []string{}},
+		{"a backend the config does not hold", noBackend, []string{githubToken}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := tryout.Inspect(t.Context(), tc.files)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got.Bindings) != 1 || !reflect.DeepEqual(got.Bindings[0].SecretFiles, tc.want) {
+				t.Errorf("Inspect = %+v; want the secret files %q", got.Bindings, tc.want)
+			}
+		})
 	}
 }

@@ -142,7 +142,7 @@ func TestTheEngineBoundsTheSet(t *testing.T) {
 // New keeps its own copy of the files, sorted by name, and the hash of each as read: a file is changed once its text differs.
 func TestNewKeepsTheFilesAsRead(t *testing.T) {
 	files := []config.File{{Name: "b.yaml", Data: []byte("# b\n")}, {Name: "a.yaml", Data: []byte("# a\n")}}
-	s, err := New(files, Options{AgentCheck: true})
+	s, err := New(files, Options{Agent: &AgentOptions{URL: "http://127.0.0.1:8080", Secrets: noSecrets{}}})
 	if err != nil {
 		t.Fatal(err)
 	}
