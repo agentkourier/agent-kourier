@@ -501,13 +501,35 @@ export function create(act) {
     return el('div', { className: 'form-field' }, parts, why ? [el('p', { className: 'field-note', text: why.text }), yamlButton(ctx, why.line, role)] : null);
   }
 
+  // unexpected says whether the event the form shows did not come out as its expectation says: its report has an expectation, and the
+  // expectation did not hold. Where that event was turned away the form says so in red only then; as expected, or with no
+  // expectation, in no red.
+  function unexpected(ctx) {
+    const e = ctx.open === null ? undefined : ctx.open.events.find((x) => x.name === ctx.chosen);
+    return e !== undefined && e.report !== null && e.report.expect !== null && !e.report.expect.held;
+  }
+
+  // missMark is the mark of where the event the form shows was turned away: words with an icon, red when it was not as expected.
+  function missMark(ctx, tag, size, text) {
+    return el(tag, { className: unexpected(ctx) ? 'miss-mark bad-text' : 'miss-mark' }, icon('alert-circle-outline', size), text);
+  }
+
+  // turnedRow is the class of a row of a rule or an entry: turned where the report names it as where the event shown was turned
+  // away, and unexpected too when that event did not come out as expected.
+  function turnedRow(ctx, missed) {
+    if (!missed || ctx.chosen === '') {
+      return '';
+    }
+    return unexpected(ctx) ? 'turned unexpected' : 'turned';
+  }
+
   // valueCell is what the chosen event has for a rule's or an entry's field, and whether the report names it as the miss.
   function valueCell(ctx, value, missed) {
     if (ctx.chosen === '') {
       return el('span', { className: 'muted', text: 'no event chosen' });
     }
     const shown = value === null ? el('span', { className: 'muted', text: 'not in this event' }) : code(value === '' ? '""' : value);
-    return [shown, missed ? el('span', { className: 'miss-mark' }, icon('alert-circle-outline', 14), 'Turned it away') : null];
+    return [shown, missed ? missMark(ctx, 'span', 14, 'Turned it away') : null];
   }
 
   // offersOf is what the choices offer a trigger of type: {ruleFields, extractFields, templateNames}, or null for a type the
@@ -549,7 +571,7 @@ export function create(act) {
           }, true),
         },
       });
-      return el('tr', { className: r.missed && ctx.chosen !== '' ? 'missed' : '' },
+      return el('tr', { className: turnedRow(ctx, r.missed) },
         el('td', { className: 'rule-field', attrs: { 'data-label': 'Field' } }, fieldControl),
         el('td', { className: 'rule-pattern', attrs: { 'data-label': 'Pattern' } }, pattern),
         el('td', { className: 'rule-value', attrs: { 'data-label': 'In this event' } }, valueCell(ctx, r.value, r.missed)),
@@ -598,7 +620,7 @@ export function create(act) {
       }, true);
     };
     return el('div', { className: 'add-row', attrs: { role: 'group', 'aria-label': 'Add a rule to ' + which } },
-      el('div', { className: 'form-field' }, el('label', { htmlFor: fieldId, className: 'form-label', text: 'Field' }), select),
+      el('div', { className: 'form-field rule-field' }, el('label', { htmlFor: fieldId, className: 'form-label', text: 'Field' }), select),
       el('div', { className: 'form-field wide' }, el('label', { htmlFor: patternId, className: 'form-label', text: 'Pattern' }), pattern),
       el('button', {
         type: 'button', className: 'button', text: 'Add the rule', disabled: ctx.lock !== null,
@@ -653,9 +675,9 @@ export function create(act) {
           }, true),
         },
       });
-      return el('tr', { className: e.missed && ctx.chosen !== '' ? 'missed' : '' },
-        el('td', { attrs: { 'data-label': 'Name' } }, name),
-        el('td', { attrs: { 'data-label': 'Field' } }, field),
+      return el('tr', { className: turnedRow(ctx, e.missed) },
+        el('td', { className: 'rule-name', attrs: { 'data-label': 'Name' } }, name),
+        el('td', { className: 'rule-field', attrs: { 'data-label': 'Field' } }, field),
         el('td', { className: 'rule-pattern', attrs: { 'data-label': 'Regular expression' } }, regex),
         el('td', { className: 'rule-value', attrs: { 'data-label': 'In this event' } }, valueCell(ctx, e.value, e.missed)),
         el('td', { className: 'rule-remove' }, remove));
@@ -711,7 +733,7 @@ export function create(act) {
     };
     return el('div', { className: 'add-row', attrs: { role: 'group', 'aria-label': 'Add an extract entry' } },
       el('div', { className: 'form-field' }, el('label', { htmlFor: ids[0], className: 'form-label', text: 'Name' }), name),
-      el('div', { className: 'form-field' }, el('label', { htmlFor: ids[1], className: 'form-label', text: 'Field' }), select),
+      el('div', { className: 'form-field rule-field' }, el('label', { htmlFor: ids[1], className: 'form-label', text: 'Field' }), select),
       el('div', { className: 'form-field wide' }, el('label', { htmlFor: ids[2], className: 'form-label', text: 'Regular expression' }), regex),
       el('button', { type: 'button', className: 'button', text: 'Add the entry', disabled: ctx.lock !== null, attrs: pressable(dk + ':add'), on: { click: add } }),
       said);
@@ -814,7 +836,7 @@ export function create(act) {
     },
     el('span', { className: 'trigger-title', text: 'Trigger ' + i }),
     el('span', { className: 'trigger-summary', text: summaryOf(t) }),
-    missed ? el('span', { className: 'pill bad' }, icon('alert-circle-outline', 14), 'turned the event away') : null);
+    missed ? el('span', { className: unexpected(ctx) ? 'pill bad' : 'pill plain' }, icon('alert-circle-outline', 14), 'turned the event away') : null);
     if (!open) {
       return el('li', { className: 'trigger' }, el('h3', { className: 'trigger-h' }, head));
     }
@@ -853,7 +875,7 @@ export function create(act) {
     if (t.from.set || t.type.text === 'botMessage') {
       parts.push(scalarField(ctx, 'sender', 'Sender ID (from.id)', t.from.id, {}));
       if (t.from.missed && ctx.chosen !== '') {
-        parts.push(el('p', { className: 'miss-mark' }, icon('alert-circle-outline', 16), 'The chosen event\'s sender is not this one: this turned the event away.'));
+        parts.push(missMark(ctx, 'p', 16, 'The chosen event\'s sender is not this one: this turned the event away.'));
       }
     }
     if (t.match.set || (offers !== null && offers.ruleFields.length > 0)) {
@@ -876,7 +898,7 @@ export function create(act) {
     if (t.limits.set || (offers !== null && offers.templateNames.length > 0)) {
       parts.push(limitsGroup(ctx, t));
     }
-    return el('li', { className: missed ? 'trigger missed' : 'trigger' }, el('h3', { className: 'trigger-h' }, head),
+    return el('li', { className: 'trigger' }, el('h3', { className: 'trigger-h' }, head),
       el('div', { id: bodyId, className: 'trigger-body' }, parts));
   }
 

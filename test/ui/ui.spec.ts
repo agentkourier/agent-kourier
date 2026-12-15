@@ -353,6 +353,102 @@ test('as expected and after a miss, the result and every expected event are in o
   ]));
 });
 
+test('every control the keyboard reaches in the form shows its whole focus ring', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  const channel = bindingForm(page, 'github-reviews').getByRole('textbox', { name: 'Channel', exact: true });
+  await channel.focus();
+  // Tab from the first field to the last control of the editor. Each control's ring, its outline and the space before it, is in the
+  // window and in every box that clips what it holds: the editor, which scrolls, and a table's scroll box.
+  const seen: string[] = [];
+  for (let i = 0; i < 200; i++) {
+    const ring = await page.evaluate(() => {
+      const node = document.activeElement as HTMLElement | null;
+      if (node === null || node.closest('.editor') === null) {
+        return null;
+      }
+      const s = getComputedStyle(node);
+      const out = s.outlineStyle === 'none' ? 0 : parseFloat(s.outlineWidth) + parseFloat(s.outlineOffset);
+      const r = node.getBoundingClientRect();
+      const box = { top: r.top - out, bottom: r.bottom + out, left: r.left - out, right: r.right + out };
+      const cut: string[] = [];
+      if (box.top < 0 || box.bottom > window.innerHeight) {
+        cut.push('the window');
+      }
+      for (let up = node.parentElement; up !== null && up !== document.body; up = up.parentElement) {
+        const u = getComputedStyle(up);
+        if (u.overflowX === 'visible' && u.overflowY === 'visible') {
+          continue;
+        }
+        const c = up.getBoundingClientRect();
+        const inner = { top: c.top + up.clientTop, left: c.left + up.clientLeft, bottom: c.top + up.clientTop + up.clientHeight, right: c.left + up.clientLeft + up.clientWidth };
+        if (box.top < inner.top - 0.5 || box.bottom > inner.bottom + 0.5 || box.left < inner.left - 0.5 || box.right > inner.right + 0.5) {
+          cut.push(up.className || up.tagName);
+        }
+      }
+      return { key: node.dataset.key ?? node.tagName, style: s.outlineStyle, cut };
+    });
+    if (ring === null) {
+      break;
+    }
+    seen.push(ring.key);
+    expect(ring.style, `the focus ring of ${ring.key}`).not.toBe('none');
+    expect(ring.cut, `what cuts the focus ring of ${ring.key}`).toEqual([]);
+    await page.keyboard.press('Tab');
+  }
+  expect(seen.some((k) => k.includes(':insert:')), 'the tab order reached the template\'s chips').toBe(true);
+});
+
+test("an add row's button is as tall as the fields beside it", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  const rows = bindingForm(page, 'github-reviews').locator('.add-row');
+  expect(await rows.count(), 'the add rows of the form').toBeGreaterThan(1);
+  for (const row of await rows.all()) {
+    const heights = await row.evaluate((node) => ({
+      label: node.querySelector('.button')!.textContent ?? '',
+      button: node.querySelector('.button')!.getBoundingClientRect().height,
+      fields: [...node.querySelectorAll('.form-input')].map((f) => f.getBoundingClientRect().height),
+    }));
+    expect(heights.fields.length, `the fields beside "${heights.label}"`).toBeGreaterThan(0);
+    for (const h of heights.fields) {
+      expect(heights.button, `"${heights.label}" beside a field ${h}px tall`).toBe(h);
+    }
+  }
+});
+
+// signal is the colour of the border of a rule that turned away an event that did not come out as expected.
+const signal = 'rgb(229, 72, 77)';
+
+test('a rule that turned the event away is red only when the event did not come out as expected', async ({ page }) => {
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  const head = page.locator('[data-key="form:binding.yaml#1|trigger|spec.chat.triggers[0]"]');
+  const excludeRow = page.locator('tr', { has: excludeOf(page) });
+  const actionRow = page.locator('tr', { has: actionOf(page) });
+  const muted = await page.locator('.form-label').first().evaluate((node) => getComputedStyle(node).color);
+  // The draft pull request is excluded, as its expectation says: trigger 0's exclude turned it away, which the form says in words
+  // and an icon, in no red.
+  await page.locator('[data-key="event:github/pull_request.draft"]').click();
+  await expect(page.getByRole('region', { name: 'Report of github/pull_request.draft' }).getByText(/^As the sample expects: excluded/)).toBeVisible();
+  await expect(head.getByText('turned the event away', { exact: true })).toHaveClass(/\bpill plain\b/);
+  const said = excludeRow.getByText('Turned it away', { exact: true });
+  await expect(said).toBeVisible();
+  await expect(said).toHaveCSS('color', muted);
+  await expect(said.locator('svg')).toBeVisible();
+  await expect(excludeOf(page)).not.toHaveCSS('border-top-color', signal);
+  // Matched only on closed, it is unmatched, against its expectation: the rule on action turned it away, in red.
+  await actionOf(page).fill('^closed$');
+  await expect(headState(page, '2 of 3 example events not as expected')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Report of github/pull_request.draft' }).getByText('Not as the sample expects:', { exact: true })).toBeVisible();
+  await expect(head.getByText('turned the event away', { exact: true })).toHaveClass(/\bpill bad\b/);
+  await expect(actionRow.getByText('Turned it away', { exact: true })).not.toHaveCSS('color', muted);
+  await expect(actionOf(page)).toHaveCSS('border-top-color', signal);
+  await expect(excludeRow.getByText('Turned it away', { exact: true })).toHaveCount(0);
+});
+
 // tryOwn tries an event of the person's own, of kind (the value of its choice), and returns the report of it.
 async function tryOwn(page: Page, kind: string, body: string, headers = '') {
   await page.getByRole('button', { name: 'Try an event of your own' }).click();

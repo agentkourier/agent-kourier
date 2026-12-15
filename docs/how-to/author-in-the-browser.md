@@ -202,7 +202,9 @@ view is sent before the form makes an edit of that file.
 
 Beside each rule the form shows the chosen event's value for the rule's field, and marks the rule that the event's
 report names as the one that turned the event away. It marks no other rule: the report does not say whether the others
-held, and the page does not run a regular expression itself.
+held, and the page does not run a regular expression itself. The mark, and the one on the trigger's heading, are red,
+with a red border on the rule, only when the event did not come out as its expectation says; for an event that did, or
+that has no expectation, they are the same words and icon in no red.
 
 Some documents have no form that edits:
 

@@ -3,10 +3,13 @@
  *
  * Light: white ground, navy text, Kubernetes blue #326CE5 for the primary. Dark: near-black ground, #E6EAF2 text, #5B8DEF for the
  * primary: #326CE5 on #0B1020 is 3.98, so it is never a text colour there. #E5484D, the one signal colour, is a border only.
- * Every pair of text and ground this sheet sets is at least 4.5:1 in both themes. The closest are the primary on the pane (4.52 light,
- * 5.86 dark), muted text on the dim ground (5.49 light, 7.51 dark), and white on the primary (4.76); the primary on the selected
- * ground (4.28 light) is a border, never text. The border of a control, --rule-strong, is at least 3:1 against what it is drawn on
- * and beside (3.12 light, 3.57 dark). assets_test.go computes these from the tokens.
+ *
+ * The work is on a tinted ground, the pane, and what a person works on is a white sheet on it: a trigger, an event, a recipe, a field,
+ * a button. The primary is text on a sheet or on the ground, never on the pane (4.25 light) or the selected ground (4.28 light): a
+ * link or a button that stands on the pane has a sheet of its own. Every pair of text and ground this sheet draws is at least 4.5:1
+ * in both themes; the closest are the primary on the hover ground (4.52 light) and white on the primary (4.76). The border of a
+ * control, --rule-strong, is at least 3:1 against what it is drawn on and beside (3.42 light, 3.37 dark). assets_test.go computes
+ * each pair from the tokens.
  *
  * Each colour is a light-dark() pair: on the system theme the browser picks by prefers-color-scheme, and the switch pins one
  * (data-theme on the root). Fonts and icons are files of the page: nothing comes from another host.
@@ -51,16 +54,18 @@
 :root {
   color-scheme: light dark;
   --ground: light-dark(#ffffff, #0b1020);
-  --pane: light-dark(#f7f9fd, #0b1020);
-  --surface: light-dark(#ffffff, #131a2b);
+  --pane: light-dark(#eef2fb, #0b1020);
+  --surface: light-dark(#ffffff, #141c30);
+  --hover: light-dark(#f7f9fe, #1a243b);
   --text: light-dark(#1e3a8a, #e6eaf2);
   --muted: light-dark(#4a5e9e, #a9b4c8);
   --primary: light-dark(#326ce5, #5b8def);
+  --primary-hover: light-dark(#1e3a8a, #7ba4f5);
   --on-primary: light-dark(#ffffff, #0b1020);
   --selected: light-dark(#eef3fd, #1a2747);
   --rule: light-dark(rgba(30, 58, 138, 0.14), rgba(230, 234, 242, 0.12));
-  --rule-strong: light-dark(rgba(30, 58, 138, 0.58), rgba(230, 234, 242, 0.42));
-  --code: light-dark(#f4f6fb, #131a2b);
+  --rule-strong: light-dark(rgba(30, 58, 138, 0.64), rgba(230, 234, 242, 0.42));
+  --code: light-dark(#f4f6fb, #0f1627);
   --ok-bg: light-dark(#e6f4ec, #12301f);
   --ok: light-dark(#13603a, #7fd6a4);
   --bad-bg: light-dark(#fdecec, #3a1518);
@@ -71,6 +76,9 @@
   --font: "Inter", -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --code-row: 20px;
+  /* A sheet's edge and shadow, and those of the sheet that is open. */
+  --lift: 0 0 0 1px light-dark(rgba(30, 58, 138, 0.09), rgba(230, 234, 242, 0.1)), 0 1px 2px light-dark(rgba(30, 58, 138, 0.07), rgba(0, 0, 0, 0.3)), 0 6px 16px -8px light-dark(rgba(30, 58, 138, 0.2), rgba(0, 0, 0, 0.5));
+  --lift-open: 0 0 0 1.5px var(--primary), 0 1px 2px light-dark(rgba(30, 58, 138, 0.08), rgba(0, 0, 0, 0.3)), 0 12px 28px -14px light-dark(rgba(30, 58, 138, 0.38), rgba(0, 0, 0, 0.7));
 }
 :root[data-theme="light"] {
   color-scheme: light;
@@ -267,11 +275,28 @@ a {
   border: 0;
   padding: 0;
 }
+/* A rule between the two facts. */
+.top-tags > .tag + .tag {
+  border-left: 1px solid var(--rule);
+  border-radius: 0;
+  padding-left: 12px;
+  margin-left: 4px;
+}
+/* The state is the loudest thing beside Save. */
 .head-state {
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+}
+.head-state .pill,
+.head-state .tag {
+  min-height: 28px;
+  padding: 0 10px;
+  border-radius: 6px;
+}
+.head-state .tag {
+  border-color: transparent;
 }
 .icon-button {
   min-height: 40px;
@@ -280,7 +305,7 @@ a {
   align-items: center;
   justify-content: center;
   border: 0;
-  border-radius: 4px;
+  border-radius: 6px;
   background: transparent;
   color: var(--text);
   cursor: pointer;
@@ -398,17 +423,17 @@ a {
 .pill.plain {
   color: var(--text);
 }
-/* A button is an outline; the filled one is the main screen's Save, and the submit of a form or of the save step. A disabled button
-   is dim, whichever it is. */
+/* A button is an outline on a sheet of its own, so that its text is on the surface wherever it stands; the filled one is the main
+   screen's Save, and the submit of a form or of the save step. A disabled button is dim, whichever it is. */
 .button {
   min-height: 36px;
   padding: 0 16px;
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  border-radius: 4px;
+  border-radius: 6px;
   border: 1px solid var(--rule-strong);
-  background: transparent;
+  background: var(--surface);
   color: var(--primary);
   font-size: 13px;
   font-weight: 600;
@@ -416,10 +441,10 @@ a {
 }
 .button.primary,
 .button.save-open {
-  min-height: 40px;
   border-color: var(--primary);
   background: var(--primary);
   color: var(--on-primary);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 1px 2px rgba(30, 58, 138, 0.25);
 }
 .button.bad {
   border-color: var(--bad);
@@ -430,6 +455,7 @@ a {
   border-color: transparent;
   background: var(--dim-bg);
   color: var(--muted);
+  box-shadow: none;
   cursor: not-allowed;
 }
 .link-button {
@@ -439,7 +465,7 @@ a {
   align-items: center;
   gap: 6px;
   border: 0;
-  border-radius: 4px;
+  border-radius: 6px;
   background: transparent;
   color: var(--primary);
   font-size: 13px;
@@ -449,40 +475,47 @@ a {
 }
 /* A link button that starts a line has its text on the line's edge: its padding hangs out to the left. */
 .shown-event > .link-button,
-.events-body > .link-button,
-.own > .link-button,
 .start-again .link-button {
   margin-left: -8px;
 }
+/* A link button on the pane is a sheet of its own. */
+.events-body > .link-button,
+.own > .link-button {
+  padding: 0 12px;
+  background: var(--surface);
+  box-shadow: var(--lift);
+}
+/* A heading over a part is in sentence case, as every other heading is. */
 .eyebrow {
-  font-size: 11.5px;
+  font-size: 13px;
   font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
   color: var(--muted);
 }
-.eyebrow.accent {
-  color: var(--primary);
-}
 
-/* The start screen. */
+/* The start screen: the recipes are sheets on the pane. */
+.content:has(.start) {
+  background: var(--pane);
+}
 .start {
   width: 100%;
   max-width: 1120px;
   margin: 0 auto;
-  padding: 28px 20px 40px;
+  padding: 32px 20px 40px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 8px;
 }
 /* Each section of the start screen is set apart from the last by more than the gap inside one. */
 .start > .eyebrow {
   margin-top: 24px;
+  font-size: 16px;
+  letter-spacing: -0.01em;
+  color: var(--text);
 }
 .start h1 {
-  font-size: 24px;
+  font-size: 28px;
   font-weight: 600;
-  letter-spacing: -0.015em;
+  letter-spacing: -0.025em;
 }
 .lead {
   color: var(--muted);
@@ -494,7 +527,8 @@ a {
   padding: 0;
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
-  gap: 12px;
+  gap: 14px;
+  margin-top: 6px;
 }
 .recipe {
   width: 100%;
@@ -504,11 +538,28 @@ a {
   align-items: stretch;
   gap: 8px;
   text-align: left;
-  padding: 14px;
+  padding: 16px;
   background: var(--surface);
-  border: 1px solid var(--rule);
-  border-radius: 6px;
+  border: 0;
+  border-radius: 10px;
+  box-shadow: var(--lift);
   cursor: pointer;
+}
+.recipe .eyebrow {
+  font-size: 12px;
+  font-weight: 400;
+}
+.recipe .object-icon {
+  width: 32px;
+  height: 32px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  background: var(--selected);
+}
+.recipe .tag {
+  border: 0;
+  padding: 0;
 }
 .recipe-head {
   display: flex;
@@ -527,7 +578,8 @@ a {
   gap: 8px;
 }
 .recipes-short .recipe {
-  padding: 8px 12px;
+  padding: 10px 14px;
+  justify-content: center;
 }
 /* The recipes without example events are a part of "From a recipe": set apart from the cards above, by less than a section. */
 .start > .recipes-short-title {
@@ -536,11 +588,17 @@ a {
 .recipe-events {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  font-size: 12.5px;
+  gap: 6px;
+  font-size: 12px;
   color: var(--muted);
 }
-.recipe-events code {
+/* An example event's name, and its summary under it. */
+.recipe-event {
+  display: block;
+}
+.recipe-event code {
+  display: block;
+  font-size: 12px;
   color: var(--text);
 }
 .object-icon {
@@ -548,17 +606,22 @@ a {
   display: inline-flex;
 }
 
-/* The objects row: one row of tab-like buttons, 40px high, that wraps, with "Add an object" at its end. */
+/* The objects row: one row of tabs, with no box, that wraps, with "Add an object" at its end; a bar under the one that is open. */
 .objects-wrap {
-  background: var(--pane);
+  background: var(--ground);
   border-bottom: 1px solid var(--rule);
 }
 .objects {
-  padding: 8px 20px;
+  min-height: 46px;
+  padding: 0 12px;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 12px;
+  gap: 4px;
+}
+/* With no object, the words start where a tab's do. */
+.objects > .muted {
+  padding: 0 12px;
 }
 .object-list {
   list-style: none;
@@ -567,7 +630,7 @@ a {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
   min-width: 0;
 }
 .object-item {
@@ -585,43 +648,66 @@ a {
 }
 .object {
   max-width: 100%;
-  min-height: 40px;
+  min-height: 46px;
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  padding: 4px 12px 4px 10px;
+  padding: 2px 12px 0;
   text-align: left;
-  border: 1px solid var(--rule);
-  border-radius: 4px;
-  background: var(--surface);
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
   cursor: pointer;
 }
-.object-add .button {
-  min-height: 40px;
+.object .object-icon {
+  color: var(--muted);
 }
-/* An event: its name, with its state beside it only when the whole name fits, else under it; then its summary. */
+.object.open {
+  border-bottom-color: var(--primary);
+}
+.object.open .object-icon {
+  color: var(--primary);
+}
+.object:not(.open) .object-name {
+  font-weight: 400;
+}
+.object:focus-visible {
+  outline-offset: -2px; /* inside the tab, which fills the row's height */
+}
+.object-ok .icon {
+  width: 15px;
+  height: 15px;
+}
+.object-add .button {
+  min-height: 32px;
+  margin-left: 8px;
+  padding: 0 12px;
+  border-color: transparent;
+  background: transparent;
+}
+/* An event: its name, with its state beside it only when the whole name fits, else under it; then its summary. Each is a sheet, the
+   one shown lifted, with its report as a part of the same sheet. */
+.event-item {
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: var(--lift);
+}
+.event-item.shown-item {
+  box-shadow: var(--lift-open);
+}
 .event {
   width: 100%;
   min-height: 44px;
   display: flex;
   flex-direction: column;
   gap: 4px;
-  padding: 8px 10px;
+  padding: 10px 14px;
   text-align: left;
-  border: 1px solid var(--rule);
-  border-radius: 4px;
-  background: var(--surface);
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
   cursor: pointer;
-}
-.object.open,
-.event.open {
-  border-color: var(--primary);
-  background: var(--selected);
-}
-.object:hover,
-.event:hover,
-.recipe:hover {
-  border-color: var(--primary);
 }
 .object-kind,
 .object-sub,
@@ -684,9 +770,9 @@ a {
   flex-direction: column;
   gap: 6px;
   background: var(--surface);
-  border: 1px solid var(--rule);
-  border-radius: 6px;
-  padding: 12px;
+  border-radius: 10px;
+  box-shadow: var(--lift);
+  padding: 14px;
 }
 .add-fields {
   display: flex;
@@ -702,18 +788,6 @@ a {
   font-size: 12px;
   color: var(--muted);
 }
-.add-form select,
-.add-form input {
-  width: 100%;
-  min-height: 40px;
-  border: 1px solid var(--rule-strong);
-  border-radius: 4px;
-  padding: 8px 10px;
-  background: var(--surface);
-}
-.add-form input {
-  font-family: var(--mono);
-}
 .add-actions {
   display: flex;
   flex-wrap: wrap;
@@ -721,11 +795,12 @@ a {
   margin-top: 4px;
 }
 
-/* The editor and the events pane: side by side, stacked under 900px. */
+/* The editor and the events pane: side by side, stacked under 900px, on one tinted ground. */
 .work {
   flex: 1 1 auto;
   display: grid;
   grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  background: var(--pane);
 }
 @media (max-width: 899.98px) {
   .work {
@@ -775,6 +850,7 @@ a {
     height: calc(100vh - var(--top));
     height: calc(100dvh - var(--top));
     overflow-y: auto;
+    scroll-padding-block: 8px; /* a control the keyboard reaches comes to rest with its focus ring (2px, 2px out) in the box */
   }
 }
 .yaml-wrap {
@@ -802,9 +878,9 @@ a {
 }
 .editor-head h1 {
   min-width: 0;
-  font-size: 20px;
+  font-size: 22px;
   font-weight: 600;
-  letter-spacing: -0.015em;
+  letter-spacing: -0.02em;
   overflow-wrap: break-word;
 }
 .file-name {
@@ -817,11 +893,23 @@ a {
 .editor-line {
   flex: 1 0 100%;
   min-width: 0;
-  min-height: 24px;
+  min-height: 20px;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 12px;
+}
+/* The mark that the file is changed: a dot before its word. */
+.editor-line .tag {
+  border: 0;
+  padding: 0;
+}
+.editor-line .tag::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--primary);
 }
 .editor-where {
   min-width: 0;
@@ -851,7 +939,14 @@ a {
   padding: 0;
   display: flex;
   flex-direction: column;
+}
+.problem-list,
+.plain-list,
+.notes {
   gap: 6px;
+}
+.event-list {
+  gap: 8px;
 }
 .problem > span {
   min-width: 0;
@@ -871,8 +966,7 @@ a {
   padding: 8px 10px;
   text-align: left;
   border: 1px solid var(--rule);
-  border-left: 4px solid var(--signal);
-  border-radius: 4px;
+  border-radius: 6px;
   background: var(--bad-bg);
   color: var(--bad);
   font-size: 13px;
@@ -910,8 +1004,8 @@ button.problem {
 }
 .summary {
   background: var(--surface);
-  border: 1px solid var(--rule);
-  border-radius: 6px;
+  border-radius: 10px;
+  box-shadow: var(--lift);
   padding: 12px 14px;
 }
 /* The agent check of an open AgentBackend: what it calls and reads, its button, and the report. */
@@ -920,8 +1014,8 @@ button.problem {
   flex-direction: column;
   gap: 10px;
   background: var(--surface);
-  border: 1px solid var(--rule);
-  border-radius: 6px;
+  border-radius: 10px;
+  box-shadow: var(--lift);
   padding: 12px 14px;
   font-size: 13px;
 }
@@ -932,7 +1026,8 @@ button.problem {
   cursor: progress;
   opacity: 0.7;
 }
-.agent-status:empty {
+.agent-status:empty,
+.agent-check .report:empty {
   display: none;
 }
 /* A result of the agent check that is of an earlier version of the files. */
@@ -947,7 +1042,7 @@ button.problem {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   border: 1px solid var(--rule-strong);
-  border-radius: 6px;
+  border-radius: 10px;
   background: var(--surface);
   overflow: hidden;
   line-height: var(--code-row);
@@ -1039,23 +1134,21 @@ button.problem {
 .events-wrap {
   container: events / inline-size;
   min-width: 0;
-  background: var(--pane);
-  border-left: 1px solid var(--rule);
-}
-@media (max-width: 899.98px) {
-  .events-wrap {
-    border-left: 0;
-    border-top: 1px solid var(--rule);
-  }
 }
 .events,
 .events-body {
   display: flex;
   flex-direction: column;
-  gap: 12px;
 }
 .events {
+  gap: 10px;
   padding: 16px clamp(12px, 4cqi, 20px);
+}
+.events-body {
+  gap: 12px;
+}
+.events-body > .muted {
+  font-size: 13px;
 }
 .pane-title {
   display: flex;
@@ -1067,22 +1160,25 @@ button.problem {
 .pane-title .icon {
   color: var(--primary);
 }
+/* A note of the events pane, on what the preview does not cover, is drawn as the form's notes, with a sheet's radius on the pane. */
 .note {
   display: flex;
   gap: 8px;
-  border-left: 4px solid var(--primary);
-  background: var(--selected);
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  background: var(--surface);
   padding: 10px 12px;
   font-size: 13px;
 }
-/* No verdict: the problem itself is said at the editor; here, on the dim ground, that no event runs and the way to it. */
+/* No verdict: the problem itself is said at the editor; here, on a sheet, that no event runs and the way to it. */
 .no-verdict {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  border-left: 4px solid var(--signal);
-  background: var(--dim-bg);
-  padding: 12px;
+  background: var(--surface);
+  border-radius: 10px;
+  box-shadow: var(--lift);
+  padding: 12px 14px;
   font-size: 13px;
 }
 .no-verdict-head {
@@ -1102,39 +1198,20 @@ button.problem {
   flex-direction: column;
   gap: 6px;
   background: var(--surface);
-  border: 1px solid var(--rule);
-  border-radius: 6px;
-  padding: 12px;
+  border-radius: 10px;
+  box-shadow: var(--lift);
+  padding: 14px;
 }
 .own-form label {
   font-size: 12px;
   color: var(--muted);
 }
-.own-form select,
-.code-input {
-  width: 100%;
-  min-height: 40px;
-  border: 1px solid var(--rule-strong);
-  border-radius: 4px;
-  padding: 8px 10px;
-  background: var(--surface);
-}
-.code-input {
-  resize: vertical;
-}
-/* The report of an event, drawn under its entry and joined to it. */
+/* The report of an event, drawn under its entry, on the same sheet. */
 .shown {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 12px;
-  background: var(--surface);
-  border: 1px solid var(--primary);
-  border-top: 0;
-  border-radius: 0 0 4px 4px;
-}
-.shown-item > .event {
-  border-radius: 4px 4px 0 0;
+  padding: 0 14px 12px;
 }
 .block {
   margin: 0;
@@ -1142,8 +1219,8 @@ button.problem {
   overflow: auto;
   padding: 10px;
   background: var(--code);
-  border: 1px solid var(--rule);
-  border-radius: 4px;
+  border: 0;
+  border-radius: 6px;
   font-size: 12px;
   line-height: 1.55;
   white-space: pre-wrap;
@@ -1165,12 +1242,16 @@ button.problem {
 .report {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
   font-size: 13px;
 }
 .fold-h {
   font-size: inherit;
   font-weight: inherit;
+}
+.shown-event > .link-button,
+.fold {
+  min-height: 28px;
 }
 .fold {
   margin-left: -8px;
@@ -1202,27 +1283,33 @@ button.problem {
 .part {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
 }
 .part h3 {
   font-size: 13px;
   font-weight: 600;
 }
+/* The cause: a miss, or what took the event, is a line of words and an icon; the expectation's result is a box. */
 .miss,
 .take,
 .expect {
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  padding: 6px 10px;
-  border-radius: 4px;
   font-size: 13px;
 }
+.miss,
+.expect {
+  border-radius: 6px;
+}
+.expect {
+  padding: 8px 12px;
+}
 .miss {
+  padding: 6px 10px;
   background: var(--code);
 }
 .take {
-  background: var(--ok-bg);
   color: var(--ok);
 }
 .expect.ok-text {
@@ -1240,11 +1327,11 @@ button.problem {
 .fields {
   width: 100%;
   border-collapse: collapse;
-  font-size: 12.5px;
+  font-size: 12px;
 }
 .fields th {
   text-align: left;
-  font-weight: 600;
+  font-weight: 400;
   color: var(--muted);
   border-bottom: 1px solid var(--rule);
   padding: 4px 6px;
@@ -1253,6 +1340,11 @@ button.problem {
   vertical-align: top;
   padding: 4px 6px;
   border-bottom: 1px solid var(--rule);
+}
+/* The first column starts on the report's edge. */
+.fields th:first-child,
+.fields td:first-child {
+  padding-left: 0;
 }
 /* Field and Kind are as wide as their words; Read from wraps after a "/"; Value takes the rest, and breaks inside a word only for a
    word longer than 10ch. */
@@ -1309,26 +1401,56 @@ button.problem {
   color: var(--muted);
 }
 
+/* Hover and press: the sheet answers the hand. */
+.recipe:hover,
+.event-item:not(.shown-item):hover {
+  box-shadow: 0 0 0 1.5px var(--primary), 0 10px 24px -12px light-dark(rgba(30, 58, 138, 0.35), rgba(0, 0, 0, 0.7));
+}
+.object:hover,
+.button:not(:disabled):hover,
+.link-button:not(:disabled):hover {
+  background: var(--hover);
+}
+.button.primary:not(:disabled):hover,
+.button.save-open:not(:disabled):hover {
+  border-color: var(--primary-hover);
+  background: var(--primary-hover);
+}
 @media (prefers-reduced-motion: no-preference) {
-  .object,
-  .event,
   .recipe,
+  .event-item,
+  .object,
+  .button,
+  .link-button,
+  .form-input,
+  .switch-button,
   .problem {
-    transition: border-color 120ms ease-out;
+    transition: background-color 120ms ease-out, border-color 120ms ease-out, box-shadow 160ms ease-out, transform 80ms ease-out;
+  }
+  .recipe:hover {
+    transform: translateY(-1px);
+  }
+  .recipe:active,
+  .button:not(:disabled):active {
+    transform: translateY(1px);
   }
 }
 
-/* The save: its control in the header, and the panel that takes the content's place while it is open. An added line and a removed
-   one differ by their first character (+ or -) and their left border (solid or dashed), as well as by their colour. */
+/* The save: its control in the header, and the panel that takes the content's place while it is open, on the pane, each file a sheet.
+   An added line and a removed one differ by their first character (+ or -) and their left border (solid or dashed), as well as by
+   their colour. */
 .save-panel {
-  margin: 16px 20px;
+  flex: 1 0 auto;
+  padding: 16px 20px 0;
   display: flex;
   flex-direction: column;
   gap: 12px;
   min-width: 0;
+  background: var(--pane);
 }
 .save-panel h1 {
-  font-size: 20px;
+  font-size: 22px;
+  letter-spacing: -0.02em;
   font-weight: 600;
 }
 .save-panel > .muted {
@@ -1348,16 +1470,36 @@ button.problem {
 .save-file {
   display: flex;
   flex-direction: column;
-  gap: 6px;
   min-width: 0;
+  background: var(--surface);
+  border-radius: 10px;
+  box-shadow: var(--lift);
 }
 .save-file-name {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+  padding: 10px 14px;
   font-size: 14px;
   font-weight: 600;
+}
+.save-file .tag {
+  border: 0;
+  padding: 0;
+  font-weight: 400;
+}
+/* What a file says besides its diff: that it changed on disk, that it is too large to compare, or that more lines are not shown. */
+.save-file > p {
+  padding: 8px 14px;
+}
+/* The diff is the sheet's lower part, its corners the sheet's when nothing follows it. */
+.save-file .diff {
+  border-top: 1px solid var(--rule);
+  border-radius: 0;
+}
+.save-file .diff:last-child {
+  border-radius: 0 0 10px 10px;
 }
 .diff {
   padding: 6px 0;
@@ -1390,7 +1532,7 @@ button.problem {
   flex-direction: column;
   gap: 6px;
   padding: 10px 12px;
-  border-left: 4px solid var(--signal);
+  border-radius: 10px;
   background: var(--bad-bg);
   color: var(--bad);
   font-size: 13px;
@@ -1420,24 +1562,30 @@ button.problem {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  padding: 12px 0;
+  margin: 0 -20px;
+  padding: 12px 20px;
   border-top: 1px solid var(--rule);
-  background: var(--ground);
+  background: var(--pane);
 }
 html:has(.save-panel:not([hidden])) {
   scroll-padding-bottom: calc(40px + 2 * 12px + 1px + 8px);
 }
 @media (max-width: 479.98px) {
   .save-panel {
-    margin: 12px;
+    padding: 12px 12px 0;
+  }
+  .save-actions {
+    margin: 0 -12px;
+    padding: 12px;
   }
 }
 
 /*
  * The Binding form (js/form.js), where the summary is: the switch between it and the YAML view, the Binding's references, and each
- * trigger as a disclosure with its rules, extract entries, template and limits. Colours are the sheet's pairs: links and buttons in
- * the primary sit on the surface or the ground, never on the selected or the bad ground; a miss is a mark of text and an icon on the
- * bad ground, with a signal border, never a colour alone. In a narrow form each row of a table is a block of labelled lines.
+ * trigger as a sheet with its rules, extract entries, template and limits. Colours are the sheet's pairs: links and buttons in the
+ * primary sit on the surface or the ground, never on the pane, the selected or the bad ground. Where the event shown was turned away
+ * the form says so in words with an icon; they are red, and the rule's control has a signal border, only when the event did not come
+ * out as its expectation says. In a narrow form each row of a table is a block of labelled lines.
  */
 .bform {
   container: bform / inline-size;
@@ -1456,30 +1604,32 @@ html:has(.save-panel:not([hidden])) {
   white-space: nowrap;
   border: 0;
 }
+/* The switch between the form and the YAML view: two segments on a dim track, the chosen one a sheet. */
 .view-switch {
   display: inline-flex;
   align-self: flex-start;
+  gap: 2px;
+  padding: 3px;
   border: 1px solid var(--rule-strong);
-  border-radius: 6px;
-  overflow: hidden;
+  border-radius: 8px;
+  background: var(--dim-bg);
 }
 .switch-button {
-  min-height: 40px;
-  padding: 0 14px;
+  min-height: 30px;
+  padding: 0 12px;
   display: inline-flex;
   align-items: center;
   gap: 6px;
   border: 0;
-  border-bottom: 3px solid transparent;
-  background: var(--surface);
+  border-radius: 5px;
+  background: transparent;
   color: var(--muted);
+  font-size: 13px;
   cursor: pointer;
 }
-.switch-button + .switch-button {
-  border-left: 1px solid var(--rule-strong);
-}
 .switch-button[aria-pressed="true"] {
-  border-bottom-color: var(--primary);
+  background: var(--surface);
+  box-shadow: var(--lift);
   color: var(--text);
   font-weight: 600;
 }
@@ -1493,8 +1643,7 @@ html:has(.save-panel:not([hidden])) {
   gap: 8px;
   padding: 10px 12px;
   border: 1px solid var(--rule);
-  border-left: 4px solid var(--primary);
-  border-radius: 4px;
+  border-radius: 6px;
   background: var(--surface);
   font-size: 13px;
 }
@@ -1509,13 +1658,12 @@ html:has(.save-panel:not([hidden])) {
   margin: 0 0 8px;
   padding: 10px 12px;
   border: 1px solid var(--rule);
-  border-left: 4px solid var(--primary);
-  border-radius: 4px;
+  border-radius: 6px;
   background: var(--surface);
   font-size: 13px;
 }
 .form-note.bad {
-  border-left-color: var(--signal);
+  border-color: var(--signal);
   color: var(--bad);
 }
 .form-note-body {
@@ -1547,20 +1695,57 @@ html:has(.save-panel:not([hidden])) {
   font-size: 12px;
   color: var(--muted);
 }
-.form-input {
+/* Every field of the page, in the Binding form, the add form and the form of an event of your own, has one size and one border; a
+   text area keeps more padding. */
+.form-input,
+.add-form select,
+.add-form input,
+.own-form select,
+.code-input {
   width: 100%;
-  min-height: 40px;
-  padding: 6px 10px;
+  min-height: 36px;
+  padding: 4px 10px;
   border: 1px solid var(--rule-strong);
-  border-radius: 4px;
+  border-radius: 6px;
   background: var(--surface);
-  font-family: var(--mono);
   font-size: 13px;
 }
+.form-input,
+.add-form input {
+  font-family: var(--mono);
+}
+.code-input {
+  padding: 8px 10px;
+  resize: vertical;
+}
+/* A select's chevron is the sheet's, in the muted colour, the same in every browser. */
+select.form-input,
+.add-form select,
+.own-form select {
+  appearance: none;
+  padding-right: 24px;
+  background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+  background-position: right 13px center, right 8px center;
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
+  text-overflow: ellipsis;
+}
+.form-input:hover:not(:disabled),
+.form-input:focus-visible {
+  border-color: var(--primary);
+}
+.form-input:focus-visible,
+.add-form select:focus-visible,
+.add-form input:focus-visible,
+.own-form select:focus-visible,
+.code-input:focus-visible {
+  outline-offset: 0;
+}
+/* Only the colour of the ground: a disabled select keeps the sheet's chevron. */
 .form-input:disabled,
 .chip:disabled,
 .bform .link-button:disabled {
-  background: var(--code);
+  background-color: var(--code);
   color: var(--muted);
   cursor: not-allowed;
 }
@@ -1598,9 +1783,10 @@ html:has(.save-panel:not([hidden])) {
 }
 /*
  * The columns of a table of rules are set by its header, never by what the cells hold, so that none moves when a mark of a miss comes
- * or goes. Field and Remove have fixed widths; the event's value, and an extract table's Name and Field, are shares of the table's
- * width; the pattern or the regular expression takes the rest, and so keeps room in a form just wide enough for the table (at least
- * 200px from 36rem up). The event's value is on the line of the pattern it is held against.
+ * or goes. Field, Remove and an extract table's Name have fixed widths; the event's value, and an extract table's Field, are shares
+ * of the table's width; the pattern or the regular expression takes the rest, and so keeps room in a form just wide enough for the
+ * table (at least 200px from 36rem up). The event's value is on the line of the pattern it is held against; in a row where the event
+ * was turned away it is higher, so that the mark under it keeps to the row's height.
  */
 .rules {
   width: 100%;
@@ -1611,10 +1797,9 @@ html:has(.save-panel:not([hidden])) {
 .rules th {
   text-align: left;
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 400;
   color: var(--muted);
-  border-bottom: 1px solid var(--rule);
-  padding: 4px 6px;
+  padding: 2px 0;
 }
 .rules th:first-child:nth-last-child(4) {
   width: 9rem;
@@ -1623,7 +1808,7 @@ html:has(.save-panel:not([hidden])) {
   width: 20%;
 }
 .rules th:first-child:nth-last-child(5) {
-  width: 12%;
+  width: 6.25rem;
 }
 .rules th:nth-child(2):nth-last-child(4) {
   width: 15%;
@@ -1636,13 +1821,10 @@ html:has(.save-panel:not([hidden])) {
 }
 .rules td {
   vertical-align: top;
-  padding: 6px;
-}
-.rules .rule-value {
-  padding-top: 16px;
+  padding: 3px 0;
 }
 .rules .rule-remove .link-button {
-  min-height: 40px;
+  min-height: 36px;
   color: var(--muted);
   font-weight: 400;
 }
@@ -1650,28 +1832,32 @@ html:has(.save-panel:not([hidden])) {
 .rules .rule-remove .link-button:focus-visible {
   color: var(--primary);
 }
-.rules tr.missed td:first-child {
-  box-shadow: inset 4px 0 0 var(--signal);
+/* The table's scroll box reaches into the trigger's padding, so that it clips no focus ring: a control's (2px out) at the table's
+   edge, or a Remove's (4px out), whose padding hangs 8px out in a narrow form. */
+.bform .table-wrap {
+  margin: -2px -12px;
+  padding: 2px 12px;
 }
+.rules tr.unexpected .form-input {
+  border-color: var(--signal);
+}
+/* Where the event shown was turned away: words with an icon, muted, or red (bad-text) when the event did not come out as expected. */
 .miss-mark {
   display: inline-flex;
   align-items: center;
   gap: 4px;
   margin-top: 4px;
-  padding: 2px 8px;
-  border-radius: 4px;
-  background: var(--bad-bg);
-  color: var(--bad);
+  color: var(--muted);
   font-size: 12px;
   font-weight: 600;
 }
-/* Under the event's value, the mark of a miss has a line of its own at every width. It is short enough to be one line in the
-   column of the event's value, a fifth of the table, from a window 1200px wide; in a narrower form it wraps rather than run into
-   the next column. The columns are the header's, so it moves none. */
+/* Under the event's value, the mark has a line of its own at every width. It is short enough to be one line in the column of the
+   event's value, a fifth of the table, from a window 1200px wide; in a narrower form it wraps rather than run into the next column.
+   The columns are the header's, so it moves none. */
 .rule-value .miss-mark {
   display: flex;
   width: fit-content;
-  padding: 2px 4px;
+  margin-top: 2px;
 }
 /* A row that adds an entry is one line, its pattern the widest field, and wraps in a narrow form. */
 .add-row {
@@ -1679,13 +1865,72 @@ html:has(.save-panel:not([hidden])) {
   flex-wrap: wrap;
   align-items: flex-end;
   gap: 8px 12px;
-  padding-top: 4px;
 }
 .add-row .form-field {
   flex: 1 1 8rem;
 }
 .add-row .form-field.wide {
   flex: 4 1 14rem;
+}
+/*
+ * In a form wide enough for the table, a rule is one control: its field joined to its pattern, the field on the code ground, the
+ * event's value set off after them. The row that adds a rule is drawn the same, under the table's header, which labels it: its own
+ * labels are read out and not shown, and its button is as tall as its fields.
+ */
+@container bform (width > 36rem) {
+  .rule-field .form-input {
+    border-radius: 6px 0 0 6px;
+    border-right: 0;
+    background-color: var(--code);
+  }
+  .rule-field:has(.form-input) + .rule-pattern .form-input,
+  .rule-field + .wide .form-input {
+    border-radius: 0 6px 6px 0;
+  }
+  .rules .form-input:focus-visible,
+  .add-row .form-input:focus-visible {
+    position: relative;
+    z-index: 1;
+  }
+  .rules th:nth-last-child(2) {
+    padding-left: 12px;
+  }
+  /* An extract entry's name is a control of its own, set off from the field and the expression it names. */
+  .rules .rule-name {
+    padding-right: 12px;
+  }
+  .rules .rule-value {
+    padding: 11px 0 0 12px;
+  }
+  .rules .turned .rule-value {
+    padding-top: 1px;
+  }
+  .rules .rule-remove {
+    text-align: right;
+  }
+  .table-wrap + .add-row {
+    align-items: stretch;
+  }
+  .table-wrap + .add-row .form-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .add-row .rule-field {
+    flex: 0 0 9rem;
+  }
+  /* An extract entry's add row lines up with its table: the name's column (less the gap after it), then the field's. */
+  .add-row .form-field:has(+ .rule-field) {
+    flex: 0 0 calc(6.25rem - 12px);
+  }
+  .add-row .form-field + .rule-field {
+    flex-basis: 15%;
+  }
+  .add-row .rule-field + .wide {
+    margin-left: -12px;
+  }
 }
 .trigger-list {
   list-style: none;
@@ -1695,15 +1940,11 @@ html:has(.save-panel:not([hidden])) {
   flex-direction: column;
   gap: 10px;
 }
+/* A trigger is a sheet. */
 .trigger {
-  border: 1px solid var(--rule);
-  border-radius: 6px;
+  border-radius: 10px;
   background: var(--surface);
-}
-/* A trigger that missed has a bar on its left edge, drawn inside its border so that nothing in it moves. */
-.trigger.missed {
-  border-left-color: var(--signal);
-  box-shadow: inset 3px 0 0 var(--signal);
+  box-shadow: var(--lift);
 }
 .trigger-h {
   margin: 0;
@@ -1712,14 +1953,14 @@ html:has(.save-panel:not([hidden])) {
 }
 .trigger-head {
   width: 100%;
-  min-height: 44px;
+  min-height: 46px;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 10px;
-  padding: 8px 12px;
+  padding: 8px 16px;
   border: 0;
-  border-radius: 6px;
+  border-radius: 10px;
   background: transparent;
   color: var(--text);
   text-align: left;
@@ -1740,52 +1981,65 @@ html:has(.save-panel:not([hidden])) {
   transform: rotate(45deg);
 }
 .trigger-title {
+  font-size: 14px;
   font-weight: 600;
 }
 .trigger-summary {
   flex: 1 1 12rem;
   min-width: 0;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--muted);
   overflow-wrap: break-word;
 }
 .trigger-body {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  padding: 4px 12px 14px;
+  gap: 12px;
+  padding: 12px 16px 16px;
   border-top: 1px solid var(--rule);
 }
+/* Removing a trigger is quiet: it is there when wanted, and does not call for the eye. */
 .remove-trigger {
   align-self: flex-end;
+  color: var(--muted);
+  font-weight: 400;
 }
 .insert {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  font-size: 12.5px;
+  font-size: 13px;
 }
 .chip {
   min-height: 32px;
   padding: 2px 8px;
   border: 1px solid var(--rule-strong);
-  border-radius: 4px;
+  border-radius: 6px;
   background: var(--code);
   color: var(--text);
   cursor: pointer;
 }
+/* A miss the report names is a line of a list, with a rule over it, that leads to its place in the form. */
 .miss-button {
   width: 100%;
   flex-wrap: wrap;
-  border: 1px solid var(--rule);
-  background: var(--surface);
+  padding: 8px 2px;
+  border: 0;
+  border-top: 1px solid var(--rule);
+  border-radius: 0;
+  background: transparent;
   color: inherit;
   text-align: left;
   cursor: pointer;
 }
 .miss-button:hover {
-  border-color: var(--primary);
+  background: var(--hover);
+}
+/* The miss's words keep to the line of its icon, and Show in the form goes under them when the pane is too narrow for both. */
+.miss > span:not(.miss-go) {
+  flex: 1 1 12rem;
+  min-width: 0;
 }
 .miss-go {
   margin-left: auto;
@@ -1806,27 +2060,11 @@ html:has(.save-panel:not([hidden])) {
     padding: 6px 0;
     border-bottom: 1px solid var(--rule);
   }
-  .rules td,
-  .rules .rule-value {
+  .rules td {
     padding: 2px 0;
   }
   .rules caption {
     display: block;
-  }
-  /* The table's scroll box reaches into the trigger's padding, so that it clips neither the bar of a rule that missed, in its 6px
-     gutter, nor a focus ring (4px out), around a Remove whose padding hangs 8px out included. */
-  .table-wrap {
-    margin-inline: -12px;
-    padding-inline: 12px;
-  }
-  .rules tr.missed td:first-child {
-    box-shadow: none;
-  }
-  /* The bar of a rule that missed is in the gutter left of the row, so that the row's fields stay where they were. */
-  .rules tr.missed {
-    margin-left: -6px;
-    padding-left: 6px;
-    box-shadow: inset 3px 0 0 var(--signal);
   }
   /* Remove starts its line here: its text is on the line's edge. */
   .rules .rule-remove .link-button {
@@ -1837,6 +2075,50 @@ html:has(.save-panel:not([hidden])) {
     display: block;
     font-size: 12px;
     color: var(--muted);
+  }
+}
+
+/*
+ * Forced colours take away shadows and background images, and draw every border in one colour: a sheet's edge, drawn by its
+ * shadow, is a border, the event shown has an outline, a select draws its own chevron, only the open tab has a bar, and only an added
+ * or a removed line of a diff its left border.
+ */
+@media (forced-colors: active) {
+  .trigger,
+  .event-item,
+  .recipe,
+  .summary,
+  .agent-check,
+  .add-form,
+  .own-form,
+  .no-verdict,
+  .save-file,
+  .events-body > .link-button,
+  .own > .link-button,
+  .switch-button[aria-pressed="true"] {
+    border: 1px solid CanvasText;
+  }
+  .event-item.shown-item {
+    outline: 2px solid Highlight;
+  }
+  .object {
+    border-bottom-color: Canvas;
+  }
+  .object.open {
+    border-bottom-color: Highlight;
+  }
+  .diff-line {
+    border-left-color: Canvas;
+  }
+  .diff-add,
+  .diff-del {
+    border-left-color: CanvasText;
+  }
+  select.form-input,
+  .add-form select,
+  .own-form select {
+    appearance: auto;
+    background-image: none;
   }
 }
 

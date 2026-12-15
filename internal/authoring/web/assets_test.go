@@ -817,7 +817,7 @@ type colour struct{ r, g, b, a float64 }
 var sheetColour = regexp.MustCompile(`#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})\b|rgba\(\s*([0-9]+),\s*([0-9]+),\s*([0-9]+),\s*([0-9.]+)\s*\)`)
 
 // colourTokens are the colour tokens of the style sheet's :root rule, by name without the leading "--": each a light-dark() pair, light
-// first.
+// first, or one colour, which is both.
 func colourTokens(t *testing.T, css string) map[string][2]colour {
 	t.Helper()
 	root := regexp.MustCompile(`(?s)\n:root \{\n(.*?)\n\}`).FindStringSubmatch(css)
@@ -832,8 +832,11 @@ func colourTokens(t *testing.T, css string) map[string][2]colour {
 		return float64(n)
 	}
 	out := map[string][2]colour{}
-	for _, m := range regexp.MustCompile(`(?m)^\s*--([a-z-]+):\s*light-dark\((.*)\);$`).FindAllStringSubmatch(root[1], -1) {
+	for _, m := range regexp.MustCompile(`(?m)^\s*--([a-z-]+):\s*(light-dark\((.*)\)|#[0-9a-f]{6});$`).FindAllStringSubmatch(root[1], -1) {
 		found := sheetColour.FindAllStringSubmatch(m[2], -1)
+		if len(found) == 1 && m[3] == "" {
+			found = append(found, found[0])
+		}
 		if len(found) != 2 {
 			t.Fatalf("app.css: --%s is not a pair of colours the test reads: %q", m[1], m[2])
 		}
@@ -879,8 +882,11 @@ func contrast(x, y colour) float64 {
 	return (hi + 0.05) / (lo + 0.05)
 }
 
-// A control's border is 3:1 against the fill it is drawn over and the ground around it, and the text of each kind of button is 4.5:1
-// on its ground, in both themes, computed from the style sheet's tokens: a token changed later fails here, not only in a browser.
+// Every pair of colours the page draws is checked in both themes, from the style sheet's tokens, so that a token changed later fails
+// here and not only in a browser: text is 4.5:1 on each ground it is drawn on, and a control's border 3:1 against the fill it is drawn
+// over and the ground around it. The pairs are those a browser reads from the page in each of its states, in both themes, and those
+// a hover draws. The work's ground is the tinted pane, and what a person works on is a white sheet on it: the primary is text on a
+// sheet, on the ground or on the hover ground, never on the pane, which it is 4.25:1 on in the light theme.
 func TestStyleContrast(t *testing.T) {
 	tokens := colourTokens(t, string(embedded(t)["app.css"]))
 	for i, theme := range []string{"light", "dark"} {
@@ -891,29 +897,42 @@ func TestStyleContrast(t *testing.T) {
 			}
 			return pair[i]
 		}
-		// --rule-strong is the border of a field, a select, a chip, the view switch, the YAML view and a button that is not filled. A
-		// border is drawn over the control's own fill: a field's is the surface, a chip's the code ground, a button's none.
-		for _, b := range []struct{ fill, around string }{
-			{"surface", "ground"}, {"surface", "pane"}, {"surface", "surface"}, {"code", "surface"}, {"ground", "ground"}, {"pane", "pane"},
+		for _, p := range []struct {
+			text    string
+			grounds []string
+			what    string
+		}{
+			// The save step and the notes are on the pane and the surface: its title, the files' names and the notes are text there,
+			// a file's tag and its more lines muted, a file changed on disk bad, and its diff on the code ground.
+			{"text", []string{"ground", "pane", "surface", "code", "hover", "dim-bg"}, "text"},
+			{"muted", []string{"ground", "pane", "surface", "code", "hover", "dim-bg"}, "a label, a note, a fact of the header, a rule's Remove"},
+			// No link or outline button's words are on the pane: the save step's Cancel, on its bar on the pane, has a surface fill.
+			{"primary", []string{"ground", "surface", "hover"}, "a link or an outline button, and one hovered"},
+			{"on-primary", []string{"primary", "primary-hover"}, "the filled button, and it hovered"},
+			{"ok", []string{"ok-bg", "surface"}, "a result as expected, and what took the event"},
+			{"bad", []string{"bad-bg", "surface", "pane", "ground", "hover"}, "a result not as expected, a problem, no verdict and its button hovered, a file changed on disk, a turn-away not as expected"},
 		} {
-			border := over(token("rule-strong"), token(b.fill))
-			for _, next := range slices.Compact([]string{b.fill, b.around}) {
-				if c := contrast(border, token(next)); c < 3 {
-					t.Errorf("%s: --rule-strong over --%s is %.2f:1 against --%s, want 3:1", theme, b.fill, c, next)
+			for _, g := range p.grounds {
+				if c := contrast(token(p.text), token(g)); c < 4.5 {
+					t.Errorf("%s: %s, --%s on --%s, is %.2f:1, want 4.5:1", theme, p.what, p.text, g, c)
 				}
 			}
 		}
-		for _, p := range []struct{ text, ground, what string }{
-			{"on-primary", "primary", "the filled button"},
-			{"primary", "ground", "a button on the ground"},
-			{"primary", "pane", "a button on a pane"},
-			{"primary", "surface", "a button on the surface"},
-			{"muted", "dim-bg", "a disabled button"},
-			{"muted", "surface", "a rule's Remove"},
-			{"muted", "ground", "the header's standing facts"},
+		for _, b := range []struct{ border, fill, around, what string }{
+			{"rule-strong", "surface", "ground", "a field or an outline button on the ground"},
+			{"rule-strong", "surface", "pane", "an outline button on the pane, as the save step's Cancel"},
+			{"rule-strong", "surface", "surface", "a field on a sheet, in the Binding form, the add form or the form of an event of your own"},
+			{"rule-strong", "code", "surface", "a rule's field, joined to its pattern, and a chip"},
+			{"rule-strong", "dim-bg", "pane", "the view switch"},
+			{"signal", "surface", "surface", "the pattern of a rule that turned away an event not as expected"},
+			{"signal", "code", "surface", "the field of that rule"},
+			{"primary", "surface", "surface", "a field hovered or focused"},
 		} {
-			if c := contrast(token(p.text), token(p.ground)); c < 4.5 {
-				t.Errorf("%s: %s, --%s on --%s, is %.2f:1, want 4.5:1", theme, p.what, p.text, p.ground, c)
+			border := over(token(b.border), token(b.fill))
+			for _, next := range slices.Compact([]string{b.fill, b.around}) {
+				if c := contrast(border, token(next)); c < 3 {
+					t.Errorf("%s: %s, --%s over --%s, is %.2f:1 against --%s, want 3:1", theme, b.what, b.border, b.fill, c, next)
+				}
 			}
 		}
 	}
