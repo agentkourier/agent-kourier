@@ -466,7 +466,10 @@ func (o tryOptions) engineFail(err error, stdout, stderr io.Writer) int {
 }
 
 // problemText is a problem of the engine as the text says it: where it is, in the words of the command line, and what is wrong.
+// The file, path and message are printed as cleanText gives them: a message can quote a file name (the loader's "duplicate of
+// <file>#<n>") and a path can quote a key, both whatever the directory holds.
 func (o tryOptions) problemText(p tryout.Problem, binding string) string {
+	p.Message = cleanText(p.Message)
 	var where string
 	if p.File != "" {
 		where = cleanText(p.File)
@@ -476,7 +479,7 @@ func (o tryOptions) problemText(p tryout.Problem, binding string) string {
 		where += ": "
 	}
 	if p.Path != "" {
-		where += p.Path + ": "
+		where += cleanText(p.Path) + ": "
 	}
 	switch p.Part {
 	case tryout.PartConfig:

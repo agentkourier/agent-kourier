@@ -42,7 +42,8 @@ func within[T any](t *testing.T, what string, do func() T) T {
 		return v
 	case <-time.After(5 * time.Second):
 		t.Fatalf("%s hangs", what)
-		panic("unreachable")
+		var zero T
+		return zero
 	}
 }
 
@@ -124,6 +125,13 @@ func TestTryPrintsAConfigFileNameWithoutItsControlCharacters(t *testing.T) {
 	}{
 		{"a name that cannot be read", func(path string) error { return os.Mkdir(path, 0o700) }, unsafeNameShown + ": not a regular file\n"},
 		{"a file that is no config", func(path string) error { return os.WriteFile(path, []byte("kind: Nope\n"), 0o600) }, unsafeNameShown + "#1: "},
+		{"a file another duplicates", func(path string) error {
+			backend := []byte("apiVersion: agentkourier.dev/v1alpha1\nkind: AgentBackend\nmetadata: {name: b, namespace: n}\nspec: {dialect: a2a, url: http://b.n.svc:8080}\n")
+			if err := os.WriteFile(path, backend, 0o600); err != nil {
+				return err
+			}
+			return os.WriteFile(filepath.Join(filepath.Dir(path), "b.yaml"), backend, 0o600)
+		}, "b.yaml#1: duplicate of " + unsafeNameShown + "#1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
