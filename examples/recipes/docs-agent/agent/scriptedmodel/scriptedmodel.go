@@ -30,6 +30,9 @@ var _ model.LLM = (*Model)(nil)
 // Name identifies the model.
 func (*Model) Name() string { return "scripted-docs" }
 
+// Capabilities reports none of the optional capabilities: the script uses tools and no output schema.
+func (*Model) Capabilities() model.Capabilities { return model.Capabilities{} }
+
 // actorLine is the line Agent Kourier puts before a person's message: "[Slack: Name (U123) <email>]".
 var actorLine = regexp.MustCompile(`^\[[^\]\n]*\]\n`)
 

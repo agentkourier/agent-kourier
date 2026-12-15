@@ -20,7 +20,8 @@ type streamingModel struct {
 	next  atomic.Int64
 }
 
-func (*streamingModel) Name() string { return "scripted-streaming" }
+func (*streamingModel) Name() string                     { return "scripted-streaming" }
+func (*streamingModel) Capabilities() model.Capabilities { return model.Capabilities{} }
 
 func (m *streamingModel) GenerateContent(context.Context, *model.LLMRequest, bool) iter.Seq2[*model.LLMResponse, error] {
 	return func(yield func(*model.LLMResponse, error) bool) {
