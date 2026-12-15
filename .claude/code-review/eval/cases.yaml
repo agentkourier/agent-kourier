@@ -1,0 +1,46 @@
+cases:
+  - name: pr-227
+    base: c507fef3bc44cc270543425e74a3011f62420606
+    head: 7746705bbeaa4869c6860161a179aca4c56f11af
+    expected_findings:
+      - file: internal/broker/refusals.go
+        line: 42
+        severity: important
+        summary: "The timeout sweep's Served is wired to refused.served alone, which is true for every connection that is not refused, including one deleted from the config. A pause on a deleted ChatConnection whose Binding was pointed at another connection is neither bindingGone (the Binding is in the config) nor connectionNotServed, so it is never ended as an orphan; and since the sweep leaves a connection that is down, it waits for ever, though the change means to end the pauses of a connection removed for good."
+        failure_scenario: "Binding ops on connection team-a is paused on a question. The owner deletes ChatConnection team-a and points ops at team-b. Each sweep finds ops in the config and served(\"ns/team-a\") true, and leaves the pause since the connection is down; the interaction, the parked runner and the session stay for the life of the process."
+    source: fixed in PR 231
+  - name: pr-232
+    base: d544ec30902b2d0b59a169cf36c4a77f57754642
+    head: 55c61a31ec5079f36b30513010d72e669749bccc
+    expected_findings:
+      - file: internal/broker/supervisor.go
+        line: 237
+        severity: important
+        summary: "The bot guard now reads runtimeTable.bots, which identify writes only when the identity lookup succeeds (st.asked false) and forgetBot clears when the connection is refused. A refused entry keeps st.asked true, so when the refusal lifts (the holder leaves or changes app) the connection is served and started again with no bot in the table, and the guard takes the broker's own bot's posts for a person's, the loop it exists to stop."
+        failure_scenario: "Team connections a (older) and b use the same Slack app; b is refused and its bot B1 forgotten. a is deleted, the next pass serves and starts b, but bots has no entry for b, so botOwner(\"B1\") is false and b's own posts are handled as a person's messages."
+    source: fixed in PR 233
+  - name: pr-57
+    base: a4ed984847c97af1b2ecc254de0239f9b087de04
+    head: 9604735339ff496b33b4d0c0ea391062c8e27a93
+    expected_findings:
+      - file: internal/render/live/live.go
+        line: 564
+        severity: important
+        summary: "After the activity delay the run opens a Working… stream or line for a silent turn (openIdle), but the ctx.Done branch still returns at once for a turn with no final event (\"a turn that never ended owes nothing\"). A turn whose send ends without a final (the agent refuses the send, and the session posts its failure as a notice of its own) leaves the stream open and the card in progress for good, or the Working… line up on the update path."
+        failure_scenario: "A Binding with the default steps-and-activity progress; the agent takes 10 s to reject the send with a JSON-RPC error. At 5 s the thread shows a Working… card; the sink's context ends with no final event, the run returns, and the card spins for ever above the failure notice."
+    source: fixed in PR 80
+  - name: pr-197
+    base: 68411d3fcb2e3f0fe2e9860fd8ecc42553e4d18d
+    head: b33bd6f2156a29ca6961234ed2123f43a3eda210
+    expected_findings: []
+    source: healthy
+  - name: pr-241
+    base: ba10655c0678e6b92e1ddae737fe733442d64832
+    head: d39e24a8af1469adf74523f99bd7062acbfc0018
+    expected_findings: []
+    source: healthy
+  - name: pr-102
+    base: aa1ec34a966010177d8b105fccc8153e11288169
+    head: 7feb7945b344cb8e8887687565580028c267d7ad
+    expected_findings: []
+    source: healthy
