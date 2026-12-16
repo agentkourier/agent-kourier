@@ -229,7 +229,8 @@ name, and any other document after them in the order of the files.
 
 Open a Binding. Its example events are the built-in samples for its connection's platform, the ones `try --samples`
 lists, each with that platform's icon, a webhook's or a chat's. While the files do not load, a Binding's platform is not
-known, and its events have a plain icon:
+known, and its events have a plain icon. Before them, under **Your example events**, come the events you kept for this
+Binding ([Keep an event as an example](#keep-an-event-as-an-example)):
 
 - The samples that carry an expectation for this Binding, by its namespace and name, are listed first. They run on
   every change, and the header counts them.
@@ -302,18 +303,63 @@ connection's platform changed, is dropped, and the object shows what it shows th
 **Try an event of your own** takes one of the inputs that `try` takes: a webhook event's headers and body, a message
 case (YAML), as `try --input` takes one, or a Slack message's JSON, as Slack's API returns it. It runs as `try` runs
 its input, with the same bounds, so an input past one shows as a problem of the input. While it is chosen it runs again
-on every change. The command keeps one such event, in memory, for the run, and never saves it.
+on every change. The command holds one such event in memory for the run, and writes it to the directory only when you
+keep it and save.
 
 While an example event is shown, the form has **Start from this event**, with the event's name beside it. It fills the
 form with that event's kind, headers (one `Name: value` a line) and body, which you then edit and try. When the form
 already holds something else, the page asks first, and **Keep what I typed** (or Escape) leaves the form as it was.
-Starting from an event saves nothing, and only **Try it** runs the event.
+On one of your kept events it also fills in what the event is, under **Keep this event**. Starting from an event saves
+nothing, and only **Try it** runs the event.
 
 On a webhook ChatConnection, and on a Binding of one, the form lists under its fields **What the connection reads**,
 as the connection's spec writes it: each field, with the header it reads or the JSON Pointers into the body it tries
 in order; where the channel comes from; the actor pointers; the thread's field and prefix; and the headers of the
 delivery's ID and of the signature, which is not checked here. The list is left out for Slack and Teams, when the set
 does not have the Binding's connection, and while the connection's document cannot be decoded.
+
+### Keep an event as an example
+
+Once your own event has run on the open Binding, **Keep this event** comes under the form. Say what the event is, in one
+line, such as "a release published", and press it. The page keeps the event with what it comes to now, as the report
+shows it: the outcome, the trigger that took it, if one did, and the fields: every field the connection read from a
+webhook event, or the values a trigger extracted from a message it took. The server reads these from its own run of the
+event, and the page sends none of them. The event is then one of
+[your kept example events](try-a-sample.md#check-your-kept-example-events), the ones `try --examples` checks: listed
+first on its Binding, under **Your example events**, run on every change, and counted in the header.
+
+Its name is the Binding's name and what the event is, in lower case, such as
+`github-reviews/a-release-published`, with `-2`, `-3` and so on added when the set already has that name in any case. A
+kept webhook event keeps its headers and its body, written on one line with no space between tokens; the header the
+connection reads the signature from (`verify.header`) is left out, in any case. A message case keeps its message, with
+the Binding and the expectation.
+
+Keep is refused, with the reason, and nothing changes, for:
+
+- a Slack message's JSON: write it as a message case to keep it;
+- an `Authorization`, `Proxy-Authorization` or `Cookie` header, as `--header` refuses them;
+- a webhook body that is not one JSON object;
+- what the event is when it is empty, longer than 120 bytes, or more than one line;
+- a 65th kept event in the set, or a file past the bounds `try --examples` reads
+  ([Limits](../reference/limits.md#author-in-the-browser));
+- an event that does not run on the Binding, such as a message case on a webhook Binding.
+
+When a kept event no longer comes to what it was kept with, its report says how, and **Keep what it comes to now** writes
+what it comes to now in place of what it was kept with. **Remove**, under the event, takes it out of the set.
+
+Nothing is written until you save, which writes the kept events with the rest of the set: `examples/index.yaml`, and each
+event's file, `examples/cases/<name>.json` for a webhook body or `examples/cases/<name>.yaml` for a message case, in
+the directory the page saves into. A kept event is saved in the set's directory, which may be committed: take out of the
+event anything that should not be, before you keep it. A save after **Remove** removes the event's file
+([Save](#save)). A recipe or an empty start that takes the set's place leaves the kept events as the directory has
+them: any you kept or removed since the last save is lost with the set.
+
+At start, the page reads `examples/` as `try --examples` does, with the same rules: it follows no symbolic link there.
+When the kept events do not read, the page shows why as a problem, keeps no event, and writes nothing under `examples/`
+until the command is started again.
+
+Apply the set with `kubectl apply -f <directory>`, without `-R`: a recursive apply would also read the files under
+`examples/`, which are not resources.
 
 The page does not cover what `try` does not:
 
@@ -449,15 +495,18 @@ name, or a file of that name in any case.
 **Save** shows what a save would write before it writes anything. It names the directory it writes to, from the root:
 the directory of the files, joined to the command's working directory when it is relative. The page reads the directory
 again and shows, for each file that differs from it, a diff with up to three lines around each change, and a new file
-whole. A `␍` marks a carriage return. Under **Before you save** it warns of each problem, each example event that does
-not come to what its Binding expects, each file that changed on disk, and each file to replace that is a symbolic link,
-and says that these warnings do not stop the save, except one about a file changed on disk or a symbolic link: then a
-save writes nothing. You can save with problems. Nothing is written until you confirm.
+whole. A file of a kept event that you removed is shown as removed, with all its lines taken out. A `␍` marks a carriage
+return. Under **Before you save** it warns of each problem, each example event that does not come to what its Binding
+expects, each kept event that does not come to what it was kept with or whose Binding is not in the set, each file that
+changed on disk, and each file to replace that is a symbolic link, or under `examples/` has one on its path, and says
+that these warnings do not stop the save, except one about a file changed on disk or a symbolic link: then a save writes
+nothing. You can save with problems. Nothing is written until you confirm.
 
 A save:
 
-- writes only into `--config`, and only files whose names are plain `.yaml` or `.yml` names. It never deletes a file:
-  the page has no change that removes one.
+- writes only into `--config`, and only files whose names are plain `.yaml` or `.yml` names, and the files of kept
+  events under `examples/`. The one file it removes is the file of a kept event you removed, under `examples/cases/`.
+  A directory under `examples/` that a kept event needs is made with the permission bits of `--config`, less the umask.
 - writes every changed file or none, with two exceptions. If a rename onto a file fails, the save puts back the files
   it had replaced; a file it cannot put back keeps the new text, and the command's log names it, unless the line is
   cut at [the bound on an error's text in a log line](../reference/limits.md#what-the-broker-keeps-and-logs). If the
@@ -466,7 +515,8 @@ A save:
 - keeps the permission bits and the group of each file it replaces. When you are not in the file's group, the file gets
   the group a new file gets, and no group access. A new file is made with 0644, less the umask.
 - refuses to replace a file that is a symbolic link: change the file it points to outside the page. The diff shows the
-  text it points to.
+  text it points to. Under `examples/` it follows no link at all: a kept event's file, or a directory on its path, that
+  is a symbolic link, or a file where a directory should be, stops the save.
 - writes nothing when a file changed on disk since the command read it or last saved it, was removed, or appeared in the
   directory: the page names each file. It checks before and after it writes the new texts beside the files. A file
   changed after that second check, and before the save renames onto it, is overwritten. The conflict stays until the
