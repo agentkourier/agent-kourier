@@ -85,6 +85,11 @@ type ObjectState struct {
 	State string `json:"state"`
 	// Problems is how many of State.Problems are about the object.
 	Problems int `json:"problems"`
+	// Route is a Binding's route, its connection, itself and its backend, for the page to draw the way of an event along. Null for
+	// another kind, while the set does not load, when the Binding's connection or backend is not in the set, and when the connection
+	// or backend is no object of State.Objects by its ID: one whose identity comes through a merge key ("<<"), which the node tree is
+	// not read through.
+	Route *Route `json:"route"`
 }
 
 // Problem is a problem of the engine (tryout.Problem) with where it is in the set. A rejection of a Binding is given the Binding's
@@ -131,11 +136,6 @@ type OpenState struct {
 	// Agent is what the agent check of an open AgentBackend would do: null for another kind, when the check is not offered, and while
 	// the set does not load.
 	Agent *AgentPlan `json:"agent"`
-	// Route is the route of an open Binding, its connection, itself and its backend, for the page to draw the way of an event along.
-	// Null for another kind, while the set does not load, when the Binding's connection or backend is not in the set, and when the
-	// connection or backend is no object of State.Objects by its ID: one whose identity comes through a merge key ("<<"), which the
-	// node tree is not read through.
-	Route *Route `json:"route"`
 }
 
 // Summary is what is shown of an open object beside its YAML.
@@ -253,7 +253,7 @@ func (c *check) state(ctx context.Context, open, event string) (*State, error) {
 		return nil, fmt.Errorf("inspect the set: %w", err)
 	default:
 		c.inspection = inspection
-		for _, b := range inspection.Bindings {
+		for i, b := range inspection.Bindings {
 			o := c.object(kindBinding + "/" + b.Name)
 			for _, p := range b.Rejections {
 				if o != nil && p.File == "" {
@@ -262,7 +262,7 @@ func (c *check) state(ctx context.Context, open, event string) (*State, error) {
 				problems = append(problems, p)
 			}
 			if o != nil {
-				o.Platform = b.Platform
+				o.Platform, o.Route = b.Platform, c.routeOf(o, &inspection.Bindings[i])
 			}
 		}
 	}

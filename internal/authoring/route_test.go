@@ -231,9 +231,20 @@ func TestNoWay(t *testing.T) {
 	}
 }
 
-// The route of an open Binding names its connection, itself and its backend by the engine's reading of its references, namespaces
-// included, with the IDs of the set's objects. Another kind has none, and neither has a Binding while the set does not load, or whose
-// connection or backend is not in the set, or is no object whose ID the set's files give.
+// routeIn is the route that st gives the object id, and fails the test when st has no such object.
+func routeIn(t *testing.T, st *State, id string) *Route {
+	t.Helper()
+	i := slices.IndexFunc(st.Objects, func(o ObjectState) bool { return o.ID == id })
+	if i < 0 {
+		t.Fatalf("no object %s in the set", id)
+	}
+	return st.Objects[i].Route
+}
+
+// Every Binding of the State has its route, whatever object is open: its connection, itself and its backend, by the engine's
+// reading of its references, namespaces included, with the IDs of the set's objects. Another kind has none, and neither has a
+// Binding while the set does not load, or whose connection or backend is not in the set, or is no object whose ID the set's files
+// give.
 func TestRoute(t *testing.T) {
 	github, sre := recipeFiles(t, "webhook-github"), recipeFiles(t, "sre-triage")
 	const elsewhere = "apiVersion: agentkourier.dev/v1alpha1\nkind: ChatConnection\nmetadata: {name: github, namespace: elsewhere}\n" +
@@ -248,41 +259,76 @@ func TestRoute(t *testing.T) {
 	edited := func(from, to string) []config.File {
 		return withText(github, "binding.yaml", replace(t, github, "binding.yaml", from, to))
 	}
+	const second = "Binding/acme-webhooks/second-reviews"
+	i := slices.IndexFunc(github, func(f config.File) bool { return f.Name == "binding.yaml" })
+	twoBindings := withText(github, "binding.yaml", string(github[i].Data)+"---\n"+
+		replace(t, github, "binding.yaml", "name: github-reviews", "name: second-reviews"))
+	webhook := &Route{Connection: githubConnection, Binding: githubBindingID, Backend: githubBackendID}
 	for _, tc := range []struct {
-		name  string
-		files []config.File
-		open  string
-		want  *Route
+		name     string
+		files    []config.File
+		open, of string
+		want     *Route
 	}{
-		{"a webhook Binding", github, githubBindingID, &Route{Connection: githubConnection, Binding: githubBindingID, Backend: githubBackendID}},
-		{"a Slack Binding", sre, sreBindingID, &Route{Connection: sreConnection, Binding: sreBindingID, Backend: sreBackend}},
-		{"objects of one name in two namespaces: the Binding's own", twoNamespaces, githubBindingID,
-			&Route{Connection: githubConnection, Binding: githubBindingID, Backend: githubBackendID}},
-		{"objects of one name in two namespaces: the one the reference names", acrossNamespaces, githubBindingID,
+		{"a webhook Binding", github, githubBindingID, githubBindingID, webhook},
+		{"a Slack Binding", sre, sreBindingID, sreBindingID, &Route{Connection: sreConnection, Binding: sreBindingID, Backend: sreBackend}},
+		{"objects of one name in two namespaces: the Binding's own", twoNamespaces, githubBindingID, githubBindingID, webhook},
+		{"objects of one name in two namespaces: the one the reference names", acrossNamespaces, githubBindingID, githubBindingID,
 			&Route{Connection: githubConnection, Binding: githubBindingID, Backend: "AgentBackend/elsewhere/github-agent"}},
-		{"a connection open", github, githubConnection, nil},
-		{"a backend open", github, githubBackendID, nil},
-		{"a set that does not load", edited("spec:", "spec: ["), githubBindingID, nil},
-		{"no connection", edited("connectionRef: {name: github}", "connectionRef: {name: nope}"), githubBindingID, nil},
-		{"no backend", edited("backendRef: {name: github-agent}", "backendRef: {name: nope}"), githubBindingID, nil},
-		{"a connection whose identity comes through a merge key", mergeKey, githubBindingID, nil},
+		{"a connection open", github, githubConnection, githubBindingID, webhook},
+		{"a backend open", github, githubBackendID, githubBindingID, webhook},
+		{"nothing open", github, "", githubBindingID, webhook},
+		{"two Bindings on one connection: the first", twoBindings, githubConnection, githubBindingID, webhook},
+		{"two Bindings on one connection: the second", twoBindings, githubConnection, second,
+			&Route{Connection: githubConnection, Binding: second, Backend: githubBackendID}},
+		{"a set that does not load", edited("spec:", "spec: ["), githubBindingID, githubBindingID, nil},
+		{"no connection", edited("connectionRef: {name: github}", "connectionRef: {name: nope}"), githubBindingID, githubBindingID, nil},
+		{"no backend", edited("backendRef: {name: github-agent}", "backendRef: {name: nope}"), githubBindingID, githubBindingID, nil},
+		{"no backend, with the connection open", edited("backendRef: {name: github-agent}", "backendRef: {name: nope}"), githubConnection,
+			githubBindingID, nil},
+		{"a connection whose identity comes through a merge key", mergeKey, githubBindingID, githubBindingID, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			st := stateOf(t, newSession(t, tc.files), tc.open, "")
-			if st.Open == nil {
-				t.Fatalf("%s is not open", tc.open)
+			if got := routeIn(t, st, tc.of); !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("route %s; want %s", asJSON(t, got), asJSON(t, tc.want))
 			}
-			if !reflect.DeepEqual(st.Open.Route, tc.want) {
-				t.Errorf("route %s; want %s", asJSON(t, st.Open.Route), asJSON(t, tc.want))
-			}
-			if r := st.Open.Route; r != nil {
-				for _, id := range []string{r.Connection, r.Binding, r.Backend} {
-					if !slices.ContainsFunc(st.Objects, func(o ObjectState) bool { return o.ID == id }) {
-						t.Errorf("the route names %s, which is no object of the set", id)
+			for _, o := range st.Objects {
+				if o.Kind != kindBinding && o.Route != nil {
+					t.Errorf("%s, a %s, has route %s; want none", o.ID, o.Kind, asJSON(t, o.Route))
+				}
+				if r := o.Route; r != nil {
+					for _, id := range []string{r.Connection, r.Binding, r.Backend} {
+						if !slices.ContainsFunc(st.Objects, func(o ObjectState) bool { return o.ID == id }) {
+							t.Errorf("the route of %s names %s, which is no object of the set", o.ID, id)
+						}
 					}
 				}
 			}
 		})
+	}
+}
+
+// A Binding edited while another object is open has the route of its new text in the next State: the route is the set's, not the
+// open object's.
+func TestTheRouteFollowsAnEditWhileAnotherObjectIsOpen(t *testing.T) {
+	github := recipeFiles(t, "webhook-github")
+	const elsewhere = "apiVersion: agentkourier.dev/v1alpha1\nkind: AgentBackend\nmetadata: {name: github-agent, namespace: elsewhere}\n" +
+		"spec: {dialect: a2a, url: \"http://elsewhere.example\", allowedNamespaces: [acme-webhooks]}\n"
+	files := append(slices.Clone(github), config.File{Name: "elsewhere.yaml", Data: []byte(elsewhere)})
+	s := newSession(t, files)
+	if got := routeIn(t, stateOf(t, s, githubConnection, ""), githubBindingID); got == nil || got.Backend != githubBackendID {
+		t.Fatalf("route %s before the edit; want the backend %s", asJSON(t, got), githubBackendID)
+	}
+	change(t, s, "binding.yaml", replace(t, files, "binding.yaml", "backendRef: {name: github-agent}",
+		"backendRef: {name: github-agent, namespace: elsewhere}"))
+	want := &Route{Connection: githubConnection, Binding: githubBindingID, Backend: "AgentBackend/elsewhere/github-agent"}
+	if got := routeIn(t, stateOf(t, s, githubConnection, ""), githubBindingID); !reflect.DeepEqual(got, want) {
+		t.Errorf("route %s after the edit; want %s", asJSON(t, got), asJSON(t, want))
+	}
+	change(t, s, "binding.yaml", replace(t, files, "binding.yaml", "backendRef: {name: github-agent}", "backendRef: {name: nope}"))
+	if got := routeIn(t, stateOf(t, s, githubConnection, ""), githubBindingID); got != nil {
+		t.Errorf("route %s with no backend; want none", asJSON(t, got))
 	}
 }
 

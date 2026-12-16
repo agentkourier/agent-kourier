@@ -67,7 +67,7 @@ func (c *check) usedBy(ref func(tryout.BindingInfo) string, o *ObjectState) []st
 	return out
 }
 
-// openBinding fills in the summary, route, notes and events of the open Binding o, whose spec is spec. Its events are the built-in
+// openBinding fills in the summary, notes and events of the open Binding o, whose spec is spec. Its events are the built-in
 // samples for its connection's platform and the person's own event. A sample carries its expect only for the Binding it names: those
 // run on every check, and are listed first. The others run when chosen, with no expect. While the set does not load nothing runs, and
 // the platform is not known, so only the samples that name the Binding are listed.
@@ -79,7 +79,7 @@ func (c *check) openBinding(ctx context.Context, out *OpenState, o *ObjectState,
 			info = &c.inspection.Bindings[i]
 		}
 	}
-	out.Summary.Binding, out.Route = info, c.routeOf(o, info)
+	out.Summary.Binding = info
 	if o.Platform == v1alpha1.PlatformTeams {
 		out.Notes = append(out.Notes, noteTeams)
 	}

@@ -34,7 +34,8 @@
       "endLine": 10,
       "platform": "",
       "state": "ok",
-      "problems": 0
+      "problems": 0,
+      "route": null
     },
     {
       "id": "Binding/acme-webhooks/github-reviews",
@@ -47,7 +48,12 @@
       "endLine": 57,
       "platform": "webhook",
       "state": "ok",
-      "problems": 0
+      "problems": 0,
+      "route": {
+        "connection": "ChatConnection/acme-webhooks/github",
+        "binding": "Binding/acme-webhooks/github-reviews",
+        "backend": "AgentBackend/acme-webhooks/github-agent"
+      }
     },
     {
       "id": "ChatConnection/acme-webhooks/github",
@@ -60,7 +66,8 @@
       "endLine": 32,
       "platform": "webhook",
       "state": "ok",
-      "problems": 0
+      "problems": 0,
+      "route": null
     }
   ],
   "problems": [],
@@ -1457,12 +1464,7 @@
       }
     ],
     "notes": [],
-    "agent": null,
-    "route": {
-      "connection": "ChatConnection/acme-webhooks/github",
-      "binding": "Binding/acme-webhooks/github-reviews",
-      "backend": "AgentBackend/acme-webhooks/github-agent"
-    }
+    "agent": null
   },
   "counts": {
     "problems": 0,

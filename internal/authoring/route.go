@@ -5,7 +5,7 @@ import (
 	"github.com/agentkourier/agent-kourier/internal/samples"
 )
 
-// Route is the way a message of the open Binding takes through the set: its ChatConnection, the Binding and its AgentBackend, each
+// Route is the way a message of a Binding takes through the set: its ChatConnection, the Binding and its AgentBackend, each
 // as the ID of an object of State.Objects (Object.ID), so that the page matches no name.
 type Route struct {
 	// Connection is the ID of the Binding's ChatConnection, Binding the Binding's own, and Backend the ID of its AgentBackend: the
@@ -89,9 +89,9 @@ type BindingStop struct {
 	Triggers []int `json:"triggers"`
 }
 
-// routeOf is the route of the open Binding o, which the engine reads as info: nil when info is (the set does not load), when the
-// engine finds no connection or no backend for it in the set, and when the set has no object of the ID of either, which is the case
-// of one whose identity comes through a merge key.
+// routeOf is the route of the Binding o, which the engine reads as info, from the one reading of the set that the check makes: nil when
+// info is, when the engine finds no connection or no backend for it in the set, and when the set has no object of the ID of either,
+// which is the case of one whose identity comes through a merge key.
 func (c *check) routeOf(o *ObjectState, info *tryout.BindingInfo) *Route {
 	if info == nil || info.Connection == "" || info.Backend == "" {
 		return nil
