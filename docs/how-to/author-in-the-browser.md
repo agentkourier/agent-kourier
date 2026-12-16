@@ -112,6 +112,44 @@ window narrower than 1100px:
 
 Nothing is written until you save. A save into a directory that did not exist creates it.
 
+### Go back to the start screen
+
+Over a set, the header's title, the mark with **Agent Kourier ui**, is a button that shows the start screen, with a home
+icon in a box after it. In a window 400px to 899px wide, 1024px to 1199px wide, or at least 1280px wide, the box also
+says **Start screen**; at other widths the icon alone shows it. On the start screen the title is no button. The
+browser's **Back** does the same from a set, and **Forward** goes back to the set: the page adds one entry to the
+history for a set, and nothing to the address. **Back** from the start screen leaves the page, which asks first when the
+set has unsaved changes. A reload asks the running command for the set, which it holds in memory with every edit it has
+taken; it does not read the directory again. The page then shows the screen of the entry it is on.
+
+The start screen is only a view: the set, the text you typed, the form's edits, the open object and the event chosen
+stay as they were, and text still in [its pause](../reference/limits.md#author-in-the-browser) is sent as usual. The
+header still speaks of the set: its verdict, "Changed, not saved", and **Save**, which works there. **Back to your
+files** leads the panel, with what the files are, such as "3 files, changed, not saved". It opens the object that was
+open, with the focus on the control that had it.
+
+### Start another set
+
+A recipe or **Start empty** takes the place of the set only while no directory holds it: the command read no file from
+the directory when it started, and no save has written one. The new set's files are in memory, as a first recipe's are,
+and nothing on disk is removed or written.
+
+Before it replaces a set, the page asks, naming the recipe or the empty start and how many files it replaces. **Keep my
+files**, which has the focus, and Escape keep them; **Replace with ...** replaces them. It does not ask when the set has
+no file, or when its files are a recipe's as it was chosen, no edit was made to them in this page, and nothing is typed
+in an add row of the Binding form or in the open add form. If the set changes after the page asked, or after you chose
+an unedited recipe, by an edit or a replacement in another tab, nothing is replaced and the page says so; the changes
+this tab sends before the replacement, such as text typed just before, do not count. A replacement keeps nothing of the
+old set: text the server had not taken, form edits, the open object, the event chosen, folds and the add form's values
+go with it. Another tab of the page shows the new set and says that it was replaced there; an edit it sends for the old
+set changes nothing.
+
+Once the directory holds the set, because the command read files from it or a save wrote there, the start screen is
+headed **Your set of files** and offers no recipe and no empty start, and the server refuses both, with status 422, and
+changes nothing. Every recipe has the same three file names, `chatconnection.yaml`, `agentbackend.yaml` and
+`binding.yaml`, so a recipe in its place would, once saved, write over the directory's files. For another set, start the
+command with another directory: `agent-kourier ui --config <another directory>`.
+
 ## Read the checks
 
 After each change the page asks its server for a check: at once for a choice or a button, and once typing has paused
@@ -135,7 +173,7 @@ for text. The answer is the broker's own:
   a save it says how many files the save wrote, such as "Saved 3 files", which opens on their names. A screen reader
   hears the result whenever a check changes it, from a line that is hidden from the eye. The header is as tall
   whatever a check says, so that a check does not move the page under it: in a window at least 720px wide it has one
-  height for a set, and from 900px the start screen's too.
+  height for a set, and from 900px the start screen's too. The start screen shown over a set has the set's header.
 
 The YAML view is the file's text with its line numbers, and a mark on each problem's line. Tab moves the focus out of
 it: indent with spaces.

@@ -511,7 +511,8 @@ type failingSession struct{ err error }
 func (f failingSession) Apply(context.Context, int64, authoring.Change) (int64, error) {
 	return 0, f.err
 }
-func (f failingSession) SetEvent(authoring.Event) error { return f.err }
+func (f failingSession) Current() (revision, start int64) { return 1, 0 }
+func (f failingSession) SetEvent(authoring.Event) error   { return f.err }
 func (f failingSession) State(context.Context, string, string) (*authoring.State, error) {
 	return nil, f.err
 }

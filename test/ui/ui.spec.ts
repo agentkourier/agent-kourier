@@ -157,11 +157,12 @@ const test = base.extend<{ ui: UI }>({
 });
 
 // allowRefusal takes out of problems the one console error that the browser logs for an answer of status from path of the page's API,
-// which the test provoked on purpose; it fails when there is not exactly one.
-function allowRefusal(problems: string[], status: number, path: string): void {
-  const at = problems.flatMap((p, i) => (p.startsWith('console: ') && p.includes(`status of ${status} `) && p.includes(`${path})`) ? [i] : []));
-  expect(at.length, `the console errors of a ${status} from ${path}, in ${JSON.stringify(problems)}`).toBe(1);
-  problems.splice(at[0], 1);
+// which the test provoked on purpose; it fails when there is not exactly one. The browser logs it a moment after the page has the
+// answer, so it waits for the line.
+async function allowRefusal(problems: string[], status: number, path: string): Promise<void> {
+  const lines = () => problems.flatMap((p, i) => (p.startsWith('console: ') && p.includes(`status of ${status} `) && p.includes(`${path})`) ? [i] : []));
+  await expect.poll(() => lines().length, { message: `the console errors of a ${status} from ${path}, in ${JSON.stringify(problems)}` }).toBe(1);
+  problems.splice(lines()[0], 1);
 }
 
 // yamlOf is the YAML view of file: a text area named for it.
@@ -522,7 +523,7 @@ test('in an empty set, a name the server refuses keeps the form open, with the f
   // Still the screen of an empty set: the panel's way back, and no editor.
   await expect(page.locator('[data-key="start-from-recipe"]')).toBeVisible();
   await expect(page.locator('main.editor')).toHaveCount(0);
-  allowRefusal(ui.problems, 422, '/api/change');
+  await allowRefusal(ui.problems, 422, '/api/change');
 });
 
 // discIcon is the shape of the icon a disc or a tab draws: the path of its SVG.
@@ -571,14 +572,26 @@ test("the mark that a trigger turned the event away moves no rule under the trig
   const widths = [1440, 1200, 1100, 900];
   await openRecipe(page, 'webhook-github');
   await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
-  const head = page.locator('[data-key="form:binding.yaml#1|trigger|spec.chat.triggers[0]"]');
-  const firstRule = page.locator('tr', { has: page.locator('[data-key="form:binding.yaml#1|match|spec.chat.triggers[0].match.event"]') });
-  // Where the first rule is under the heading, at each width.
+  const headKey = 'form:binding.yaml#1|trigger|spec.chat.triggers[0]';
+  const head = page.locator(`[data-key="${headKey}"]`);
+  // Where the first rule is under the heading, at each width. The heading and the rule are found and measured in one step, so that
+  // both are of the same drawing: a node held from an earlier one is out of the page, and its top reads 0.
   const places = async () => {
     const out: number[] = [];
     for (const width of widths) {
       await page.setViewportSize({ width, height: 900 });
-      out.push(await firstRule.evaluate((row, h) => row.getBoundingClientRect().top - h!.getBoundingClientRect().top, await head.elementHandle()));
+      const place = await page.evaluate(([h, r]) => {
+        const heading = document.querySelector(`[data-key="${h}"]`);
+        const row = document.querySelector(`[data-key="${r}"]`)?.closest('tr') ?? null;
+        if (heading === null || row === null) {
+          return `missing: ${heading === null ? 'the trigger\'s heading' : ''}${heading === null && row === null ? ' and ' : ''}${row === null ? 'the row of its first rule' : ''}`;
+        }
+        return row.getBoundingClientRect().top - heading.getBoundingClientRect().top;
+      }, [headKey, 'form:binding.yaml#1|match|spec.chat.triggers[0].match.event']);
+      if (typeof place === 'string') {
+        throw new Error(`at ${width}px, ${place}`);
+      }
+      out.push(place);
     }
     return out;
   };
@@ -1328,3 +1341,841 @@ for (const reduce of [false, true]) {
     expect((await motions()).filter((m) => m === 'leg' || m === 'words'), 'the way of the Binding opened again').toEqual([]);
   });
 }
+
+// The start screen over a set: the header's title shows it, Back to your files and the history's Back and Forward go between
+// it and the set, and a recipe or an empty start takes the set's place while no directory holds it.
+
+// recipeText is the text of file in the recipe called name, as the repository holds it and the binary carries it.
+async function recipeText(name: string, file: string): Promise<string> {
+  return readFile(path.resolve(__dirname, '..', '..', 'examples', 'recipes', name, 'kourier', file), 'utf8');
+}
+
+// brand is the header's title while it is the control that shows the start screen.
+function brand(page: Page) {
+  return page.getByRole('banner').getByRole('button', { name: 'Agent Kourier ui: show the start screen' });
+}
+
+// backToFiles is the start screen's way back to the set it is shown over.
+function backToFiles(page: Page) {
+  return page.getByRole('button', { name: 'Back to your files' });
+}
+
+// question is the question asked before the set's files are replaced.
+function question(page: Page) {
+  return page.getByRole('dialog', { name: /^Replace your / });
+}
+
+// goHome shows the start screen from a set, through the header's title, and waits for it.
+async function goHome(page: Page): Promise<void> {
+  await brand(page).click();
+  await expect(backToFiles(page)).toBeFocused();
+}
+
+test('the title shows the start screen over a set, and Back to your files returns to the text typed, with the focus in it', async ({ page }) => {
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  await expect(brand(page)).toHaveAttribute('title', 'Show the start screen');
+  await bindingView(page, 'YAML');
+  const yaml = yamlOf(page, 'binding.yaml');
+  const text = (await yaml.inputValue()) + '# typed before the start screen\n';
+  await yaml.fill(text);
+  await brand(page).click(); // within the pause: the text is not sent yet, and goes as it would
+  await expect(backToFiles(page)).toBeFocused();
+  await expect(page.getByText('3 files, changed, not saved', { exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'Start a set of files' })).toBeVisible();
+  // On the start screen the title is no control; the header still speaks of the set.
+  await expect(brand(page)).toHaveCount(0);
+  await expect(headState(page, 'Changed, not saved')).toBeVisible();
+  await expect(page.locator('[data-key="save-open"]')).toBeVisible();
+  await backToFiles(page).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Binding github-reviews' })).toBeVisible();
+  await expect(yaml).toBeFocused();
+  await expect(yaml).toHaveValue(text);
+  // The text reached the server: the start screen, drawn from its State, and the view again have it.
+  await page.locator('[data-key="object:chatconnection.yaml#1"]').click();
+  await page.locator('[data-key="object:binding.yaml#1"]').click();
+  await expect(yaml).toHaveValue(text);
+});
+
+test('a recipe nobody edited gives its place to another with no question', async ({ page }) => {
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  await goHome(page);
+  await openRecipe(page, 'webhook-jira');
+  await expect(page.getByRole('heading', { level: 1, name: 'Binding jira-plans' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'Binding jira-plans' })).toBeFocused();
+  await expect(question(page)).toHaveCount(0);
+  await expect(page.getByRole('navigation', { name: 'Objects' }).locator('[data-key^="object:"]')).toHaveCount(3);
+});
+
+test('an edited set is replaced only once the person says so: Escape and Keep my files keep it', async ({ page }) => {
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  await actionOf(page).fill('^closed$');
+  await expect(headState(page, '2 of 3 example events not as expected')).toBeVisible();
+  await goHome(page);
+  await openRecipe(page, 'webhook-jira');
+  const q = question(page);
+  await expect(q).toBeVisible();
+  await expect(q).toContainText('The recipe webhook-jira takes the place of your 3 files. They are not saved, and the page cannot bring them back.');
+  await expect(q.getByRole('button', { name: 'Keep my files' })).toBeFocused();
+  await expect(q.getByRole('button', { name: 'Replace with webhook-jira' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(q).toHaveCount(0);
+  await expect(page.locator('[data-key="recipe:webhook-jira"]')).toBeFocused();
+  await openRecipe(page, 'webhook-jira');
+  await q.getByRole('button', { name: 'Keep my files' }).click();
+  await expect(q).toHaveCount(0);
+  await backToFiles(page).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Binding github-reviews' })).toBeVisible();
+  await expect(actionOf(page)).toHaveValue('^closed$');
+  await goHome(page);
+  await openRecipe(page, 'webhook-jira');
+  await q.getByRole('button', { name: 'Replace with webhook-jira' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Binding jira-plans' })).toBeVisible();
+  await bindingView(page, 'YAML');
+  await expect(yamlOf(page, 'binding.yaml')).toHaveValue(await recipeText('webhook-jira', 'binding.yaml'));
+});
+
+test('Start empty from an edited set asks, then empties it, with the add form open', async ({ page }) => {
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  await bindingForm(page, 'github-reviews').getByRole('textbox', { name: 'Channel', exact: true }).fill('acme/gadgets');
+  await goHome(page);
+  await page.locator('[data-key="start-empty"]').click();
+  const q = question(page);
+  await expect(q).toContainText('Starting empty removes your 3 files. They are not saved, and the page cannot bring them back.');
+  await q.getByRole('button', { name: 'Replace with an empty set' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'No file yet' })).toBeVisible();
+  await expect(page.locator('[data-key="add-offer"]')).toBeFocused();
+  await expect(page.locator('[data-key="save-open"]')).toBeHidden();
+  await expect(page.getByRole('banner').locator('.head-state')).toBeEmpty();
+});
+
+test('once a save has put the set in the directory, the start screen offers no recipe and says how to start another', async ({ page }) => {
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  await page.locator('[data-key="save-open"]').click();
+  await expect(page.locator('[data-key="save-confirm"]')).toHaveText('Save 3 files');
+  await page.locator('[data-key="save-confirm"]').click();
+  await expect(headState(page, 'Saved 3 files')).toBeVisible();
+  await goHome(page);
+  await expect(page.getByText('3 files, saved', { exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'Your set of files' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Another set' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Files you already have' })).toHaveCount(0);
+  await expect(page.getByText('agent-kourier ui --config <another directory>', { exact: true })).toBeVisible();
+  await expect(page.locator('[data-key^="recipe:"]')).toHaveCount(0);
+  await expect(page.locator('[data-key="start-empty"]')).toHaveCount(0);
+  await backToFiles(page).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Binding github-reviews' })).toBeVisible();
+});
+
+test("the history's Back shows the start screen and Forward the set, with no question, and a reload keeps where it is", async ({ page }) => {
+  const dialogs: string[] = [];
+  page.on('dialog', (d) => {
+    dialogs.push(d.type());
+    void d.accept();
+  });
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'Changed, not saved')).toBeVisible();
+  const before = await page.evaluate(() => history.length);
+  await page.goBack();
+  await expect(backToFiles(page)).toBeFocused();
+  await page.goForward();
+  await expect(page.getByRole('heading', { level: 1, name: 'Binding github-reviews' })).toBeVisible();
+  await goHome(page); // the title goes back in the history too: Forward returns
+  await page.goForward();
+  await expect(page.getByRole('heading', { level: 1, name: 'Binding github-reviews' })).toBeVisible();
+  await page.goBack();
+  await expect(backToFiles(page)).toBeVisible();
+  await backToFiles(page).click(); // the set's entry again, in place of the one Forward had
+  await expect(page.getByRole('heading', { level: 1, name: 'Binding github-reviews' })).toBeVisible();
+  expect(await page.evaluate(() => history.length), 'the entries of the history').toBe(before);
+  expect(page.url().includes('#'), 'the address has a fragment').toBe(false);
+  expect(dialogs, 'the questions the browser asked').toEqual([]);
+  // A reload keeps the entry, and shows what it is of: the set, and after Back the start screen over it.
+  await page.reload();
+  await expect(page.getByRole('heading', { level: 1, name: 'Binding github-reviews' })).toBeVisible();
+  await page.goBack();
+  await expect(backToFiles(page)).toBeFocused();
+  await page.reload();
+  await expect(backToFiles(page)).toBeVisible();
+  expect(dialogs.filter((t) => t !== 'beforeunload'), 'the questions the browser asked, but before a reload').toEqual([]);
+});
+
+test('a replacement drops what the page kept of the set by name: text held, a draft rule, the add form and the undo of the view', async ({ page, ui }) => {
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  const draft = page.locator('[data-key="form:binding.yaml#1|match-add|spec.chat.triggers[0]:pattern"]');
+  await draft.fill('typed in the old set');
+  await page.locator('[data-key="add-toggle"]').click();
+  await page.getByRole('form', { name: 'Add an object' }).locator('[data-key="add-input:name"]').fill('old-name');
+  await bindingView(page, 'YAML');
+  // The text typed in binding.yaml is held on its way, and answered 422 only once the replacement waits behind it: the page then
+  // holds that text, as it holds any the server did not take, and must drop it with the old set.
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route('**/api/change', async (route) => {
+    if ((route.request().postData() ?? '').includes('"replaceFile"')) {
+      await held;
+      await route.fulfill({ status: 422, contentType: 'application/json', body: '{"error":"apply a change: refused: held by the test"}' });
+      return;
+    }
+    await route.continue();
+  });
+  const yaml = yamlOf(page, 'binding.yaml');
+  const sent = page.waitForRequest((r) => r.url().endsWith('/api/change') && (r.postData() ?? '').includes('"replaceFile"'));
+  await yaml.fill((await yaml.inputValue()) + '# the old set\n');
+  await sent;
+  await goHome(page);
+  await openRecipe(page, 'webhook-jira');
+  await question(page).getByRole('button', { name: 'Replace with webhook-jira' }).click();
+  release();
+  await expect(page.getByRole('heading', { level: 1, name: 'Binding jira-plans' })).toBeVisible();
+  await page.unroute('**/api/change');
+  await allowRefusal(ui.problems, 422, '/api/change');
+  await expect(page.getByRole('alert')).toBeHidden();
+  await expect(yaml).toHaveValue(await recipeText('webhook-jira', 'binding.yaml'));
+  await yaml.focus();
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(yaml).toHaveValue(await recipeText('webhook-jira', 'binding.yaml'));
+  await expect(page.getByRole('form', { name: 'Add an object' })).toBeHidden();
+  await page.locator('[data-key="add-toggle"]').click();
+  await expect(page.getByRole('form', { name: 'Add an object' }).locator('[data-key="add-input:name"]')).not.toHaveValue('old-name');
+  await bindingView(page, 'Form');
+  await expect(draft).toHaveValue('');
+  // Nothing of the old set reached the new one: saved, the directory holds the recipe's files as they are.
+  await page.locator('[data-key="save-open"]').click();
+  await expect(page.locator('[data-key="save-confirm"]')).toHaveText('Save 3 files');
+  await page.locator('[data-key="save-confirm"]').click();
+  await expect(headState(page, 'Saved 3 files')).toBeVisible();
+  for (const file of ['agentbackend.yaml', 'binding.yaml', 'chatconnection.yaml']) {
+    expect(await readFile(path.join(ui.dir, file), 'utf8'), file).toBe(await recipeText('webhook-jira', file));
+  }
+});
+
+test("a tab whose set another tab replaced drops its own text with the old set, and its change's 409 writes none of it", async ({ page }) => {
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  await bindingView(page, 'YAML');
+  // The second tab is opened from the first, whose session storage, the token in it, it takes.
+  const [other] = await Promise.all([page.context().waitForEvent('page'), page.evaluate(() => void window.open(window.location.href))]);
+  await expect(other.getByRole('heading', { level: 1, name: 'Binding github-reviews' })).toBeVisible();
+  await expect(other.getByRole('banner').getByText('No problem, 3 example events as expected', { exact: true })).toBeVisible();
+  await bindingView(other, 'YAML');
+  await goHome(page);
+  await openRecipe(page, 'webhook-jira'); // a recipe nobody edited: no question
+  await expect(page.getByRole('heading', { level: 1, name: 'Binding jira-plans' })).toBeVisible();
+  // The other tab still shows the old set, and types in its binding.yaml: the change is of an old revision.
+  const yaml = yamlOf(other, 'binding.yaml');
+  await yaml.fill((await yaml.inputValue()) + '# typed in the other tab\n');
+  await expect(other.getByRole('alert')).toContainText('The set was replaced in another tab');
+  await expect(other.getByRole('heading', { level: 1, name: 'Binding jira-plans' })).toBeVisible();
+  await expect(yaml).toHaveValue(await recipeText('webhook-jira', 'binding.yaml'));
+  await other.close();
+  // The server's set is the recipe's: the first tab, asked again, shows it.
+  await page.locator('[data-key="object:chatconnection.yaml#1"]').click();
+  await page.locator('[data-key="object:binding.yaml#1"]').click();
+  await expect(yamlOf(page, 'binding.yaml')).toHaveValue(await recipeText('webhook-jira', 'binding.yaml'));
+});
+
+test('a rule typed in an add row and not added, or a value typed in the add form, is asked about before a replacement', async ({ page }) => {
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  const draft = page.locator('[data-key="form:binding.yaml#1|match-add|spec.chat.triggers[0]:pattern"]');
+  await draft.fill('^typed$');
+  await goHome(page);
+  await openRecipe(page, 'webhook-jira');
+  await expect(question(page)).toBeVisible();
+  await page.keyboard.press('Escape');
+  await backToFiles(page).click();
+  await draft.fill('');
+  await page.locator('[data-key="add-toggle"]').click();
+  await page.getByRole('form', { name: 'Add an object' }).locator('[data-key="add-input:name"]').fill('typed-name');
+  await goHome(page);
+  await openRecipe(page, 'webhook-jira');
+  await expect(question(page)).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(question(page)).toHaveCount(0);
+});
+
+// The header with the longest verdict the page gives, at the widths where the way back changes: the control is in view and at least
+// 24px, nothing goes past the header's right padding, and the header is as tall as before the way back was added (measured on the
+// build without it, with the same verdict).
+test('the way back to the start screen is in view at every width, under the longest verdict, and the header keeps its height', async ({ page }) => {
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  const heights: Record<number, number> = { 1440: 60, 1280: 60, 1200: 60, 1100: 81, 1024: 81, 900: 81, 760: 121, 420: 156, 360: 174 };
+  for (const [width, height] of Object.entries(heights).map(([w, h]) => [Number(w), h]).sort((a, b) => b[0] - a[0])) {
+    await page.setViewportSize({ width, height: 900 });
+    // One synchronous step: the verdict's text is set, the header measured and the text put back, so no draw comes between.
+    const m = await page.evaluate((long) => {
+      const pill = document.querySelector('.head-state .pill')!;
+      const text = [...pill.querySelectorAll('*'), pill].flatMap((e) => [...e.childNodes]).find((c) => c.nodeType === 3 && c.textContent!.trim() !== '')!;
+      const was = text.textContent;
+      text.textContent = long;
+      const top = document.querySelector('header.top') as HTMLElement;
+      const edge = document.documentElement.clientWidth - parseFloat(getComputedStyle(top).paddingRight);
+      const shown = [...top.querySelectorAll('*')].filter((n) => n.getClientRects().length > 0);
+      const right = Math.max(...shown.map((n) => n.getBoundingClientRect().right));
+      const box = document.querySelector('[data-key="brand"] .brand-home')!.getBoundingClientRect();
+      const out = {
+        height: Math.round(top.getBoundingClientRect().height), past: right - edge, scroll: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        box: { width: box.width, height: box.height, left: box.left, right: box.right, top: box.top, bottom: box.bottom },
+      };
+      text.textContent = was;
+      return out;
+    }, '12 problems, 12 of 13 example events not as expected');
+    expect(m.height, `the header's height at ${width}px`).toBe(height);
+    expect(m.past, `how far the header's content goes past its right padding at ${width}px`).toBeLessThanOrEqual(0.5);
+    expect(m.scroll, `the page's overflow at ${width}px`).toBe(0);
+    expect(m.box.height, `the way back's height at ${width}px`).toBeGreaterThanOrEqual(24);
+    expect(m.box.width, `the way back's width at ${width}px`).toBeGreaterThanOrEqual(24);
+    expect(m.box.left >= 0 && m.box.top >= 0 && m.box.right <= width && m.box.bottom <= 900, `the way back in the window at ${width}px`).toBe(true);
+    await expect(brand(page)).toBeVisible();
+  }
+});
+
+// otherTab opens a second tab of the page from page, whose session storage, the token in it, it takes, and waits for its set's
+// Binding called binding.
+async function otherTab(page: Page, binding: string): Promise<Page> {
+  const [other] = await Promise.all([page.context().waitForEvent('page'), page.evaluate(() => void window.open(window.location.href))]);
+  await expect(other.getByRole('heading', { level: 1, name: 'Binding ' + binding })).toBeVisible();
+  return other;
+}
+
+// Held is how the server's answer to a held change reaches the page: as it is; 204, as for a change applied whose check a newer one
+// replaced; or, for a change of an old revision whose check a newer one replaced, 409 with where the set is in place of the State.
+// Which of the three the server gives is a race between two checks, which the tests settle this way.
+type Held = 'as is' | 204 | 'stale 409';
+
+// holdTyped holds page's next change of typed text on its way to the server, until the release it returns is called: the change then
+// reaches the server as it is, and its answer is the server's, or as answer says.
+async function holdTyped(page: Page, answer: Held = 'as is'): Promise<() => Promise<void>> {
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  let gone = () => {};
+  const passed = new Promise<void>((resolve) => (gone = resolve));
+  let failure: unknown = null;
+  await page.route('**/api/change', async (route) => {
+    if ((route.request().postData() ?? '').includes('"replaceFile"')) {
+      await held;
+      try {
+        if (answer === 204) {
+          await route.fetch(); // applied on the server, and answered as a change whose check a newer one replaced
+          await route.fulfill({ status: 204, body: '' });
+        } else if (answer === 'stale 409') {
+          const real = await route.fetch(); // refused on the server as of an old revision, with the State of the set as it is
+          if (real.status() !== 409) {
+            throw new Error(`the held change was answered ${real.status()}, not 409`);
+          }
+          const st = await real.json();
+          await route.fulfill({
+            status: 409, contentType: 'application/json; charset=utf-8',
+            body: JSON.stringify({ revision: st.revision, start: st.start, superseded: true }) + '\n',
+          });
+        } else {
+          await route.continue();
+        }
+      } catch (e) {
+        failure = e;
+      } finally {
+        gone();
+      }
+      return;
+    }
+    await route.continue();
+  });
+  return async () => {
+    release();
+    await passed; // the route is removed once the change it held has gone on
+    await page.unroute('**/api/change');
+    if (failure !== null) {
+      throw new Error(`the held change did not go on: ${String(failure)}`);
+    }
+  };
+}
+
+// typeHeldThenReplace types in page's binding.yaml, holds the change on its way, and answers the question for webhook-jira with
+// Replace: the replacement waits behind the text.
+async function typeHeldThenReplace(page: Page, answer: Held = 'as is'): Promise<() => Promise<void>> {
+  await bindingView(page, 'YAML');
+  const release = await holdTyped(page, answer);
+  const yaml = yamlOf(page, 'binding.yaml');
+  const sent = page.waitForRequest((r) => r.url().endsWith('/api/change') && (r.postData() ?? '').includes('"replaceFile"'));
+  await yaml.fill((await yaml.inputValue()) + '# typed in the first tab\n');
+  await sent;
+  await goHome(page);
+  await openRecipe(page, 'webhook-jira');
+  await question(page).getByRole('button', { name: 'Replace with webhook-jira' }).click();
+  return release;
+}
+
+// serverSet is the set the server holds, as its API gives it to page: the first Binding's heading, and the channel in binding.yaml.
+// It asks the API itself rather than open another tab, whose checks would cancel this tab's (204). A 204 here is asked again.
+async function serverSet(page: Page): Promise<{ heading: string; channel: string }> {
+  return page.evaluate(async () => {
+    const token = window.sessionStorage.getItem('agent-kourier-ui-token') ?? '';
+    for (let i = 0; i < 50; i++) {
+      const r = await fetch('/api/state', { headers: { 'X-Kourier-Token': token }, cache: 'no-store', credentials: 'omit' });
+      if (r.status === 204) {
+        continue;
+      }
+      const st = await r.json();
+      const binding = st.objects.find((o: { kind: string }) => o.kind === 'Binding');
+      const text = st.files.find((f: { name: string }) => f.name === 'binding.yaml')?.text ?? '';
+      return { heading: 'Binding ' + (binding?.name ?? ''), channel: (/^\s*channel: *(\S+)/m.exec(text) ?? ['', ''])[1] };
+    }
+    throw new Error('the server answered 204 fifty times in a row');
+  });
+}
+
+const notReplaced = 'The set was not replaced: it changed since you were asked.';
+
+test("a replacement answered while another tab edits the set is dropped, by the 409 of the text before it, and says so", async ({ page, ui }) => {
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  const other = await otherTab(page, 'github-reviews');
+  const release = await typeHeldThenReplace(page);
+  const edited = other.waitForResponse((r) => r.url().endsWith('/api/change') && r.status() === 200);
+  await bindingForm(other, 'github-reviews').getByRole('textbox', { name: 'Channel', exact: true }).fill('acme/edited-in-b');
+  await edited;
+  const refused = page.waitForResponse((r) => r.url().endsWith('/api/change') && r.status() === 409);
+  await release();
+  await refused;
+  await expect(page.getByRole('alert')).toContainText(notReplaced);
+  expect(await serverSet(page), 'the set the server holds').toEqual({ heading: 'Binding github-reviews', channel: 'acme/edited-in-b' });
+  // The alert stays over the checks the page asks for itself: going back to the files, and opening another object.
+  await backToFiles(page).click();
+  await page.locator('[data-key="object:chatconnection.yaml#1"]').click();
+  await expect(page.getByRole('heading', { level: 1, name: /^ChatConnection / })).toBeVisible();
+  await expect(page.getByRole('alert')).toContainText(notReplaced);
+  await allowRefusal(ui.problems, 409, '/api/change');
+});
+
+test('a replacement answered while another tab replaces the set is dropped, and the page shows the other tab\'s set', async ({ page, ui }) => {
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  const other = await otherTab(page, 'github-reviews');
+  const release = await typeHeldThenReplace(page);
+  await goHome(other);
+  await openRecipe(other, 'webhook-linear'); // the other tab edited nothing: no question
+  await expect(other.getByRole('heading', { level: 1, name: 'Binding linear-plans' })).toBeVisible();
+  // The text is of the set before: 409, whether a check of the other tab's replaced the one that came with it or not.
+  const answered = page.waitForResponse((r) => r.url().endsWith('/api/change') && (r.request().postData() ?? '').includes('"replaceFile"'));
+  await release();
+  expect((await answered).status(), 'the answer to the text of the set before').toBe(409);
+  await expect(page.getByRole('alert')).toContainText(notReplaced);
+  await expect(page.getByRole('alert')).toContainText('The set was replaced in another tab');
+  expect((await serverSet(page)).heading, 'the Binding of the set the server holds').toBe('Binding linear-plans');
+  await allowRefusal(ui.problems, 409, '/api/change');
+});
+
+// typeWhileTheFilesCome releases page's held text, holds the check the page asks for after its answer, and meanwhile types typed at
+// the end of binding.yaml, over the text the page still shows, and opens the ChatConnection, which the page wants at once. It lets the
+// check go on once both are done, answered as first says, and returns once two checks have been answered with the files, with the
+// bodies of the changes page sent from the release on.
+async function typeWhileTheFilesCome(page: Page, release: () => Promise<void>, typed: string, first: 'as is' | 204): Promise<string[]> {
+  let go = () => {};
+  const held = new Promise<void>((resolve) => (go = resolve));
+  let asked = 0;
+  await page.route('**/api/state?*', async (route) => {
+    await held;
+    if (asked++ === 0 && first === 204) {
+      await route.fulfill({ status: 204, body: '' }); // as when another tab's check replaced it
+      return;
+    }
+    await route.continue();
+  });
+  const changes: string[] = [];
+  let checks = 0;
+  page.on('request', (r) => {
+    if (r.url().endsWith('/api/change')) {
+      changes.push(r.postData() ?? '');
+    }
+  });
+  page.on('response', (r) => {
+    if (r.url().includes('/api/state?') && r.status() === 200) {
+      checks++;
+    }
+  });
+  const checking = page.waitForRequest((r) => r.url().includes('/api/state?'));
+  await release();
+  await checking;
+  const yaml = yamlOf(page, 'binding.yaml');
+  await yaml.fill((await yaml.inputValue()) + typed);
+  await page.locator('[data-key="object:chatconnection.yaml#1"]').click();
+  go();
+  await expect.poll(() => checks, { message: 'the checks answered after the release' }).toBeGreaterThanOrEqual(2);
+  await page.unroute('**/api/state?*');
+  return changes;
+}
+
+// textsOf is the text of every YAML view of page.
+function textsOf(page: Page): Promise<string[]> {
+  return page.locator('textarea').evaluateAll((nodes) => nodes.map((n) => (n as HTMLTextAreaElement).value));
+}
+
+test("a replacement behind a text refused as of an old revision, whose check another tab's replaced, is dropped, and the text is said lost", async ({ page, ui }) => {
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  const other = await otherTab(page, 'github-reviews');
+  const release = await typeHeldThenReplace(page, 'stale 409');
+  const edited = other.waitForResponse((r) => r.url().endsWith('/api/change') && r.status() === 200);
+  await bindingForm(other, 'github-reviews').getByRole('textbox', { name: 'Channel', exact: true }).fill('acme/edited-in-b');
+  await edited;
+  await release();
+  await expect(page.getByRole('alert')).toContainText(notReplaced + ' Your change to binding.yaml was not applied');
+  expect(await serverSet(page), 'the set the server holds').toEqual({ heading: 'Binding github-reviews', channel: 'acme/edited-in-b' });
+  await backToFiles(page).click();
+  await expect(yamlOf(page, 'binding.yaml')).toHaveValue(/acme\/edited-in-b/);
+  expect((await textsOf(page)).join(''), 'the YAML views').not.toContain('# typed in the first tab');
+  await allowRefusal(ui.problems, 409, '/api/change');
+});
+
+test("a text refused as of an old revision, whose check another tab's replaced, is said lost with what was typed before the files came, and neither is sent", async ({ page, ui }) => {
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  const other = await otherTab(page, 'github-reviews');
+  await bindingView(page, 'YAML');
+  const release = await holdTyped(page, 'stale 409');
+  const yaml = yamlOf(page, 'binding.yaml');
+  const sent = page.waitForRequest((r) => r.url().endsWith('/api/change') && (r.postData() ?? '').includes('"replaceFile"'));
+  await yaml.fill((await yaml.inputValue()) + '# typed first\n');
+  await sent;
+  const edited = other.waitForResponse((r) => r.url().endsWith('/api/change') && r.status() === 200);
+  await bindingForm(other, 'github-reviews').getByRole('textbox', { name: 'Channel', exact: true }).fill('acme/edited-in-b');
+  await edited;
+  const changes = await typeWhileTheFilesCome(page, release, '# typed meanwhile\n', 'as is');
+  await expect(page.getByRole('heading', { level: 1, name: /^ChatConnection / })).toBeVisible();
+  await expect(page.getByRole('alert')).toContainText('Your change to binding.yaml was not applied');
+  expect(changes, 'the changes sent after the 409').toEqual([]);
+  expect(await serverSet(page), 'the set the server holds').toEqual({ heading: 'Binding github-reviews', channel: 'acme/edited-in-b' });
+  await page.locator('[data-key="object:binding.yaml#1"]').click();
+  await expect(yamlOf(page, 'binding.yaml')).toHaveValue(/acme\/edited-in-b/);
+  expect((await textsOf(page)).join(''), 'the YAML views').not.toMatch(/# typed (first|meanwhile)/);
+  await allowRefusal(ui.problems, 409, '/api/change');
+});
+
+test("after another tab replaced the set, a text refused as of the old one, whose check was replaced, sends nothing of it, nor what was typed before the files came", async ({ page, ui }) => {
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  const other = await otherTab(page, 'github-reviews');
+  await bindingView(page, 'YAML');
+  const release = await holdTyped(page, 'stale 409');
+  const yaml = yamlOf(page, 'binding.yaml');
+  const sent = page.waitForRequest((r) => r.url().endsWith('/api/change') && (r.postData() ?? '').includes('"replaceFile"'));
+  await yaml.fill((await yaml.inputValue()) + '# typed first\n');
+  await sent;
+  await goHome(other);
+  await openRecipe(other, 'webhook-linear'); // the other tab edited nothing: no question
+  await expect(other.getByRole('heading', { level: 1, name: 'Binding linear-plans' })).toBeVisible();
+  // The check that brings the new set is itself replaced by another tab's first: the page asks again, and sends nothing meanwhile.
+  const changes = await typeWhileTheFilesCome(page, release, '# typed meanwhile\n', 204);
+  await expect(page.getByRole('heading', { level: 1, name: 'Binding linear-plans' })).toBeVisible();
+  await expect(page.getByRole('alert')).toContainText('The set was replaced in another tab');
+  expect(changes, 'the changes sent after the 409').toEqual([]);
+  expect((await textsOf(page)).join(''), 'the YAML views').not.toMatch(/# typed (first|meanwhile)/);
+  expect((await serverSet(page)).heading, 'the Binding of the set the server holds').toBe('Binding linear-plans');
+  await allowRefusal(ui.problems, 409, '/api/change');
+});
+
+// A preview of an old revision is answered 409, with the State of the set as it is or, when another tab's check replaced the one that
+// came with it, with where the set is (Held). Text typed in the YAML view before the page has the set as it is was typed over the old
+// text: it is not sent, and the alert says so.
+for (const answer of ['as is', 'stale 409'] as const) {
+  test(`text typed while a preview of an old revision is answered ${answer === 'as is' ? 'with its State' : '409 with no State'} is said lost, and not sent`, async ({ page, ui }) => {
+    await openRecipe(page, 'webhook-github');
+    await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+    await bindingView(page, 'YAML');
+    const other = await otherTab(page, 'github-reviews');
+    const edited = other.waitForResponse((r) => r.url().endsWith('/api/change') && r.status() === 200);
+    await bindingForm(other, 'github-reviews').getByRole('textbox', { name: 'Channel', exact: true }).fill('acme/edited-in-b');
+    await edited;
+    // What brings the set as it is waits until the text is typed: the 409 itself, or the check the page asks for after it.
+    let go = () => {};
+    const held = new Promise<void>((resolve) => (go = resolve));
+    await page.route('**/api/save/preview', async (route) => {
+      const real = await route.fetch();
+      if (real.status() !== 409) {
+        throw new Error(`the preview was answered ${real.status()}, not 409`);
+      }
+      if (answer === 'as is') {
+        await held;
+        await route.fulfill({ response: real });
+        return;
+      }
+      const st = await real.json();
+      await route.fulfill({
+        status: 409, contentType: 'application/json; charset=utf-8',
+        body: JSON.stringify({ revision: st.revision, start: st.start, superseded: true }) + '\n',
+      });
+    });
+    await page.route('**/api/state?*', async (route) => {
+      await held;
+      await route.continue();
+    });
+    const changes: string[] = [];
+    page.on('request', (r) => {
+      if (r.url().endsWith('/api/change')) {
+        changes.push(r.postData() ?? '');
+      }
+    });
+    const waiting = answer === 'as is'
+      ? page.waitForRequest((r) => r.url().endsWith('/api/save/preview'))
+      : page.waitForRequest((r) => r.url().includes('/api/state?'));
+    await page.locator('[data-key="save-open"]').click();
+    await waiting;
+    await page.keyboard.press('Escape'); // the panel closes, and the YAML view takes typing again
+    const yaml = yamlOf(page, 'binding.yaml');
+    await yaml.fill((await yaml.inputValue()) + '# typed meanwhile\n');
+    go();
+    await expect(page.getByRole('alert')).toContainText('Your change to binding.yaml was not applied');
+    await expect(yaml).toHaveValue(/acme\/edited-in-b/);
+    await page.unroute('**/api/state?*');
+    // A check of another object, asked for now and answered, comes after anything the page would have sent of the text.
+    const checked = page.waitForResponse((r) => r.url().includes('/api/state?') && r.url().includes('ChatConnection') && r.status() === 200);
+    await page.locator('[data-key="object:chatconnection.yaml#1"]').click();
+    await checked;
+    await expect(page.getByRole('alert'), 'the alert, over the checks the page asked for').toContainText('Your change to binding.yaml was not applied');
+    expect(changes, 'the changes sent from the preview on').toEqual([]);
+    expect(await serverSet(page), 'the set the server holds').toEqual({ heading: 'Binding github-reviews', channel: 'acme/edited-in-b' });
+    expect((await textsOf(page)).join(''), 'the YAML views').not.toContain('# typed meanwhile');
+    await allowRefusal(ui.problems, 409, '/api/save/preview');
+  });
+}
+
+// pausedChecks answers page's first answered checks 204, as a check that another tab's replaced, and the others as the server does,
+// and returns the times at which each check was asked for.
+async function pausedChecks(page: Page, answered: number): Promise<number[]> {
+  const times: number[] = [];
+  await page.route('**/api/state?*', async (route) => {
+    times.push(Date.now());
+    if (times.length <= answered) {
+      await route.fulfill({ status: 204, body: '' });
+      return;
+    }
+    await route.continue();
+  });
+  return times;
+}
+
+for (const replaced of [1, 2]) {
+  test(`a tab whose first ${replaced === 1 ? 'check' : 'two checks'} another tab's replaced asks again after a pause, and draws the files with no reload`, async ({ page }) => {
+    const times = await pausedChecks(page, replaced);
+    await page.reload();
+    await expect(page.getByRole('heading', { level: 1, name: 'Start a set of files' })).toBeVisible();
+    expect(times.length, 'the checks asked for').toBe(replaced + 1);
+    // The pause before a check, 300 ms, and twice the pause before after each 204 in a row.
+    for (let i = 1; i < times.length; i++) {
+      expect(times[i] - times[i - 1], `the pause before check ${i + 1}`).toBeGreaterThanOrEqual(300 * 2 ** (i - 1) - 20);
+    }
+  });
+}
+
+test('a check that another tab\'s replaced while this tab wants a newer one is not asked again', async ({ page }) => {
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  await page.clock.install(); // the page's timers run only when the test moves its clock
+  let go = () => {};
+  const held = new Promise<void>((resolve) => (go = resolve));
+  const asked: string[] = [];
+  await page.route('**/api/state?*', async (route) => {
+    asked.push(new URL(route.request().url()).searchParams.get('open') ?? '');
+    if (asked.length === 1) {
+      await held;
+      await route.fulfill({ status: 204, body: '' });
+      return;
+    }
+    await route.continue();
+  });
+  const first = page.waitForRequest((r) => r.url().includes('/api/state?'));
+  await page.locator('[data-key="object:chatconnection.yaml#1"]').click();
+  await first;
+  await page.locator('[data-key="object:agentbackend.yaml#1"]').click(); // wanted while the check in flight waits
+  go();
+  await expect(page.getByRole('heading', { level: 1, name: /^AgentBackend / })).toBeVisible();
+  // The page's clock is moved past the longest pause before a check asked again after a 204, so that such a check, had a timer been
+  // set, is asked for before the next check of this tab's, which marks the end of the list.
+  await page.clock.runFor(5000);
+  const binding = page.waitForResponse((r) => r.url().includes('/api/state?') && r.url().includes('Binding') && r.status() === 200);
+  await page.locator('[data-key="object:binding.yaml#1"]').click();
+  await binding;
+  expect(asked.map((open) => open.split('/')[0]), 'the checks asked for').toEqual(['ChatConnection', 'AgentBackend', 'Binding']);
+});
+
+test('a replacement with no question is dropped when a check brings another tab\'s edit before it is sent', async ({ page }) => {
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  const other = await otherTab(page, 'github-reviews');
+  // A check of this page's is held on its way, so that the replacement waits behind it and the other tab's edit is made meanwhile.
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  let gone = () => {};
+  const passed = new Promise<void>((resolve) => (gone = resolve));
+  await page.route('**/api/state?*', async (route) => {
+    await held;
+    await route.continue();
+    gone();
+  });
+  const asked = page.waitForRequest((r) => r.url().includes('/api/state?'));
+  await page.locator('[data-key="object:chatconnection.yaml#1"]').click();
+  await asked;
+  await goHome(page);
+  await openRecipe(page, 'webhook-jira'); // the set is the recipe as chosen, as this page knows it: no question
+  await expect(question(page)).toHaveCount(0);
+  const edited = other.waitForResponse((r) => r.url().endsWith('/api/change') && r.status() === 200);
+  await bindingForm(other, 'github-reviews').getByRole('textbox', { name: 'Channel', exact: true }).fill('acme/edited-in-b');
+  await edited;
+  release();
+  await passed;
+  await page.unroute('**/api/state?*');
+  await expect(page.getByRole('alert')).toContainText(notReplaced);
+  expect(await serverSet(page), 'the set the server holds').toEqual({ heading: 'Binding github-reviews', channel: 'acme/edited-in-b' });
+});
+
+// The replacement goes through when only this tab's own change, sent before it, moved the set on: answered with its State, or with
+// 204, whose check gives the revision.
+for (const answer of ['as is', 204] as const) {
+  test(`a replacement behind this tab's own text goes through when the text is answered ${answer === 204 ? '204' : 'with its State'}`, async ({ page }) => {
+    await openRecipe(page, 'webhook-github');
+    await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+    const release = await typeHeldThenReplace(page, answer);
+    await release();
+    await expect(page.getByRole('heading', { level: 1, name: 'Binding jira-plans' })).toBeVisible();
+    await expect(page.getByRole('alert')).toBeHidden();
+    expect((await serverSet(page)).heading, 'the Binding of the set the server holds').toBe('Binding jira-plans');
+    await expect(page.getByRole('alert')).toBeHidden();
+  });
+}
+
+// typeAnswered204 types in page's binding.yaml, whose change is applied and answered 204, and holds the check that follows until the
+// release it returns is called: the page does not know the revision its text made while the check is held.
+async function typeAnswered204(page: Page): Promise<() => Promise<void>> {
+  await bindingView(page, 'YAML');
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  let gone = () => {};
+  const passed = new Promise<void>((resolve) => (gone = resolve));
+  let checks = 0;
+  await page.route('**/api/change', async (route) => {
+    if ((route.request().postData() ?? '').includes('"replaceFile"')) {
+      await route.fetch();
+      await route.fulfill({ status: 204, body: '' });
+      return;
+    }
+    await route.continue();
+  });
+  await page.route('**/api/state?*', async (route) => {
+    if (checks++ === 0) {
+      await held;
+      await route.continue();
+      gone();
+      return;
+    }
+    await route.continue();
+  });
+  const checked = page.waitForRequest((r) => r.url().includes('/api/state?'));
+  const yaml = yamlOf(page, 'binding.yaml');
+  await yaml.fill((await yaml.inputValue()) + '# typed and answered 204\n');
+  await checked;
+  return async () => {
+    release();
+    await passed;
+    await page.unroute('**/api/state?*');
+    await page.unroute('**/api/change');
+  };
+}
+
+test('a replacement chosen while the check after a 204 of this tab is to come starts from the revision that change made', async ({ page }) => {
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  const release = await typeAnswered204(page);
+  await goHome(page);
+  await openRecipe(page, 'webhook-jira');
+  await question(page).getByRole('button', { name: 'Replace with webhook-jira' }).click();
+  await release();
+  await expect(page.getByRole('heading', { level: 1, name: 'Binding jira-plans' })).toBeVisible();
+  await expect(page.getByRole('alert')).toBeHidden();
+  expect((await serverSet(page)).heading, 'the Binding of the set the server holds').toBe('Binding jira-plans');
+});
+
+test("a replacement chosen while the check after a 204 of this tab is to come is dropped when another tab edits meanwhile", async ({ page }) => {
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  const other = await otherTab(page, 'github-reviews');
+  const release = await typeAnswered204(page);
+  await goHome(page);
+  await openRecipe(page, 'webhook-jira');
+  await question(page).getByRole('button', { name: 'Replace with webhook-jira' }).click();
+  // The other tab's first edit is of the revision before this tab's text, and meets a 409; once it shows the set as it is, the edit
+  // is made again, and taken.
+  const channel = bindingForm(other, 'github-reviews').getByRole('textbox', { name: 'Channel', exact: true });
+  const stale = other.waitForResponse((r) => r.url().endsWith('/api/change') && r.status() === 409);
+  await channel.fill('acme/stale-in-b');
+  await stale;
+  await expect(other.getByRole('alert')).toContainText('was not applied');
+  const edited = other.waitForResponse((r) => r.url().endsWith('/api/change') && r.status() === 200);
+  await channel.fill('acme/edited-in-b');
+  await edited;
+  await release();
+  await expect(page.getByRole('alert')).toContainText(notReplaced);
+  expect(await serverSet(page), 'the set the server holds').toEqual({ heading: 'Binding github-reviews', channel: 'acme/edited-in-b' });
+});
+
+test('a recipe the server refuses, once another tab saved the set, says why, and the alert stays over the screen it then shows', async ({ page, ui }) => {
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  await goHome(page);
+  const other = await otherTab(page, 'github-reviews');
+  await other.locator('[data-key="save-open"]').click();
+  await expect(other.locator('[data-key="save-confirm"]')).toHaveText('Save 3 files');
+  await other.locator('[data-key="save-confirm"]').click();
+  await expect(other.getByRole('banner').getByText('Saved 3 files', { exact: true })).toBeVisible();
+  const refused = page.waitForResponse((r) => r.url().endsWith('/api/change') && r.status() === 422);
+  await openRecipe(page, 'webhook-jira'); // unedited here: no question, and the server refuses it
+  await refused;
+  await expect(page.getByRole('heading', { level: 1, name: 'Your set of files' })).toBeVisible();
+  await expect(page.locator('[data-key^="recipe:"]')).toHaveCount(0);
+  await expect(page.getByRole('alert')).toContainText('The recipe webhook-jira was not used:');
+  await expect(page.getByRole('alert')).toContainText('--config');
+  await allowRefusal(ui.problems, 422, '/api/change');
+});
+
+test("a replacement behind two of this tab's changes, each answered 204, goes through", async ({ page }) => {
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  await bindingView(page, 'YAML');
+  // Every change of typed text is applied and answered 204; the first is held, so the second waits behind it with the replacement.
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  let changes = 0;
+  await page.route('**/api/change', async (route) => {
+    if ((route.request().postData() ?? '').includes('"replaceFile"')) {
+      if (changes++ === 0) {
+        await held;
+      }
+      await route.fetch();
+      await route.fulfill({ status: 204, body: '' });
+      return;
+    }
+    await route.continue();
+  });
+  const first = page.waitForRequest((r) => r.url().endsWith('/api/change') && (r.postData() ?? '').includes('"replaceFile"'));
+  const binding = yamlOf(page, 'binding.yaml');
+  await binding.fill((await binding.inputValue()) + '# typed first\n');
+  await first;
+  await page.locator('[data-key="object:chatconnection.yaml#1"]').click();
+  const connection = yamlOf(page, 'chatconnection.yaml');
+  await connection.fill((await connection.inputValue()) + '# typed second\n');
+  await goHome(page);
+  await openRecipe(page, 'webhook-jira');
+  await question(page).getByRole('button', { name: 'Replace with webhook-jira' }).click();
+  release();
+  await expect(page.getByRole('heading', { level: 1, name: 'Binding jira-plans' })).toBeVisible();
+  expect(changes, 'the changes of typed text sent').toBe(2);
+  await page.unroute('**/api/change');
+  await expect(page.getByRole('alert')).toBeHidden();
+  expect((await serverSet(page)).heading, 'the Binding of the set the server holds').toBe('Binding jira-plans');
+});

@@ -3,6 +3,12 @@
 // first Binding of the set until the person picks one), the event shown, the line in sight. Text typed in the YAML view waits in
 // edits, for each file, until it is sent: one file a request, the file typed in first going first. A save sends every file's waiting
 // text before it asks for the preview, so that the diff is of what the person sees.
+//
+// The start screen can be shown over a set: it only hides the set, which stays on the server with what was typed and not sent, and
+// "Back to your files" shows it again where the person left it. The tab's history has two entries of the page, the start screen and a
+// set, with nothing in the address, so that Back and Forward go between them. A recipe or an empty start that takes the set's place
+// changes the State's start: every recipe has the same file names, so the page then drops all it keeps of the set by file name, place
+// or ID (newSet), whichever tab made the change.
 
 import * as add from './add.js';
 import * as agent from './agent.js';
@@ -11,6 +17,7 @@ import * as edits from './edits.js';
 import { code, el, fill, plural, setText, soft } from './dom.js';
 import * as events from './events.js';
 import * as formView from './form.js';
+import * as home from './home.js';
 import { icon } from './icons.js';
 import * as motion from './motion.js';
 import * as objects from './objects.js';
@@ -30,6 +37,7 @@ const view = {
   st: null, // the State drawn last
   revision: 0, // the revision of the set the last answer carried
   revisionUnknown: false, // a change was answered 204: applied, at a revision no answer has carried yet
+  applied: 0, // the revision this page's own change answered 204 made, its request's plus one: the set's, unless another tab changed it
   open: '', // the ID of the object open
   key: '', // its place, "<file>#<document>": IDs are not unique
   fileOnly: false, // a file is shown with no object open: a problem of a file was chosen
@@ -43,7 +51,19 @@ const view = {
   waiting: false, // an event was chosen and its answer has not come
   anchor: '', // the key of the control the person acted on last: the page keeps it where it was on the screen
   folds: new Set(), // the folds of a report the person opened, each by events.foldKey: they belong to their event
-  recipe: '', // a recipe to start from, not sent yet
+  replace: null, // what is to take the set's place, not sent yet: {recipe: name} or {empty: true}, with the revision and start of the set
+  // it is to replace (followReplace), and go once the person said so or no question was needed
+  replaced: null, // what was sent to take the set's place, until a State says it did or an answer says it did not; unsure once its
+  // request failed, which it may have been applied before
+  start: null, // the start of the set drawn (State.start): what the page keeps by name is of that set
+  home: false, // the person asked for the start screen over a set: the set stays as it is behind it
+  back: null, // where the person was when they went to the start screen: {node, y}, the control that had the focus and the scroll
+  lastFocus: null, // the control of a set's screen that had the focus last
+  edited: false, // the person changed the set drawn in this page: typed, edited in the form, or added
+  sticky: '', // an alert that stays over the checks the page asks for itself, until the person changes something: another tab replaced
+  // the set, or a replacement was dropped since the set changed
+  recheck: null, // a request answered 409 with no State (stale), {req, dropped}: nothing is sent until the State asked for is drawn, and
+  // what the 409 drops then is dropped with what was typed meanwhile, over text the server no longer has
   own: { open: false, kind: '', error: '', pending: null }, // the own-event form's text is the form's
   saveStep: '', // 'preview' or 'save': the save's request to send once no typed text waits
   saveRevision: 0, // the revision of the set the preview shown is of: the save is of it, or of nothing
@@ -56,7 +76,7 @@ const view = {
 };
 
 // moves is the motion that follows each change of the page: it remembers what each part said at the last draw.
-const moves = motion.create();
+let moves = motion.create();
 
 // typedText is the text typed in the YAML view that the server does not have yet, and pause the timer that sends it.
 const typedText = edits.create();
@@ -94,14 +114,20 @@ function warnLeaving(e) {
   e.returnValue = '';
 }
 
+// unsaved says whether the page holds anything the directory does not have: st, the set as the server has it, differs from it, or text
+// typed or a form edit is not sent or not answered.
+function unsaved(st) {
+  return (st !== null && st.dirty) || typedText.waiting() || typedText.holding() || bindingForm.unsent();
+}
+
 // guardLeaving asks before the tab closes only while there is something not saved.
 function guardLeaving() {
-  const unsaved = (view.st !== null && view.st.dirty) || typedText.waiting() || typedText.holding() || bindingForm.unsent();
-  if (unsaved === leaving) {
+  const now = unsaved(view.st);
+  if (now === leaving) {
     return;
   }
-  leaving = unsaved;
-  if (unsaved) {
+  leaving = now;
+  if (now) {
     window.addEventListener('beforeunload', warnLeaving);
   } else {
     window.removeEventListener('beforeunload', warnLeaving);
@@ -118,10 +144,18 @@ const bindingForm = formView.create({
     view.focusLine = focus;
   },
   local: (file) => typedText.local(file),
-  edited: () => guardLeaving(),
+  edited() {
+    changed();
+    guardLeaving();
+  },
 });
 
-let skeleton = null;
+// brandUI is the header's title, a button that shows the start screen while a set is shown; question is the question asked before a
+// set's files are replaced.
+const brandUI = home.brand(() => goHome());
+const question = home.question();
+
+let skeleton = null; // the screen of a set, made once and kept while the start screen hides it: {nodes, addPlace, ...}
 let none = null; // the screen of a set with no file, while it is shown
 const agentCheck = agent.create(); // placed after the summary, and drawn with it
 let yaml = null;
@@ -143,13 +177,59 @@ function hideAlert() {
   setText(alertLine, '');
 }
 
-// build is the request to send now: the person's own event, a recipe, the text typed, the save's preview or the save, or else a fresh
-// check of what is open.
+// stick shows text in the alert line, where it stays over the checks the page asks for itself until the person changes something.
+function stick(text) {
+  view.sticky = text;
+  showAlert(text);
+}
+
+// changed notes that the person changed something: the set is edited in this page, and a sticky alert has been there long enough.
+function changed() {
+  view.edited = true;
+  view.sticky = '';
+}
+
+const NOT_REPLACED = 'The set was not replaced: it changed since you were asked.';
+
+// notReplaced drops the replacement waiting, asked for or still in its question, and says so.
+function notReplaced() {
+  view.replace = null;
+  question.dismiss();
+  stick(NOT_REPLACED);
+}
+
+// ownChange says whether req is a change of this page's that goes before a replacement: text typed, a form edit or an add.
+function ownChange(req) {
+  return req !== undefined && req.kind === 'state' && req.method === 'POST' && req.replace === undefined;
+}
+
+// followReplace keeps the replacement waiting on the set it was asked for, by st, an answer to req: applied says req was applied (200)
+// rather than refused as of an old revision (409). This page's own change to that revision moves it on to the revision it made; any
+// other revision or start, another tab's change or replacement, drops it, and nothing is replaced. It returns whether it dropped one.
+function followReplace(st, req, applied) {
+  const r = view.replace;
+  if (r === null || (st.start === r.start && st.revision === r.revision)) {
+    return false;
+  }
+  if (applied && ownChange(req) && st.start === r.start && req.body.revision === r.revision && st.revision === r.revision + 1) {
+    r.revision = st.revision;
+    return false;
+  }
+  notReplaced();
+  return true;
+}
+
+// build is the request to send now: the person's own event, an add, the text typed, a form edit, what is to take the set's place, the
+// save's preview or the save, or else a fresh check of what is open. Text typed and form edits go before a replacement, as they would
+// before anything else: they are of the set the replacement takes the place of, which the person chose to leave.
 function build() {
   if (view.own.pending !== null) {
     const body = view.own.pending;
     view.own.pending = null;
     return { kind: 'event', method: 'POST', path: '/api/event', body };
+  }
+  if (view.recheck !== null) {
+    return stateRequest(); // a 409 came with no State: no change goes until the State asked for is drawn, and the 409 told there
   }
   if (view.revisionUnknown) {
     // A change was applied at a revision the page has not learnt (a 204): a change sent now would meet a 409, so a check goes
@@ -166,24 +246,16 @@ function build() {
       const change = { add: view.add.pending };
       view.add.pending = null;
       view.add.sending = true;
-      if (view.saveStep !== '') {
-        api.ask(); // the save's preview, asked for while the add waited, goes in the request after it
+      if (view.saveStep !== '' || replaceWaits()) {
+        api.ask(); // the save's preview, or a replacement, asked for while the add waited, goes in the request after it
       }
       return { kind: 'state', method: 'POST', path: '/api/change', add: true, body: { revision: view.revision, open: view.open, event: '', change } };
     }
   }
-  if (view.recipe !== '') {
-    const name = view.recipe;
-    view.recipe = '';
-    return {
-      kind: 'state', method: 'POST', path: '/api/change', recipe: name,
-      body: { revision: view.revision, open: '', event: '', change: { useRecipe: name } },
-    };
-  }
   const next = typedText.take();
   if (next !== null) {
-    if (typedText.waiting() || view.saveStep !== '') {
-      api.ask(); // another file's text, or the save, waits: it goes in the request after this one
+    if (typedText.waiting() || view.saveStep !== '' || replaceWaits()) {
+      api.ask(); // another file's text, the save or a replacement waits: it goes in the request after this one
     }
     if (!typedText.waiting()) {
       window.clearTimeout(pause);
@@ -199,12 +271,28 @@ function build() {
   // too: the GET below brings that State, and the form asks again once it is drawn.
   const formEdit = bindingForm.take(view.revision);
   if (formEdit !== null) {
-    if (view.saveStep !== '') {
-      api.ask(); // the save waits: it goes in the request after this one
+    if (view.saveStep !== '' || replaceWaits()) {
+      api.ask(); // the save or a replacement waits: it goes in the request after this one
     }
     return {
       kind: 'state', method: 'POST', path: '/api/change', form: formEdit,
       body: { revision: view.revision, open: view.open, event: view.chosen, change: { edit: formEdit.body } },
+    };
+  }
+  if (replaceWaits() && !bindingForm.waiting()) {
+    const r = view.replace;
+    view.replace = null;
+    if (view.revision !== r.revision || view.start !== r.start) {
+      notReplaced(); // followReplace drops it at the answer that moves the set on: this is only the last guard
+      return stateRequest();
+    }
+    view.replaced = { recipe: r.recipe, empty: r.empty, unsure: false };
+    if (view.saveStep !== '') {
+      api.ask(); // the save waits: it goes in the request after this one, and finds the set replaced
+    }
+    return {
+      kind: 'state', method: 'POST', path: '/api/change', replace: view.replaced,
+      body: { revision: r.revision, open: '', event: '', change: r.empty ? { emptySet: true } : { useRecipe: r.recipe } },
     };
   }
   if (view.saveStep !== '' && !bindingForm.waiting()) {
@@ -225,11 +313,17 @@ function stateRequest() {
 
 // changesWait says whether a change or a save waits to be sent.
 function changesWait() {
-  return view.add.pending !== null || view.recipe !== '' || typedText.waiting() || bindingForm.waiting() || view.saveStep !== '';
+  return view.add.pending !== null || replaceWaits() || typedText.waiting() || bindingForm.waiting() || view.saveStep !== '';
+}
+
+// replaceWaits says whether a replacement waits to be sent: the person said so, or none was asked.
+function replaceWaits() {
+  return view.replace !== null && view.replace.go;
 }
 
 // typed is called on each change of the YAML view's text: the change is sent once the person has paused for the State's pause.
 function typed(text) {
+  changed();
   typedText.typed(view.file, text);
   guardLeaving();
   window.clearTimeout(pause);
@@ -393,16 +487,29 @@ function savedText() {
 }
 
 // enter notes the screen drawn, and gives the content the focus when it is another, so that the keyboard starts at its top. Leaving
-// the start screen, which was scrolled to the recipe chosen, the page goes to its top and the new screen's heading has the focus.
+// the start screen, which was scrolled to the recipe chosen, the page goes to its top and the new screen's heading has the focus; going
+// back to the files it left, the control that had the focus there has it again, at the scroll it was at. A screen of a set, shown while
+// the history is at the start screen's entry, adds the set's entry after it.
 function enter(name) {
-  if (screen === 'start' && name !== 'start') {
+  const was = screen;
+  screen = name;
+  if (name !== 'start' && historyAt() === 'start') {
+    window.history.pushState({ kourier: 'set' }, '');
+  }
+  if (was === 'start' && name !== 'start') {
+    const back = view.back;
+    view.back = null;
+    if (back !== null && back.node !== null && back.node.isConnected) {
+      back.node.focus({ preventScroll: true });
+      window.scrollTo(0, back.y);
+      return;
+    }
     window.scrollTo(0, 0);
     const heading = content.querySelector('h1');
     (heading === null ? content : heading).focus({ preventScroll: true });
-  } else if (screen !== '' && screen !== name) {
+  } else if (was !== '' && was !== name) {
     content.focus({ preventScroll: true });
   }
-  screen = name;
 }
 
 // draw draws st.
@@ -414,14 +521,11 @@ function draw(st) {
   drawHeader(st);
   guardLeaving();
   setText(statusLine, emptyStatus(st) || savedText() + 'Checked: ' + headline(st).text + '.');
-  if (st.empty && !view.started) {
-    skeleton = null;
+  const onStart = view.home || (st.empty && !view.started);
+  brandUI.show(!onStart);
+  if (onStart) {
     none = null;
-    yaml = null;
-    keepFocus(() => fill(content, start.render(st, (name) => {
-      view.recipe = name;
-      api.ask();
-    }, startEmpty)));
+    keepFocus(() => fill(content, start.render(st, startActs, st.empty ? null : { summary: filesSummary(st), go: backToFiles })));
     enter('start');
     return;
   }
@@ -456,27 +560,191 @@ function emptyStatus(st) {
   return view.started ? 'The set has no file: add an object.' : 'The set has no file: start from a recipe.';
 }
 
-// startFromRecipe goes back to the start screen from the screen of an empty set, and gives the focus to its first recipe.
-function startFromRecipe() {
-  view.started = false;
-  view.add.open = false;
-  view.add.error = '';
-  view.add.input = '';
+// historyAt is the page's entry the tab's history is at: 'start', 'set', or undefined for none of the page's.
+function historyAt() {
+  const s = window.history.state;
+  return s !== null && typeof s === 'object' && (s.kourier === 'start' || s.kourier === 'set') ? s.kourier : undefined;
+}
+
+// goHome shows the start screen over the set or the screen of an empty set: through the history's Back when it is at the set's entry,
+// so that Forward comes back, else at once. Nothing of the set changes.
+function goHome() {
+  if (screen === 'start') {
+    return;
+  }
+  if (saveUI.isOpen()) {
+    saveUI.close();
+  }
+  view.back = { node: view.lastFocus, y: window.scrollY };
+  if (historyAt() === 'set') {
+    window.history.back(); // popstate shows it
+    return;
+  }
+  showHome();
+}
+
+// showHome draws the start screen over what is shown, at its top, with the focus on its first control: Back to your files over a set,
+// the first recipe over an empty one.
+function showHome() {
+  view.home = true;
   draw(view.st);
-  const first = content.querySelector('[data-key^="recipe:"]');
+  window.scrollTo(0, 0);
+  const first = content.querySelector(view.st.empty ? '[data-key^="recipe:"]' : '[data-key="back-to-files"]');
   if (first !== null) {
     first.focus();
   }
 }
 
-// startEmpty leaves the start screen for the screen of a set with no file, where the add form is open and has the focus. The server
-// still says whether the set is empty: this is only where the page looks.
+// backToFiles leaves the start screen for the set it was shown over, where the person was.
+function backToFiles() {
+  if (!view.home) {
+    return;
+  }
+  question.dismiss();
+  view.home = false;
+  draw(view.st);
+}
+
+// startEmpty leaves the start screen for the screen of a set with no file, where the add form is open and has the focus: at once for an
+// empty set, whose emptiness the server says and this only shows; a set with files is replaced first (replaceWith).
 function startEmpty() {
+  if (!view.st.empty) {
+    replaceWith({ empty: true });
+    return;
+  }
+  question.dismiss();
+  view.home = false;
   view.started = true;
   view.fileOnly = true; // no object is open: files that come another way than an add (another tab's, in a 409) show with none open
   view.add.open = true;
   draw(view.st);
   adder.focusForm('');
+}
+
+// startActs are what the start screen does: choose a recipe, or start with no file.
+const startActs = {
+  choose: (name) => replaceWith({ recipe: name }),
+  startEmpty,
+};
+
+// nothingToLose says whether a replacement of st loses nothing: it has no file, or it is a recipe as it was chosen (State.recipe, which
+// another tab's edit changes) that nobody edited in this page, where an edit may be on its way to the server, and nothing is typed in
+// an add row of the form or in the add form.
+function nothingToLose(st) {
+  return st.empty || (st.recipe !== '' && !view.edited && !bindingForm.drafted() && !addTyped());
+}
+
+// addTyped says whether the add form is open with a value the person gave one of its fields.
+function addTyped() {
+  return view.add.open && Object.values(view.add.values).some((given) => Object.values(given).some((v) => v !== ''));
+}
+
+// replaceWith sends r, a recipe ({recipe: name}) or an empty start ({empty: true}), to take the set's place: at once when that loses
+// nothing, else once the person says so in the question. One replacement goes at a time.
+function replaceWith(r) {
+  if (view.replace !== null || view.replaced !== null) {
+    return;
+  }
+  view.sticky = '';
+  // The replacement is of the set as the page has it now, at its revision and start: an answer of another set or revision drops it,
+  // the person asked or not, and only this page's own changes sent before it move it on (followReplace).
+  // While a change of this page's answered 204 waits for its check, the set is at the revision that change made.
+  const revision = view.revisionUnknown ? view.applied : view.revision;
+  const pending = { recipe: r.recipe, empty: r.empty === true, revision, start: view.start, go: false };
+  view.replace = pending;
+  const send = () => {
+    pending.go = true;
+    api.ask();
+  };
+  if (nothingToLose(view.st)) {
+    send();
+    return;
+  }
+  const opener = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.key : undefined;
+  question.ask(r.empty ? '' : r.recipe, view.st.files.length, (yes) => {
+    if (view.replace !== pending) {
+      return; // dropped while the question was open: the set changed under it
+    }
+    if (yes) {
+      send();
+      return;
+    }
+    view.replace = null;
+    const node = opener === undefined ? null : byKey(opener); // the screen may have been drawn again meanwhile
+    if (node !== null) {
+      node.focus();
+    }
+  });
+}
+
+// filesSummary says what the files of st are, in a few words: how many, and whether they are saved.
+function filesSummary(st) {
+  return plural(st.files.length, 'file', 'files') + ', ' + (unsaved(st) ? 'changed, not saved' : view.saved !== null ? 'saved' : 'as in the directory');
+}
+
+// newSet notes the start of the set st is of (State.start). When it is not the one drawn, a recipe or an empty start took the set's
+// place, here or in another tab, and every recipe has the same file names: everything the page keeps of the set before by file name,
+// place or ID is dropped, so that none of it is drawn over, or sent to, the new one. It returns false when st is of the set drawn,
+// else 'mine' when this page asked for the replacement and 'other' when another tab did.
+function newSet(st) {
+  if (view.start === st.start) {
+    if (view.replaced !== null && view.replaced.unsure) {
+      view.replaced = null; // the replacement whose request failed was not applied
+    }
+    return false;
+  }
+  const first = view.start === null;
+  view.start = st.start;
+  if (first) {
+    return false;
+  }
+  const mine = view.replaced;
+  const dropped = view.sticky === NOT_REPLACED; // a replacement of this page's, dropped by the answer that brought st
+  view.replaced = null;
+  window.clearTimeout(pause);
+  typedText.forget();
+  heldWhy.clear();
+  bindingForm.reset();
+  agentCheck.reset();
+  moves = motion.create();
+  question.dismiss();
+  if (saveUI.isOpen()) {
+    saveUI.close();
+  }
+  savedShown.element.open = false;
+  Object.assign(view, {
+    open: '', key: '', fileOnly: false, file: '', shownFile: null, line: 0, focusLine: false, chosen: '', closed: false, othersOpen: false,
+    waiting: false, anchor: '', folds: new Set(), saveStep: '', saveRevision: 0, saveNote: '', saved: null, savedNote: false, binding: null,
+    add: { open: false, offer: '', values: {}, error: '', input: '', pending: null, sending: false }, back: null, lastFocus: null,
+    edited: false, sticky: '', replace: null, recheck: null,
+  });
+  if (yaml !== null) {
+    const fresh = yamlview.create(typed); // a new text area: the old one's undo would bring back the old set's text
+    yaml.element.replaceWith(fresh.element);
+    yaml = fresh;
+  }
+  hideAlert();
+  if (mine === null) {
+    stick((dropped ? NOT_REPLACED + ' ' : '') +
+      'The set was replaced in another tab, by a recipe or an empty start. This page shows it now, and keeps nothing of the files before.');
+    return 'other';
+  }
+  view.home = false;
+  view.started = mine.empty === true;
+  if (view.started) {
+    view.fileOnly = true;
+    view.add.open = true;
+  }
+  return 'mine';
+}
+
+// drawNewSet draws st, the first State of a set that took the place of the one drawn (newSet says which way, kind). After an empty
+// start chosen here, the add form is open and its first control has the focus, as after Start empty on an empty set.
+function drawNewSet(st, kind) {
+  draw(st);
+  if (kind === 'mine' && screen === 'empty') {
+    adder.focusForm('');
+  }
 }
 
 // reopen opens an object when the one the page asked for is not in st: at first, the first Binding of the set; after its name was
@@ -512,13 +780,17 @@ function drawMain(st) {
     if (none === null) {
       skeleton = null;
       yaml = null;
-      none = start.empty(startFromRecipe, adder.toggle, adder.form);
+      none = start.empty(goHome, adder.toggle, adder.form);
       fill(content, none);
     }
     adder.update(st, view.add);
     return;
   }
   none = null;
+  if (skeleton !== null && !skeleton.nodes[0].isConnected) {
+    fill(content, skeleton.nodes); // back from the start screen: the screen of the set as it was left, its text area and all
+    skeleton.addPlace.append(adder.form); // which the screen of an empty set may have held since
+  }
   if (skeleton === null) {
     yaml = yamlview.create(typed);
     eventsPane = events.create(eventActs);
@@ -530,10 +802,12 @@ function drawMain(st) {
       problems: el('div', {}),
       events: el('div', { className: 'events-wrap' }, eventsPane.element),
     };
-    fill(content, el('div', { className: 'objects-wrap' }, skeleton.objects), el('div', { className: 'add-place' }, adder.form), el('div', { className: 'work' },
+    skeleton.addPlace = el('div', { className: 'add-place' }, adder.form);
+    skeleton.nodes = [el('div', { className: 'objects-wrap' }, skeleton.objects), skeleton.addPlace, el('div', { className: 'work' },
       el('main', { className: 'editor', attrs: { 'aria-labelledby': 'editor-title' } },
         skeleton.head, skeleton.problems, skeleton.summary, yaml.element),
-      skeleton.events));
+      skeleton.events)];
+    fill(content, skeleton.nodes);
     skeleton.summary.after(agentCheck.element);
   }
   if (!st.files.some((f) => f.name === view.file)) {
@@ -781,6 +1055,7 @@ const addActs = {
     view.add.values[key] = { ...(view.add.values[key] || {}), [name]: value };
   },
   send(change) {
+    changed();
     view.add.error = '';
     view.add.input = '';
     view.add.pending = change;
@@ -854,29 +1129,35 @@ function heldOf(file) {
 
 // showHeldAlert names each file whose text the server did not take, and why.
 function showHeldAlert() {
-  const files = typedText.heldFiles();
-  if (files.length === 0) {
+  const text = heldAlertText();
+  if (text === '') {
     hideAlert();
-    return;
+  } else {
+    showAlert(text);
   }
-  const parts = files.map((f) => save.heldText(f, heldOf(f)));
-  showAlert(parts.join(' ') + ' What you typed stays in the view: change it to send it again.');
 }
 
-// staleSave says that the preview or the save of req was of an old revision, and asks for a new preview while the panel is open:
-// nothing was written.
+// heldAlertText says which files hold text the server did not take, and why: '' for none.
+function heldAlertText() {
+  const files = typedText.heldFiles();
+  if (files.length === 0) {
+    return '';
+  }
+  return files.map((f) => save.heldText(f, heldOf(f))).join(' ') + ' What you typed stays in the view: change it to send it again.';
+}
+
+// staleSave notes that the preview or the save of req was of an old revision, and asks for a new preview while the panel is open,
+// which says so. With the panel closed, it returns what the alert is to say of a save, '' for a preview: nothing was written.
 function staleSave(req) {
   if (!saveUI.isOpen()) {
-    if (req.kind === 'save') {
-      showAlert('Not saved: the files changed since the preview, in another tab perhaps. Nothing was written.');
-    }
-    return;
+    return req.kind === 'save' ? 'Not saved: the files changed since the preview, in another tab perhaps. Nothing was written.' : '';
   }
   view.saveNote = req.kind === 'save'
     ? 'Not saved: the files changed since the preview, in another tab perhaps, and nothing was written. This preview is of them as they are now.'
     : 'The files changed while the preview was asked for, in another tab perhaps. This preview is of them as they are now.';
   view.saveStep = 'preview';
   api.ask();
+  return '';
 }
 
 // notSaved says why a preview or a save did not happen: in the panel while it is open, else in the alert.
@@ -893,20 +1174,94 @@ function sentence(text) {
   return /[.!?]$/.test(text) ? text : text + '.';
 }
 
+// notApplied draws st, the set as it is, after req, a change, a preview or a save, was refused as of an old revision (409), and says
+// so. Text typed and not taken, waiting or held, and the form's edits not answered are dropped, as they were made over the old
+// revision, and the alert names their files: sent now, a file's text would replace the set's as it is. A save's preview is asked for
+// again, and its own word is said first; when nothing of the person's was lost, that is all it says. A change's add is no longer
+// sending, while an add typed in its form and not sent stays. dropped says a replacement waiting was dropped too.
+function notApplied(st, req, dropped) {
+  const saving = req.kind === 'preview' || req.kind === 'save';
+  const lost = req.typed !== undefined ? [req.typed.file] : [];
+  for (const f of typedText.files()) {
+    if (!lost.includes(f)) {
+      lost.push(f);
+    }
+  }
+  if (saving && lost.length === 0 && !bindingForm.unsent()) {
+    draw(st);
+    const word = staleSave(req);
+    if (word !== '') {
+      showAlert(word);
+    }
+    return;
+  }
+  window.clearTimeout(pause);
+  typedText.forget();
+  heldWhy.clear();
+  bindingForm.forget();
+  if (!saving) {
+    view.add.sending = false;
+  }
+  draw(st);
+  const saveWord = saving ? staleSave(req) : '';
+  if (req.replace !== undefined && lost.length === 0) {
+    stick(NOT_REPLACED);
+    return;
+  }
+  const what = lost.length === 0 ? 'Your change was not applied' :
+    'Your ' + (lost.length === 1 ? 'change to ' : 'changes to ') + save.names(lost) + (lost.length === 1 ? ' was' : ' were') + ' not applied';
+  const said = [saveWord, what + ': the files changed since the page last had them, in another tab perhaps. The page now shows them as they are.']
+    .filter((t) => t !== '').join(' ');
+  if (dropped) {
+    stick(NOT_REPLACED + ' ' + said);
+  } else if (saving) {
+    stick(said); // the page asks for a check of the object open, or a preview, at once: what was lost stays said over it
+  } else {
+    showAlert(said);
+  }
+}
+
 api.connect({
   build,
   revision(n) {
     view.revision = n;
     view.revisionUnknown = false;
   },
-  passed(st) {
+  passed(st, req) {
+    followReplace(st, req, true);
+    const replaced = newSet(st);
+    if (replaced) {
+      drawNewSet(st, replaced); // the newer answer is of this set too, and the old set's screen must not stay till it comes
+      return;
+    }
     drawHeader(st); // the panel, open over the content, lists the files as this State has them: the header says so too
   },
-  state(st) {
-    if (!typedText.holding()) {
-      hideAlert(); // an alert about text the server did not take stays while that text is held
+  state(st, req) {
+    followReplace(st, req, true);
+    const replaced = newSet(st);
+    if (replaced) {
+      view.waiting = false;
+      drawNewSet(st, replaced);
+      return;
+    }
+    if (view.recheck !== null) {
+      const { req: refused, dropped } = view.recheck;
+      view.recheck = null;
+      view.waiting = false;
+      notApplied(st, refused, dropped);
+      if (changesWait()) {
+        api.ask(); // what build held back, an add or a save, goes now
+      }
+      return;
+    }
+    // An alert about text the server did not take stays while that text is held, naming only the files still held, after a sticky
+    // alert, which stays over the checks the page asks for itself until the person changes something.
+    const held = typedText.holding() ? heldAlertText() : '';
+    const text = [view.sticky, held].filter((t) => t !== '').join(' ');
+    if (text === '') {
+      hideAlert();
     } else {
-      showHeldAlert(); // naming only the files still held
+      showAlert(text);
     }
     view.waiting = false;
     const added = finishAdd(st);
@@ -918,34 +1273,45 @@ api.connect({
     view.anchor = '';
   },
   conflict(st, req) {
-    if (req.kind === 'preview' || req.kind === 'save') {
-      draw(st);
-      api.ask(); // st has no object open: ask for the one the page has
-      staleSave(req);
+    const dropped = followReplace(st, req, false) || req.replace !== undefined;
+    if (req.replace !== undefined) {
+      view.replaced = null; // not applied: the set changed since the page last had it
+    }
+    const replaced = newSet(st);
+    if (replaced) {
+      drawNewSet(st, replaced); // newSet says what happened: the set was replaced in another tab, and nothing of the old one is kept
       return;
     }
-    window.clearTimeout(pause);
-    const lost = req.typed !== undefined ? [req.typed.file] : [];
-    for (const f of typedText.files()) {
-      if (!lost.includes(f)) {
-        lost.push(f);
-      }
+    if (req.kind === 'preview' || req.kind === 'save') {
+      api.ask(); // st has no object open: ask for the one the page has
     }
-    typedText.forget();
-    heldWhy.clear();
-    view.add.sending = false;
-    bindingForm.forget();
-    draw(st);
-    const what = lost.length === 0 ? 'Your change was' : 'Your ' + (lost.length === 1 ? 'change to ' : 'changes to ') + save.names(lost) +
-      (lost.length === 1 ? ' was' : ' were');
-    showAlert(what + ' not applied: the files changed since the page last had them, in another tab perhaps. The page now shows them as they are.');
+    notApplied(st, req, dropped);
+  },
+  stale(at, req) {
+    // As conflict, with no State to draw: req was not applied, and at says where the set is. The State asked for draws it, and says
+    // what was lost (notApplied); until then nothing is sent, so that no text typed over the old files reaches the set as it now is,
+    // or a set that took its place.
+    const dropped = followReplace(at, req, false) || req.replace !== undefined;
+    if (req.replace !== undefined) {
+      view.replaced = null;
+    }
+    window.clearTimeout(pause);
+    view.recheck = { req, dropped };
+    api.ask();
   },
   superseded(req) {
-    if (req.kind === 'preview' || req.kind === 'save') {
-      staleSave(req);
-    } else if (req.kind === 'state' && req.method === 'POST') {
-      // A change (typed text, a form edit, an add, a recipe) was applied, and the revision it made is not known until a check
-      // answers: build sends one before the next change.
+    if (req.kind === 'state' && req.method === 'POST') {
+      // A change (typed text, a form edit, an add, a replacement) was applied, and the revision it made is not known until a check
+      // answers: build sends one before the next change. A 204 is never a change refused, which is a 409 whatever became of its check.
+      // A change of this page's made its request's revision plus one, as every change advances it by one: a replacement waiting
+      // behind it moves on to that, or starts from it while the check is to come, so that the check's answer is the replacement's
+      // revision unless another tab changed the set too.
+      if (ownChange(req)) {
+        view.applied = req.body.revision + 1;
+        if (view.replace !== null && req.body.revision === view.replace.revision) {
+          view.replace.revision = view.applied;
+        }
+      }
       view.revisionUnknown = true;
       api.ask();
     }
@@ -984,8 +1350,11 @@ api.connect({
       drawMain(view.st);
     } else if (req.add !== undefined) {
       addFailed('Not added: ' + sentence(reason), about.input);
-    } else if (req.recipe !== undefined) {
-      showAlert('The recipe ' + req.recipe + ' was not used: ' + sentence(reason));
+    } else if (req.replace !== undefined) {
+      view.replaced = null;
+      // It stays over the State asked for next, which draws what the server now allows.
+      stick((req.replace.empty ? 'The set was not emptied: ' : 'The recipe ' + req.replace.recipe + ' was not used: ') + sentence(reason));
+      api.ask(); // the start screen says what the server now allows
     } else if (req.typed !== undefined) {
       typedChangeFailed(req, sentence(reason), 422);
     } else if (req.kind === 'preview' || req.kind === 'save') {
@@ -1014,6 +1383,12 @@ api.connect({
       drawMain(view.st);
     } else if (req.add !== undefined) {
       addFailed('Not added. ' + text);
+    } else if (req.replace !== undefined) {
+      // It may have been applied before the check that answers it failed: a check goes first, and its start says.
+      view.replaced.unsure = true;
+      view.revisionUnknown = status !== 400;
+      showAlert(text);
+      api.ask();
     } else {
       showAlert(text);
     }
@@ -1026,8 +1401,51 @@ new ResizeObserver(([entry]) => {
   document.documentElement.style.setProperty('--header-height', entry.borderBoxSize[0].blockSize + 'px');
 }).observe(document.querySelector('.top'), { box: 'border-box' });
 
+// The control of a set's screen that had the focus last is where Back to your files leads.
+content.addEventListener('focusin', (e) => {
+  if (screen === 'main' || screen === 'empty') {
+    view.lastFocus = e.target;
+  }
+});
+
+// Back and Forward between the start screen's entry of the history and the set's: the page shows the one the history is at, and
+// keeps the scroll itself.
+window.addEventListener('popstate', () => {
+  const at = historyAt();
+  if (view.st === null || at === undefined) {
+    view.home = at === 'start';
+    return;
+  }
+  if (at === 'start') {
+    if (screen !== 'start') {
+      if (view.back === null) {
+        view.back = { node: view.lastFocus, y: window.scrollY };
+      }
+      showHome();
+    }
+    return;
+  }
+  if (screen !== 'start') {
+    return;
+  }
+  if (view.st.empty) {
+    startEmpty(); // forward to the screen of an empty set
+    return;
+  }
+  backToFiles();
+});
+
 theme.setUp(document.getElementById('theme'));
 if (api.readToken()) {
+  // The page's entries of the history: the one it was opened at is the start screen's, and a set's is added after it once one is
+  // shown. A reload keeps the entry, and shows what it is of.
+  window.history.scrollRestoration = 'manual';
+  const at = historyAt();
+  if (at === undefined) {
+    window.history.replaceState({ kourier: 'start' }, '');
+  }
+  view.home = at === 'start';
+  view.started = at === 'set';
   api.ask();
 } else {
   fill(content, el('p', { className: 'alert-box', text: 'This page has no token. Open the address that agent-kourier ui printed when it started.' }));

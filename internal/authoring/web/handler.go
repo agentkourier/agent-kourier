@@ -5,8 +5,10 @@
 // The API is private to the page in the same binary, and has no version:
 //
 //	GET  /api/state?open=<object>&event=<name>   the session's State
-//	POST /api/change {revision, open, event, change}   the State after the change; 409 with the current State for an old revision
-//	                 change is {replaceFile: {name, text}}, {useRecipe: name} or {edit: {object, op, path, key, value, quoted}}
+//	POST /api/change {revision, open, event, change}   the State after the change; 409 with the current State for an old revision,
+//	                 or with {revision, start, superseded: true} when its check was replaced
+//	                 change is {replaceFile: {name, text}}, {useRecipe: name}, {emptySet: true}, {add: {...}} or
+//	                 {edit: {object, op, path, key, value, quoted}}
 //	POST /api/event  {kind, body, headers}   the person's own event, for the run: {"name": "own"}
 //	POST /api/agent-check {backend}   the agent check of an AgentBackend: {revision, binding, report}; only when the session offers it
 //	POST /api/save/preview {revision}   what a save would write:
@@ -14,8 +16,10 @@
 //	POST /api/save   {revision}   {written: [names]}; 412 with {conflicts: [{name, reason}]} when files changed on disk
 //
 // A preview or a save of an old revision is answered 409 with the current State, as a change is, and one the session refuses 422
-// with its reason. A save that found files changed on disk since they were read is answered 412 Precondition Failed: the request's
-// condition, the directory as the session read it, does not hold. It is not 409, which carries a State for the page to draw, nor 200,
+// with its reason. A 409 whose check a newer one replaced, another tab's for one, carries in place of the State only where the set is,
+// {revision, start, superseded: true}: nothing was applied, and the page asks for a State. Any other request whose check was replaced
+// is answered 204 with no content: a check it asked for, or a change that was applied. A save that found files changed on disk since
+// they were read is answered 412 Precondition Failed: the request's condition, the directory as the session read it, does not hold. It is not 409, which carries a State for the page to draw, nor 200,
 // which the page takes for a save that was done; the page tells a conflict, a refusal and a failure (500) apart by the status alone.
 package web
 
@@ -40,6 +44,7 @@ import (
 // Session is what the handler needs of an *authoring.Session.
 type Session interface {
 	Apply(ctx context.Context, revision int64, c authoring.Change) (int64, error)
+	Current() (revision, start int64)
 	SetEvent(e authoring.Event) error
 	State(ctx context.Context, open, event string) (*authoring.State, error)
 	AgentCheckOffered() bool
@@ -405,10 +410,10 @@ const (
 	reasonBadEdit = "badEdit"
 )
 
-// change serves POST /api/change. An old revision is answered 409 with the current State, which the page draws in place of its own,
-// and a change the session does not take 422 with its reason (refusal): an edit's with a reason of reasonNotLocal or reasonBadEdit.
-// An edit whose operation or value the handler cannot give the session is answered 400. Otherwise the answer is the State after the
-// change.
+// change serves POST /api/change. An old revision is answered 409 with the current State, which the page draws in place of its own
+// (or with where the set is, when a newer check replaced that one: writeState), and a change the session does not take 422 with its
+// reason (refusal): an edit's with a reason of reasonNotLocal or reasonBadEdit. An edit whose operation or value the handler cannot
+// give the session is answered 400. Otherwise the answer is the State after the change.
 func (h *Handler) change(w http.ResponseWriter, r *http.Request) {
 	var req changeRequest
 	if !decode(w, r, &req) {
@@ -558,8 +563,8 @@ func (h *Handler) save(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, saveAnswer{Written: written})
 }
 
-// notSaved answers a preview or a save that the session did not make: 409 with the current State for an old revision, 412 with the
-// conflicts, 422 with the reason of a refusal, else 500.
+// notSaved answers a preview or a save that the session did not make: 409 with the current State for an old revision (or with where
+// the set is, when a newer check replaced that one: writeState), 412 with the conflicts, 422 with the reason of a refusal, else 500.
 func (h *Handler) notSaved(w http.ResponseWriter, r *http.Request, err error) {
 	var conflict *authoring.ConflictError
 	switch {
@@ -575,13 +580,26 @@ func (h *Handler) notSaved(w http.ResponseWriter, r *http.Request, err error) {
 	}
 }
 
+// staleAnswer is the body of a 409 whose check a newer one replaced: in place of the State, where the set is (Session.Current).
+// Superseded is always true, and no State has the field, so that the page never takes one for the other.
+type staleAnswer struct {
+	Revision   int64 `json:"revision"`
+	Start      int64 `json:"start"`
+	Superseded bool  `json:"superseded"`
+}
+
 // writeState writes the answer of a check that gave st or err, with status when it gave st. A check that a newer one replaced
-// (authoring.ErrSuperseded) is answered 204, with no content: the page drops it, since the newer check's answer is the one to draw.
-// A request the page gave up is answered nothing.
+// (authoring.ErrSuperseded) is answered 204, with no content, unless status is 409: the page drops a 204, since the newer check's
+// answer is the one to draw, and takes it to say that a change it carried was applied. A 409 whose check was replaced is still a 409,
+// with a staleAnswer, so that a change, a preview or a save that was not made is never taken for one that was. A request the page gave
+// up is answered nothing.
 func (h *Handler) writeState(w http.ResponseWriter, r *http.Request, status int, st *authoring.State, err error) {
 	switch {
 	case err == nil:
 		writeJSON(w, status, st)
+	case errors.Is(err, authoring.ErrSuperseded) && status == http.StatusConflict:
+		revision, start := h.session.Current()
+		writeJSON(w, status, staleAnswer{Revision: revision, Start: start, Superseded: true})
 	case errors.Is(err, authoring.ErrSuperseded):
 		w.WriteHeader(http.StatusNoContent)
 	default:

@@ -21,7 +21,9 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
+	"github.com/agentkourier/agent-kourier/internal/authoring"
 	"github.com/agentkourier/agent-kourier/internal/broker/tryout"
 	chatwebhook "github.com/agentkourier/agent-kourier/internal/chat/webhook"
 	"github.com/agentkourier/agent-kourier/internal/limitsdoc"
@@ -689,6 +691,27 @@ func TestFormSentenceCapIsOnTheLimitsPage(t *testing.T) {
 	limitsdoc.Count(t, "uiFormSentence", n)
 }
 
+// After a 204 the page asks again from the pause before a check, which the limits page states, doubling up to the bound it states.
+func TestRecheckPausesAreOnTheLimitsPage(t *testing.T) {
+	api := string(embedded(t)["js/api.js"])
+	ms := func(name string) time.Duration {
+		m := regexp.MustCompile(`(?m)^const ` + name + ` = ([0-9]+);$`).FindStringSubmatch(api)
+		if m == nil {
+			t.Fatalf("js/api.js has no const %s", name)
+		}
+		n, err := strconv.Atoi(m[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return time.Duration(n) * time.Millisecond
+	}
+	if first := ms("recheckFirstMs"); first != authoring.CheckPause {
+		t.Errorf("js/api.js asks again first after %s, the pause before a check is %s", first, authoring.CheckPause)
+	}
+	longest := ms("recheckMaxMs")
+	limitsdoc.Duration(t, "uiRecheckMax", longest)
+}
+
 // What the server says of a form edit reaches the form: api.js reads a 422's reason, and main.js gives it to the form, so that a
 // notLocal refusal is told as one. A 204 to any change is handed on, and the page learns the revision it made before the next change.
 func TestFormHearsWhatTheServerSaidOfItsEdit(t *testing.T) {
@@ -698,8 +721,8 @@ func TestFormHearsWhatTheServerSaidOfItsEdit(t *testing.T) {
 	if !regexp.MustCompile(`(?s)handlers\.refused\([^;]*\breason: typeof body\.reason === 'string' \? body\.reason : ''`).MatchString(api) {
 		t.Error("js/api.js does not hand a 422's reason to handlers.refused")
 	}
-	if !regexp.MustCompile(`status === 204\) \{\n(?:\s*//[^\n]*\n)*\s*handlers\.superseded\(req\);`).MatchString(api) {
-		t.Error("js/api.js does not hand every 204 to handlers.superseded")
+	if !regexp.MustCompile(`status === 204 && req\.kind === 'state'\) \{\n(?:\s*//[^\n]*\n)*\s*handlers\.superseded\(req\);`).MatchString(api) {
+		t.Error("js/api.js does not hand every 204 to a check or a change to handlers.superseded")
 	}
 
 	m := regexp.MustCompile(`\n  refused\((\w+), (\w+), (\w+)\) \{\n    if \((\w+)\.form !== undefined\) \{\n      bindingForm\.refused\((\w+)\.form, (\w+), (\w+)\.reason\);`).FindStringSubmatch(main)
@@ -714,6 +737,10 @@ func TestFormHearsWhatTheServerSaidOfItsEdit(t *testing.T) {
 		t.Error("js/main.js superseded does not mark the revision unknown after a 204 to a change and ask again")
 	}
 	build := buildOf(t, main)
+	recheck := strings.Index(build, "if (view.recheck !== null) {\n    return stateRequest();")
+	if recheck < 0 || recheck > strings.Index(build, "if (view.revisionUnknown) {") {
+		t.Error("js/main.js build sends something other than a check while a 409 that came with no State waits for one")
+	}
 	unknown := strings.Index(build, "if (view.revisionUnknown) {")
 	if unknown < 0 || unknown > strings.Index(build, "typedText.take()") || unknown > strings.Index(build, "bindingForm.take(") ||
 		unknown > strings.Index(build, "view.add.pending !== null) {") {
@@ -759,6 +786,22 @@ func buildOf(t *testing.T, main string) string {
 	return m[1]
 }
 
+// The page asks its questions in the page, as the one before a set is replaced: never with the browser's own dialogs, which block
+// the page, cannot be styled and, for confirm, put the focus on the button that goes on.
+func TestNoBrowserDialogs(t *testing.T) {
+	call := regexp.MustCompile(`(^|[^\w.$])(window\.)?(confirm|alert|prompt)\(`)
+	for name, body := range embedded(t) {
+		if !strings.HasSuffix(name, ".js") {
+			continue
+		}
+		for i, line := range strings.Split(string(body), "\n") {
+			if code, _, _ := strings.Cut(line, "//"); call.MatchString(code) {
+				t.Errorf("%s:%d calls a dialog of the browser: %s", name, i+1, strings.TrimSpace(line))
+			}
+		}
+	}
+}
+
 // A save is never previewed or written without a form edit the person made: build sends the form's edits after the text typed and
 // before the save's step, which waits while the form holds an edit back. And the leave-the-page warning counts a form edit that is
 // not sent or not answered.
@@ -775,10 +818,12 @@ func TestSaveWaitsForTheFormsEdits(t *testing.T) {
 		t.Error("js/main.js build takes the save's step in more than one place")
 	}
 	leaving := regexp.MustCompile(`(?s)\nfunction guardLeaving\(\) \{\n(.*?)\n\}\n`).FindStringSubmatch(main)
-	if leaving == nil || !regexp.MustCompile(`const unsaved = [^;]*\bbindingForm\.unsent\(\)`).MatchString(leaving[1]) {
+	unsaved := regexp.MustCompile(`(?s)\nfunction unsaved\(st\) \{\n(.*?)\n\}\n`).FindStringSubmatch(main)
+	if leaving == nil || !strings.Contains(leaving[1], "unsaved(view.st)") || unsaved == nil || !strings.Contains(unsaved[1], "bindingForm.unsent()") {
 		t.Error("js/main.js guardLeaving does not count the form's edits not sent or not answered")
 	}
-	if !strings.Contains(main, "edited: () => guardLeaving(),") {
+	edited := regexp.MustCompile(`(?s)\n  edited\(\) \{\n(.*?)\n  \},\n`).FindStringSubmatch(main)
+	if edited == nil || !strings.Contains(edited[1], "guardLeaving();") {
 		t.Error("js/main.js does not check the leave-the-page warning when the form makes an edit")
 	}
 	enqueue := regexp.MustCompile(`(?s)\n  function enqueue\([^)]*\) \{\n(.*?)\n  \}\n`).FindStringSubmatch(form)
@@ -923,6 +968,8 @@ func TestStyleContrast(t *testing.T) {
 			// The save step and the notes are on the pane and the surface: its title, the files' names and the notes are text there,
 			// a file's tag and its more lines muted, a file changed on disk bad, and its diff on the code ground. The first turn is a
 			// bubble on the selected ground.
+			// The question before a replacement is a sheet on the surface: its title and words are text there, Keep my files the
+			// filled button, and the replace button's words and border bad, as on its hover.
 			{"text", []string{"ground", "pane", "surface", "code", "hover", "dim-bg", "selected"}, "text"},
 			{"muted", []string{"ground", "pane", "surface", "code", "hover", "dim-bg", "selected"}, "a label, a note, a fact of the header, a rule's Remove, the summary of the event shown"},
 			// No link or outline button's words are on the pane: the save step's Cancel, on its bar on the pane, has a surface fill.
@@ -944,6 +991,8 @@ func TestStyleContrast(t *testing.T) {
 			{"rule-strong", "code", "surface", "a rule's field, joined to its pattern, and a chip"},
 			{"rule-strong", "dim-bg", "pane", "the view switch"},
 			{"signal", "surface", "surface", "the pattern of a rule that turned away an event not as expected"},
+			{"bad", "surface", "surface", "the question's button that replaces the files"},
+			{"bad", "hover", "surface", "that button hovered"},
 			{"signal", "code", "surface", "the field of that rule"},
 			{"primary", "surface", "surface", "a field hovered or focused"},
 			// An event's disc, and a recipe's: the icon of its platform, in the primary on the selected ground, or in the colour on the
@@ -959,10 +1008,13 @@ func TestStyleContrast(t *testing.T) {
 			}
 		}
 
-		// The header: the title, the facts, the state's pill and its mark, Save and the names of the last save; the start screen's
-		// panel: its headings and words, the picture's names, and its buttons (Start empty, Start from a recipe), drawn in outline on
-		// the navy and filled with the navy's panel colour when hovered. The route: each stop's name, kind and words on the navy, or
-		// on its panel colour while the stop is open or hovered, the words of the stop where the event ended in the colour of its
+		// The header: the title, the facts, the state's pill and its mark, Save and the names of the last save, and over a set the
+		// title as a button, on the navy's panel colour when hovered, with the home icon and the words Start screen in the text's
+		// colour in a box of the panel buttons' border, which takes the text's colour when hovered; the start screen's panel: its
+		// headings and words, the picture's names, its buttons (Start empty, Start from a recipe), drawn in outline on the navy and
+		// filled with the navy's panel colour when hovered, and over a set Back to your files, the filled button, with what the files
+		// are in the panel's words. The route: each stop's name, kind and words on the navy, or on its panel colour while the stop is
+		// open or hovered, the words of the stop where the event ended in the colour of its
 		// outcome, and Add an object. Under 1100px a stop's words are in a box of their own, on the panel colour while it is open or
 		// hovered, and its disc stays on the navy.
 		for _, p := range []struct {
@@ -970,12 +1022,12 @@ func TestStyleContrast(t *testing.T) {
 			grounds []string
 			what    string
 		}{
-			{"text", []string{"stage", "stage-panel", "surface"}, "the title, a heading of the panel, the picture's names, the names of the last save, and a stop's name"},
+			{"text", []string{"stage", "stage-panel", "surface"}, "the title, the way back's icon and words, a heading of the panel, the picture's names, the names of the last save, and a stop's name"},
 			{"muted", []string{"stage", "stage-panel", "dim-bg"}, "a standing fact, the state's mark, the panel's words, Save while its step is open, a stop's kind and the words of a stop the event did not reach"},
 			{"primary", []string{"stage", "stage-panel"}, "a button of the panel, and it hovered, and Add an object"},
 			{"ok", []string{"stage", "stage-panel"}, "the words of the stop where the event ended, as expected"},
 			{"bad", []string{"stage", "stage-panel"}, "the words of the stop where the event ended, not as expected"},
-			{"on-primary", []string{"primary", "primary-hover"}, "Save, and it hovered"},
+			{"on-primary", []string{"primary", "primary-hover"}, "Save and Back to your files, and each hovered"},
 			{"ok", []string{"ok-bg"}, "the state when the check found no problem"},
 			{"bad", []string{"bad-bg"}, "the state when it found one"},
 		} {
@@ -986,13 +1038,13 @@ func TestStyleContrast(t *testing.T) {
 			}
 		}
 		for _, b := range []struct{ border, fill, around, what string }{
-			{"rule-strong", "stage", "stage", "a button of the panel's border, and a leg of the route the event did not go"},
+			{"rule-strong", "stage", "stage", "a button of the panel's border, the way back's box, and a leg of the route the event did not go"},
 			{"rule-strong", "stage-panel", "stage", "a button of the panel's border, hovered"},
 			{"primary", "stage", "stage", "a focus ring, the picture's wings and its way, and a leg of the route the event went, with its head"},
 			{"primary", "stage-panel", "stage", "the ring of the open stop or object, or of the open stop's words under 1100px"},
 			{"primary", "stage-panel", "stage-panel", "the wings of the Binding's stop, open or hovered"},
 			{"text", "stage", "stage", "the theme switch's icon"},
-			{"text", "stage-panel", "stage-panel", "the icon of a kind's disc in the picture, and of a stop's disc, open or not under 1100px"},
+			{"text", "stage-panel", "stage-panel", "the icon of a kind's disc in the picture, and of a stop's disc, open or not under 1100px, and the way back's box in the title hovered"},
 			{"text", "stage", "stage-panel", "the icon of the open stop's disc"},
 			{"muted", "stage", "stage", "the icon of an object not on the route"},
 			{"text", "mark-body", "mark-body", "the icon of the Binding's disc, which has the mark's wings"},

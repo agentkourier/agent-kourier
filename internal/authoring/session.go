@@ -23,7 +23,8 @@ var (
 	// ErrRefused is wrapped by the error of a change, or of a set given to New, that the session does not take: the error says why,
 	// and the set is as it was.
 	ErrRefused = errors.New("refused")
-	// ErrSuperseded is the cause of a check that a newer one replaced (Session.State): its answer is not given.
+	// ErrSuperseded is the cause of a check that a newer one replaced (Session.State): its answer is not given. A change, a preview
+	// or a save that was refused as stale, and whose check was replaced, is still refused: Session.Current says where the set is.
 	ErrSuperseded = errors.New("a newer check replaced this one")
 )
 
@@ -59,9 +60,12 @@ type Session struct {
 	files    []config.File
 	revision int64
 	// disk is the hash of each file as it was read from the directory, or as the last save wrote it, by name. It is never changed in
-	// place, for the same reason: a save gives the session a new map.
+	// place, for the same reason: a save gives the session a new map. While it is empty, a recipe or an empty start may take the set's
+	// place (replaceable).
 	disk map[string][sha256.Size]byte
-	own  *Event
+	// start counts the changes that took the set's place (State.Start).
+	start int64
+	own   *Event
 	// check is the check in flight, nil when there is none.
 	check *inFlight
 	// agentChecks are the AgentBackends, by ID, whose agent is being checked: at most MaxAgentChecks.
@@ -105,8 +109,11 @@ func New(files []config.File, opts Options) (*Session, error) {
 type Change struct {
 	// ReplaceFile replaces the text of a file of the set.
 	ReplaceFile *ReplaceFile `json:"replaceFile,omitempty"`
-	// UseRecipe makes the files of the recipe of this name (recipes.Lookup) the set. Only an empty set takes it.
+	// UseRecipe makes the files of the recipe of this name (recipes.Lookup) the set, in place of all its files. Only a set that may be
+	// replaced takes it (replaceable).
 	UseRecipe string `json:"useRecipe,omitempty"`
+	// EmptySet makes the set empty: it has no file after it. As UseRecipe, only a set that may be replaced takes it.
+	EmptySet bool `json:"emptySet,omitempty"`
 	// Edit is an edit of a Binding's form. It is not read from JSON as it stands, since its value is a Go value (Edit.Value): the
 	// page's handler builds it.
 	Edit *EditChange `json:"-"`
@@ -131,8 +138,8 @@ type ReplaceFile struct {
 
 // Apply applies c to the set when revision is the set's current one, and returns the new revision. A revision that is not the
 // current one is ErrStale. A change the session does not take is an error that wraps ErrRefused: a change that is not exactly one
-// change, a file the set does not have, a recipe on a set that is not empty or that is no recipe, and a set past the engine's bounds
-// on config files (tryout.MaxConfigFiles, tryout.MaxConfigBytes). An edit that cannot be made in place is an error that wraps
+// change, a file the set does not have, a recipe that is no recipe, a recipe or an empty start on a set that may not be replaced
+// (replaceable), and a set past the engine's bounds on config files (tryout.MaxConfigFiles, tryout.MaxConfigBytes). An edit that cannot be made in place is an error that wraps
 // ErrNotLocal, and one that does not fit the document, or names an object that is not a Binding of the set, wraps ErrBadEdit. On any
 // error the set and its revision are as they were.
 func (s *Session) Apply(ctx context.Context, revision int64, c Change) (int64, error) {
@@ -144,20 +151,43 @@ func (s *Session) Apply(ctx context.Context, revision int64, c Change) (int64, e
 	if revision != s.revision {
 		return 0, fmt.Errorf("apply a change against revision %d, the set is at %d: %w", revision, s.revision, ErrStale)
 	}
-	files, err := applied(s.files, c)
+	// The disk is read under the lock that a save holds to change it: a save that came first is seen, and one that comes after is of
+	// the revision before this change, and stale.
+	files, err := applied(s.files, c, replaceable(s.files, s.disk))
 	if err != nil {
 		return 0, fmt.Errorf("apply a change: %w", err)
 	}
 	if err := withinBounds(files); err != nil {
 		return 0, fmt.Errorf("apply a change: %w", err)
 	}
+	if c.UseRecipe != "" || c.EmptySet {
+		s.start++
+	}
 	s.files = files
 	s.revision++
 	return s.revision, nil
 }
 
-// applied returns the files that c makes of files, a new slice, sorted by name, which leaves files as they are.
-func applied(files []config.File, c Change) ([]config.File, error) {
+// Current returns where the set is now, read under the session's lock with no check of it: its revision, and its start (State.Start).
+// It is what the page is told of a change, a preview or a save of an old revision whose check a newer one replaced (ErrSuperseded),
+// in place of the State that check did not give.
+func (s *Session) Current() (revision, start int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.revision, s.start
+}
+
+// replaceable says whether a recipe or an empty start may take the place of files, the set, whose files on disk are disk: while the
+// set is empty, or the directory holds no file that the session read or saved. Every recipe has the same file names, so another one
+// over files on disk would be saved over them, and files added beside the first would stay with it as a mixed set. No file on disk is
+// ever removed.
+func replaceable(files []config.File, disk map[string][sha256.Size]byte) bool {
+	return len(files) == 0 || len(disk) == 0
+}
+
+// applied returns the files that c makes of files, a new slice, sorted by name, which leaves files as they are. replace says whether a
+// recipe or an empty start may take the place of files (replaceable).
+func applied(files []config.File, c Change, replace bool) ([]config.File, error) {
 	switch {
 	case countSet(c) != 1:
 		return nil, fmt.Errorf("%w: a change makes exactly one change", ErrRefused)
@@ -174,8 +204,13 @@ func applied(files []config.File, c Change) ([]config.File, error) {
 		out[i] = config.File{Name: c.ReplaceFile.Name, Data: []byte(c.ReplaceFile.Text)}
 		return out, nil
 	}
-	if len(files) > 0 {
-		return nil, fmt.Errorf("%w: a recipe starts only an empty set, and this one has %d files", ErrRefused, len(files))
+	// What is left takes the set's place: a recipe, or an empty start.
+	if !replace {
+		return nil, fmt.Errorf("%w: the directory holds these files, which this run read or saved, and a recipe or an empty start "+
+			"replaces only a set that no directory holds: for another set, start agent-kourier ui with another --config directory", ErrRefused)
+	}
+	if c.EmptySet {
+		return []config.File{}, nil
 	}
 	r, ok := recipes.Lookup(c.UseRecipe)
 	if !ok {
@@ -187,7 +222,7 @@ func applied(files []config.File, c Change) ([]config.File, error) {
 // countSet is how many of c's changes are set.
 func countSet(c Change) int {
 	n := 0
-	for _, set := range []bool{c.ReplaceFile != nil, c.UseRecipe != "", c.Edit != nil, c.Add != nil} {
+	for _, set := range []bool{c.ReplaceFile != nil, c.UseRecipe != "", c.EmptySet, c.Edit != nil, c.Add != nil} {
 		if set {
 			n++
 		}
@@ -310,7 +345,7 @@ func (s *Session) State(ctx context.Context, open, event string) (*State, error)
 		return nil, fmt.Errorf("check the set: %w", context.Cause(ctx))
 	}
 	s.mu.Lock()
-	c := &check{opts: s.opts, samples: s.samples, files: s.files, revision: s.revision, disk: s.disk, own: s.own}
+	c := &check{opts: s.opts, samples: s.samples, files: s.files, revision: s.revision, disk: s.disk, start: s.start, own: s.own}
 	s.mu.Unlock()
 	st, err := c.state(ctx, open, event)
 	return answer(ctx, st, err)

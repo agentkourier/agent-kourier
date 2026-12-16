@@ -72,7 +72,10 @@
   ],
   "problems": [],
   "blocked": false,
+  "replaceable": false,
   "recipes": null,
+  "recipe": "",
+  "start": 0,
   "add": [
     {
       "kind": "ChatConnection",

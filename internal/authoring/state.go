@@ -1,10 +1,12 @@
 package authoring
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/agentkourier/agent-kourier/examples/recipes"
@@ -43,8 +45,18 @@ type State struct {
 	Problems []Problem `json:"problems"`
 	// Blocked says the set does not load: its problems are the loader's, and no event runs until they are fixed.
 	Blocked bool `json:"blocked"`
-	// Recipes are the recipes carried in the binary, to start from: only while the set is empty, null otherwise.
+	// Replaceable says a recipe or an empty start may take the set's place (Change.UseRecipe, Change.EmptySet): while the set is
+	// empty, or the directory holds no file that the session read or saved.
+	Replaceable bool `json:"replaceable"`
+	// Recipes are the recipes carried in the binary, to start from: while the set may be replaced, null otherwise.
 	Recipes []RecipeState `json:"recipes"`
+	// Recipe is the name of the recipe whose files the set is, byte for byte and no file more, while it may be replaced: nothing of
+	// the set would be lost by another taking its place. Empty otherwise.
+	Recipe string `json:"recipe"`
+	// Start counts the changes that took the set's place in this run: 0 for the files the command read, and one more for each recipe
+	// or empty start taken. Every recipe has the same file names, so the page drops what it keeps of a set by file name, place or ID
+	// when Start changes.
+	Start int64 `json:"start"`
 	// Add is what can be added to the set now (Add), each kind in each variant with the inputs it takes: a ChatConnection and an
 	// AgentBackend always, and a Binding of each dialect that a backend of the set has, while the set has a connection it can be
 	// added on.
@@ -212,6 +224,7 @@ type check struct {
 	files    []config.File
 	revision int64
 	disk     map[string][sha256.Size]byte
+	start    int64
 	own      *Event
 
 	// docs are the documents of each file, by its name, each parsed once.
@@ -225,7 +238,8 @@ type check struct {
 // state checks the set and builds its State.
 func (c *check) state(ctx context.Context, open, event string) (*State, error) {
 	st := &State{Revision: c.revision, Empty: len(c.files) == 0, Experimental: true, AgentCheck: c.opts.Agent != nil,
-		PauseMS: CheckPause.Milliseconds(), Files: make([]FileState, 0, len(c.files)), Problems: []Problem{}}
+		PauseMS: CheckPause.Milliseconds(), Files: make([]FileState, 0, len(c.files)), Problems: []Problem{},
+		Replaceable: replaceable(c.files, c.disk), Start: c.start}
 	c.docs = map[string][]parsedDocument{}
 	c.objects = []ObjectState{}
 	for _, f := range c.files {
@@ -275,8 +289,9 @@ func (c *check) state(ctx context.Context, open, event string) (*State, error) {
 		return nil, err
 	}
 
-	if st.Empty {
+	if st.Replaceable {
 		st.Recipes = c.recipes()
+		st.Recipe = recipeOf(c.files)
 	}
 	if st.Open, err = c.open(ctx, open, event); err != nil {
 		return nil, err
@@ -397,6 +412,19 @@ func (c *check) recipes() []RecipeState {
 		out = append(out, rs)
 	}
 	return out
+}
+
+// recipeOf is the name of the recipe whose files are files, byte for byte and no file more, or "" for none. An empty set is none.
+func recipeOf(files []config.File) string {
+	if len(files) == 0 {
+		return ""
+	}
+	for _, r := range recipes.All() {
+		if slices.EqualFunc(files, r.Files, func(a, b config.File) bool { return a.Name == b.Name && bytes.Equal(a.Data, b.Data) }) {
+			return r.Name
+		}
+	}
+	return ""
 }
 
 // The kinds of the objects the loader reads.

@@ -5,12 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"unicode/utf8"
@@ -1183,5 +1185,76 @@ func TestSaveAfterAnAdd(t *testing.T) {
 	}
 	if got := entries(t, dir)[name]; got != string(data) {
 		t.Errorf("%s on disk is not the session's text:\n%s", name, got)
+	}
+}
+
+// Once the directory holds a file the session read or saved, no recipe and no empty start takes the set's place: each is refused with
+// a reason that names the way to another set, the set and its revision are as they were, and the directory is byte for byte the same.
+func TestReplacementRefusedOnceTheDirectoryHoldsTheSet(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setUp func(t *testing.T) (string, *Session)
+	}{
+		{"files read at start", githubDir},
+		{"files saved", func(t *testing.T) (string, *Session) {
+			dir := filepath.Join(t.TempDir(), "not", "yet")
+			s, err := New(nil, Options{Dir: dir, Create: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.Apply(t.Context(), 1, Change{UseRecipe: "webhook-github"}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.Save(t.Context(), 2); err != nil {
+				t.Fatal(err)
+			}
+			return dir, s
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir, s := tc.setUp(t)
+			before, rev := entries(t, dir), revisionOf(t, s)
+			if st := stateOf(t, s, "", ""); st.Replaceable || st.Recipes != nil || st.Recipe != "" {
+				t.Errorf("replaceable %v, %d recipes, recipe %q; want false, none, none", st.Replaceable, len(st.Recipes), st.Recipe)
+			}
+			for _, c := range []Change{{UseRecipe: "sre-triage"}, {UseRecipe: "webhook-github"}, {EmptySet: true}} {
+				_, err := s.Apply(t.Context(), rev, c)
+				if !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "--config") {
+					t.Errorf("%+v = %v; want ErrRefused, naming --config", c, err)
+				}
+			}
+			if got := revisionOf(t, s); got != rev {
+				t.Errorf("revision %d after the refusals; want %d", got, rev)
+			}
+			if after := entries(t, dir); !maps.Equal(after, before) {
+				t.Errorf("the directory changed: %q, then %q", slices.Sorted(maps.Keys(before)), slices.Sorted(maps.Keys(after)))
+			}
+		})
+	}
+}
+
+// A save and a recipe sent at once never both happen: the recipe looks at the files the session saved under the lock it changes the set
+// under, so it sees a save that came first and is refused, or comes first and the save, of the revision before it, is stale.
+func TestReplacementAndSaveExcludeEachOther(t *testing.T) {
+	for i := range 20 {
+		dir := filepath.Join(t.TempDir(), "kourier")
+		s, err := New(nil, Options{Dir: dir, Create: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Apply(t.Context(), 1, Change{UseRecipe: "webhook-github"}); err != nil {
+			t.Fatal(err)
+		}
+		var wg sync.WaitGroup
+		var saveErr, useErr error
+		wg.Go(func() { _, saveErr = s.Save(t.Context(), 2) })
+		wg.Go(func() { _, useErr = s.Apply(t.Context(), 2, Change{UseRecipe: "sre-triage"}) })
+		wg.Wait()
+		switch {
+		case saveErr == nil && useErr == nil:
+			t.Fatalf("run %d: the save and the recipe both happened", i)
+		case saveErr == nil && !errors.Is(useErr, ErrRefused), useErr == nil && !errors.Is(saveErr, ErrStale):
+			t.Fatalf("run %d: save %v, recipe %v; want one done and the other refused or stale", i, saveErr, useErr)
+		}
 	}
 }

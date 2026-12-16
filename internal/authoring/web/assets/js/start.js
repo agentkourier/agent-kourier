@@ -1,41 +1,57 @@
-// The start screen, shown while the set has no file. On a navy panel, what a set is, drawn as well as said, and the ways to start
-// with no recipe: with no file, or from files you already have. Beside it, the recipes carried in the binary: those with example
-// events first, each with them, and the rest as short cards under a heading of their own. Choosing a recipe makes its files the set.
-// Started with no file, the screen keeps its panel, which says what to add first and leads back to the recipes, and has the add form
-// beside it.
+// The start screen, shown while the set has no file, and whenever the person asks for it from a set. On a navy panel, what a set is,
+// drawn as well as said, and the ways to start with no recipe: with no file, or from files you already have. Beside it, the recipes
+// carried in the binary: those with example events first, each with them, and the rest as short cards under a heading of their own.
+// Choosing a recipe makes its files the set. Started with no file, the screen keeps its panel, which says what to add first and leads
+// back to the recipes, and has the add form beside it.
+//
+// Reached from a set, the panel leads with the way back to its files, which the screen only hides: they stay on the server, with what
+// was typed and not sent. A recipe, Start empty and the command for files you already have are offered while the server says the set
+// may be replaced (State.replaceable); otherwise the files are the directory's, the heading names them, and the screen says once that
+// another set needs another directory, with the command, and no recipe to choose.
 
 import { code, el, plural, soft } from './dom.js';
 import { icon, platformIcon } from './icons.js';
 
-// render draws the recipes of st; choose(name) starts from one, and startEmpty() starts with no file.
-export function render(st, choose, startEmpty) {
+// render draws the start screen of st. acts holds choose(name), which starts from a recipe, and startEmpty(), which starts with no
+// file. back is null on an empty set, else the way back to its files: {summary, go()}, summary saying what they are in a few words.
+export function render(st, acts, back) {
   const recipes = st.recipes || [];
   const withEvents = recipes.filter((r) => r.events.length > 0);
   const without = recipes.filter((r) => r.events.length === 0);
   return el('main', { className: 'start', attrs: { 'aria-labelledby': 'start-title' } },
     el('div', { className: 'start-hero' },
+      back === null ? null : el('div', { className: 'start-back' },
+        el('button', {
+          type: 'button', className: 'button primary', text: 'Back to your files',
+          attrs: { 'data-key': 'back-to-files', 'aria-describedby': 'start-back-summary' }, on: { click: back.go },
+        }),
+        el('p', { id: 'start-back-summary', className: 'muted', text: back.summary })),
       el('div', { className: 'start-idea' },
-        el('h1', { id: 'start-title', text: 'Start a set of files' }),
+        el('h1', { id: 'start-title', tabIndex: -1, text: st.replaceable ? 'Start a set of files' : 'Your set of files' }),
         el('p', { className: 'lead', text: 'A set is a ChatConnection, an AgentBackend and the Bindings that join them. The page edits files on this computer, and applies nothing to a cluster.' }),
         picture()),
-      el('div', { className: 'start-ways' },
+      st.replaceable ? el('div', { className: 'start-ways' },
         el('div', { className: 'start-way' },
           el('h2', { className: 'eyebrow', text: 'From nothing' }),
           el('p', { className: 'muted', text: 'Add a ChatConnection, an AgentBackend and a Binding one at a time, each from a short starting text.' }),
-          el('div', {}, el('button', { type: 'button', className: 'button', text: 'Start empty', attrs: { 'data-key': 'start-empty' }, on: { click: startEmpty } }))),
+          el('div', {}, el('button', { type: 'button', className: 'button', text: 'Start empty', attrs: { 'data-key': 'start-empty' }, on: { click: acts.startEmpty } }))),
         el('div', { className: 'start-way' },
           el('h2', { className: 'eyebrow', text: 'Files you already have' }),
-          el('p', { className: 'muted' }, 'Start the command with their directory: ', el('code', { text: 'agent-kourier ui --config <directory>' }), '.')))),
-    el('div', { className: 'start-body' },
+          el('p', { className: 'muted' }, 'Start the command with their directory: ', el('code', { text: 'agent-kourier ui --config <directory>' }), '.'))) : null),
+    st.replaceable ? el('div', { className: 'start-body' },
       el('h2', { className: 'eyebrow', text: 'From a recipe' }),
       el('p', { className: 'muted', text: 'A recipe is a working set. Most carry example events, built into the binary: what an event looks like and what the recipe does with it.' }),
-      withEvents.length === 0 ? null : el('ul', { className: 'recipes' }, withEvents.map((r) => el('li', {}, recipeButton(r, choose,
+      withEvents.length === 0 ? null : el('ul', { className: 'recipes' }, withEvents.map((r) => el('li', {}, recipeButton(r, acts.choose,
         el('span', { className: 'recipe-events' }, r.events.map((e) => el('span', { className: 'recipe-event' }, code(e.name), el('span', { text: e.summary })))))))),
       without.length === 0 ? null : [
         el('h3', { className: 'eyebrow recipes-short-title', text: 'Without example events' }),
         el('p', { className: 'muted', text: 'The page still checks their files.' }),
-        el('ul', { className: 'recipes recipes-short' }, without.map((r) => el('li', {}, recipeButton(r, choose)))),
-      ]));
+        el('ul', { className: 'recipes recipes-short' }, without.map((r) => el('li', {}, recipeButton(r, acts.choose)))),
+      ]) : el('div', { className: 'start-body' },
+      el('h2', { className: 'eyebrow', text: 'Another set' }),
+      el('p', { text: 'This directory holds your files, and every recipe uses the same file names, so another set needs a directory of its own.' +
+        ' Start the command with that directory, empty or with files you already have:' }),
+      el('pre', { className: 'block start-command' }, el('code', { text: 'agent-kourier ui --config <another directory>' }))));
 }
 
 // empty draws the screen of a set with no file, once the person chose to start with none: the panel, with what to add first and the
