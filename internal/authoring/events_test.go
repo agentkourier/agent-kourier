@@ -334,3 +334,88 @@ func TestAConnectionThroughAMergeKey(t *testing.T) {
 		})
 	}
 }
+
+// A webhook ChatConnection lists first, in the index's order, the samples whose Binding is on it, each marked ForConnection, then
+// the other webhook samples, and the person's own event last. None is expected, and only the one chosen runs. Where no sample names a
+// Binding on the connection, or the set does not load, the samples are one list in the index's order, none marked.
+func TestAConnectionListsItsOwnEventsFirst(t *testing.T) {
+	all, err := tryout.Samples()
+	if err != nil {
+		t.Fatal(err)
+	}
+	github := recipeFiles(t, "webhook-github")
+	// The Bitbucket recipe's Binding, on GitHub's connection and backend, beside GitHub's Binding: the samples of both come first.
+	bitbucket := recipeFiles(t, "webhook-bitbucket")
+	second := replace(t, bitbucket, "binding.yaml", "connectionRef: {name: bitbucket}", "connectionRef: {name: github}")
+	second = strings.Replace(strings.Replace(second, "backendRef: {name: bitbucket-agent}", "backendRef: {name: github-agent}", 1),
+		"channel: acme/widgets", "channel: acme/other", 1)
+	two := append(slices.Clone(github), config.File{Name: "bitbucket-binding.yaml", Data: []byte(second)})
+	renamed := slices.Clone(github)
+	i := slices.IndexFunc(renamed, func(f config.File) bool { return f.Name == "binding.yaml" })
+	renamed[i] = config.File{Name: "binding.yaml", Data: []byte(replace(t, github, "binding.yaml", "name: github-reviews", "name: reviews"))}
+	linear := recipeFiles(t, "webhook-linear")
+	broken := slices.Clone(linear)
+	i = slices.IndexFunc(broken, func(f config.File) bool { return f.Name == "binding.yaml" })
+	broken[i] = config.File{Name: "binding.yaml", Data: []byte("kind: Binding\nspec: [\n")}
+
+	for _, tc := range []struct {
+		name  string
+		files []config.File
+		open  string
+		// first are the Bindings whose samples come first; loads says the set loads, so that the event chosen runs.
+		first []string
+		loads bool
+	}{
+		{"a recipe's connection", linear, "ChatConnection/acme-webhooks/linear", []string{"acme-webhooks/linear-plans"}, true},
+		{"a connection with two Bindings", two, githubConnection, []string{githubBinding, "acme-webhooks/bitbucket-reviews"}, true},
+		{"a connection whose Binding no sample names", renamed, githubConnection, nil, true},
+		{"a set that does not load", broken, "ChatConnection/acme-webhooks/linear", nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var want, wantFirst []string
+			var rest []string
+			for _, s := range all {
+				switch {
+				case s.Platform != "webhook":
+				case slices.Contains(tc.first, s.Binding):
+					wantFirst = append(wantFirst, s.Name)
+				default:
+					rest = append(rest, s.Name)
+				}
+			}
+			want = append(append(append(want, wantFirst...), rest...), OwnEvent)
+			if len(tc.first) > 0 && len(wantFirst) == 0 {
+				t.Fatalf("no sample names %q", tc.first)
+			}
+			s := newSession(t, tc.files)
+			if err := s.SetEvent(Event{Kind: EventWebhook, Body: "{}"}); err != nil {
+				t.Fatal(err)
+			}
+			// Nothing chosen, then a sample of the others, then one of the first, then the person's own event.
+			chosen := []string{"", rest[len(rest)-1], OwnEvent}
+			if len(wantFirst) > 0 {
+				chosen = append(chosen, wantFirst[len(wantFirst)-1])
+			}
+			for _, event := range chosen {
+				st := stateOf(t, s, tc.open, event)
+				if got := eventNames(st.Open.Events); !slices.Equal(got, want) {
+					t.Fatalf("event %q chosen: events\n %q\nwant\n %q", event, got, want)
+				}
+				for _, e := range st.Open.Events {
+					if e.ForConnection != slices.Contains(wantFirst, e.Name) {
+						t.Errorf("event %q chosen: %s is marked for the connection %v", event, e.Name, e.ForConnection)
+					}
+					if e.Expected {
+						t.Errorf("event %q chosen: %s is expected on a connection", event, e.Name)
+					}
+					if ran := tc.loads && e.Name == event; e.Ran != ran || (e.Report != nil) != ran {
+						t.Errorf("event %q chosen: %s ran %v, report %v; want it run %v", event, e.Name, e.Ran, e.Report != nil, ran)
+					}
+				}
+				if st.Counts.EventsExpected != 0 {
+					t.Errorf("event %q chosen: counts %+v", event, st.Counts)
+				}
+			}
+		})
+	}
+}

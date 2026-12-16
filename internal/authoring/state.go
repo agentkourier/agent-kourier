@@ -140,8 +140,8 @@ type OpenState struct {
 	// what the report of the chosen event says of them.
 	Form *Form `json:"form"`
 	// Events are, for a Binding, the built-in samples of its connection's platform, those that carry an expect for it first, and then
-	// the person's own event; for a webhook ChatConnection, the webhook samples and the person's own event, tried on a Binding of the
-	// connection. Empty for any other object.
+	// the person's own event; for a webhook ChatConnection, the webhook samples, those for a Binding that uses it first, and the
+	// person's own event, tried on a Binding of the connection. Empty for any other object.
 	Events []EventState `json:"events"`
 	// Notes say what the preview does not cover for the object, or what it needs.
 	Notes []string `json:"notes"`
@@ -183,6 +183,10 @@ type EventState struct {
 	Source string `json:"source"`
 	// Expected says the sample carries an expect for the open Binding: it runs on every check, and its report compares its outcome.
 	Expected bool `json:"expected"`
+	// ForConnection says the sample is for a Binding that uses the open ChatConnection, by the Binding it names: such samples are
+	// listed first. Unlike Expected, it says nothing of the outcome: on a connection no event carries an expect, so Expected stays
+	// false and the sample runs only when it is chosen. False for a Binding's events and for the person's own event.
+	ForConnection bool `json:"forConnection"`
 	// Report is the engine's report of the run, as agent-kourier try --json gives it: tryout.ProblemReport for a request the engine
 	// does not run. Null when the event did not run.
 	Report *tryout.Report `json:"report"`

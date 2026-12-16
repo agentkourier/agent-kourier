@@ -48,6 +48,8 @@ const view = {
   chosen: '', // the event chosen
   closed: false, // the person closed the report shown, so none is
   othersOpen: false, // whether the samples of the other integrations are listed
+  kept: new Map(), // chosen, closed and othersOpen of each object not open that had them, by nameOf: an object opened again has them
+  recalled: false, // the object open has what was kept of it, and no State of it is drawn yet: one that does not list the event drops it
   waiting: false, // an event was chosen and its answer has not come
   anchor: '', // the key of the control the person acted on last: the page keeps it where it was on the screen
   folds: new Set(), // the folds of a report the person opened, each by events.foldKey: they belong to their event
@@ -165,6 +167,56 @@ let screen = ''; // 'start', 'empty' or 'main'
 // keyOf is the place of object o in the set, "<file>#<document>": unlike its ID, it is unique.
 function keyOf(o) {
   return o.file + '#' + o.document;
+}
+
+// nameOf is the name under which the page keeps the event chosen on an object while another is open: its place, key, and its ID, id,
+// together. A rename changes the ID, and a document added or removed above it the place: either loses what was kept, rather than give
+// it to another object that has that ID or that place now. forgetGone drops it then, and when another object has the ID too.
+function nameOf(key, id) {
+  return key + ' ' + id;
+}
+
+// leave keeps the event chosen on the object open, its report closed or not and the other examples open or not, for when it is opened
+// again.
+function leave() {
+  if (view.open === '' || view.fileOnly) {
+    return;
+  }
+  const name = nameOf(view.key, view.open);
+  if (view.chosen === '' && !view.closed && !view.othersOpen) {
+    view.kept.delete(name);
+    return;
+  }
+  view.kept.set(name, { chosen: view.chosen, closed: view.closed, othersOpen: view.othersOpen });
+}
+
+// arrive gives o, the object that opens now, what was kept of it, else what a first visit has: no event chosen, the others closed.
+function arrive(o) {
+  const name = nameOf(keyOf(o), o.id);
+  const kept = view.kept.get(name);
+  view.kept.delete(name);
+  view.chosen = kept === undefined ? '' : kept.chosen;
+  view.closed = kept === undefined ? false : kept.closed;
+  view.othersOpen = kept === undefined ? false : kept.othersOpen;
+  view.recalled = kept !== undefined && kept.chosen !== '';
+}
+
+// forgetGone drops what is kept of each object that st does not have under its name, or whose ID another object of st has too: it
+// was renamed or moved, and another object may take that name later.
+function forgetGone(st) {
+  if (view.kept.size === 0) {
+    return;
+  }
+  const ids = new Map();
+  for (const o of st.objects) {
+    ids.set(o.id, (ids.get(o.id) || 0) + 1);
+  }
+  const names = new Set(st.objects.filter((o) => ids.get(o.id) === 1).map((o) => nameOf(keyOf(o), o.id)));
+  for (const name of view.kept.keys()) {
+    if (!names.has(name)) {
+      view.kept.delete(name);
+    }
+  }
 }
 
 function showAlert(text) {
@@ -332,13 +384,12 @@ function typed(text) {
 
 // openObject opens o, and draws its file at once from the State in hand; the server's answer follows.
 function openObject(o, line, focus) {
+  leave();
   view.open = o.id;
   view.key = keyOf(o);
   view.fileOnly = false;
   view.file = o.file;
-  view.chosen = '';
-  view.closed = false;
-  view.othersOpen = false;
+  arrive(o);
   view.folds = new Set();
   view.line = line;
   view.focusLine = focus;
@@ -354,6 +405,7 @@ function showProblem(p) {
     openObject(o, p.line, true);
     return;
   }
+  leave();
   view.open = '';
   view.key = '';
   view.fileOnly = true;
@@ -514,7 +566,9 @@ function enter(name) {
 
 // draw draws st.
 function draw(st) {
+  const was = view.st === null ? [] : view.st.objects;
   view.st = st;
+  forgetGone(st);
   for (const f of st.files) {
     typedText.server(f.name, f.text);
   }
@@ -530,7 +584,7 @@ function draw(st) {
     return;
   }
   if (!view.fileOnly && st.open === null && st.objects.length > 0) {
-    reopen(st);
+    reopen(st, was);
   } else if (st.open !== null && st.open.object === view.open) {
     // The object open may have moved (a document added above it): follow it by its ID, in its file first.
     const here = st.objects.find((x) => keyOf(x) === view.key);
@@ -538,6 +592,14 @@ function draw(st) {
       const o = st.objects.find((x) => x.id === view.open && x.file === view.file) || st.objects.find((x) => x.id === view.open);
       view.key = o === undefined ? view.key : keyOf(o);
     }
+    // An event kept for the object that it no longer lists, such as a sample of another platform once its connection's platform
+    // changed, is dropped: the object is as on a first visit.
+    if (view.recalled && !st.open.events.some((e) => e.name === view.chosen)) {
+      view.chosen = '';
+      view.closed = false;
+      view.othersOpen = false;
+    }
+    view.recalled = false;
     // With none chosen the events pane shows the first event that ran: for a Binding, that event becomes the one chosen, and is asked
     // for, so that the server marks its form for the event whose report the pane shows. Another kind has no form: it is not asked.
     const isBinding = st.objects.some((x) => keyOf(x) === view.key && x.kind === 'Binding');
@@ -714,6 +776,7 @@ function newSet(st) {
   savedShown.element.open = false;
   Object.assign(view, {
     open: '', key: '', fileOnly: false, file: '', shownFile: null, line: 0, focusLine: false, chosen: '', closed: false, othersOpen: false,
+    kept: new Map(), recalled: false,
     waiting: false, anchor: '', folds: new Set(), saveStep: '', saveRevision: 0, saveNote: '', saved: null, savedNote: false, binding: null,
     add: { open: false, offer: '', values: {}, error: '', input: '', pending: null, sending: false }, back: null, lastFocus: null,
     edited: false, sticky: '', replace: null, recheck: null,
@@ -749,8 +812,10 @@ function drawNewSet(st, kind) {
 
 // reopen opens an object when the one the page asked for is not in st: at first, the first Binding of the set; after its name was
 // changed, the object now at its place; when its document is gone, the first object of its file. A file left with no object stays
-// in view, with none open, so that the text being typed does not leave it.
-function reopen(st) {
+// in view, with none open, so that the text being typed does not leave it. was are the objects of the State drawn before st: the
+// object at the place of the one open is that one renamed only when its ID is new, else it is another, which comes with what is kept
+// of it (arrive), not with the event chosen on the one gone.
+function reopen(st, was) {
   let o;
   if (view.key === '') {
     o = st.objects.find((x) => x.kind === 'Binding') || st.objects[0];
@@ -767,9 +832,13 @@ function reopen(st) {
   if (o.id === view.open && keyOf(o) === view.key) {
     return; // asked for already: its answer is on its way, or the server has no object of this ID to open
   }
+  const renamed = keyOf(o) === view.key && !was.some((x) => x.id === o.id);
   view.open = o.id;
   view.key = keyOf(o);
   view.file = o.file;
+  if (!renamed) {
+    arrive(o);
+  }
   api.ask();
 }
 
@@ -979,7 +1048,7 @@ const eventActs = {
     view.anchor = 'toggle-others';
     const open = view.st.open;
     const shown = view.closed || open === null ? null : events.shownEvent(open, view.chosen);
-    const showsOne = shown !== null && !shown.expected && shown.source !== 'own';
+    const showsOne = shown !== null && !events.listedFirst(shown);
     if (view.othersOpen || showsOne) {
       view.othersOpen = false;
       view.closed = view.closed || showsOne;
@@ -1086,13 +1155,12 @@ function finishAdd(st) {
   if (o === undefined || o.id === view.open) {
     return '';
   }
+  leave();
   view.open = o.id;
   view.key = keyOf(o);
   view.file = o.file;
   view.fileOnly = false;
-  view.chosen = '';
-  view.closed = false;
-  view.othersOpen = false;
+  arrive(o);
   view.folds = new Set();
   view.line = o.line;
   view.focusLine = false;

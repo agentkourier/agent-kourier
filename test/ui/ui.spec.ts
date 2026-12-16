@@ -1174,7 +1174,12 @@ test('a long list of events keeps its scroll, and the page its place, when one i
   await last.click();
   await ranAndDrawn(page, name);
   expect(await where(), 'the box and the page, the event chosen').toEqual(before);
-  // A connection's events are one list, which scrolls when it is long, so that the report of the fourth is in the window.
+  // The events of a connection none of whose Bindings a sample names are one list, which scrolls when it is long, so that the report
+  // of the fourth is in the window.
+  await bindingView(page, 'YAML');
+  const yaml = yamlOf(page, 'binding.yaml');
+  await yaml.fill((await yaml.inputValue()).replace('name: github-reviews,', 'name: reviews,'));
+  await expect(page.getByRole('heading', { level: 1, name: /^Binding reviews/ })).toBeVisible();
   await routeOf(page).locator('[data-key="object:chatconnection.yaml#1"]').click();
   await expect(page.getByRole('heading', { level: 1, name: /^ChatConnection github/ })).toBeVisible();
   const list = page.locator('.event-list[data-key="events"]');
@@ -2178,4 +2183,240 @@ test("a replacement behind two of this tab's changes, each answered 204, goes th
   await page.unroute('**/api/change');
   await expect(page.getByRole('alert')).toBeHidden();
   expect((await serverSet(page)).heading, 'the Binding of the set the server holds').toBe('Binding jira-plans');
+});
+
+// The webhook-linear recipe's objects, and its samples in the order of the index.
+const linearBinding = 'Binding/acme-webhooks/linear-plans';
+const linearConnection = 'ChatConnection/acme-webhooks/linear';
+const linearEvents = ['linear/issue.create', 'linear/issue.update.description', 'linear/issue.update.title', 'linear/comment.create'];
+
+// eventLists is, in one look at the events pane, the events of its first list and of the other examples' box ([] while it is
+// closed), by name; whether the others' control is open (null when there is none); the event whose report is shown ('' for none);
+// and whether any event says it is expected for this Binding.
+async function eventLists(page: Page): Promise<{ first: string[]; others: string[]; othersOpen: string | null; shown: string; expectedWords: boolean }> {
+  return page.evaluate(() => {
+    const names = (sel: string) => [...document.querySelectorAll(sel)].map((b) => (b as HTMLElement).dataset.key!.replace(/^event:/, ''));
+    const toggle = document.querySelector('.events [data-key="toggle-others"]');
+    const shown = document.querySelector('.events button.event[aria-expanded="true"]') as HTMLElement | null;
+    return {
+      first: names('.events .event-list:not(#other-events) button.event'),
+      others: names('#other-events button.event'),
+      othersOpen: toggle === null ? null : toggle.getAttribute('aria-expanded'),
+      shown: shown === null ? '' : shown.dataset.key!.replace(/^event:/, ''),
+      expectedWords: [...document.querySelectorAll('.events .event-summary')].some((s) => (s.textContent ?? '').includes('expected for this Binding')),
+    };
+  });
+}
+
+// stateChecks records the checks the page asks for (GET /api/state), each as "<open> <event>", in the order it sends them.
+function stateChecks(page: Page): string[] {
+  const out: string[] = [];
+  page.on('request', (r) => {
+    const url = new URL(r.url());
+    if (r.method() === 'GET' && url.pathname === '/api/state') {
+      out.push(url.searchParams.get('open') + ' ' + url.searchParams.get('event'));
+    }
+  });
+  return out;
+}
+
+// openFrom opens the object at place, "<file>#<document>", from the objects row, and waits for the heading of its kind and name and
+// for its events pane drawn from its own State.
+async function openFrom(page: Page, place: string, heading: string): Promise<void> {
+  await page.getByRole('navigation', { name: 'Objects' }).locator(`[data-key="object:${place}"]`).click();
+  await expect(page.getByRole('heading', { level: 1, name: new RegExp('^' + heading) })).toBeVisible();
+  await expect(page.locator('.events button.event').first()).toBeVisible();
+}
+
+test("a webhook connection lists its own Binding's events first, and the others only on request", async ({ page }) => {
+  await openRecipe(page, 'webhook-linear');
+  await expect(headState(page, 'No problem, 4 example events as expected')).toBeVisible();
+  await openFrom(page, 'chatconnection.yaml#1', 'ChatConnection linear');
+  expect(await eventLists(page)).toEqual({ first: linearEvents, others: [], othersOpen: 'false', shown: '', expectedWords: false });
+  const toggle = page.locator('[data-key="toggle-others"]');
+  await expect(toggle).toHaveText('Other example events (9)');
+  await toggle.click();
+  const open = await eventLists(page);
+  expect(open.first, 'the first list, the others open').toEqual(linearEvents);
+  expect(open.others[0]).toBe('github/pull_request.opened');
+  expect(open.others, 'the others').toHaveLength(9);
+  expect(open.others.filter((n) => n.startsWith('linear/')), 'the others of Linear').toEqual([]);
+  // One of the first, chosen with the others open: closing the others leaves its report.
+  await page.locator('[data-key="event:linear/issue.update.title"]').click();
+  await ranAndDrawn(page, 'linear/issue.update.title');
+  await toggle.click();
+  expect(await eventLists(page)).toEqual({ first: linearEvents, others: [], othersOpen: 'false', shown: 'linear/issue.update.title', expectedWords: false });
+  // One of the others: the box stays open while its report is shown, and closing it closes the report.
+  await toggle.click();
+  await page.locator('[data-key="event:jira/issue_created"]').click();
+  await ranAndDrawn(page, 'jira/issue_created');
+  await expect(page.getByRole('region', { name: 'Report of jira/issue_created' }).getByRole('heading', { name: 'Decode: what the connection read from the event' })).toBeVisible();
+  expect(await eventLists(page)).toMatchObject({ first: linearEvents, othersOpen: 'true', shown: 'jira/issue_created', expectedWords: false });
+  await toggle.click();
+  expect(await eventLists(page)).toEqual({ first: linearEvents, others: [], othersOpen: 'false', shown: '', expectedWords: false });
+  // The person's own event is of the first list.
+  await tryOwn(page, 'webhook', '{"type":"Issue"}', 'Linear-Event: Issue');
+  await ranAndDrawn(page, 'your event');
+  expect(await eventLists(page)).toEqual({ first: [...linearEvents, 'own'], others: [], othersOpen: 'false', shown: 'own', expectedWords: false });
+});
+
+test('a Binding and a connection each keep the event chosen on them, its report closed if it was, with one check for each object opened', async ({ page }) => {
+  await openRecipe(page, 'webhook-linear');
+  await expect(headState(page, 'No problem, 4 example events as expected')).toBeVisible();
+  await ranAndDrawn(page, 'linear/issue.create');
+  await page.locator('[data-key="toggle-others"]').click();
+  await page.locator('[data-key="event:jira/issue_created"]').click();
+  await ranAndDrawn(page, 'jira/issue_created');
+  const checks = stateChecks(page);
+  await openFrom(page, 'chatconnection.yaml#1', 'ChatConnection linear');
+  await page.locator('[data-key="event:linear/issue.update.title"]').click();
+  await ranAndDrawn(page, 'linear/issue.update.title');
+  // Back on the Binding: the event chosen there, with the other examples open for it, and the route of it.
+  await openFrom(page, 'binding.yaml#1', 'Binding linear-plans');
+  await ranAndDrawn(page, 'jira/issue_created');
+  expect(await eventLists(page)).toMatchObject({ othersOpen: 'true', shown: 'jira/issue_created' });
+  await expect(routeOf(page)).toHaveAccessibleName('The way of jira/issue_created');
+  // Back on the connection: its own, which is then closed.
+  await openFrom(page, 'chatconnection.yaml#1', 'ChatConnection linear');
+  await ranAndDrawn(page, 'linear/issue.update.title');
+  await page.locator('[data-key="event:linear/issue.update.title"]').click();
+  await expect(page.getByRole('region', { name: /^Report of / })).toHaveCount(0);
+  await openFrom(page, 'binding.yaml#1', 'Binding linear-plans');
+  await ranAndDrawn(page, 'jira/issue_created');
+  await openFrom(page, 'chatconnection.yaml#1', 'ChatConnection linear');
+  expect(await eventLists(page), 'the connection, its report closed').toEqual({
+    first: linearEvents, others: [], othersOpen: 'false', shown: '', expectedWords: false,
+  });
+  await expect(page.getByRole('region', { name: /^Report of / })).toHaveCount(0);
+  // The backend's check comes after every check of the objects before it: none is asked twice.
+  await page.getByRole('navigation', { name: 'Objects' }).locator('[data-key="object:agentbackend.yaml#1"]').click();
+  await expect.poll(() => checks.at(-1)).toBe('AgentBackend/acme-webhooks/linear-agent ');
+  expect(checks).toEqual([
+    linearConnection + ' ',
+    linearConnection + ' linear/issue.update.title',
+    linearBinding + ' jira/issue_created',
+    linearConnection + ' linear/issue.update.title',
+    linearBinding + ' jira/issue_created',
+    linearConnection + ' linear/issue.update.title',
+    'AgentBackend/acme-webhooks/linear-agent ',
+  ]);
+});
+
+test('a set that takes the place of another keeps none of the events chosen on it', async ({ page }) => {
+  await openRecipe(page, 'webhook-linear');
+  await expect(headState(page, 'No problem, 4 example events as expected')).toBeVisible();
+  await page.locator('[data-key="toggle-others"]').click();
+  await page.locator('[data-key="event:jira/issue_created"]').click();
+  await ranAndDrawn(page, 'jira/issue_created');
+  await openFrom(page, 'chatconnection.yaml#1', 'ChatConnection linear');
+  await page.locator('[data-key="event:linear/comment.create"]').click();
+  await ranAndDrawn(page, 'linear/comment.create');
+  // The same recipe again: the same files, places and IDs.
+  await goHome(page);
+  const checks = stateChecks(page);
+  await openRecipe(page, 'webhook-linear');
+  await expect(page.getByRole('heading', { level: 1, name: 'Binding linear-plans' })).toBeVisible();
+  await ranAndDrawn(page, 'linear/issue.create');
+  expect(await eventLists(page)).toMatchObject({ othersOpen: 'false', shown: 'linear/issue.create' });
+  await openFrom(page, 'chatconnection.yaml#1', 'ChatConnection linear');
+  expect(await eventLists(page)).toEqual({ first: linearEvents, others: [], othersOpen: 'false', shown: '', expectedWords: false });
+  expect(checks.at(-1)).toBe(linearConnection + ' ');
+});
+
+test('an event chosen on an object never shows on another that takes its name or its place', async ({ page }) => {
+  await openRecipe(page, 'webhook-linear');
+  await expect(headState(page, 'No problem, 4 example events as expected')).toBeVisible();
+  // binding.yaml holds the Binding, then connections that no Binding uses, named as each step needs.
+  const text = await recipeText('webhook-linear', 'chatconnection.yaml');
+  const connection = (name: string) => text.replace('name: linear,', `name: ${name},`);
+  await bindingView(page, 'YAML');
+  const yaml = yamlOf(page, 'binding.yaml');
+  const binding = await yaml.inputValue();
+  const nav = page.getByRole('navigation', { name: 'Objects' });
+  // fill makes binding.yaml the Binding and the connections names, from the Binding's YAML, and waits for the objects of it.
+  const fill = async (names: string[]) => {
+    await openFrom(page, 'binding.yaml#1', 'Binding linear-plans');
+    await yaml.fill([binding, ...names.map(connection)].join('\n---\n'));
+    await expect(nav.locator('[data-key^="object:binding.yaml#"]')).toHaveText(['linear-plans', ...names].map((n) => new RegExp('\\b' + n + '\\b')));
+  };
+  // choose chooses event on the connection open, which runs on no Binding.
+  const choose = async (event: string) => {
+    await page.locator(`[data-key="event:${event}"]`).click();
+    await expect(page.getByRole('region', { name: 'Report of ' + event })).toBeVisible();
+  };
+  const checks = stateChecks(page);
+  // firstVisit opens the connection called name at place, and finds it as on a first visit: no event asked for, none shown.
+  const firstVisit = async (place: string, name: string) => {
+    await openFrom(page, place, 'ChatConnection ' + name);
+    expect(await eventLists(page), name + ' at ' + place).toMatchObject({ shown: '' });
+    expect(checks.at(-1), 'the check of ' + name).toBe('ChatConnection/acme-webhooks/' + name + ' ');
+  };
+
+  // one and two swap names: each document keeps its place and takes the other's ID.
+  await fill(['one', 'two']);
+  await openFrom(page, 'binding.yaml#2', 'ChatConnection one');
+  await choose('linear/comment.create');
+  await openFrom(page, 'binding.yaml#3', 'ChatConnection two');
+  await choose('jira/issue_created');
+  await fill(['two', 'one']);
+  await firstVisit('binding.yaml#2', 'two');
+  await firstVisit('binding.yaml#3', 'one');
+
+  // one, last, is chosen on; two goes, and three comes after one, at the place one had.
+  await choose('linear/comment.create');
+  await fill(['one', 'three']);
+  await firstVisit('binding.yaml#3', 'three');
+
+  // one is chosen on and goes, three moves to its place, and later takes its name.
+  await openFrom(page, 'binding.yaml#2', 'ChatConnection one');
+  await choose('linear/comment.create');
+  await fill(['three']);
+  await fill(['one']);
+  await firstVisit('binding.yaml#2', 'one');
+
+  // one is chosen on, and another document named one comes before it, at its place.
+  await choose('linear/comment.create');
+  await fill(['one', 'one']);
+  await firstVisit('binding.yaml#2', 'one');
+
+  // one, open and chosen on, goes while it is open: three, which moves to its place, opens as on a first visit.
+  await fill(['one', 'three']);
+  await openFrom(page, 'binding.yaml#2', 'ChatConnection one');
+  await choose('linear/comment.create');
+  await yaml.fill([binding, connection('three')].join('\n---\n'));
+  await expect(page.getByRole('heading', { level: 1, name: /^ChatConnection three/ })).toBeVisible();
+  await expect.poll(() => checks.at(-1)).toBe('ChatConnection/acme-webhooks/three ');
+  await expect(page.locator('.events button.event').first()).toBeVisible();
+  await expect(page.getByRole('region', { name: /^Report of / })).toHaveCount(0);
+
+  // And three goes while it is open, chosen on: the Binding, first in its file, opens as on a first visit.
+  await choose('linear/comment.create');
+  await yaml.fill(binding);
+  await expect(page.getByRole('heading', { level: 1, name: /^Binding linear-plans/ })).toBeVisible();
+  await ranAndDrawn(page, 'linear/issue.create');
+  await expect(routeOf(page)).toHaveAccessibleName('The way of linear/issue.create');
+});
+
+test('an event kept for an object that no longer lists it when it is opened again is dropped, as on a first visit', async ({ page }) => {
+  await openRecipe(page, 'webhook-linear');
+  await expect(headState(page, 'No problem, 4 example events as expected')).toBeVisible();
+  await page.locator('[data-key="toggle-others"]').click();
+  await page.locator('[data-key="event:jira/issue_created"]').click();
+  await ranAndDrawn(page, 'jira/issue_created');
+  // While the files do not load the Binding's platform is not known, and it lists only the samples expected for it.
+  await openFrom(page, 'chatconnection.yaml#1', 'ChatConnection linear');
+  const yaml = yamlOf(page, 'chatconnection.yaml');
+  const text = await yaml.inputValue();
+  await yaml.fill(text.replace('  platform: webhook\n', '  platform: webhook\n  unknown: 1\n'));
+  await expect(page.getByRole('group', { name: 'No verdict' })).toBeVisible();
+  const checks = stateChecks(page);
+  await openFrom(page, 'binding.yaml#1', 'Binding linear-plans');
+  expect(checks).toEqual([linearBinding + ' jira/issue_created']);
+  expect(await eventLists(page)).toEqual({ first: linearEvents, others: [], othersOpen: null, shown: '', expectedWords: true });
+  await openFrom(page, 'chatconnection.yaml#1', 'ChatConnection linear');
+  await yaml.fill(text);
+  await expect(page.getByRole('group', { name: 'No verdict' })).toHaveCount(0);
+  await openFrom(page, 'binding.yaml#1', 'Binding linear-plans');
+  await ranAndDrawn(page, 'linear/issue.create');
+  expect(await eventLists(page)).toMatchObject({ othersOpen: 'false', shown: 'linear/issue.create' });
 });
