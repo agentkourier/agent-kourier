@@ -376,6 +376,35 @@ test("a half-built set says No problem with its warnings, in the warning colour,
   await expect(gutterMark(page, lineIn(backend, '  url: '))).toHaveClass(/\bmarked warn\b/);
 });
 
+// kindLines is, for each object's stop of the route, its kind and whether the kind is one line: as tall as its line box.
+async function kindLines(page: Page): Promise<[string, boolean][]> {
+  return routeOf(page).locator('button.object .object-kind').evaluateAll((kinds) => kinds.map((n) => {
+    const line = parseFloat(getComputedStyle(n).lineHeight);
+    return [n.textContent ?? '', n.getBoundingClientRect().height <= line + 0.5] as [string, boolean];
+  }));
+}
+
+test("a stop's kind is one line beside a warning's mark, at every width the route is a row", async ({ page }) => {
+  await addThree(page);
+  await expect(headState(page, 'No problem, 3 warnings')).toBeVisible();
+  for (const width of [1100, 1280, 1439]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(routeOf(page).locator('.pill.warn.mark-only'), `${width}px`).toHaveCount(2);
+    expect(await kindLines(page), `${width}px`).toEqual([['ChatConnection', true], ['Binding', true], ['AgentBackend', true]]);
+  }
+});
+
+test("a stop's kind is one line beside a warning's mark and what the stop did with the event, at every width the route is a row", async ({ page }) => {
+  await openRecipe(page, 'custom-bot-trigger');
+  await expect(headState(page, 'No problem, 2 warnings, 2 example events as expected')).toBeVisible();
+  await expect(routeOf(page)).toHaveAccessibleName('The way of ci/pipeline.failed');
+  for (const width of [1100, 1280, 1439]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(routeOf(page).locator('.pill.warn.mark-only'), `${width}px`).toHaveCount(2);
+    expect(await kindLines(page), `${width}px`).toEqual([['ChatConnection', true], ['Binding', true], ['AgentBackend', true]]);
+  }
+});
+
 // linearUnserved is a Binding the broker refuses, to add to the webhook-linear recipe's binding.yaml: its connection is missing.
 const linearUnserved = `---
 apiVersion: agentkourier.dev/v1alpha1
