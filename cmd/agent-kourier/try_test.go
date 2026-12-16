@@ -472,7 +472,7 @@ func TestTryCommandLine(t *testing.T) {
 		{"a body that is not there", []string{"--config", githubConfig, "--body", "no-such.json"}, "--body no-such.json: no such file or directory"},
 		{"a header with a sample", []string{"--config", githubConfig, "--sample", "github/pull_request.opened", "--header", "X-GitHub-Event: push"}, "--header goes only with --body"},
 		{"a header with no colon", []string{"--config", githubConfig, "--body", prBody, "--header", "Bearer " + tryToken}, "a --header has no colon"},
-		{"a credential header", []string{"--config", githubConfig, "--body", prBody, "--header", "Cookie: " + tryToken}, "header Cookie: try does not take credential headers"},
+		{"a credential header", []string{"--config", githubConfig, "--body", prBody, "--header", "Cookie: " + tryToken}, "header Cookie: credential headers are refused"},
 		{"a header name that is not one", []string{"--config", githubConfig, "--body", prBody, "--header", "X Event: " + tryToken}, `header "X Event": the name is not a header name`},
 		{"secrets with no agent", []string{"--config", githubConfig, "--body", prBody, "--secrets", secrets}, "--secrets and --agent-url go only with --agent"},
 		{"secrets that are no directory", []string{"--config", githubConfig, "--body", prBody, "--agent", "--secrets", notDir}, "--secrets: <secrets> is not a directory"},

@@ -59,7 +59,7 @@ func TestOwnEvent(t *testing.T) {
 		{"headers past the engine's bound", Event{Kind: EventWebhook, Body: "{}", Headers: make([]samples.Header, tryout.MaxHeaders+1)},
 			"the most an input may carry is"},
 		{"a credential header", Event{Kind: EventWebhook, Body: "{}", Headers: []samples.Header{{Name: "Authorization", Value: "x"}}},
-			"does not take credential headers"},
+			"credential headers are refused"},
 		{"a case on a webhook connection", Event{Kind: EventCase, Body: "binding: a/b\n"}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -195,7 +195,7 @@ func inputShapeProblems(in Input) []Problem {
 		case !headerName(h.Name):
 			add("header %q: the name is not a header name", h.Name)
 		case slices.ContainsFunc(credentialHeaders, func(c string) bool { return strings.EqualFold(c, h.Name) }):
-			add("header %s: try does not take credential headers (%s)", h.Name, strings.Join(credentialHeaders, ", "))
+			add("header %s: credential headers are refused (%s)", h.Name, strings.Join(credentialHeaders, ", "))
 		case len(h.Value) > MaxHeaderValue:
 			add("header %s: the value is longer than %s", h.Name, size(MaxHeaderValue))
 		case strings.ContainsFunc(h.Value, func(r rune) bool { return r < ' ' && r != '\t' || r == 0x7f }):
@@ -364,9 +364,10 @@ func (r *Report) runWebhook(rb config.ResolvedBinding, replay *trigger.Replay, i
 	return v.Outcome, nil
 }
 
-// ignoredNote is the note for the connection's verify header, which the input carries and try does not read.
+// ignoredNote is the note for the connection's verify header, which the input carries and try does not read. Its words are true on
+// the page too, which shows the note: no event there arrives as a webhook request either.
 func ignoredNote(name string) string {
-	return "header " + name + " ignored: it carries the signature, which try does not check"
+	return "header " + name + " ignored: it carries the signature, which is not checked when the event did not arrive as a webhook request"
 }
 
 // decodeReport is the report of d, the decode of a body on the connection whose spec is spec, for the Binding rb.
@@ -444,7 +445,7 @@ func (r *Report) runMessage(rb config.ResolvedBinding, replay *trigger.Replay, i
 		case res.BotID == "" && !res.Message.Ignored:
 			// Offline the bot's own identity is unknown, so a person's message could not be told from Agent Kourier's own, nor its
 			// mention found: it would not be decoded as the live adapter decodes it.
-			return "", &InputError{Problems: []Problem{{Part: PartInput, Message: "the message is a person's (it has no bot_id); try takes a bot's message"}}}
+			return "", &InputError{Problems: []Problem{{Part: PartInput, Message: "the message is a person's (it has no bot_id); only a bot's message can be tried"}}}
 		}
 		hm, unread = res.Message, res.Unread
 		if res.BotID != "" {
