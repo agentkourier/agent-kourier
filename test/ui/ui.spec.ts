@@ -2420,3 +2420,94 @@ test('an event kept for an object that no longer lists it when it is opened agai
   await ranAndDrawn(page, 'linear/issue.create');
   expect(await eventLists(page)).toMatchObject({ othersOpen: 'false', shown: 'linear/issue.create' });
 });
+
+// listScroll is, in one look at the page, the scroll of the events list that scrolls (the other examples' box, else the one list;
+// -1 for none), the page's scroll, and whether the row of the event shown is within what the box shows, to a pixel.
+async function listScroll(page: Page): Promise<{ list: number; page: number; rowInBox: boolean }> {
+  return page.evaluate(() => {
+    const box = document.getElementById('other-events') ?? document.querySelector('.event-list[data-key="events"]');
+    const row = document.querySelector('.events button.event[aria-expanded="true"]');
+    let rowInBox = false;
+    if (box !== null && row !== null) {
+      const b = box.getBoundingClientRect();
+      const r = row.getBoundingClientRect();
+      rowInBox = r.top >= b.top - 1 && r.bottom <= b.bottom + 1; // a row may end a fraction of a pixel past the box
+    }
+    return { list: box === null ? -1 : box.scrollTop, page: window.scrollY, rowInBox };
+  });
+}
+
+// chooseLast scrolls the list that scrolls, list, to its last event and chooses it, and returns its name and how the page then is.
+async function chooseLast(page: Page, list: ReturnType<Page['locator']>): Promise<{ name: string; before: Awaited<ReturnType<typeof listScroll>> }> {
+  const last = list.locator('button.event').last();
+  await last.scrollIntoViewIfNeeded();
+  const name = (await last.getAttribute('data-key'))!.replace(/^event:/, '');
+  await last.click();
+  await ranAndDrawn(page, name);
+  const before = await listScroll(page);
+  expect(before.list, 'the list scrolled to its last event').toBeGreaterThan(0);
+  expect(before.rowInBox, 'the event chosen in its box').toBe(true);
+  return { name, before };
+}
+
+// comeBack opens the object called id at place, holding its State until the page is measured with the object open and its State not
+// drawn yet, and returns how the page is then, and once that State is drawn with the report of name.
+async function comeBack(page: Page, id: string, place: string, name: string): Promise<{ at: Awaited<ReturnType<typeof listScroll>>; after: Awaited<ReturnType<typeof listScroll>> }> {
+  let release = () => {};
+  const held = new Promise<void>((done) => { release = done; });
+  const of = (url: URL) => url.pathname === '/api/state' && url.searchParams.get('open') === id;
+  await page.route(of, async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.getByRole('navigation', { name: 'Objects' }).locator(`[data-key="object:${place}"]`).click();
+  await expect(page.locator('.events').getByText('Checking…', { exact: true })).toBeVisible();
+  const at = await listScroll(page);
+  release();
+  await ranAndDrawn(page, name);
+  await page.unroute(of);
+  return { at, after: await listScroll(page) };
+}
+
+test('the list that scrolls keeps its scroll when its object is opened again, and the page does not move', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  // The other examples' box of the Linear connection.
+  await openRecipe(page, 'webhook-linear');
+  await expect(headState(page, 'No problem, 4 example events as expected')).toBeVisible();
+  await openFrom(page, 'chatconnection.yaml#1', 'ChatConnection linear');
+  await page.locator('[data-key="toggle-others"]').click();
+  const others = await chooseLast(page, page.locator('#other-events'));
+  await openFrom(page, 'binding.yaml#1', 'Binding linear-plans');
+  const second = await comeBack(page, linearConnection, 'chatconnection.yaml#1', others.name);
+  expect(second.after, 'the second list, back on the connection').toEqual({ list: others.before.list, page: second.at.page, rowInBox: true });
+
+  // The one list of a connection none of whose Bindings a sample names.
+  await goHome(page);
+  await openRecipe(page, 'webhook-github');
+  await expect(page.getByRole('heading', { level: 1, name: 'Binding github-reviews' })).toBeVisible();
+  await bindingView(page, 'YAML');
+  const yaml = yamlOf(page, 'binding.yaml');
+  await yaml.fill((await yaml.inputValue()).replace('name: github-reviews,', 'name: reviews,'));
+  await expect(page.getByRole('heading', { level: 1, name: /^Binding reviews/ })).toBeVisible();
+  await openFrom(page, 'chatconnection.yaml#1', 'ChatConnection github');
+  const one = await chooseLast(page, page.locator('.event-list[data-key="events"]'));
+  await openFrom(page, 'binding.yaml#1', 'Binding reviews');
+  const flat = await comeBack(page, 'ChatConnection/acme-webhooks/github', 'chatconnection.yaml#1', one.name);
+  expect(flat.after, 'the one list, back on the connection').toEqual({ list: one.before.list, page: flat.at.page, rowInBox: true });
+});
+
+test('a scroll of the list made after its object is opened again stays over a check', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openRecipe(page, 'webhook-linear');
+  await expect(headState(page, 'No problem, 4 example events as expected')).toBeVisible();
+  await openFrom(page, 'chatconnection.yaml#1', 'ChatConnection linear');
+  await page.locator('[data-key="toggle-others"]').click();
+  const others = await chooseLast(page, page.locator('#other-events'));
+  await openFrom(page, 'binding.yaml#1', 'Binding linear-plans');
+  await comeBack(page, linearConnection, 'chatconnection.yaml#1', others.name);
+  // Scrolled back to its top, the box stays there over the check of an event chosen in it.
+  await page.evaluate(() => { document.getElementById('other-events')!.scrollTop = 0; });
+  await page.locator('[data-key="event:github/pull_request.opened"]').click();
+  await ranAndDrawn(page, 'github/pull_request.opened');
+  expect((await listScroll(page)).list, 'the box after the check').toBe(0);
+});

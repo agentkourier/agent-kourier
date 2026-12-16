@@ -48,7 +48,10 @@ const view = {
   chosen: '', // the event chosen
   closed: false, // the person closed the report shown, so none is
   othersOpen: false, // whether the samples of the other integrations are listed
-  kept: new Map(), // chosen, closed and othersOpen of each object not open that had them, by nameOf: an object opened again has them
+  kept: new Map(), // chosen, closed, othersOpen and listScroll of each object not open that had them, by nameOf: an object opened again
+  // has them
+  listScroll: null, // the scroll of the list that scrolls kept for the object open, {key, top}: set at the first draw of its State, then
+  // null, so that no later draw moves a list the person scrolled
   recalled: false, // the object open has what was kept of it, and no State of it is drawn yet: one that does not list the event drops it
   waiting: false, // an event was chosen and its answer has not come
   anchor: '', // the key of the control the person acted on last: the page keeps it where it was on the screen
@@ -176,18 +179,22 @@ function nameOf(key, id) {
   return key + ' ' + id;
 }
 
-// leave keeps the event chosen on the object open, its report closed or not and the other examples open or not, for when it is opened
-// again.
+// leave keeps the event chosen on the object open, its report closed or not, the other examples open or not, and the scroll of the
+// list that scrolls (the other examples' box, else the one list), for when it is opened again. The events pane draws a list only for
+// the object open: one in the page is its. A scroll kept and not set yet, its State not drawn, is kept again.
 function leave() {
   if (view.open === '' || view.fileOnly) {
     return;
   }
   const name = nameOf(view.key, view.open);
-  if (view.chosen === '' && !view.closed && !view.othersOpen) {
+  const box = byKey('other-events') || byKey('events');
+  const scroll = view.listScroll !== null ? view.listScroll
+    : box !== null && box.scrollTop > 0 ? { key: box.dataset.key, top: box.scrollTop } : null;
+  if (view.chosen === '' && !view.closed && !view.othersOpen && scroll === null) {
     view.kept.delete(name);
     return;
   }
-  view.kept.set(name, { chosen: view.chosen, closed: view.closed, othersOpen: view.othersOpen });
+  view.kept.set(name, { chosen: view.chosen, closed: view.closed, othersOpen: view.othersOpen, listScroll: scroll });
 }
 
 // arrive gives o, the object that opens now, what was kept of it, else what a first visit has: no event chosen, the others closed.
@@ -198,6 +205,7 @@ function arrive(o) {
   view.chosen = kept === undefined ? '' : kept.chosen;
   view.closed = kept === undefined ? false : kept.closed;
   view.othersOpen = kept === undefined ? false : kept.othersOpen;
+  view.listScroll = kept === undefined ? null : kept.listScroll;
   view.recalled = kept !== undefined && kept.chosen !== '';
 }
 
@@ -776,7 +784,7 @@ function newSet(st) {
   savedShown.element.open = false;
   Object.assign(view, {
     open: '', key: '', fileOnly: false, file: '', shownFile: null, line: 0, focusLine: false, chosen: '', closed: false, othersOpen: false,
-    kept: new Map(), recalled: false,
+    kept: new Map(), listScroll: null, recalled: false,
     waiting: false, anchor: '', folds: new Set(), saveStep: '', saveRevision: 0, saveNote: '', saved: null, savedNote: false, binding: null,
     add: { open: false, offer: '', values: {}, error: '', input: '', pending: null, sending: false }, back: null, lastFocus: null,
     edited: false, sticky: '', replace: null, recheck: null,
@@ -929,6 +937,14 @@ function drawMain(st) {
       folds: view.folds, own: view.own,
     });
   });
+  if (open !== null && view.listScroll !== null) {
+    // The first draw of the State of an object opened again: its list where the person left it. A box's scroll moves nothing else.
+    const box = byKey(view.listScroll.key);
+    if (box !== null) {
+      box.scrollTop = view.listScroll.top;
+    }
+    view.listScroll = null;
+  }
   drawYAML(st, file, formShown);
   moves.play(content);
 }

@@ -257,12 +257,13 @@ the samples are one list. The event is tried on a Binding that uses the connecti
 accepts, else the first by name, whichever Binding the sample is for. With no such Binding, the page says it needs one.
 
 Each Binding and each ChatConnection keeps the event chosen on it while you open other objects, with its report closed
-if you closed it and **Other example events** open if you opened it: when you open it again, it shows them as you left
-them. What an object keeps while another is open goes when it is renamed, when it moves in its file because a document
-above it is added or removed, when another document has its kind, namespace and name too, and when another recipe or an
-empty start replaces the set. An event that the object no longer lists when you open it again, such as a sample of
-another platform once its connection's platform changed, is dropped, and the object shows what it shows the first time
-you open it.
+if you closed it, **Other example events** open if you opened it, and the list that scrolls where you scrolled it: when
+you open it again, it shows them as you left them, and a scroll you make after that stays. What an object keeps while
+another is open goes when it is renamed, when it moves in its file because a document above it is added or removed, when
+another document has its kind, namespace and name too, when its kind, namespace or name cannot be read, as after a YAML
+syntax error at or above them, even once the text is put back, and when another recipe or an empty start replaces the
+set. An event that the object no longer lists when you open it again, such as a sample of another platform once its
+connection's platform changed, is dropped, and the object shows what it shows the first time you open it.
 
 **Try an event of your own** takes one of the inputs that `try` takes: a webhook event's headers and body, a message
 case (YAML), as `try --input` takes one, or a Slack message's JSON, as Slack's API returns it. It runs as `try` runs
