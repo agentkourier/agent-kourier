@@ -48,6 +48,19 @@
       "enabled": false
     },
     {
+      "description": "go.yaml.in/yaml v4 names other lines than v3 in its parse errors, and internal/authoring reads that line to find where a file that does not parse stops being readable; its tests pin v3's lines, so the move to v4 is made by hand",
+      "matchManagers": [
+        "gomod"
+      ],
+      "matchPackageNames": [
+        "go.yaml.in/yaml/v3"
+      ],
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "enabled": false
+    },
+    {
       "description": "AX and its Agent Substrate module move together, by hand, and are checked with make e2e-ax: addons/ax builds its ax and ax-server tools from the github.com/google/ax pin, and Substrate's releases from v0.6.0 declare the module path go.ate.dev/substrate, which a version bump of github.com/agent-substrate/substrate cannot follow",
       "matchManagers": [
         "gomod"
