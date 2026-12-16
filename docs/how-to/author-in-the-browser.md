@@ -119,7 +119,8 @@ for text. The answer is the broker's own:
 
 - **Objects.** Under the header, [the route](#follow-an-event-along-the-route) of the open Binding: the event shown, its
   ChatConnection, the Binding and its AgentBackend, each object a button that opens it. The objects that are not on
-  the route follow, one button each, with **Add an object** at the end. A button names the object's kind and name.
+  the route follow, one button each, with **Add an object** at the end, which shares the route's line in a window at
+  least 720px wide when no other object is listed. A button names the object's kind and name.
   When another object has the same kind and name, it adds the namespace, or, when the namespace does not tell them
   apart, the file too, and the document in a file of several. An object with problems shows their number, and a
   ChatConnection or an AgentBackend that no Binding names says "unused". The open object is marked, and a screen reader
@@ -133,8 +134,8 @@ for text. The answer is the broker's own:
   "No verdict" when the files do not load. While the set differs from the directory it says "Changed, not saved". After
   a save it says how many files the save wrote, such as "Saved 3 files", which opens on their names. A screen reader
   hears the result whenever a check changes it, from a line that is hidden from the eye. The header is as tall
-  whatever a check says, so that a check does not move the page under it: in a window at least 900px wide it has one
-  height, the start screen's included.
+  whatever a check says, so that a check does not move the page under it: in a window at least 720px wide it has one
+  height for a set, and from 900px the start screen's too.
 
 The YAML view is the file's text with its line numbers, and a mark on each problem's line. Tab moves the focus out of
 it: indent with spaces.
@@ -159,10 +160,16 @@ Only the stop where the event ended is marked: with a tick when the event came o
 warning when it did not, and with no mark for an event that has no expectation, such as one of your own. A code the
 page has no words for is shown as the code.
 
-While a ChatConnection, an AgentBackend or a file is open, the route of the last Binding opened stays, with no event on
-it; before you open a Binding, the page says to open one. There is no route, and the page says why in its place, while
-the files do not load, while the set has no Binding, and while the open Binding's connection or backend is not in the
-set. Every object is still a button then.
+The stops keep their places, and the route its height, whatever the event did: a check moves the line and the words,
+not the stops. In a window at least 1100px wide each stop's words are beside it, and from 720px under it; in a narrower
+window the route goes down the page.
+
+The route is the Binding's as its file is now, even when you edit the Binding in another object's YAML. When you open a
+Binding, its route is drawn at once, and its event once the check of it comes in; until then the event's stop says "No
+event shown". While a ChatConnection, an AgentBackend or a file is open, the route of the last Binding opened stays, with
+no event on it, and the event's stop says "Open the Binding to see an event on it"; before you open a Binding, the page
+says to open one. There is no route, and the page says why in its place, while the files do not load, while the set has
+no Binding, and while the open Binding's connection or backend is not in the set. Every object is still a button then.
 
 ## Try the example events
 
@@ -174,6 +181,10 @@ known, and its events have a plain icon:
   every change, and the header counts them.
 - The others run when you choose one, with no expectation. They are behind **Other example events**, in a box that
   scrolls when they are more than it holds.
+
+When no event has an expectation and none is your own, as on a webhook ChatConnection, the events are one list, which
+scrolls in a box of its own when it has more than six. A box keeps its scroll when you choose an event in it, and the
+page does not move.
 
 The list stays as it is when you choose an event: the report of the event shown comes under it. With the keyboard, the
 next control after the event shown is **Go to its report**, which is seen only while it has the focus, and moves the
@@ -351,7 +362,8 @@ Without both flags, the page does not offer the check and says which flags it ne
 When a check changes what the page shows, the part that changed moves, once, and nothing else does: the route's line
 draws leg by leg, 140ms each, and the words of the stop where the event ended come as soon as its leg is drawn; a state
 that changes, in the header or on an event or a trigger, comes in over 180ms; a fold you open unfolds over 160ms; and a
-button you press moves down a pixel over 80ms. A check that changes nothing moves nothing. The header's verdict and the
+button you press moves down a pixel over 80ms. A check that changes nothing moves nothing, and neither does going back to
+a Binding whose event went the same way as when you left it. The header's verdict and the
 report are drawn at once: only the words at the route's end wait for its line. When your system asks for reduced motion (`prefers-reduced-motion: reduce`), nothing moves.
 
 ## Limits

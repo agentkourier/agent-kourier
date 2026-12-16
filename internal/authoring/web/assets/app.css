@@ -230,8 +230,8 @@ a {
   position: relative;
   min-width: 0;
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
+  justify-content: space-between;
   gap: 8px 16px;
 }
 #theme {
@@ -314,9 +314,10 @@ a {
   flex: 0 0 auto;
   border-color: transparent;
 }
-/* Below 900px Save ends the state's row, and the state is a column beside it, the pill over the mark, as tall for a pill of two
-   lines (the longest verdict's, from 320px wide) as for one: a check never moves the page. */
-@media (max-width: 899.98px) {
+/* Below 720px Save ends the state's row, and the state is a column beside it, the pill over the mark, as tall for a pill of two
+   lines (the longest verdict's, from 320px wide) as for one: a check never moves the page. From 720px to 900px the pill and the mark
+   share the row with Save. */
+@media (max-width: 719.98px) {
   .top-state {
     flex-wrap: nowrap;
     align-items: flex-start;
@@ -838,25 +839,30 @@ a {
 /*
  * The route, on the navy under the header: the event shown, then its ChatConnection, the Binding with the mark's wings, and its
  * AgentBackend, each the button that opens it, and the legs of the way between them. A leg is solid as far as the event went, with a
- * head at its stop, and dashed after; the words of the stop where it ended carry a tick or a warning. Each stop has a width of its own,
- * whatever its words, and room for the longest words a stop says: one line at 1440px, two under it. The objects not on the route
- * follow on a line of their own, one line each, with "Add an object" at the end, which at 1440px shares the route's line when no
- * other object does. With no route, a line as tall as the route says why (or nothing, while the open Binding is asked for), and every
- * object follows it: a check that draws the route, or changes what it says, moves nothing under it. Under 900px the route goes down
- * the page.
+ * head at the stop it reaches, and dashed after; the words of the stop where it ended carry a tick or a warning. Each stop has a
+ * column of its own, whatever its words, with room for the longest words a stop says: one line at 1440px, two under it. A leg is drawn
+ * in the stop it leaves, after its words, so that a check moves a line and its words, never a disc. Under 1100px the words go under
+ * the discs and the line runs from disc to disc; under 720px the route goes down the page. The objects not on the route follow on a
+ * line of their own, one line each, with "Add an object" at the end, which shares the route's line from 720px when no other object
+ * is listed. With no route, a line says why (or nothing, while the open Binding is asked for), and every object follows it on a line
+ * of its own: the two are as tall as the route, so that a check that draws the route, or changes what it says, moves nothing under
+ * it.
  */
 .objects-wrap {
   color-scheme: dark;
   background: var(--stage);
   color: var(--text);
 }
+/* The lines start at the band's top: in a band taller than its lines, the room left is under them, so that a stop's disc has one
+   height whatever its words. */
 .objects {
   --says-lines: 2;
-  padding: 6px 20px 8px;
+  padding: 8px 20px;
   display: flex;
   flex-wrap: wrap;
+  align-content: flex-start;
   align-items: center;
-  gap: 6px 16px;
+  gap: 4px 16px;
 }
 .route-stops,
 .object-list {
@@ -864,48 +870,30 @@ a {
   margin: 0;
   padding: 0;
   min-width: 0;
-  display: flex;
-  align-items: center;
 }
+/* The columns hold the longest words of each stop, the event's and the Binding's being the longest. */
 .route-stops {
   flex: 1 1 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 11fr) minmax(0, 10fr) minmax(0, 12fr) 14rem;
+  text-wrap: balance;
 }
-@media (min-width: 1440px) {
-  .objects {
-    --says-lines: 1;
-  }
-  .objects:not(:has(.object-item)) > .route-stops {
-    flex-basis: 52rem;
-  }
+.objects:not(:has(.object-item)) > .route-stops {
+  flex: 1 1 0;
 }
 .route-stop {
-  flex: 1 1 0;
+  position: relative;
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: 4px;
-}
-/* The Binding's stop has the wings and the longest words, and the agent's the shortest: their shares hold the longest words of each
-   on the line the window gives them. */
-.route-stop:nth-child(3) {
-  flex-grow: 1.15;
-}
-.route-stop:nth-child(4) {
-  flex-grow: 0.85;
 }
 .event-stop {
-  flex: 0 1 17rem;
   gap: 10px;
-  padding-right: 6px;
 }
-@media (max-width: 1099.98px) {
-  .event-stop {
-    flex-basis: 12rem;
-  }
-}
+/* With the objects' line under it, as tall as the route. */
 .route-none {
   flex: 1 1 100%;
-  min-height: max(48px, calc(12px * 1.25 + 13px * 1.25 + var(--says-lines) * 12px * 1.25));
+  min-height: 28px;
   display: flex;
   align-items: center;
   font-size: 13px;
@@ -913,7 +901,9 @@ a {
 }
 .object-list {
   flex: 0 1 auto;
+  display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 2px 4px;
 }
 .object-item {
@@ -930,7 +920,7 @@ a {
 }
 .object {
   min-width: 0;
-  min-height: 48px;
+  min-height: 60px;
   display: inline-flex;
   align-items: center;
   gap: 10px;
@@ -941,6 +931,9 @@ a {
   background: transparent;
   cursor: pointer;
 }
+.object:focus-visible {
+  outline-offset: 2px;
+}
 .object.open {
   background: var(--stage-panel);
   box-shadow: 0 0 0 1.5px var(--primary);
@@ -949,7 +942,7 @@ a {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  line-height: 1.25;
+  line-height: 1.3;
 }
 .objects .disc {
   width: 40px;
@@ -979,7 +972,7 @@ a {
   width: 12px;
 }
 .stop-says {
-  min-height: calc(var(--says-lines) * 1.25em);
+  min-height: calc(var(--says-lines) * 1.3em);
   display: inline-flex;
   align-items: flex-start;
   gap: 4px;
@@ -1000,19 +993,20 @@ a {
 .stop-says.bad {
   color: var(--bad);
 }
-/* A leg: dashed where the event did not go, solid with a head where it did. */
+/* A leg, from the words of the stop it leaves to the next disc: dashed where the event did not go, solid with a head where it did. */
 .leg {
-  flex: 1 1 24px;
-  min-width: 12px;
+  flex: 1 1 0;
+  min-width: 16px;
+  margin: 0 6px;
   border-top: 2px dashed var(--rule-strong);
 }
-.reached > .leg {
+.leg.went {
   position: relative;
   border-top-style: solid;
   border-top-color: var(--primary);
   transform-origin: left center;
 }
-.reached > .leg::after {
+.leg.went::after {
   content: "";
   position: absolute;
   right: 0;
@@ -1026,7 +1020,6 @@ a {
 /* An object not on the route is one line: its icon, kind, name and what tells it apart, and a pill when it has a problem. */
 .object-list .object {
   min-height: 28px;
-  padding: 0 8px;
   gap: 6px;
   border-radius: 6px;
 }
@@ -1050,76 +1043,189 @@ a {
   background: transparent;
   color: var(--text);
 }
-.object:focus-visible {
-  outline-offset: 0;
-}
 .object-add .button {
   min-height: 28px;
   padding: 0 8px;
   border-color: transparent;
   background: transparent;
 }
-@media (max-width: 899.98px) {
+@media (min-width: 1440px) {
   .objects {
-    padding: 8px 12px;
+    --says-lines: 1;
+  }
+  .objects:has(.object-item) > .route-stops {
+    grid-template-columns: minmax(0, 11fr) minmax(0, 10fr) minmax(0, 12fr) 17rem;
+  }
+}
+/* Two lines of words: 72px for the route, and 40px for the line that says why there is none. */
+@media (max-width: 1439.98px) {
+  .route-stops {
+    grid-template-columns: minmax(0, 11.5fr) minmax(0, 10fr) minmax(0, 12.5fr) 11rem;
+    min-height: 72px;
+  }
+  .route-stop .object {
+    padding: 4px 8px;
+  }
+  .route-none {
+    min-height: 40px;
+  }
+}
+/* Under 1100px the words go under the discs, as in the picture of the start screen, and the line runs from disc to disc, its place
+   the same whatever the words are: 20px is half a disc, 19px a wing with its gap, 8px the space the line leaves. The object open has
+   its words in the box, so that the line stays clear. The band holds a stop with three lines of words, the most one says from 720px,
+   and is as tall with no route. */
+@media (max-width: 1099.98px) {
+  .objects {
+    min-height: 146px;
   }
   .route-stops {
-    flex: 1 1 100%;
-    flex-direction: column;
-    align-items: stretch;
-    gap: 2px;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    align-items: start;
   }
   .route-stop,
-  .event-stop {
-    flex: 0 0 auto;
-    align-items: stretch;
+  .route-stop .object {
+    flex-direction: column;
+    justify-content: flex-start;
+    gap: 4px;
   }
-  .event-stop {
-    padding: 2px 0 2px 18px;
+  .route-stop .object {
+    max-width: 100%;
+    min-height: 0;
+    padding: 0 4px;
+    text-align: center;
+  }
+  .route-stop .object-text {
     align-items: center;
+    padding: 2px 8px 4px;
+    border-radius: 8px;
+    text-align: center;
   }
-  /* Down the page a leg is a rail beside its stop, from the stop before. */
-  .route-stop .leg {
-    flex: 0 0 0;
+  .route-stop .stop-says {
+    display: block;
+    min-height: 0;
+  }
+  .route-stop .stop-says .icon {
+    display: inline-block;
+    margin: 0 4px 0 0;
+    vertical-align: -2px;
+  }
+  .route-stops .route-stop .object:hover {
+    background: transparent;
+  }
+  .route-stop .object:hover .object-text {
+    background: var(--stage-panel);
+  }
+  .route-stop .object.open {
+    background: transparent;
+    box-shadow: none;
+  }
+  .route-stop .object.open .object-text {
+    background: var(--stage-panel);
+    box-shadow: 0 0 0 1.5px var(--primary);
+  }
+  .route-stop .object:focus-visible {
+    outline: 0;
+  }
+  .route-stop .object:focus-visible .object-text {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+  }
+  .route-stop .object.open .disc:not(.winged *) {
+    background: var(--stage-panel);
+  }
+  .leg,
+  .leg.went {
+    position: absolute;
+    top: 19px;
+    left: calc(50% + 28px);
+    right: calc(-50% + 28px);
     min-width: 0;
-    margin-left: 8px;
-    border-top: 0;
-    border-left: 2px dashed var(--rule-strong);
+    margin: 0;
   }
-  .reached > .leg {
-    border-left-style: solid;
-    border-left-color: var(--primary);
-    transform-origin: center top;
+  .route-stop:nth-child(2) > .leg {
+    right: calc(-50% + 47px);
   }
-  .reached > .leg::after {
-    content: none;
+  .route-stop:nth-child(3) > .leg {
+    left: calc(50% + 47px);
+  }
+}
+/* On a phone the route goes down the page, a line from the centre of each disc to the next: every mark is as wide as the Binding's
+   with its wings, so that the discs are in one column, and the objects not on the route line up with them. */
+@media (max-width: 719.98px) {
+  .objects {
+    min-height: 0;
+    padding: 4px 12px 6px;
+  }
+  .route-stops {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+    min-height: 0;
+  }
+  .objects:not(:has(.object-item)) > .route-stops {
+    flex-basis: 100%;
+  }
+  .route-stop,
+  .route-stop .object {
+    min-height: 36px;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
   }
   .route-stop .object {
     flex: 1 1 auto;
-    min-height: 36px;
-    padding: 2px 8px;
+    padding: 0;
+    text-align: left;
   }
-  .objects .disc {
-    width: 32px;
-    height: 32px;
-    border-radius: 9px;
+  .objects .stop-mark {
+    flex: 0 0 66px;
+    justify-content: center;
   }
-  .route-stops .object-text {
-    flex-direction: row;
-    flex-wrap: wrap;
+  .objects .object-list .stop-mark {
+    flex-basis: 50px;
+    margin-right: 16px;
+  }
+  .objects .route-stops .disc {
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+  }
+  .objects .route-stops .disc .icon {
+    width: 18px;
+    height: 18px;
+  }
+  .route-stop .object-text {
+    flex-flow: row wrap;
     align-items: baseline;
     column-gap: 6px;
+    padding: 1px 8px 2px;
+    text-align: left;
   }
-  .route-stops .stop-says {
+  .route-stop .stop-says {
     flex: 1 0 100%;
-    min-height: 0;
   }
-  /* While the open Binding is asked for, the empty line is as tall as the route's four stops. */
+  .leg,
+  .leg.went,
+  .route-stop:nth-child(n) > .leg {
+    top: calc(50% + 17px);
+    bottom: -13px;
+    left: 32px;
+    right: auto;
+    border-top: 0;
+    border-left: 2px dashed var(--rule-strong);
+  }
+  .route-stop:nth-child(n) > .leg.went {
+    border-left: 2px solid var(--primary);
+    transform-origin: center top;
+  }
+  .leg.went::after {
+    content: none;
+  }
+  /* While the open Binding is asked for, the empty line is about as tall as the route. */
   .route-none {
     min-height: 0;
   }
   .route-none:empty {
-    min-height: calc(4 * 36px + 3 * 2px);
+    min-height: 90px;
   }
 }
 /* An event, drawn as a message: the disc of the platform it comes in on, at its top, then its name, with its state at the end of the
@@ -1131,9 +1237,13 @@ a {
   box-shadow: var(--lift);
   overflow: hidden;
 }
-.event-list.others {
+/* A list behind a disclosure, and a long one, scroll in a box of their own. */
+.event-list.scrolls {
   max-height: 16rem;
   overflow-y: auto;
+}
+.pane-lead {
+  text-wrap: balance;
 }
 .event-item {
   position: relative;
@@ -2326,8 +2436,15 @@ select.form-input,
 .rules th:first-child:nth-last-child(4) {
   width: 9rem;
 }
+/* The event's value: a fifth of the table, and 8.5rem in a narrow form, where a fifth is less. A fixed table takes a width of max() as
+   none, so the two are rules of their own. */
 .rules th:nth-child(3):nth-last-child(2) {
-  width: max(20%, 8.5rem);
+  width: 20%;
+}
+@container bform (width <= 45rem) {
+  .rules th:nth-child(3):nth-last-child(2) {
+    width: 8.5rem;
+  }
 }
 .rules th:first-child:nth-last-child(5) {
   width: 6.25rem;
@@ -2373,8 +2490,8 @@ select.form-input,
   font-size: 12px;
   font-weight: 600;
 }
-/* Under the event's value, the mark has a line of its own at every width. The column of the event's value, a fifth of the table and
-   at least 8.5rem, holds it on one line wherever the table has columns. The columns are the header's, so it moves none. */
+/* Under the event's value, the mark has a line of its own at every width. The column of the event's value, a fifth of the table, or
+   8.5rem in a narrow form, holds it on one line wherever the table has columns. The columns are the header's, so it moves none. */
 .rule-value .miss-mark {
   display: flex;
   width: fit-content;
@@ -2668,6 +2785,14 @@ select.form-input,
   .object.open {
     outline: 2px solid Highlight;
     outline-offset: -2px;
+  }
+  @media (max-width: 1099.98px) {
+    .route-stop .object.open {
+      outline: 0;
+    }
+    .route-stop .object.open .object-text {
+      outline: 2px solid Highlight;
+    }
   }
   .diff-line {
     border-left-color: Canvas;

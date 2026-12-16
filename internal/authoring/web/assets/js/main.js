@@ -52,7 +52,7 @@ const view = {
   savedNote: false, // whether the status line is still to say what the last save wrote
   started: false, // the person chose to start with no file: an empty set has the add form, not the recipes
   add: { open: false, offer: '', values: {}, error: '', input: '', pending: null, sending: false }, // the add form: addActs says what each holds
-  route: null, // the route of the Binding open last, as its State gave it, with that Binding's place: {connection, binding, backend, key}
+  binding: null, // the Binding open last, whose route is drawn: {key, id}, its place and its ID
 };
 
 // moves is the motion that follows each change of the page: it remembers what each part said at the last draw.
@@ -282,10 +282,10 @@ function byKey(key) {
 
 // keepFocus runs draw, and gives the focus back to the control that had it, found again by its key, with its selection. The control
 // that had the focus, or with none the one the person acted on last, stays where it was on the screen: a report opened or closed above it
-// scrolls the page by as much, so that what the person looks at does not move. A box of text that scrolls (a pre with a key: the event,
-// the first turn) keeps its scroll, found again by its key, whether or not it had the focus.
+// scrolls the page by as much, so that what the person looks at does not move. A box that scrolls (a pre with a key: the event, the
+// first turn; a list of events with a key) keeps its scroll, found again by its key, whether or not it had the focus.
 function keepFocus(draw) {
-  const scrolled = [...document.querySelectorAll('pre[data-key]')]
+  const scrolled = [...document.querySelectorAll('pre[data-key], .event-list[data-key]')]
     .filter((n) => n.scrollTop > 0 || n.scrollLeft > 0)
     .map((n) => [n.dataset.key, n.scrollTop, n.scrollLeft]);
   const had = document.activeElement;
@@ -545,11 +545,13 @@ function drawMain(st) {
   let formShown = false; // the form is shown in the YAML view's place
   // A backend has no events to try: the events pane gives the editor its width.
   skeleton.events.hidden = o !== undefined && !view.fileOnly && o.kind === 'AgentBackend';
-  const on = routeOf(st, o, open);
+  const on = routeOf(st, o);
+  const known = on !== null && open !== null && keyOf(on.binding) === view.key;
   keepFocus(() => {
     fill(skeleton.objects, route.render(st, {
       route: on,
-      event: on !== null && open !== null && keyOf(on.binding) === view.key && !view.closed ? events.shownEvent(open, view.chosen) : null,
+      event: known && !view.closed ? events.shownEvent(open, view.chosen) : null,
+      known,
       why: on === null ? route.whyNone(st, view.fileOnly ? undefined : o, open) : '',
       openKey: view.fileOnly ? '' : view.key,
       choose: (x) => openObject(x, x.line, false),
@@ -588,21 +590,31 @@ function drawMain(st) {
   moves.play(content);
 }
 
-// routeOf is the route to draw, its objects in st: the open Binding's, as its State gives it, which the page keeps while a connection,
-// a backend or a file is open, so that the route stays on the Binding open last; null while the files do not load, when that Binding
-// has none, and when one of its objects is gone. o is the object open, or undefined, and open its State, or null while it is asked for.
-function routeOf(st, o, open) {
-  if (open !== null && o !== undefined && !view.fileOnly && o.kind === 'Binding' && open.summary.kind === 'Binding') {
-    view.route = open.route === null ? null : { ...open.route, key: view.key };
+// routeOf is the route to draw, its objects in st: that of the Binding open last, as st gives it, so that the route stays on that
+// Binding while a connection, a backend or a file is open, and is drawn as soon as a Binding opens; null when st gives it none (as
+// while the files do not load), and when that Binding is gone. o is the object open, or undefined. The Binding is found again by its
+// place and its ID, else by its ID (its document moved), else by its place (its name changed).
+function routeOf(st, o) {
+  if (o !== undefined && !view.fileOnly && o.kind === 'Binding') {
+    view.binding = { key: keyOf(o), id: o.id };
   }
-  const r = view.route;
-  if (r === null || st.blocked) {
+  const was = view.binding;
+  if (was === null) {
     return null;
   }
-  const binding = st.objects.find((x) => keyOf(x) === r.key && x.id === r.binding) || st.objects.find((x) => x.id === r.binding);
-  const connection = st.objects.find((x) => x.id === r.connection);
-  const backend = st.objects.find((x) => x.id === r.backend);
-  return binding === undefined || connection === undefined || backend === undefined ? null : { connection, binding, backend };
+  const bindings = st.objects.filter((x) => x.kind === 'Binding');
+  const binding = bindings.find((x) => keyOf(x) === was.key && x.id === was.id) || bindings.find((x) => x.id === was.id)
+    || bindings.find((x) => keyOf(x) === was.key);
+  if (binding === undefined) {
+    return null;
+  }
+  view.binding = { key: keyOf(binding), id: binding.id };
+  if (binding.route === null) {
+    return null;
+  }
+  const connection = st.objects.find((x) => x.id === binding.route.connection);
+  const backend = st.objects.find((x) => x.id === binding.route.backend);
+  return connection === undefined || backend === undefined ? null : { connection, binding, backend };
 }
 
 // markedEvent is the event whose values and marks the form of open shows: the one whose report the events pane shows, when it is

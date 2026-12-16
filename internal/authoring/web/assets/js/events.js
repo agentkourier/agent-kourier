@@ -15,6 +15,9 @@ const ownKinds = [
   { kind: 'slackJSON', label: 'A Slack message\'s JSON, as Slack\'s API returns it', platform: 'slack' },
 ];
 
+// longList is the most events a list that is not behind a disclosure shows at full length: a longer one (a connection's) scrolls.
+const longList = 6;
+
 // foldKey is the key of the fold called fold of the report of the event called name: a fold the person opened belongs to its event.
 export function foldKey(name, fold) {
   return fold + '\n' + name;
@@ -60,7 +63,8 @@ export function parseHeaders(text) {
 // The events are a list that stays as it is when one is chosen, and the report of the one shown comes under it. Each event is a
 // disclosure of that report; the one shown has, next in the keyboard's order, a control that takes the focus to the report. The events
 // with an expectation for this Binding come first, then the person's own; the samples of the other integrations follow behind a
-// disclosure of their own, open while one of them is shown, in a box that scrolls.
+// disclosure of their own, open while one of them is shown, in a box that scrolls. A list of one kind (a connection's) scrolls too when
+// it is long. A list that scrolls keeps its scroll over a draw.
 export function create(act) {
   const head = el('div', { className: 'events-body' });
   const own = ownForm(act);
@@ -91,7 +95,7 @@ function body(st, open, ui, act) {
 
   const hint = lead(kind, open);
   if (hint !== '') {
-    out.push(el('p', { className: 'muted', text: hint }));
+    out.push(el('p', { className: 'muted pane-lead', text: hint }));
   }
   for (const n of open.notes) {
     out.push(el('p', { className: 'note' }, icon('information-outline', 18), el('span', { text: n })));
@@ -120,7 +124,9 @@ function body(st, open, ui, act) {
   const report = shown === null ? null : shownPart(shown, isConnection, ui, act);
   if (first.length === 0 || others.length === 0) {
     if (open.events.length > 0) {
-      out.push(el('ul', { className: 'event-list' }, open.events.map(entry)), report);
+      // A long list (a connection's) scrolls in a box of its own, so that the report under it stays near the event chosen.
+      const long = open.events.length > longList;
+      out.push(el('ul', { className: long ? 'event-list scrolls' : 'event-list', attrs: { 'data-key': 'events' } }, open.events.map(entry)), report);
     }
     return out;
   }
@@ -133,7 +139,7 @@ function body(st, open, ui, act) {
     on: { click: act.toggleOthers },
   }, icon(othersOpen ? 'eye-off-outline' : 'eye-outline', 18), 'Other example events (' + others.length + ')'));
   if (othersOpen) {
-    out.push(el('ul', { id: 'other-events', className: 'event-list others' }, others.map(entry)));
+    out.push(el('ul', { id: 'other-events', className: 'event-list scrolls', attrs: { 'data-key': 'other-events' } }, others.map(entry)));
   }
   out.push(report);
   return out;

@@ -1,9 +1,9 @@
 // The route under the header: the stops a message of the open Binding passes, the event shown, its ChatConnection, the Binding and its
 // AgentBackend, with the way the event went drawn through them; and after it the objects that are not on it, with "Add an object".
-// Each object's stop is the button that opens it. The route and the way are the server's (OpenState.route, EventState.way): the page
-// words their codes and draws them, and decides nothing. The line is solid as far as the event went and dashed after; only the stop
-// where it ended is marked, with a tick or a warning by the report's expectation, and with none it is neutral. Nothing is called by
-// the preview, the agent included, so the agent's stop says whether it would get the first turn.
+// Each object's stop is the button that opens it. The route and the way are the server's (a Binding's route in State.objects,
+// EventState.way): the page words their codes and draws them, and decides nothing. The line is solid as far as the event went and
+// dashed after; only the stop where it ended is marked, with a tick or a warning by the report's expectation, and with none it is
+// neutral. Nothing is called by the preview, the agent included, so the agent's stop says whether it would get the first turn.
 
 import { el, plural, soft } from './dom.js';
 import { icon } from './icons.js';
@@ -86,6 +86,8 @@ const keyOf = (o) => o.file + '#' + o.document;
 // render draws the route and the objects that are not on it. opts holds:
 //   route     the route's objects, {connection, binding, backend}, or null for none;
 //   event     the event whose way is drawn along it, or null: none is shown, or the route is of a Binding that is not open;
+//   known     whether the route's Binding is open with its State drawn, so that event says which event is shown: while it is not, the
+//             way is not marked for motion, and the one drawn last for that Binding is remembered;
 //   why       what the page says in the route's place when there is none, or '' while the open Binding is asked for;
 //   openKey   the place of the object open, "<file>#<document>", or '';
 //   choose(o) opens o; beside(o) is what is drawn beside the button of o, or null; add is the control that adds an object.
@@ -117,13 +119,15 @@ export function render(st, opts) {
     const end = way === null ? -1 : stops.indexOf(way.end);
     const words = way === null ? [null, null, null]
       : [connectionSays(way.connection), way.binding === null ? null : bindingSays(way.binding), agentSays(way.end)];
+    // A leg is drawn in the stop it leaves, after its words: a stop's disc keeps its place, and the leg takes what the words leave.
+    const leg = (i) => el('span', { className: i <= end ? 'leg went' : 'leg', attrs: { 'aria-hidden': 'true' } });
     const stopsDrawn = on.map((o, i) => {
       const at = i === end ? ' end ' + tone : i > end ? ' beyond' : '';
       const says = words[i] === null ? null : el('span', { className: 'stop-says' + at },
         i === end && tone !== 'plain' ? icon(endIcon[tone], 14) : null, words[i],
         i === end ? el('span', { className: 'sr-only', text: ' (' + endWords[tone] + ')' }) : null);
       return el('li', { className: 'route-stop' + (way === null ? '' : i <= end ? ' reached' : ' beyond') + (i === end ? ' end' : '') },
-        el('span', { className: 'leg', attrs: { 'aria-hidden': 'true' } }), button(o, says, true), opts.beside(o));
+        button(o, says, true), opts.beside(o), i + 1 < on.length ? leg(i + 1) : null);
     });
     const e = opts.event;
     const name = e === null ? 'Binding ' + (opts.route.binding.name || '(no name)') : e.source === 'own' ? 'your event' : e.name;
@@ -131,16 +135,17 @@ export function render(st, opts) {
       className: 'route-stops',
       attrs: {
         'aria-label': (e === null ? 'The route of ' : 'The way of ') + name,
-        'data-motion': 'way',
-        // The way is drawn when it changes for this Binding: another Binding's route, seen for the first time, does not move.
-        'data-motion-key': 'route\n' + keyOf(opts.route.binding),
-        'data-motion-value': way === null ? 'none' : [e.name, JSON.stringify(way), tone].join('\n'),
+        // The way is drawn when it changes for this Binding: another Binding's route, seen for the first time, does not move, and
+        // neither does a way that comes back when the Binding is opened again.
+        'data-motion': opts.known ? 'way' : false,
+        'data-motion-key': opts.known ? 'route\n' + keyOf(opts.route.binding) : false,
+        'data-motion-value': opts.known ? (way === null ? 'none' : [e.name, JSON.stringify(way), tone].join('\n')) : false,
       },
     },
     el('li', { className: 'route-stop event-stop' }, mark('play-circle-outline', false),
       el('span', { className: 'object-text' },
-        el('span', { className: 'object-kind', text: e === null ? 'No event shown' : e.source === 'own' ? 'Your event' : 'Example event' }),
-        e === null ? null : [' ', el('span', { className: 'object-name' }, e.source === 'own' ? 'tried on this page' : soft(e.name))])),
+        el('span', { className: 'object-kind', text: eventKind(e, keyOf(opts.route.binding) === opts.openKey) }),
+        e === null ? null : [' ', el('span', { className: 'object-name' }, e.source === 'own' ? 'tried on this page' : soft(e.name))]), leg(0)),
     stopsDrawn));
   } else {
     items.push(el('p', { className: 'route-none', text: opts.why }));
@@ -151,6 +156,15 @@ export function render(st, opts) {
     el('ul', { className: 'object-list' },
       rest.map((o) => el('li', { className: 'object-item' }, button(o, null, false), opts.beside(o))),
       el('li', { className: 'object-add' }, opts.add)));
+}
+
+// eventKind is the first words of the event's stop: what the event is, else that none is shown on the open Binding, else, with another
+// object open, that the Binding shows one.
+function eventKind(e, bindingOpen) {
+  if (e !== null) {
+    return e.source === 'own' ? 'Your event' : 'Example event';
+  }
+  return bindingOpen ? 'No event shown' : 'Open the Binding to see an event on it';
 }
 
 // whyNone is what the page says in the route's place when it has none to draw: that the set has no object, that the files do not

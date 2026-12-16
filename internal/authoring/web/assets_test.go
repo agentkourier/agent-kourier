@@ -22,7 +22,6 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/agentkourier/agent-kourier/internal/authoring"
 	"github.com/agentkourier/agent-kourier/internal/broker/tryout"
 	chatwebhook "github.com/agentkourier/agent-kourier/internal/chat/webhook"
 	"github.com/agentkourier/agent-kourier/internal/limitsdoc"
@@ -964,7 +963,8 @@ func TestStyleContrast(t *testing.T) {
 		// panel: its headings and words, the picture's names, and its buttons (Start empty, Start from a recipe), drawn in outline on
 		// the navy and filled with the navy's panel colour when hovered. The route: each stop's name, kind and words on the navy, or
 		// on its panel colour while the stop is open or hovered, the words of the stop where the event ended in the colour of its
-		// outcome, and Add an object.
+		// outcome, and Add an object. Under 1100px a stop's words are in a box of their own, on the panel colour while it is open or
+		// hovered, and its disc stays on the navy.
 		for _, p := range []struct {
 			text    string
 			grounds []string
@@ -989,10 +989,10 @@ func TestStyleContrast(t *testing.T) {
 			{"rule-strong", "stage", "stage", "a button of the panel's border, and a leg of the route the event did not go"},
 			{"rule-strong", "stage-panel", "stage", "a button of the panel's border, hovered"},
 			{"primary", "stage", "stage", "a focus ring, the picture's wings and its way, and a leg of the route the event went, with its head"},
-			{"primary", "stage-panel", "stage", "the ring of the open stop or object"},
+			{"primary", "stage-panel", "stage", "the ring of the open stop or object, or of the open stop's words under 1100px"},
 			{"primary", "stage-panel", "stage-panel", "the wings of the Binding's stop, open or hovered"},
 			{"text", "stage", "stage", "the theme switch's icon"},
-			{"text", "stage-panel", "stage-panel", "the icon of a kind's disc in the picture, and of a stop's disc"},
+			{"text", "stage-panel", "stage-panel", "the icon of a kind's disc in the picture, and of a stop's disc, open or not under 1100px"},
 			{"text", "stage", "stage-panel", "the icon of the open stop's disc"},
 			{"muted", "stage", "stage", "the icon of an object not on the route"},
 			{"text", "mark-body", "mark-body", "the icon of the Binding's disc, which has the mark's wings"},
@@ -1007,8 +1007,65 @@ func TestStyleContrast(t *testing.T) {
 	}
 }
 
+// routeCodes are the exported constants of internal/authoring/route.go, the codes the State gives, by name, read from the source with
+// their values: a literal, or a constant of internal/samples or internal/broker/tryout, which the source names, as it is or as a
+// string.
+func routeCodes(t *testing.T) map[string]string {
+	t.Helper()
+	of := map[string]map[string]string{
+		"samples": stringConsts(t, goFiles(t, "internal/samples"), "Outcome"),
+		"tryout":  stringConsts(t, goFiles(t, "internal/broker/tryout"), "Reason"),
+	}
+	var value func(e ast.Expr) (string, bool)
+	value = func(e ast.Expr) (string, bool) {
+		switch e := e.(type) {
+		case *ast.BasicLit:
+			text, err := strconv.Unquote(e.Value)
+			return text, err == nil && e.Kind == token.STRING
+		case *ast.CallExpr:
+			if f, ok := e.Fun.(*ast.Ident); ok && f.Name == "string" && len(e.Args) == 1 {
+				return value(e.Args[0])
+			}
+		case *ast.SelectorExpr:
+			if pkg, ok := e.X.(*ast.Ident); ok {
+				v, ok := of[pkg.Name][e.Sel.Name]
+				return v, ok
+			}
+		}
+		return "", false
+	}
+	out := map[string]string{}
+	for _, decl := range goFiles(t, "internal/authoring/route.go")[0].Decls {
+		gen, ok := decl.(*ast.GenDecl)
+		if !ok || gen.Tok != token.CONST {
+			continue
+		}
+		for _, spec := range gen.Specs {
+			v := spec.(*ast.ValueSpec)
+			for i, n := range v.Names {
+				if !n.IsExported() {
+					continue
+				}
+				if i >= len(v.Values) {
+					t.Fatalf("route.go: the constant %s has no value of its own", n.Name)
+				}
+				text, ok := value(v.Values[i])
+				if !ok {
+					t.Fatalf("route.go: the value of the constant %s is not one this test reads", n.Name)
+				}
+				out[n.Name] = text
+			}
+		}
+	}
+	if len(out) == 0 {
+		t.Fatal("route.go has no constant")
+	}
+	return out
+}
+
 // TestRouteWordsEveryCode: every code the route can give has words of its own in js/route.js, in a switch (case 'code':) or a table
-// (code: ...): a stop, what the connection and the Binding did, and the drop and the reason of a connection that dropped the event.
+// (code: ...): each constant of route.go (a stop, what the connection and the Binding did), each outcome an expect may name that is
+// not what a Binding did, which is a connection's drop, and each reason a webhook connection gives for one. A new code fails it.
 func TestRouteWordsEveryCode(t *testing.T) {
 	route := string(embedded(t)["js/route.js"])
 	// neverGiven are the webhook reasons try never gives: it checks no signature and reads its body from a file, and a drop with
@@ -1020,23 +1077,17 @@ func TestRouteWordsEveryCode(t *testing.T) {
 		"stale":         "a signature reason: try checks no signature",
 		"unreadable":    "a body that could not be read: try reads a file",
 	}
-	codes := map[string]string{
-		"authoring.StopConnection":      authoring.StopConnection,
-		"authoring.StopBinding":         authoring.StopBinding,
-		"authoring.StopAgent":           authoring.StopAgent,
-		"authoring.ConnectionRead":      authoring.ConnectionRead,
-		"authoring.ConnectionHandedOn":  authoring.ConnectionHandedOn,
-		"authoring.ConnectionDropped":   authoring.ConnectionDropped,
-		"authoring.BindingOtherChannel": authoring.BindingOtherChannel,
-		"authoring.BindingThreadReply":  authoring.BindingThreadReply,
-		"authoring.BindingUnmatched":    authoring.BindingUnmatched,
-		"authoring.BindingExcluded":     authoring.BindingExcluded,
-		"authoring.BindingMatched":      authoring.BindingMatched,
-		"authoring.BindingClosed":       authoring.BindingClosed,
-		"authoring.BindingRefused":      authoring.BindingRefused,
+	codes, did := map[string]string{}, map[string]bool{}
+	for name, v := range routeCodes(t) {
+		codes["authoring."+name] = v
+		if strings.HasPrefix(name, "Binding") {
+			did[v] = true
+		}
 	}
-	for _, o := range []samples.Outcome{samples.OutcomeMalformed, samples.OutcomeUnmapped, samples.OutcomeIgnored, samples.OutcomeSelf, samples.OutcomeOtherBot} {
-		codes["the drop "+string(o)] = string(o)
+	for _, o := range samples.Outcomes() {
+		if !did[string(o)] {
+			codes["the drop "+string(o)] = string(o)
+		}
 	}
 	seen := map[string]bool{}
 	for name, v := range stringConsts(t, goFiles(t, "internal/chat/webhook"), "reason") {

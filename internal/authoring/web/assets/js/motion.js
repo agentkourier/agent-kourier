@@ -82,7 +82,7 @@ export function create() {
 // drawWay draws the legs of the route's list that the event went along, the first at once and each after the one before it, and then
 // brings in the words of the stop where it ended. A leg goes across, or down where the route goes down the page.
 function drawWay(list, age) {
-  const legs = [...list.querySelectorAll('.reached > .leg')];
+  const legs = [...list.querySelectorAll('.leg.went')];
   legs.forEach((n, i) => {
     const from = n.offsetHeight > n.offsetWidth ? 'scaleY(0)' : 'scaleX(0)';
     run(n, 'leg', [{ transform: from }, { transform: 'none' }], leg, i * leg, age);
