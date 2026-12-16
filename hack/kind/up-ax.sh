@@ -47,7 +47,7 @@ if docker inspect "${REGISTRY}" >/dev/null 2>&1; then
   docker start "${REGISTRY}" >/dev/null
 else
   docker run -d --name "${REGISTRY}" --network kind --label dev.agent-kourier.ax-launcher-proof=true \
-    -p 127.0.0.1:5003:5000 registry:3@sha256:478f5cb50b0be69cec368703677c25cfc92f69b47dc35ad0d79f797f461f00d2 >/dev/null
+    -p 127.0.0.1:5003:5000 registry:3@sha256:f7f2ef46e524502a084096c8ed6dbc8c01e5728d5997642d9563bb4a8fc3338d >/dev/null
 fi
 if [ "$(docker inspect -f '{{if index .NetworkSettings.Networks "kind"}}yes{{end}}' "${REGISTRY}")" != yes ]; then
   docker network connect kind "${REGISTRY}"
