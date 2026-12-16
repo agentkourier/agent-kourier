@@ -41,6 +41,8 @@ type Options struct {
 	Dir string
 	// Create says the directory did not exist when the files were read: Save makes it.
 	Create bool
+	// Examples are the kept example events of the directory, as the command read them at start: none for a directory with none.
+	Examples Examples
 }
 
 // Session is the set of config files a person is writing, held in memory, with the checks of it: the broker's own, through the
@@ -73,6 +75,15 @@ type Session struct {
 	// never changed in place.
 	added map[string]string
 	own   *Event
+	// examples are the files of the set's kept example events (ExamplesDir), sorted by name, and kept the events they hold, in their
+	// index's order (tryout.Kept). examplesSaved are those files as the directory had them when they were read, or as the last save
+	// wrote them. None of the three is changed in place: a change gives the session new ones.
+	examples      []keptFile
+	kept          []tryout.BuiltinSample
+	examplesSaved []keptFile
+	// examplesProblems are why the kept example events did not read at start (Options.Examples): while there are any, the session holds
+	// no kept event, takes no change of them, and a save writes nothing under ExamplesDir.
+	examplesProblems []tryout.Problem
 	// check is the check in flight, nil when there is none.
 	check *inFlight
 	// agentChecks are the AgentBackends, by ID, whose agent is being checked: at most MaxAgentChecks.
@@ -86,9 +97,10 @@ type inFlight struct {
 }
 
 // New returns a session over files, the config files as they were read from the directory (nil for a directory with none), at
-// revision 1. It keeps copies of them. Two files of one name, and files past the engine's bounds (tryout.MaxConfigFiles and
-// tryout.MaxConfigBytes), are refused with an error that wraps ErrRefused. Agent options with no reader, or whose URL is not a loopback
-// URL (tryout.LoopbackProblem), are an error.
+// revision 1, and the kept example events of opts.Examples. It keeps copies of them. Two files of one name, files past the engine's
+// bounds (tryout.MaxConfigFiles and tryout.MaxConfigBytes), and kept example event files that do not read as such (tryout.Kept), are
+// refused with an error that wraps ErrRefused. Agent options with no reader, or whose URL is not a loopback URL
+// (tryout.LoopbackProblem), are an error.
 func New(files []config.File, opts Options) (*Session, error) {
 	if err := opts.Agent.valid(); err != nil {
 		return nil, fmt.Errorf("start a session: %w", err)
@@ -109,6 +121,11 @@ func New(files []config.File, opts Options) (*Session, error) {
 		return nil, fmt.Errorf("start a session: %w", err)
 	}
 	slices.SortFunc(s.files, func(a, b config.File) int { return cmp.Compare(a.Name, b.Name) })
+	if s.examples, s.kept, err = newExamples(opts.Examples); err != nil {
+		return nil, fmt.Errorf("start a session: %w", err)
+	}
+	s.examplesSaved, s.examplesProblems = s.examples, slices.Clone(opts.Examples.Problems)
+	s.opts.Examples = Examples{}
 	return s, nil
 }
 
@@ -126,6 +143,12 @@ type Change struct {
 	Edit *EditChange `json:"-"`
 	// Add adds an object to the set, in a new file (Add).
 	Add *Add `json:"add,omitempty"`
+	// Keep keeps the person's own event as a kept example event of a Binding, Unkeep removes a kept example event, and Rekeep writes
+	// a kept example event's expectation anew from what it comes to now. Each runs the event through the engine, and each changes the
+	// kept example events' files (ExamplesDir) alone.
+	Keep   *Keep   `json:"keep,omitempty"`
+	Unkeep *Unkeep `json:"unkeep,omitempty"`
+	Rekeep *Rekeep `json:"rekeep,omitempty"`
 }
 
 // EditChange is the change that makes Edit in the document of the object whose ID is Object (Object.ID): the first object of the
@@ -148,8 +171,11 @@ type ReplaceFile struct {
 // current one is ErrStale. A change the session does not take is an error that wraps ErrRefused: a change that is not exactly one
 // change, a file the set does not have, a recipe that is no recipe, a recipe or an empty start on a set that may not be replaced
 // (replaceable), and a set past the engine's bounds on config files (tryout.MaxConfigFiles, tryout.MaxConfigBytes). An edit that cannot be made in place is an error that wraps
-// ErrNotLocal, and one that does not fit the document, or names an object or a path of the set that no form edits (hasForm), wraps ErrBadEdit. On any
-// error the set and its revision are as they were.
+// ErrNotLocal, and one that does not fit the document, or names an object or a path of the set that no form edits (hasForm), wraps ErrBadEdit.
+// A change of the kept example events (Keep, Unkeep, Rekeep) the session does not take wraps ErrRefused and says why. On any error the
+// set, its kept example events and its revision are as they were. A recipe or an empty start that takes the set's place puts the
+// kept example events back as the directory had them when they were read or last saved: those kept or removed since are of the set
+// replaced.
 func (s *Session) Apply(ctx context.Context, revision int64, c Change) (int64, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, fmt.Errorf("apply a change: %w", err)
@@ -158,6 +184,13 @@ func (s *Session) Apply(ctx context.Context, revision int64, c Change) (int64, e
 	defer s.mu.Unlock()
 	if revision != s.revision {
 		return 0, fmt.Errorf("apply a change against revision %d, the set is at %d: %w", revision, s.revision, ErrStale)
+	}
+	if countSet(c) == 1 && (c.Keep != nil || c.Unkeep != nil || c.Rekeep != nil) {
+		if err := s.applyKept(ctx, c); err != nil {
+			return 0, fmt.Errorf("apply a change: %w", err)
+		}
+		s.revision++
+		return s.revision, nil
 	}
 	// The disk is read under the lock that a save holds to change it: a save that came first is seen, and one that comes after is of
 	// the revision before this change, and stale.
@@ -172,6 +205,11 @@ func (s *Session) Apply(ctx context.Context, revision int64, c Change) (int64, e
 	case c.UseRecipe != "" || c.EmptySet:
 		s.start++
 		s.added = nil
+		kept, err := loadKept(s.examplesSaved) // they read when they were read or saved
+		if err != nil {
+			return 0, fmt.Errorf("apply a change: read the kept example events again: %w", err)
+		}
+		s.examples, s.kept = s.examplesSaved, kept
 	case c.Add != nil:
 		s.added = addedFrom(s.added, s.files, files, c.Add.recipe())
 	}
@@ -253,7 +291,8 @@ func addedFrom(added map[string]string, before, after []config.File, recipe stri
 // countSet is how many of c's changes are set.
 func countSet(c Change) int {
 	n := 0
-	for _, set := range []bool{c.ReplaceFile != nil, c.UseRecipe != "", c.EmptySet, c.Edit != nil, c.Add != nil} {
+	for _, set := range []bool{c.ReplaceFile != nil, c.UseRecipe != "", c.EmptySet, c.Edit != nil, c.Add != nil, c.Keep != nil, c.Unkeep != nil,
+		c.Rekeep != nil} {
 		if set {
 			n++
 		}
@@ -404,7 +443,7 @@ func (s *Session) State(ctx context.Context, open, event string) (*State, error)
 	}
 	s.mu.Lock()
 	c := &check{opts: s.opts, samples: s.samples, files: s.files, revision: s.revision, disk: s.disk, start: s.start, own: s.own,
-		added: s.added}
+		added: s.added, kept: s.kept, examples: s.examples, examplesSaved: s.examplesSaved, examplesProblems: s.examplesProblems}
 	s.mu.Unlock()
 	st, err := c.state(ctx, open, event)
 	return answer(ctx, st, err)

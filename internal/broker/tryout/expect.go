@@ -27,9 +27,10 @@ func (r *Report) outcome(verdict trigger.ReplayOutcome) *OutcomeReport {
 	return &OutcomeReport{Word: string(verdict), Trigger: v.Trigger}
 }
 
-// expectFields are what an expect's fields are compared with, nil when they are not compared: the values extracted from a message a
-// trigger took, or the fields a webhook event's decode resolved, whatever the outcome.
-func (r *Report) expectFields() map[string]string {
+// ExpectedFields are what an expect's fields are compared with, nil when they are not compared: the values extracted from a message a
+// trigger took, or the fields a webhook event's decode resolved, whatever the outcome ({} for none). It is what an expect written
+// from the report names.
+func (r *Report) ExpectedFields() map[string]string {
 	switch {
 	case r.Decode != nil:
 		fields := map[string]string{}
@@ -63,7 +64,7 @@ func (r *Report) Mismatches(show func(value string) string) []string {
 	if want.Trigger != nil && got.Trigger != nil && *want.Trigger != *got.Trigger {
 		out = append(out, fmt.Sprintf("trigger: want %d, got %d", *want.Trigger, *got.Trigger))
 	}
-	if fields := r.expectFields(); want.Fields != nil && fields != nil {
+	if fields := r.ExpectedFields(); want.Fields != nil && fields != nil {
 		out = append(out, fieldMismatches(want.Fields, fields, show)...)
 	}
 	return out

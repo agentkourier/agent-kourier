@@ -120,6 +120,20 @@ const (
 	MaxKeptEvent = 120
 )
 
+// KeptEventProblem says what is wrong with event as the description of a kept example event (its Event), or nil when nothing is: it
+// is one line of 1 to MaxKeptEvent bytes, not only white space, with no control or format character.
+func KeptEventProblem(event string) error {
+	switch {
+	case strings.TrimSpace(event) == "":
+		return errors.New("it is required")
+	case len(event) > MaxKeptEvent:
+		return fmt.Errorf("at most %d bytes, and it has %d", MaxKeptEvent, len(event))
+	case strings.ContainsFunc(event, func(r rune) bool { return unicode.IsControl(r) || unicode.In(r, unicode.Zl, unicode.Zp, unicode.Cf) }):
+		return errors.New("one line, with no control or format character")
+	}
+	return nil
+}
+
 // options say which samples a tree holds: the built-in ones, or a set's kept example events (kept).
 type options struct {
 	kept bool
@@ -273,11 +287,8 @@ func entryProblems(e entry, o options) []error {
 		if e.Builder != nil {
 			problems = append(problems, fieldProblem("builder", "a kept example event has none"))
 		}
-		switch {
-		case len(e.Event) > MaxKeptEvent:
-			problems = append(problems, fieldProblem("event", "at most %d bytes, and it has %d", MaxKeptEvent, len(e.Event)))
-		case strings.ContainsFunc(e.Event, func(r rune) bool { return unicode.IsControl(r) || unicode.In(r, unicode.Zl, unicode.Zp, unicode.Cf) }):
-			problems = append(problems, fieldProblem("event", "one line, with no control or format character"))
+		if err := KeptEventProblem(e.Event); err != nil && strings.TrimSpace(e.Event) != "" { // an empty one is said above
+			problems = append(problems, fieldProblem("event", "%s", err))
 		}
 		return problems
 	}

@@ -242,3 +242,23 @@ func TestKeptName(t *testing.T) {
 		}
 	}
 }
+
+// KeptEventProblem holds a description to the rules LoadKept holds a kept entry's event to, so that a page can refuse one before it
+// writes the entry.
+func TestKeptEventProblem(t *testing.T) {
+	for _, tt := range []struct{ event, want string }{
+		{"a release published", ""},
+		{strings.Repeat("e", samples.MaxKeptEvent), ""},
+		{"", "it is required"},
+		{"   ", "it is required"},
+		{strings.Repeat("e", samples.MaxKeptEvent+1), "at most 120 bytes, and it has 121"},
+		{"a release\npublished", "one line, with no control or format character"},
+		{"a release published", "one line, with no control or format character"},
+		{"a​release", "one line, with no control or format character"},
+	} {
+		err := samples.KeptEventProblem(tt.event)
+		if got := fmt.Sprint(err); (tt.want == "" && err != nil) || (tt.want != "" && got != tt.want) {
+			t.Errorf("KeptEventProblem(%q) = %v; want %q", tt.event, err, tt.want)
+		}
+	}
+}
