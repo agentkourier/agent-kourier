@@ -6,8 +6,8 @@ require (
 	github.com/a2aproject/a2a-go/v2 v2.9.0
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	golang.org/x/text v0.45.0
-	google.golang.org/adk/v2 v2.9.2
-	google.golang.org/genai v1.82.0
+	google.golang.org/adk/v2 v2.10.0
+	google.golang.org/genai v1.83.0
 	gopkg.in/yaml.v3 v3.0.1
 )
 
