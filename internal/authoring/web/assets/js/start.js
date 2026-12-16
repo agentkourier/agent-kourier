@@ -106,7 +106,7 @@ function picture() {
 function kinds() {
   const kind = (name, text) => [el('dt', { text: name }), el('dd', { text })];
   return el('dl', { className: 'kinds' },
-    kind('ChatConnection', 'Events come in through it, from a chat platform such as Slack or from one service\'s webhooks such as GitHub\'s, and on Slack and Teams the agent\'s replies go out through it.'),
+    kind('ChatConnection', 'Brings events in from Slack, Teams or one service\'s webhooks, such as GitHub\'s, and on Slack and Teams posts the agent\'s replies.'),
     kind('Binding', 'Joins one channel of a connection to one agent: its triggers pick the events the agent is sent.'),
     kind('AgentBackend', 'Names the A2A server the agents run on, by its URL, and the dialect the broker speaks to it.'));
 }

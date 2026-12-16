@@ -390,11 +390,12 @@ name, or a file of that name in any case.
 ## Save
 
 **Save** shows what a save would write before it writes anything. It names the directory it writes to, from the root:
-the directory of the files, joined to the command's working directory when it is relative. The page reads the directory again and
-shows, for each file that differs from it, a diff with up to three lines around each change, and a new file whole. A `␍`
-marks a carriage return. Under **Before you save** it warns of each problem, each example event that does not come to
-what its Binding expects, each file that changed on disk, and each file to replace that is a symbolic link, and says
-that only a warning that says a save writes nothing stops it: a file that changed on disk or is a symbolic link. You can save with problems. Nothing is written until you confirm.
+the directory of the files, joined to the command's working directory when it is relative. The page reads the directory
+again and shows, for each file that differs from it, a diff with up to three lines around each change, and a new file
+whole. A `␍` marks a carriage return. Under **Before you save** it warns of each problem, each example event that does
+not come to what its Binding expects, each file that changed on disk, and each file to replace that is a symbolic link,
+and says that only a warning that says a save writes nothing stops it: a file that changed on disk or is a symbolic
+link. You can save with problems. Nothing is written until you confirm.
 
 A save:
 

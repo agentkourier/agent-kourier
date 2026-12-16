@@ -214,7 +214,7 @@ test('the start screen opens the webhook-github recipe', async ({ page }) => {
 test('the start screen says what each object is, and what a trigger and an example event are before the recipes', async ({ page }) => {
   const kinds = page.locator('.start-idea dl');
   await expect(kinds.locator('dt')).toHaveText(['ChatConnection', 'Binding', 'AgentBackend']);
-  await expect(kinds.locator('dd')).toHaveText([/^Events come in through it, .* on Slack and Teams the agent's replies go out through it\.$/,
+  await expect(kinds.locator('dd')).toHaveText([/^Brings events in from Slack, Teams or one service's webhooks, such as GitHub's, and on Slack and Teams posts the agent's replies\.$/,
     /^Joins one channel of a connection to one agent: its triggers pick the events the agent is sent\.$/,
     /^Names the A2A server the agents run on, by its URL, and the dialect the broker speaks to it\.$/]);
   const words = page.getByText(/A trigger is a rule of a Binding .* An example event is an event built into the binary/);
@@ -1082,7 +1082,7 @@ test('Start from this event fills the own-event form with the example event show
   // The form names no command: it says how the event runs in the page's words.
   await expect(form.getByText('It runs against the files as they are now, as an example event does, and is kept in memory for this run only, never saved.',
     { exact: true })).toBeVisible();
-  await expect(form.getByLabel('Kind').locator('option')).toHaveText(['A webhook event: its headers and body', "A Slack bot's message as a case (YAML): the bot, what it posted, and what it should come to",
+  await expect(form.getByLabel('Kind').locator('option')).toHaveText(['A webhook event: its headers and body', "A Slack bot's message (YAML)",
     'A Slack message\'s JSON, as Slack\'s API returns it']);
   await expect(form.getByText(/agent-kourier/)).toHaveCount(0);
   const start = form.getByRole('button', { name: 'Start from this event' });

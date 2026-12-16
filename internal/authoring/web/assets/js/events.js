@@ -11,7 +11,7 @@ import { eventStatus, render as renderReport } from './report.js';
 // The kinds of an event of the person's own, as the server takes them, with their names on the page.
 const ownKinds = [
   { kind: 'webhook', label: 'A webhook event: its headers and body', platform: 'webhook' },
-  { kind: 'case', label: 'A Slack bot\'s message as a case (YAML): the bot, what it posted, and what it should come to', platform: 'slack' },
+  { kind: 'case', label: 'A Slack bot\'s message (YAML)', platform: 'slack' },
   { kind: 'slackJSON', label: 'A Slack message\'s JSON, as Slack\'s API returns it', platform: 'slack' },
 ];
 
