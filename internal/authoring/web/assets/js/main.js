@@ -37,6 +37,7 @@ const view = {
   st: null, // the State drawn last
   revision: 0, // the revision of the set the last answer carried
   revisionUnknown: false, // a change was answered 204: applied, at a revision no answer has carried yet
+  applied: 0, // the revision this page's own change answered 204 made, its request's plus one: the set's, unless another tab changed it
   open: '', // the ID of the object open
   key: '', // its place, "<file>#<document>": IDs are not unique
   fileOnly: false, // a file is shown with no object open: a problem of a file was chosen
@@ -642,7 +643,9 @@ function replaceWith(r) {
   view.sticky = '';
   // The replacement is of the set as the page has it now, at its revision and start: an answer of another set or revision drops it,
   // the person asked or not, and only this page's own changes sent before it move it on (followReplace).
-  const pending = { recipe: r.recipe, empty: r.empty === true, revision: view.revision, start: view.start, go: false };
+  // While a change of this page's answered 204 waits for its check, the set is at the revision that change made.
+  const revision = view.revisionUnknown ? view.applied : view.revision;
+  const pending = { recipe: r.recipe, empty: r.empty === true, revision, start: view.start, go: false };
   view.replace = pending;
   const send = () => {
     pending.go = true;
@@ -1255,10 +1258,14 @@ api.connect({
       staleSave(req);
     } else if (req.kind === 'state' && req.method === 'POST') {
       // A change (typed text, a form edit, an add, a replacement) was applied, and the revision it made is not known until a check
-      // answers: build sends one before the next change. A change of this page's moves a replacement waiting behind it on by one, as
-      // every change does, so that the check's answer is the replacement's revision unless another tab changed the set too.
-      if (ownChange(req) && view.replace !== null && req.body.revision === view.replace.revision) {
-        view.replace.revision++;
+      // answers: build sends one before the next change. A change of this page's made its request's revision plus one, as every
+      // change advances it by one: a replacement waiting behind it moves on to that, or starts from it while the check is to come, so
+      // that the check's answer is the replacement's revision unless another tab changed the set too.
+      if (ownChange(req)) {
+        view.applied = req.body.revision + 1;
+        if (view.replace !== null && req.body.revision === view.replace.revision) {
+          view.replace.revision = view.applied;
+        }
       }
       view.revisionUnknown = true;
       api.ask();
@@ -1300,7 +1307,8 @@ api.connect({
       addFailed('Not added: ' + sentence(reason), about.input);
     } else if (req.replace !== undefined) {
       view.replaced = null;
-      showAlert((req.replace.empty ? 'The set was not emptied: ' : 'The recipe ' + req.replace.recipe + ' was not used: ') + sentence(reason));
+      // It stays over the State asked for next, which draws what the server now allows.
+      stick((req.replace.empty ? 'The set was not emptied: ' : 'The recipe ' + req.replace.recipe + ' was not used: ') + sentence(reason));
       api.ask(); // the start screen says what the server now allows
     } else if (req.typed !== undefined) {
       typedChangeFailed(req, sentence(reason), 422);
