@@ -640,7 +640,8 @@ export function create(act) {
       addable.length > 0 ? addRule(ctx, t, which, rules, addable) : null);
   }
 
-  // addRule is the row that adds a rule to a trigger's match or exclude: one of the fields offered that the rules do not have yet.
+  // addRule is the row that adds a rule to a trigger's match or exclude: one of the fields offered that the rules do not have yet. It
+  // says New rule and is drawn unfilled, so that under a table of rules it does not read as one more rule.
   function addRule(ctx, t, which, rules, fields) {
     const dk = key(ctx, which + '-add', t.path);
     const draft = drafts.get(dk) || { field: fields[0], pattern: '' };
@@ -671,7 +672,8 @@ export function create(act) {
         focusAfter: key(ctx, which, rules.path + '.' + field), line: rules.line,
       }, true);
     };
-    return el('div', { className: 'add-row', attrs: { role: 'group', 'aria-label': 'Add a rule to ' + which } },
+    return el('div', { className: 'add-row new-rule', attrs: { role: 'group', 'aria-label': 'Add a rule to ' + which } },
+      el('span', { className: 'new-rule-label', text: 'New rule' }),
       el('div', { className: 'form-field rule-field' }, el('label', { htmlFor: fieldId, className: 'form-label', text: 'Field' }), select),
       el('div', { className: 'form-field wide' }, el('label', { htmlFor: patternId, className: 'form-label', text: 'Pattern' }), pattern),
       el('button', {

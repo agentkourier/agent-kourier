@@ -30,7 +30,7 @@ func starterFiles(t *testing.T) []config.File {
 
 // placeholderMessage is the message of a warning of a string that holds the placeholder ph.
 func placeholderMessage(ph string) string {
-	return "holds the placeholder " + ph + "; the broker takes it as written, so put your own value in its place"
+	return "holds the placeholder " + ph + "; Agent Kourier takes it as written, so put your own value in its place"
 }
 
 // noMatchMessage is the message of a warning of a webhookEvent trigger with no match.
@@ -97,7 +97,7 @@ spec:
 	want := []tryout.Problem{
 		{Part: tryout.PartConfig, File: "agentbackend-a2a.yaml", Document: 2, Path: "spec.headers[0].value", Message: placeholderMessage("REPLACEME")},
 		{Part: tryout.PartConfig, File: "binding-webhook.yaml", Document: 1, Path: "spec.chat.triggers[1].match",
-			Message: noMatchMessage + " but those its exclude turns away"},
+			Message: noMatchMessage + " but those an exclude rule turns away"},
 	}
 	if !reflect.DeepEqual(got.Warnings, want) {
 		t.Errorf("warnings = %+v;\nwant %+v", got.Warnings, want)

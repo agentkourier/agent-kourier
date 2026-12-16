@@ -32,8 +32,8 @@ first turn (966 bytes), as the agent would get it
 outcome  matched by trigger 0
 not sent: add --agent to check the agent
 
-warnings (1), which the broker accepts as written
-  binding.yaml#1: spec.chat.triggers[0].from.id: holds the placeholder REPLACEME; the broker takes it as written, so put
-         your own value in its place
+warnings (1), which Agent Kourier accepts as written
+  binding.yaml#1: spec.chat.triggers[0].from.id: holds the placeholder REPLACEME; Agent Kourier takes it as written, so
+         put your own value in its place
 $ echo $?
 0

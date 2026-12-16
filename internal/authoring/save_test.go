@@ -272,7 +272,8 @@ func TestPreviewNamesTheDirectory(t *testing.T) {
 
 // A warning of the preview says that a save writes nothing exactly when it stops the save: a file in conflict, for each reason, and a
 // link to replace do; an example event that misses, and a set that does not load, with its problems, do not, and say nothing of it.
-// The page tells the person so: only a warning that says a save writes nothing stops it.
+// The page tells the person so: only a warning about a file changed on disk or a symbolic link stops the save, and then it writes
+// nothing.
 func TestOnlyAWarningThatStopsTheSaveSaysItWritesNothing(t *testing.T) {
 	const stops = "writes nothing"
 	for _, reason := range []string{ConflictChanged, ConflictRemoved, ConflictAppeared} {

@@ -160,14 +160,14 @@ export function create(head, content, acts) {
   }
 
   // warningList is what to know before a save, and whether it stops the save: only a file that changed on disk or is a symbolic link
-  // does, and its warning says that a save writes nothing.
+  // does (Session.plan), and its warning says that a save writes nothing.
   function warningList(list) {
     if (list.length === 0) {
       return null;
     }
     return el('section', { className: 'save-warnings', attrs: { 'aria-labelledby': 'save-warnings-title' } },
       el('h2', { id: 'save-warnings-title', className: 'eyebrow bad-text', text: 'Before you save' }),
-      el('p', { className: 'muted', text: 'Only a warning that says a save writes nothing stops it.' }),
+      el('p', { className: 'muted', text: 'These warnings do not stop the save, except one about a file changed on disk or a symbolic link: then a save writes nothing.' }),
       el('ul', {}, list.map((w) => el('li', {}, icon('alert-circle-outline', 16), el('span', { text: w })))));
   }
 

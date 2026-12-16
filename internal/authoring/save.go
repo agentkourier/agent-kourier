@@ -188,7 +188,7 @@ func linkWarning(name string) string {
 }
 
 // conflictWarning is the warning of a preview about the file name, in conflict for reason. Each says that a save writes nothing, as
-// the page's rule over the warnings has it: only a warning that says so stops the save.
+// the page says over the warnings: they do not stop the save, except one about a file changed on disk or a symbolic link.
 func conflictWarning(name, reason string) string {
 	switch reason {
 	case ConflictRemoved:

@@ -811,7 +811,7 @@ func TestTryWarningsKeepTheExitCode(t *testing.T) {
 			}
 			stdout.Reset()
 			if code := tryCommand(tc.args, nil, &stdout, &stderr, env{}.get); code != tc.code ||
-				!strings.Contains(stdout.String(), "\nwarnings (1), which the broker accepts as written\n  binding.yaml#1: spec.chat.triggers[0].from.id: ") {
+				!strings.Contains(stdout.String(), "\nwarnings (1), which Agent Kourier accepts as written\n  binding.yaml#1: spec.chat.triggers[0].from.id: ") {
 				t.Errorf("try = %d, stdout %q; want %d and the warning after the rest", code, stdout.String(), tc.code)
 			}
 		})

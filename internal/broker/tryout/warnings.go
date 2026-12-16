@@ -17,7 +17,7 @@ import (
 )
 
 // placeholders are the values that the starters of agent-kourier ui and the recipes write where a value of the person's own goes. A
-// string that holds one is a warning: the broker takes it as written.
+// string that holds one is a warning: Agent Kourier takes it as written.
 var placeholders = []string{"REPLACE-ME", "REPLACEME"}
 
 // warnings are what a config that loads holds and the broker accepts, but that is not finished: each string of an object that holds
@@ -106,7 +106,7 @@ func warningsOf(obj any) ([]Problem, error) {
 	if err := walk(dec, "", func(path, s string) {
 		for _, ph := range placeholders {
 			if strings.Contains(s, ph) {
-				out = append(out, Problem{Path: path, Message: "holds the placeholder " + ph + "; the broker takes it as written, so put your own value in its place"})
+				out = append(out, Problem{Path: path, Message: "holds the placeholder " + ph + "; Agent Kourier takes it as written, so put your own value in its place"})
 				return
 			}
 		}
@@ -120,7 +120,7 @@ func warningsOf(obj any) ([]Problem, error) {
 			}
 			msg := "has no rule, so this webhookEvent trigger takes every event on the Binding's channel"
 			if len(tr.Exclude) > 0 {
-				msg += " but those its exclude turns away"
+				msg += " but those an exclude rule turns away"
 			}
 			out = append(out, Problem{Path: fmt.Sprintf("spec.chat.triggers[%d].match", i), Message: msg})
 		}

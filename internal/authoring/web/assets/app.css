@@ -2729,6 +2729,20 @@ select.form-input,
 .add-row .form-field.wide {
   flex: 4 1 14rem;
 }
+/* The row that adds a rule is not yet a rule: it says New rule on a line of its own, and has a dashed border and no value of the event,
+   so that under a table of rules it does not read as one more. */
+.add-row.new-rule {
+  margin-top: 4px;
+  padding: 6px 10px 10px;
+  border: 1px dashed var(--rule-strong);
+  border-radius: 8px;
+}
+.new-rule-label {
+  flex: 0 0 100%;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
 /*
  * In a form wide enough for the table, a rule is one control: its field joined to its pattern, the field on the code ground, the
  * event's value set off after them. The row that adds a rule is drawn the same, under the table's header, which labels it: its own
