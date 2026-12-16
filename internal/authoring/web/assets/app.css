@@ -260,20 +260,36 @@ a {
 }
 @media (min-width: 1200px) {
   .top {
-    grid-template-columns: auto minmax(18rem, 1fr) minmax(36rem, auto) auto;
     grid-template-areas: "brand facts state theme";
-    column-gap: 16px;
   }
   .top-facts {
     margin-top: 0;
   }
 }
+/* One row with little room to spare under 1320px: narrower gaps give the way back to the start screen its place, and the facts stay
+   on two lines. */
+@media (1200px <= width < 1320px) {
+  .top {
+    grid-template-columns: auto minmax(16.5rem, 1fr) minmax(36rem, auto) auto;
+    column-gap: 10px;
+  }
+  .top-facts > span + span {
+    margin-left: 8px;
+    padding-left: 8px;
+  }
+}
+@media (min-width: 1320px) {
+  .top {
+    grid-template-columns: auto minmax(18rem, 1fr) minmax(36rem, auto) auto;
+    column-gap: 16px;
+  }
+}
 /*
- * On a set the title is a button that shows the start screen: its hover and focus take the title's box, which stands where the title
- * did. From 1300px wide it has the words Start screen after "ui", in a box with the border of the panel's buttons: the header's one
- * row has room for them there, beside the longest verdict, and is no taller. From 1200px to 1300px that row would overflow, and under
- * 1200px the words would take the verdict's room beside them, so there the title alone does it. On the start screen it is the title,
- * and no control.
+ * On a set the title is a button that shows the start screen: its hover takes the title's box, which stands where the title did, and
+ * its focus ring is drawn inside that box, which the header's padding would otherwise cut. After "ui" it has a box with the border of
+ * the panel's buttons, always with the home icon, and with the words Start screen where the header has room for them beside the
+ * longest verdict without growing: from 400px to 900px, from 1024px to 1200px and from 1280px. At other widths the box holds the icon
+ * alone, and the button's name says what it does. On the start screen it is the title, and no control.
  */
 .brand-button {
   justify-self: start;
@@ -289,26 +305,34 @@ a {
 .brand-button:hover {
   background: var(--stage-panel);
 }
+.brand-button:focus-visible {
+  outline-offset: -2px;
+}
 .brand-home {
-  display: none;
+  display: inline-flex;
   align-items: center;
   gap: 5px;
   min-height: 24px;
-  margin-left: 4px;
-  padding: 0 8px;
+  padding: 0 4px;
   border: 1px solid var(--rule-strong);
   border-radius: 4px;
   font-size: 12px;
   font-weight: 600;
-  color: var(--muted);
-}
-.brand-button:hover .brand-home {
   color: var(--text);
 }
-@media (min-width: 1300px) {
+.brand-home > span {
+  display: none;
+}
+@media (400px <= width < 900px) or (1024px <= width < 1200px) or (width >= 1280px) {
   .brand-home {
-    display: inline-flex;
+    padding: 0 6px;
   }
+  .brand-home > span {
+    display: inline;
+  }
+}
+.brand-button:hover .brand-home {
+  border-color: var(--text);
 }
 .mark {
   width: 48px;

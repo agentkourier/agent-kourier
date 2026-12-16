@@ -4,7 +4,7 @@
 // beside the name where the header has room for them. On the start screen it is the title again, and no control: a control there
 // would lead where the person already is.
 //
-// The question is a dialog of the page, modal, that the page draws: what replaces the files, how many they are, and that they were not
+// The question is a dialog of the page, modal, that the page draws: what replaces the files, how many they are, and that they are not
 // saved, with two buttons that say what each does. The one that keeps the files has the focus, and Escape answers with it.
 
 import { el, plural, setText } from './dom.js';
@@ -62,11 +62,10 @@ export function question() {
     // done(true) when the person says so, done(false) when they keep them.
     ask(what, files, done) {
       answer = done;
-      const these = 'your ' + plural(files, 'file', 'files');
+      const these = files === 1 ? 'your file' : 'your ' + plural(files, 'file', 'files');
       setText(title, 'Replace ' + these + '?');
-      setText(text, (what === '' ? 'An empty set' : 'The recipe ' + what) + ' takes the place of ' + these + ', which ' +
-        (files === 1 ? 'was' : 'were') + ' not saved: the page keeps nothing of ' + (files === 1 ? 'it' : 'them') +
-        ', and writes nothing to the directory.');
+      setText(text, (what === '' ? 'Starting empty removes ' + these : 'The recipe ' + what + ' takes the place of ' + these) + '. ' +
+        (files === 1 ? 'It is not saved, and the page cannot bring it back.' : 'They are not saved, and the page cannot bring them back.'));
       setText(replace, what === '' ? 'Replace with an empty set' : 'Replace with ' + what);
       dialog.returnValue = '';
       dialog.showModal();

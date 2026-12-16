@@ -50,8 +50,8 @@ export function readToken() {
 //                        else the page keeps on it to know the request again when it fails
 //   revision(n)          the revision an answer carries, drawn or not
 //   state(st, req)       a State to draw (200), the answer to req; dropped when a fresher answer is wanted, except an add's (req.add)
-//   passed(st)           a State (200) dropped since a newer answer is wanted: the page may draw from it what does not move the
-//                        view, such as whether the set is saved, until the newer answer is drawn
+//   passed(st, req)      a State (200), the answer to req, dropped since a newer answer is wanted: the page may draw from it what does
+//                        not move the view, such as whether the set is saved, until the newer answer is drawn
 //   conflict(st, req)    a State after req, a change, a preview or a save, was made against an old revision (409): never dropped, req
 //                        was not applied
 //   superseded(req)      a newer check replaced the check of req (204): a change it carried was applied, at a revision not given,
@@ -151,7 +151,7 @@ async function exchange(req) {
       if (!wanted || req.add) {
         handlers.state(body, req); // an add's State is drawn even when another answer is wanted: it alone opens the added object
       } else {
-        handlers.passed(body);
+        handlers.passed(body, req);
       }
       return;
     case status === 409:

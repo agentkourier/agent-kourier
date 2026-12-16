@@ -791,7 +791,8 @@ func TestSaveWaitsForTheFormsEdits(t *testing.T) {
 		t.Error("js/main.js build takes the save's step in more than one place")
 	}
 	leaving := regexp.MustCompile(`(?s)\nfunction guardLeaving\(\) \{\n(.*?)\n\}\n`).FindStringSubmatch(main)
-	if leaving == nil || !regexp.MustCompile(`const unsaved = [^;]*\bbindingForm\.unsent\(\)`).MatchString(leaving[1]) {
+	unsaved := regexp.MustCompile(`(?s)\nfunction unsaved\(st\) \{\n(.*?)\n\}\n`).FindStringSubmatch(main)
+	if leaving == nil || !strings.Contains(leaving[1], "unsaved(view.st)") || unsaved == nil || !strings.Contains(unsaved[1], "bindingForm.unsent()") {
 		t.Error("js/main.js guardLeaving does not count the form's edits not sent or not answered")
 	}
 	edited := regexp.MustCompile(`(?s)\n  edited\(\) \{\n(.*?)\n  \},\n`).FindStringSubmatch(main)
@@ -981,11 +982,12 @@ func TestStyleContrast(t *testing.T) {
 		}
 
 		// The header: the title, the facts, the state's pill and its mark, Save and the names of the last save, and over a set the
-		// title as a button, on the navy's panel colour when hovered, with the words Start screen muted in a box of the panel buttons'
-		// border, and in the text's colour when hovered; the start screen's panel: its headings and words, the picture's names, its
-		// buttons (Start empty, Start from a recipe), drawn in outline on the navy and filled with the navy's panel colour when
-		// hovered, and over a set Back to your files, the filled button, with what the files are in the panel's words. The route: each stop's name, kind and words on the navy, or
-		// on its panel colour while the stop is open or hovered, the words of the stop where the event ended in the colour of its
+		// title as a button, on the navy's panel colour when hovered, with the home icon and the words Start screen in the text's
+		// colour in a box of the panel buttons' border, which takes the text's colour when hovered; the start screen's panel: its
+		// headings and words, the picture's names, its buttons (Start empty, Start from a recipe), drawn in outline on the navy and
+		// filled with the navy's panel colour when hovered, and over a set Back to your files, the filled button, with what the files
+		// are in the panel's words. The route: each stop's name, kind and words on the navy, or on its panel colour while the stop is
+		// open or hovered, the words of the stop where the event ended in the colour of its
 		// outcome, and Add an object. Under 1100px a stop's words are in a box of their own, on the panel colour while it is open or
 		// hovered, and its disc stays on the navy.
 		for _, p := range []struct {
@@ -993,7 +995,7 @@ func TestStyleContrast(t *testing.T) {
 			grounds []string
 			what    string
 		}{
-			{"text", []string{"stage", "stage-panel", "surface"}, "the title, a heading of the panel, the picture's names, the names of the last save, and a stop's name"},
+			{"text", []string{"stage", "stage-panel", "surface"}, "the title, the way back's icon and words, a heading of the panel, the picture's names, the names of the last save, and a stop's name"},
 			{"muted", []string{"stage", "stage-panel", "dim-bg"}, "a standing fact, the state's mark, the panel's words, Save while its step is open, a stop's kind and the words of a stop the event did not reach"},
 			{"primary", []string{"stage", "stage-panel"}, "a button of the panel, and it hovered, and Add an object"},
 			{"ok", []string{"stage", "stage-panel"}, "the words of the stop where the event ended, as expected"},
@@ -1009,14 +1011,13 @@ func TestStyleContrast(t *testing.T) {
 			}
 		}
 		for _, b := range []struct{ border, fill, around, what string }{
-			{"rule-strong", "stage", "stage", "a button of the panel's border, and a leg of the route the event did not go"},
+			{"rule-strong", "stage", "stage", "a button of the panel's border, the way back's box, and a leg of the route the event did not go"},
 			{"rule-strong", "stage-panel", "stage", "a button of the panel's border, hovered"},
-			{"rule-strong", "stage-panel", "stage-panel", "the box of the words Start screen, in the title hovered"},
 			{"primary", "stage", "stage", "a focus ring, the picture's wings and its way, and a leg of the route the event went, with its head"},
 			{"primary", "stage-panel", "stage", "the ring of the open stop or object, or of the open stop's words under 1100px"},
 			{"primary", "stage-panel", "stage-panel", "the wings of the Binding's stop, open or hovered"},
 			{"text", "stage", "stage", "the theme switch's icon"},
-			{"text", "stage-panel", "stage-panel", "the icon of a kind's disc in the picture, and of a stop's disc, open or not under 1100px"},
+			{"text", "stage-panel", "stage-panel", "the icon of a kind's disc in the picture, and of a stop's disc, open or not under 1100px, and the way back's box in the title hovered"},
 			{"text", "stage", "stage-panel", "the icon of the open stop's disc"},
 			{"muted", "stage", "stage", "the icon of an object not on the route"},
 			{"text", "mark-body", "mark-body", "the icon of the Binding's disc, which has the mark's wings"},

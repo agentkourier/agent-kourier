@@ -1294,6 +1294,11 @@ export function create(act) {
       return queue.length > 0;
     },
 
+    // drafted says whether text is typed in an add row and not added: a rule's pattern, or an extract entry's name or pattern.
+    drafted() {
+      return [...drafts.values()].some((d) => (d.pattern || '') !== '' || (d.name || '') !== '' || (d.regex || '') !== '');
+    },
+
     // unsent says whether an edit waits or is not answered: the page counts it as not saved.
     unsent() {
       return queue.length > 0 || flight !== null;

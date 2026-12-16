@@ -5,8 +5,9 @@
 // back to the recipes, and has the add form beside it.
 //
 // Reached from a set, the panel leads with the way back to its files, which the screen only hides: they stay on the server, with what
-// was typed and not sent. A recipe and Start empty are offered while the server says the set may be replaced (State.replaceable);
-// otherwise the files are the directory's, and the screen says that another set needs another directory, with no recipe to choose.
+// was typed and not sent. A recipe, Start empty and the command for files you already have are offered while the server says the set
+// may be replaced (State.replaceable); otherwise the files are the directory's, the heading names them, and the screen says once that
+// another set needs another directory, with the command, and no recipe to choose.
 
 import { code, el, plural, soft } from './dom.js';
 import { icon, platformIcon } from './icons.js';
@@ -26,17 +27,17 @@ export function render(st, acts, back) {
         }),
         el('p', { id: 'start-back-summary', className: 'muted', text: back.summary })),
       el('div', { className: 'start-idea' },
-        el('h1', { id: 'start-title', tabIndex: -1, text: 'Start a set of files' }),
+        el('h1', { id: 'start-title', tabIndex: -1, text: st.replaceable ? 'Start a set of files' : 'Your set of files' }),
         el('p', { className: 'lead', text: 'A set is a ChatConnection, an AgentBackend and the Bindings that join them. The page edits files on this computer, and applies nothing to a cluster.' }),
         picture()),
-      el('div', { className: 'start-ways' },
-        st.replaceable ? el('div', { className: 'start-way' },
+      st.replaceable ? el('div', { className: 'start-ways' },
+        el('div', { className: 'start-way' },
           el('h2', { className: 'eyebrow', text: 'From nothing' }),
           el('p', { className: 'muted', text: 'Add a ChatConnection, an AgentBackend and a Binding one at a time, each from a short starting text.' }),
-          el('div', {}, el('button', { type: 'button', className: 'button', text: 'Start empty', attrs: { 'data-key': 'start-empty' }, on: { click: acts.startEmpty } }))) : null,
+          el('div', {}, el('button', { type: 'button', className: 'button', text: 'Start empty', attrs: { 'data-key': 'start-empty' }, on: { click: acts.startEmpty } }))),
         el('div', { className: 'start-way' },
           el('h2', { className: 'eyebrow', text: 'Files you already have' }),
-          el('p', { className: 'muted' }, 'Start the command with their directory: ', el('code', { text: 'agent-kourier ui --config <directory>' }), '.')))),
+          el('p', { className: 'muted' }, 'Start the command with their directory: ', el('code', { text: 'agent-kourier ui --config <directory>' }), '.'))) : null),
     st.replaceable ? el('div', { className: 'start-body' },
       el('h2', { className: 'eyebrow', text: 'From a recipe' }),
       el('p', { className: 'muted', text: 'A recipe is a working set. Most carry example events, built into the binary: what an event looks like and what the recipe does with it.' }),
@@ -48,8 +49,8 @@ export function render(st, acts, back) {
         el('ul', { className: 'recipes recipes-short' }, without.map((r) => el('li', {}, recipeButton(r, acts.choose)))),
       ]) : el('div', { className: 'start-body' },
       el('h2', { className: 'eyebrow', text: 'Another set' }),
-      el('p', { text: 'The directory holds files that this run read from it or saved to it, and a recipe or an empty start would take' +
-        ' their place: every recipe has the same file names. Another set needs a directory of its own. Start the command with it:' }),
+      el('p', { text: 'This directory holds your files, and every recipe uses the same file names, so another set needs a directory of its own.' +
+        ' Start the command with that directory, empty or with files you already have:' }),
       el('pre', { className: 'block start-command' }, el('code', { text: 'agent-kourier ui --config <another directory>' }))));
 }
 
