@@ -33,6 +33,12 @@ export function shownEvent(open, chosen) {
   return open.events.find((e) => e.name === chosen) || open.events.find((e) => e.ran) || null;
 }
 
+// listedFirst says whether the event e is listed before the other examples: it carries an expectation for the open Binding, it is a
+// sample for a Binding that uses the open connection (which carries none there), or it is the person's own.
+export function listedFirst(e) {
+  return e.expected || e.forConnection || e.source === 'own';
+}
+
 // parseHeaders reads "Name: value" lines into headers; a blank line is skipped. A line with no colon is an error, named by number.
 export function parseHeaders(text) {
   const headers = [];
@@ -62,9 +68,9 @@ export function parseHeaders(text) {
 //
 // The events are a list that stays as it is when one is chosen, and the report of the one shown comes under it. Each event is a
 // disclosure of that report; the one shown has, next in the keyboard's order, a control that takes the focus to the report. The events
-// with an expectation for this Binding come first, then the person's own; the samples of the other integrations follow behind a
-// disclosure of their own, open while one of them is shown, in a box that scrolls. A list of one kind (a connection's) scrolls too when
-// it is long. A list that scrolls keeps its scroll over a draw.
+// listed first (listedFirst) come first; the samples of the other integrations follow behind a disclosure of their own, open while one
+// of them is shown, in a box that scrolls. A list of one kind (a connection's none of whose samples is for its Bindings) scrolls too
+// when it is long. A list that scrolls keeps its scroll over a draw.
 export function create(act) {
   const head = el('div', { className: 'events-body' });
   const own = ownForm(act);
@@ -119,8 +125,8 @@ function body(st, open, ui, act) {
   // that this is an event to try.
   const from = platformIcon(open.summary.platform) || 'play-circle-outline';
   const entry = (e) => eventEntry(e, open.object, from, shown !== null && e.name === shown.name, act);
-  const first = open.events.filter((e) => e.expected || e.source === 'own');
-  const others = open.events.filter((e) => !e.expected && e.source !== 'own');
+  const first = open.events.filter(listedFirst);
+  const others = open.events.filter((e) => !listedFirst(e));
   const report = shown === null ? null : shownPart(shown, isConnection, ui, act);
   if (first.length === 0 || others.length === 0) {
     if (open.events.length > 0) {

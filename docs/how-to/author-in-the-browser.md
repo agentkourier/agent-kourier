@@ -223,8 +223,8 @@ known, and its events have a plain icon:
   scrolls when they are more than it holds.
 
 When the events are not split in two, because every event, or none, has an expectation for this Binding or is your own,
-as on a webhook ChatConnection, they are one list, which scrolls in a box of its own when it has more than six. A box
-keeps its scroll when you choose an event in it, and the page does not move.
+they are one list, which scrolls in a box of its own when it has more than six. A box keeps its scroll when you choose
+an event in it, and the page does not move.
 
 The list stays as it is when you choose an event: the report of the event shown comes under it. With the keyboard, the
 next control after the event shown is **Go to its report**, which is seen only while it has the focus, and moves the
@@ -249,8 +249,21 @@ you open another object. The focus stays where it was, on a fold, on the event's
 the first turn's box keeps its scroll.
 
 Open a webhook ChatConnection, and choose an event, to see each field the connection decodes from it: its kind, where
-it was read from and its value. The event is tried on a Binding that uses the connection: the first, by name, that the
-broker accepts, else the first by name. With no such Binding, the page says it needs one.
+it was read from and its value. Its example events are the webhook samples. None carries an expectation there, and none
+runs until you choose it. The samples for a Binding that uses the connection, by the namespace and name each sample is
+for, are listed first, with your own event; the others are behind **Other example events**. When no sample is for a
+Binding that uses it, or while the files do not load, only your own event is listed first, and with none of your own
+the samples are one list. The event is tried on a Binding that uses the connection: the first, by name, that the broker
+accepts, else the first by name, whichever Binding the sample is for. With no such Binding, the page says it needs one.
+
+Each Binding and each ChatConnection keeps the event chosen on it while you open other objects, with its report closed
+if you closed it, **Other example events** open if you opened it, and the list that scrolls where you scrolled it: when
+you open it again, it shows them as you left them, and a scroll you make after that stays. What an object keeps while
+another is open goes when it is renamed, when it moves in its file because a document above it is added or removed, when
+another document has its kind, namespace and name too, when its kind, namespace or name cannot be read, as after a YAML
+syntax error at or above them, even once the text is put back, and when another recipe or an empty start replaces the
+set. An event that the object no longer lists when you open it again, such as a sample of another platform once its
+connection's platform changed, is dropped, and the object shows what it shows the first time you open it.
 
 **Try an event of your own** takes one of the inputs that `try` takes: a webhook event's headers and body, a message
 case (YAML), as `try --input` takes one, or a Slack message's JSON, as Slack's API returns it. It runs as `try` runs

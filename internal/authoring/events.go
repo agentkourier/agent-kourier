@@ -127,7 +127,9 @@ func hasUnreadTrigger(spec *yaml.Node) bool {
 
 // openConnection fills in the notes and events of the open ChatConnection o. A webhook connection's events are the webhook samples
 // and the person's own event, none with an expect, and the one chosen runs against a Binding of the connection: the first by name
-// that the broker serves, else the first by name. Its report holds the decode of the event.
+// that the broker serves, else the first by name. Its report holds the decode of the event. The samples whose Binding uses the
+// connection, served or not, are listed first, each in the index's order; while the set does not load no Binding is known to use
+// it, and the samples are one list.
 func (c *check) openConnection(ctx context.Context, out *OpenState, o *ObjectState, event string) error {
 	switch o.Platform {
 	case v1alpha1.PlatformTeams:
@@ -137,26 +139,29 @@ func (c *check) openConnection(ctx context.Context, out *OpenState, o *ObjectSta
 	default:
 		return nil
 	}
-	binding := ""
+	binding, served := "", false
+	var uses []string // the Bindings that use the connection
 	if c.inspection != nil {
 		name := v1alpha1.NamespacedName(o.Namespace, o.Name)
 		for _, b := range c.inspection.Bindings {
-			if b.Connection == name && (binding == "" || b.Rejected == nil) {
-				binding = b.Name
-				if b.Rejected == nil {
-					break
-				}
+			if b.Connection != name {
+				continue
+			}
+			uses = append(uses, b.Name)
+			if !served && (binding == "" || b.Rejected == nil) {
+				binding, served = b.Name, b.Rejected == nil
 			}
 		}
 		if binding == "" {
 			out.Notes = append(out.Notes, noteNoBinding)
 		}
 	}
+	var first, others []EventState
 	for _, s := range c.samples {
 		if s.Platform != v1alpha1.PlatformWebhook {
 			continue
 		}
-		ev := EventState{Name: s.Name, Summary: s.Summary, Source: SourceSample}
+		ev := EventState{Name: s.Name, Summary: s.Summary, Source: SourceSample, ForConnection: slices.Contains(uses, s.Binding)}
 		if s.Name == event {
 			ev.Input = sampleInput(s)
 		}
@@ -165,8 +170,13 @@ func (c *check) openConnection(ctx context.Context, out *OpenState, o *ObjectSta
 				return err
 			}
 		}
-		out.Events = append(out.Events, ev)
+		if ev.ForConnection {
+			first = append(first, ev)
+		} else {
+			others = append(others, ev)
+		}
 	}
+	out.Events = append(append(out.Events, first...), others...)
 	return c.ownEvent(ctx, out, binding, binding != "", event)
 }
 
