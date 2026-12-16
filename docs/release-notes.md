@@ -58,7 +58,8 @@ and its AgentBackend as files, with the broker's checks after each change. The G
   regular file. It used to wait at the start until the FIFO had a writer.
 - **`try` prints a config file's name without its control and format characters** (a terminal escape, a right-to-left
   override), each replaced by a space, in its problems on standard error. It used to print the name as the directory held it.
-- **The prompt agent runs on Pydantic AI 2.81.0** (from 2.57.0). Its `agent.yaml` takes five more `model_settings`:
+- **The prompt agent runs on Pydantic AI 2.81.0** (from 2.57.0). Its MCP client, `fastmcp-slim`, moves back from 4.2.9 to
+  4.2.5, the newest that Pydantic AI 2.81.0 accepts. Its `agent.yaml` takes five more `model_settings`:
   `request_timeout`, `first_event_timeout`, `max_retries`, `thinking_summary` and `citations`. It refuses the sixth new one,
   `framing_announcement`, which with `never` drops the text that tells the model what Pydantic AI's notes beside a
   `<system>` lookalike in chat text mean. See the [`prompt-agent` recipe](https://github.com/agentkourier/agent-kourier/blob/main/examples/recipes/prompt-agent/README.md).

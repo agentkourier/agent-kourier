@@ -364,7 +364,7 @@ agent at start, since Pydantic AI would drop a misspelt or newer key without a w
 | `name`, `description` | The agent card's name and description; the name defaults to `prompt-agent`. A `{{` in `description` is parsed as a template too, so one it cannot parse stops the agent at start; the card shows the text as written. |
 | `instructions` | The prompt: a string, or a list of strings. `${NAME}` is not expanded here, so a token never reaches the model through it. But a string with `{{` in it is a Handlebars template to Pydantic AI, rendered with no data: `{{alertname}}` reaches the model as nothing, and one it cannot parse, such as `{{ .Values.image }}`, stops the agent at start with `HandlebarsParseError`. Write `\{{` for a literal `{{` (in a double-quoted YAML string, `\\{{`). |
 | `capabilities` | A list of `MCP` entries, and nothing else. See [MCP entries](#mcp-entries). |
-| `model_settings` | Only the provider-neutral settings: `max_tokens`, `temperature`, `top_p`, `top_k`, `timeout`, `request_timeout`, `first_event_timeout`, `max_retries`, `parallel_tool_calls`, `tool_choice`, `seed`, `presence_penalty`, `frequency_penalty`, `logit_bias`, `stop_sequences`, `thinking`, `thinking_summary`, `cache`, `service_tier`, `citations`. |
+| `model_settings` | Only the provider-neutral settings: `max_tokens`, `temperature`, `top_p`, `top_k`, `timeout`, `request_timeout`, `first_event_timeout`, `max_retries`, `parallel_tool_calls`, `tool_choice`, `seed`, `presence_penalty`, `frequency_penalty`, `logit_bias`, `stop_sequences`, `thinking`, `thinking_summary`, `cache`, `service_tier`, `citations`. A request that runs past `request_timeout` or `first_event_timeout` (seconds; unset, neither applies) is cancelled, and the turn fails with `ModelRequestTimeout`. |
 | `retries` | How many times Pydantic AI lets the model retry a tool call that failed, or an output it could not use (1 by default): an integer, or `{tools: n, output: n}`. |
 | `end_strategy`, `metadata` | As Pydantic AI documents them. |
 | `tool_timeout` | Allowed, and has no effect: see [Limits](#limits). |
@@ -441,8 +441,9 @@ what it refused, on any of these (`load_agent` and `check_model` in `agent/agent
   provider-side tools and more. A capability Pydantic AI adds in a later release is refused too.
 - **A `model_settings` key outside the list above.** `extra_body` and `extra_headers` go to the provider as written, and
   `extra_body` can replace the request's tool list; a provider's own settings (`openai_native_tools`,
-  `bedrock_additional_model_requests_fields`, ...) can add its web search or fetch. `framing_announcement: never` drops
-  the text that tells the model what Pydantic AI's notes beside a `<system>` lookalike in chat text mean.
+  `bedrock_additional_model_requests_fields`, ...) can add its web search or fetch. `framing_announcement` is refused
+  whatever its value: `never` drops the text that tells the model what Pydantic AI's notes beside a `<system>` lookalike
+  in chat text, a tool's result or a file mean.
 - **A provider the image has no client for**, or a `model:` that is not `provider:name`.
 - **A model name with a character other than ASCII letters, digits and `. _ / : ~ -`**, so that an escaped, a
   full-width or a look-alike character cannot hide a name from the next two checks.

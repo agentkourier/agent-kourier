@@ -132,8 +132,9 @@ SPEC_KEYS = {
 }  # fmt: skip
 # The provider-neutral model_settings (ModelSettings in the pinned version), less extra_body, extra_headers and
 # framing_announcement. The provider gets extra_body and extra_headers as written, and extra_body can replace the
-# request's tool list. framing_announcement: never drops the text that tells the model what Pydantic AI's notes beside a
-# <system> lookalike in chat text mean, so it would weaken the guard against text that poses as the agent's own. A
+# request's tool list. framing_announcement is refused whatever its value: never drops the text that tells the model
+# what Pydantic AI's notes beside a <system> lookalike in chat text, a tool's result or a file mean, so it would weaken
+# the guard against text that poses as the agent's own. A
 # provider's own settings (openai_native_tools, bedrock_additional_model_requests_fields, ...) can add its web search
 # or fetch, so none is allowed.
 SETTINGS = {

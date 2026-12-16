@@ -105,7 +105,7 @@ async def test_text_streams_as_artifact_appends_and_the_task_completes(spec):
     assert all((p.task_id, p.context_id) == (task.id, task.context_id) and task.context_id for p in pieces)
     assert task.status.state == DONE and artifact_text(task) == "Turn 1. You said: hello"
     assert "".join(part.text for p in pieces for part in p.artifact.parts) == artifact_text(task)
-    # a2a-sdk 1.2.2 ends the stream with a status update, which the broker settles with one GetTask: no patch needed
+    # a2a-sdk 1.4.1 ends the stream with a status update, which the broker settles with one GetTask: no patch needed
     assert events[-1].HasField("status_update") and events[-1].status_update.status.state == DONE
 
 
@@ -354,9 +354,10 @@ SPEC_REFUSALS = {  # an agent.yaml, after its model: line, and what the refusal 
 
 
 @pytest.mark.parametrize(("rest", "names"), SPEC_REFUSALS.values(), ids=SPEC_REFUSALS.keys())
-def test_the_agent_refuses_to_start_on_settings_or_keys_that_could_add_a_tool(tmp_path, rest, names):
+def test_the_agent_refuses_settings_or_keys_that_could_add_a_tool_or_weaken_its_framing(tmp_path, rest, names):
     """model_settings reach the provider's request as they are: extra_body can replace the tool list, and a provider's
-    own settings can add its search or fetch tool. A key Pydantic AI does not know is ignored, so it is refused too.
+    own settings can add its search or fetch tool. framing_announcement can turn off what tells the model a <system>
+    lookalike is not the agent's own. A key Pydantic AI does not know is ignored, so it is refused too.
     """
     path = tmp_path / "agent.yaml"
     path.write_text(f"model: anthropic:claude-haiku-5-5\n{rest}\n")
@@ -435,7 +436,6 @@ def test_the_allow_lists_match_the_pinned_pydantic_ai():
         "settings": ModelSettings.__optional_keys__ - agent.REFUSED_SETTINGS,
     }
     assert pinned == {"spec keys": agent.SPEC_KEYS, "settings": agent.SETTINGS}
-    assert not agent.SETTINGS & agent.REFUSED_SETTINGS
 
 
 @pytest.mark.anyio
