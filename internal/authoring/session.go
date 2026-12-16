@@ -290,7 +290,8 @@ func edited(files []config.File, e EditChange) ([]config.File, error) {
 
 // hasForm says whether the edit e, of the object o in the file whose text is data, is one that a form makes: any edit of a Binding;
 // and, of a ChatConnection whose document writes spec.platform: webhook, an edit inside an item of spec.webhook.fields, a field
-// appended to that list, or the list added to spec.webhook as its fields key. Nothing renames, removes or replaces the list itself.
+// removed from that list (an edit at an item's own path), a field appended to it, or the list added to spec.webhook as its fields
+// key. Nothing renames, removes or replaces the list itself.
 func hasForm(o Object, data []byte, e Edit) bool {
 	switch o.Kind {
 	case kindBinding:

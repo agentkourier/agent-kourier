@@ -341,7 +341,7 @@ and closes, the first open at the start. Its `match` and `exclude` rules are two
 and "Exclude, any rule turns the event away", each with the columns Field, Pattern and In this event, and, while a field
 is left to add or the Binding's connection is a webhook connection in the files, a row under it that adds a rule: it says
 "New rule", has a dashed border, shows no value of the event, and its empty pattern box says "a pattern". On a webhook
-connection, the row has **Add a field to the connection…** on a line of its own under it, and the Match table is there
+connection, the row's last line, after **Add the rule**, is **Add a field to the connection…**, and the Match table is there
 even when the trigger has no rule and the connection names no field: see
 [Add a field to a webhook connection](#add-a-field-to-a-webhook-connection). A Match with no rule says "No rule, so every event matches." Under the
 first table of a trigger, the form says that each pattern is a regular expression, which matches anywhere in the value:
@@ -381,8 +381,8 @@ added in the connection's own form, which a webhook ChatConnection has as a Bind
 webhook connection for the rest of the run, apart from a Binding's. A ChatConnection on Slack or Microsoft Teams has no
 form.
 
-To add one from the rule that needs it, press **Add a field to the connection…** under the row that adds a rule to the
-trigger's Match or Exclude. The row is there even when no field is left to add: its Field list then says "No field left
+To add one from the rule that needs it, press **Add a field to the connection…**, the last line of the row that adds a rule
+to the trigger's Match or Exclude, after **Add the rule**. The row is there even when no field is left to add: its Field list then says "No field left
 to add", and **Add the rule** is disabled. The connection opens in its form, with the focus on the name of a new field.
 Once the field is added, **Back to Binding `<name>`**, above the fields, opens the Binding again at that row, with the
 new field chosen.
@@ -411,7 +411,7 @@ The connection's identity, verify, channel, actor, thread and delivery are edite
 so. Its edits are made and checked as the Binding form's are: each changes only the lines it sets, and is refused when
 the edited file does not read as the old one with that one change. Of a ChatConnection, the server takes an edit only
 when its document says `platform: webhook`, and then only an edit inside one field of `spec.webhook.fields`, a field
-appended to the list, or the list added to `spec.webhook` as its `fields` key. It refuses any other edit of a
+removed from the list or appended to it, or the list added to `spec.webhook` as its `fields` key. It refuses any other edit of a
 ChatConnection, renaming, removing or replacing the list included, and says that only a Binding and a webhook
 connection's fields have a form. What a field may be, its name, its pointers, its header and its kind, is the broker's own check of the
 files: a problem of a field is in the list of problems, and choosing it opens the form at that field's control. A

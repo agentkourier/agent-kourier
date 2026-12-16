@@ -2726,7 +2726,7 @@ select.form-input,
 .add-row .form-field {
   flex: 1 1 8rem;
 }
-/* The way from a rule's add row to the connection's form of fields: a line of its own, under the Field list. */
+/* The way from a rule's add row to the connection's form of fields: the row's last line, after Add the rule. */
 .add-row .to-connection {
   flex: 1 0 100%;
 }

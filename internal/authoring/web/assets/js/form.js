@@ -667,9 +667,9 @@ export function create(act) {
 
   // addRule is the row that adds a rule to a trigger's match or exclude: one of the fields offered that the rules do not have yet. It
   // says New rule and is drawn unfilled, so that under a table of rules it does not read as one more rule. With connection, a button on
-  // a line of its own under the Field list, Add a field to the connection…, opens the connection's form at the row that adds a field;
-  // the row is drawn then even with no field left to add. The button is not an entry of the list, so that moving through the list
-  // opens nothing.
+  // the row's last line, after Add the rule, Add a field to the connection…, opens the connection's form at the row that adds a field;
+  // the row is drawn then even with no field left to add. The button is not an entry of the Field list, so that moving through the
+  // list opens nothing.
   function addRule(ctx, t, which, rules, fields, connection) {
     const dk = key(ctx, which + '-add', t.path);
     const draft = drafts.get(dk) || { field: fields.length > 0 ? fields[0] : '', pattern: '' };
