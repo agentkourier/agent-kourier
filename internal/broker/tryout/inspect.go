@@ -16,6 +16,9 @@ import (
 // connections, for hints.
 type Inspection struct {
 	Bindings []BindingInfo `json:"bindings"`
+	// Warnings are what the config holds that the broker accepts and that is not finished: a string that holds a placeholder, and a
+	// webhookEvent trigger with no match. Each is a Problem of PartConfig with its file, document and path. [] for none.
+	Warnings []Problem `json:"warnings"`
 }
 
 // BindingInfo is one Binding of a config, as the broker would read it.
@@ -46,7 +49,7 @@ type BindingInfo struct {
 }
 
 // Inspect loads files as Run does and lists their Bindings, sorted by name, each with its connection and backend and, when the broker
-// would refuse it or withhold its report, why. A config that does not load is an *InputError; any other error is a cancellation of
+// would refuse it or withhold its report, why; and the config's warnings, which load it all the same. A config that does not load is an *InputError; any other error is a cancellation of
 // ctx. It is safe to call from several goroutines at once.
 func Inspect(ctx context.Context, files []config.File) (*Inspection, error) {
 	set, problems, err := loadConfig(ctx, files)
@@ -56,8 +59,12 @@ func Inspect(ctx context.Context, files []config.File) (*Inspection, error) {
 	if err := inputError(problems); err != nil {
 		return nil, err
 	}
+	warned, err := warnings(set, files)
+	if err != nil {
+		return nil, err
+	}
 	snap, rejections := config.ResolvePartial(set)
-	out := &Inspection{Bindings: make([]BindingInfo, 0, len(set.Bindings))}
+	out := &Inspection{Bindings: make([]BindingInfo, 0, len(set.Bindings)), Warnings: warned}
 	for _, b := range set.Bindings {
 		ref := b.Spec.Chat.ConnectionRef
 		info := BindingInfo{Name: nameOf(b.Namespace, b.Name), Channel: b.Spec.Chat.Channel, Rejections: []Problem{}}

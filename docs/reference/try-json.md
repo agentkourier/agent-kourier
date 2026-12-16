@@ -9,7 +9,7 @@ A section that does not apply is `null`, never left out. A list that is empty is
 is `null`. A field may be added to `try/v1`; a field renamed or removed would be `try/v2`.
 
 A run that cannot be made as the command line asks (a wrong flag, config, input or secrets file, exit code `2`) is a
-report too: `problems` holds every problem found, `notes` is `[]`, and every other section is `null`. An error in a
+report too: `problems` holds every problem found, `warnings` and `notes` are `[]`, and every other section is `null`. An error in a
 flag given before `--json` is text on standard error instead, since `--json` was not read yet.
 
 ## Top level
@@ -22,7 +22,8 @@ flag given before `--json` is text on standard error instead, since `--json` was
 | `platform` | string | The ChatConnection's `spec.platform`: `slack` or `webhook`. Empty on a report of problems. |
 | `input` | object | What was tried ([below](#input)). `null` on a report of problems. |
 | `signatureChecked` | bool | Always `false`: `try` reads a file, which carries no signature to verify. |
-| `problems` | array | Why the run could not be made ([below](#problems)). `[]` on a report of a run. |
+| `problems` | array | Why the run could not be made ([below](#problems-and-warnings)). `[]` on a report of a run. |
+| `warnings` | array | What the config holds that the broker accepts as written and that is not finished ([below](#problems-and-warnings)): a value that holds a placeholder, and a `webhookEvent` trigger with no `match`. They change no other section, the outcome or the exit code. `[]` when there is none, and on a report of problems. |
 | `message` | object | The message, for a message input ([below](#message)). `null` for a webhook input. |
 | `decode` | object | What the webhook connection made of a webhook input ([below](#decode)). `null` for a message input. |
 | `verdict` | object | What the Binding's triggers made of the input ([below](#verdict)). `null` when no trigger saw it: a webhook event the connection dropped, or one of another channel. |
@@ -40,9 +41,16 @@ flag given before `--json` is text on standard error instead, since `--json` was
 | `format` | `case` (a case file, `--input`) or `slack-json` (a message as Slack's API returns it, `--body`) for a message; `json` for a webhook body. |
 | `source` | The input as the command line named it: a file name, `stdin`, or a sample's name. |
 
-## `problems`
+## `problems` and `warnings`
 
-Each entry:
+A warning is one of two things, each in a config file, at the field's `path`:
+
+- a string value that holds `REPLACE-ME` or `REPLACEME`, the placeholders of the recipes and of the starting texts of
+  `agent-kourier ui`, such as `spec.url` of an AgentBackend;
+- a trigger of type `webhookEvent` with no `match` (its `path` is `spec.chat.triggers[<i>].match`): it takes every event
+  on its Binding's channel, but for those its `exclude` turns away.
+
+Each entry of either list:
 
 | Field | Meaning |
 |---|---|

@@ -43,6 +43,9 @@ type State struct {
 	// (spec.chat.report): the Binding is marked ObjectProblem, while its events run and count as any served Binding's, and their
 	// reports carry the note that agent-kourier try prints for it.
 	Problems []Problem `json:"problems"`
+	// Warnings are the engine's warnings of a set that loads (tryout.Inspection.Warnings), each placed as a problem is: what the set
+	// holds that the broker accepts and that is not finished. They block nothing. [] while the set does not load.
+	Warnings []Problem `json:"warnings"`
 	// Blocked says the set does not load: its problems are the loader's, and no event runs until they are fixed.
 	Blocked bool `json:"blocked"`
 	// Replaceable says a recipe or an empty start may take the set's place (Change.UseRecipe, Change.EmptySet): while the set is
@@ -95,8 +98,9 @@ type ObjectState struct {
 	Platform string `json:"platform"`
 	// State is ObjectOK, ObjectProblem or ObjectUnused.
 	State string `json:"state"`
-	// Problems is how many of State.Problems are about the object.
+	// Problems is how many of State.Problems are about the object, and Warnings how many of State.Warnings.
 	Problems int `json:"problems"`
+	Warnings int `json:"warnings"`
 	// Route is a Binding's route, its connection, itself and its backend, for the page to draw the way of an event along. Null for
 	// another kind, while the set does not load, when the Binding's connection or backend is not in the set, and when the connection
 	// or backend is no object of State.Objects by its ID: one whose identity comes through a merge key ("<<"), which the node tree is
@@ -104,8 +108,8 @@ type ObjectState struct {
 	Route *Route `json:"route"`
 }
 
-// Problem is a problem of the engine (tryout.Problem) with where it is in the set. A rejection of a Binding is given the Binding's
-// file and document.
+// Problem is a problem or a warning of the engine (tryout.Problem) with where it is in the set. A rejection of a Binding is given the
+// Binding's file and document.
 type Problem struct {
 	tryout.Problem
 	// Line is the line of the file that the problem marks, from 1: the line of its path, or of the nearest part of it the text has;
@@ -216,8 +220,9 @@ type EventInput struct {
 
 // Counts are the numbers the page's header shows.
 type Counts struct {
-	// Problems is len(State.Problems).
+	// Problems is len(State.Problems), and Warnings len(State.Warnings).
 	Problems int `json:"problems"`
+	Warnings int `json:"warnings"`
 	// EventsExpected is how many events of the open Binding carry an expect for it, and EventsMissed how many of those ran and did
 	// not come to it: their report's expect did not hold, or the engine did not run them.
 	EventsExpected int `json:"eventsExpected"`
@@ -245,7 +250,7 @@ type check struct {
 // state checks the set and builds its State.
 func (c *check) state(ctx context.Context, open, event string) (*State, error) {
 	st := &State{Revision: c.revision, Empty: len(c.files) == 0, Experimental: true, AgentCheck: c.opts.Agent != nil,
-		PauseMS: CheckPause.Milliseconds(), Files: make([]FileState, 0, len(c.files)), Problems: []Problem{},
+		PauseMS: CheckPause.Milliseconds(), Files: make([]FileState, 0, len(c.files)), Problems: []Problem{}, Warnings: []Problem{},
 		Replaceable: replaceable(c.files, c.disk), Start: c.start}
 	c.docs = map[string][]parsedDocument{}
 	c.objects = []ObjectState{}
@@ -288,7 +293,20 @@ func (c *check) state(ctx context.Context, open, event string) (*State, error) {
 		}
 	}
 	for _, p := range problems {
-		st.Problems = append(st.Problems, c.place(p))
+		placed, o := c.place(p)
+		if o != nil {
+			o.Problems++
+		}
+		st.Problems = append(st.Problems, placed)
+	}
+	if c.inspection != nil {
+		for _, w := range c.inspection.Warnings {
+			placed, o := c.place(w)
+			if o != nil {
+				o.Warnings++
+			}
+			st.Warnings = append(st.Warnings, placed)
+		}
 	}
 	c.states()
 	st.Objects = c.objects
@@ -306,7 +324,7 @@ func (c *check) state(ctx context.Context, open, event string) (*State, error) {
 	if o := c.object(open); st.Open != nil && o.Kind == kindBinding {
 		st.Open.Form = c.form(o, chosenReport(st.Open.Events, event))
 	}
-	st.Counts.Problems = len(st.Problems)
+	st.Counts.Problems, st.Counts.Warnings = len(st.Problems), len(st.Warnings)
 	if st.Open != nil {
 		for _, e := range st.Open.Events {
 			if !e.Expected {
@@ -331,26 +349,27 @@ func chosenReport(events []EventState, event string) *tryout.Report {
 	return nil
 }
 
-// place is the Problem of p with its line, and its object, and counts it against the object.
-func (c *check) place(p tryout.Problem) Problem {
+// place is the Problem of p, a problem or a warning, with its line and its object, and that object, for the caller to count it
+// against: nil for a problem of no document.
+func (c *check) place(p tryout.Problem) (Problem, *ObjectState) {
 	out := Problem{Problem: p}
 	docs, ok := c.docs[p.File]
 	switch {
 	case !ok:
-		return out
+		return out, nil
 	case p.Document < 1 || p.Document > len(docs):
 		out.Line = 1
-		return out
+		return out, nil
 	}
 	d := docs[p.Document-1] // config.Documents numbers them from 1, one by one
 	out.Line = d.problemLine(p.Path, p.Message)
+	var of *ObjectState
 	for i := range c.objects {
 		if o := &c.objects[i]; o.File == p.File && o.Document == p.Document {
-			out.Object = o.ID
-			o.Problems++
+			out.Object, of = o.ID, o
 		}
 	}
-	return out
+	return out, of
 }
 
 // states sets the state of each object: a problem when one is about it, else unused when it is a ChatConnection or AgentBackend that

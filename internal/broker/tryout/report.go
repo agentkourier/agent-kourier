@@ -25,6 +25,9 @@ type Report struct {
 	SignatureChecked bool `json:"signatureChecked"`
 	// Problems are the problems with the request that stopped the run (InputError). The other sections are then null.
 	Problems []Problem `json:"problems"`
+	// Warnings are what the config holds that the broker accepts and that is not finished (Inspection.Warnings). They change no
+	// section and no outcome. [] on a report of problems, which outrank them.
+	Warnings []Problem `json:"warnings"`
 	// Message is the message a message input carries, as the Slack adapter hands it on. Null for a webhook input.
 	Message *MessageReport `json:"message"`
 	// Decode is what the webhook connection made of a webhook input. Null for a message input.
@@ -386,7 +389,7 @@ func (p Problem) String() string {
 
 // ProblemReport is the report of an InputError: its Binding, when it names one, its problems, and every other section null.
 func ProblemReport(err *InputError) *Report {
-	return &Report{Schema: Schema, Binding: err.Binding, Problems: err.Problems, Notes: []string{}}
+	return &Report{Schema: Schema, Binding: err.Binding, Problems: err.Problems, Warnings: []Problem{}, Notes: []string{}}
 }
 
 // inputError is an InputError of problems, or nil when there are none.

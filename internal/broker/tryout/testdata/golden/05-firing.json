@@ -10,6 +10,17 @@
   },
   "signatureChecked": false,
   "problems": [],
+  "warnings": [
+    {
+      "part": "config",
+      "file": "binding.yaml",
+      "document": 1,
+      "path": "spec.chat.triggers[0].from.id",
+      "message": "holds the placeholder REPLACEME; the broker takes it as written, so put your own value in its place",
+      "reason": "",
+      "secretFile": ""
+    }
+  ],
   "message": {
     "sender": "bot B0REPLACEME",
     "title": "FIRING (1) - KubePodCrashLooping",

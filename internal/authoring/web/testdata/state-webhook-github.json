@@ -35,6 +35,7 @@
       "platform": "",
       "state": "ok",
       "problems": 0,
+      "warnings": 0,
       "route": null
     },
     {
@@ -49,6 +50,7 @@
       "platform": "webhook",
       "state": "ok",
       "problems": 0,
+      "warnings": 0,
       "route": {
         "connection": "ChatConnection/acme-webhooks/github",
         "binding": "Binding/acme-webhooks/github-reviews",
@@ -67,10 +69,12 @@
       "platform": "webhook",
       "state": "ok",
       "problems": 0,
+      "warnings": 0,
       "route": null
     }
   ],
   "problems": [],
+  "warnings": [],
   "blocked": false,
   "replaceable": false,
   "recipes": null,
@@ -703,6 +707,7 @@
           },
           "signatureChecked": false,
           "problems": [],
+          "warnings": [],
           "message": null,
           "decode": {
             "outcome": "accepted",
@@ -934,6 +939,7 @@
           },
           "signatureChecked": false,
           "problems": [],
+          "warnings": [],
           "message": null,
           "decode": {
             "outcome": "accepted",
@@ -1167,6 +1173,7 @@
           },
           "signatureChecked": false,
           "problems": [],
+          "warnings": [],
           "message": null,
           "decode": {
             "outcome": "accepted",
@@ -1618,6 +1625,7 @@
   },
   "counts": {
     "problems": 0,
+    "warnings": 0,
     "eventsExpected": 3,
     "eventsMissed": 0
   }

@@ -39,7 +39,7 @@ func writeTryJSON(w io.Writer, r any) error {
 }
 
 // writeTryText writes r for a person: what the input is, what the connection and the triggers make of it, the first turn whole or why
-// there is none, the outcome, and the expect and the agent check when there are any. It is a function of r alone. Every value from the input is cleaned of
+// there is none, the outcome, the expect and the agent check when there are any, and last the config's warnings. It is a function of r alone. Every value from the input is cleaned of
 // control and format characters and cut to tryValueWidth; the first turn is cleaned and not cut.
 func writeTryText(w io.Writer, r *tryout.Report) error {
 	b := bufio.NewWriter(w)
@@ -94,7 +94,27 @@ func writeTryText(w io.Writer, r *tryout.Report) error {
 	} else if turn {
 		p("not sent: add --agent to check the agent")
 	}
+	writeWarnings(b, r.Warnings)
 	return b.Flush()
+}
+
+// writeWarnings writes the config's warnings, after the rest of the report, each where it is and what it says: nothing when there are
+// none. A file's name and a path can quote whatever the directory holds, so they are cleaned.
+func writeWarnings(w io.Writer, warnings []tryout.Problem) {
+	if len(warnings) == 0 {
+		return
+	}
+	_, _ = fmt.Fprintf(w, "\nwarnings (%d), which the broker accepts as written\n", len(warnings))
+	for _, p := range warnings {
+		where := cleanText(p.File)
+		if p.Document > 0 {
+			where += fmt.Sprintf("#%d", p.Document)
+		}
+		if p.Path != "" {
+			where += ": " + cleanText(p.Path)
+		}
+		wrapped(w, "  "+where+": "+cleanText(p.Message))
+	}
 }
 
 // outcomeText is the outcome's word, and the trigger that took the input when one did.
@@ -462,17 +482,19 @@ func fieldOrder(r *tryout.Report, fields map[string]string) []string {
 	return out
 }
 
-// wrapped writes text, wrapped at spaces to tryLineWidth, each line after the first indented under the section's word.
+// wrapped writes text, wrapped at spaces to tryLineWidth, each line after the first indented under the section's word. The spaces text
+// starts with stay at the start of its first line.
 func wrapped(w io.Writer, text string) {
-	line := ""
-	for _, word := range strings.Split(text, " ") {
-		if line != "" && len([]rune(line))+1+len([]rune(word)) > tryLineWidth {
+	words := strings.TrimLeft(text, " ")
+	line := text[:len(text)-len(words)]
+	for _, word := range strings.Split(words, " ") {
+		if strings.TrimSpace(line) != "" && len([]rune(line))+1+len([]rune(word)) > tryLineWidth {
 			_, _ = fmt.Fprintln(w, line)
 			line = sectionIndent + word
 			continue
 		}
-		if line == "" {
-			line = word
+		if strings.TrimSpace(line) == "" {
+			line += word
 		} else {
 			line += " " + word
 		}

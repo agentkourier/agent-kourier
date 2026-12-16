@@ -11,6 +11,7 @@ $ agent-kourier try --config examples/recipes/webhook-github/kourier/ --binding 
   },
   "signatureChecked": false,
   "problems": [],
+  "warnings": [],
   "message": null,
   "decode": {
     "outcome": "accepted",
