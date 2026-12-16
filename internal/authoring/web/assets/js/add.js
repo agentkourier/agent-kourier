@@ -60,11 +60,12 @@ export function create(act) {
   }, 'Add an object');
   const select = el('select', { id: 'add-offer', attrs: { 'data-key': 'add-offer' } });
   const fields = el('div', { className: 'add-fields' });
-  const error = el('p', { className: 'bad-text', hidden: true, attrs: { role: 'alert' } });
+  const error = el('p', { id: 'add-error', className: 'bad-text add-error', hidden: true, attrs: { role: 'alert' } });
   const submit = el('button', { type: 'submit', className: 'button primary', text: 'Add', attrs: { 'data-key': 'add-submit' } });
   const cancel = el('button', {
     type: 'button', className: 'button', text: 'Cancel', attrs: { 'data-key': 'add-cancel' }, on: { click: () => close() },
   });
+  const actions = el('div', { className: 'add-actions' }, submit, cancel);
   let offers = [];
   let shown = ''; // the offer, its inputs and the values given them, as drawn
   let current = null; // that offer
@@ -100,8 +101,7 @@ export function create(act) {
       },
     },
   },
-  el('label', { htmlFor: 'add-offer', text: 'What to add' }), select, fields, error,
-  el('div', { className: 'add-actions' }, submit, cancel));
+  el('label', { htmlFor: 'add-offer', text: 'What to add' }), select, fields, error, actions);
 
   // drawFields draws the inputs of the offer o, each with the value the person gave it, else the one it starts with.
   const drawFields = (o, given) => {
@@ -161,6 +161,16 @@ export function create(act) {
       setAttr(submit, 'aria-disabled', busy || o === null ? 'true' : false);
       setText(error, ui.error);
       error.hidden = ui.error === '';
+      // A refusal about an input is said under it, whose border is the signal's; any other, over the buttons.
+      const about = ui.error === '' || ui.input === '' ? null : fields.querySelector('[data-input="' + ui.input + '"]');
+      for (const node of fields.querySelectorAll('[data-input]')) {
+        setAttr(node, 'aria-invalid', node === about ? 'true' : false);
+        setAttr(node, 'aria-errormessage', node === about ? 'add-error' : false);
+      }
+      const place = about === null ? actions : about.nextSibling;
+      if (error.nextSibling !== place || error.parentNode !== (about === null ? form : about.parentNode)) {
+        (about === null ? form : about.parentNode).insertBefore(error, place);
+      }
     },
     focusForm(name) {
       const target = name === '' ? select : fields.querySelector('[data-input="' + name + '"]');

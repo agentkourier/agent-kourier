@@ -12,7 +12,9 @@ import { code, el, fill, plural, setText, soft } from './dom.js';
 import * as events from './events.js';
 import * as formView from './form.js';
 import { icon } from './icons.js';
+import * as motion from './motion.js';
 import * as objects from './objects.js';
+import * as route from './route.js';
 import * as save from './save.js';
 import * as start from './start.js';
 import * as theme from './theme.js';
@@ -49,8 +51,12 @@ const view = {
   saved: null, // the names of the files the last save wrote, or null before one
   savedNote: false, // whether the status line is still to say what the last save wrote
   started: false, // the person chose to start with no file: an empty set has the add form, not the recipes
-  add: { open: false, offer: '', values: {}, error: '', pending: null, sending: false }, // the add form: addActs says what each holds
+  add: { open: false, offer: '', values: {}, error: '', input: '', pending: null, sending: false }, // the add form: addActs says what each holds
+  binding: null, // the Binding open last, whose route is drawn: {key, id}, its place and its ID
 };
+
+// moves is the motion that follows each change of the page: it remembers what each part said at the last draw.
+const moves = motion.create();
 
 // typedText is the text typed in the YAML view that the server does not have yet, and pause the timer that sends it.
 const typedText = edits.create();
@@ -276,10 +282,10 @@ function byKey(key) {
 
 // keepFocus runs draw, and gives the focus back to the control that had it, found again by its key, with its selection. The control
 // that had the focus, or with none the one the person acted on last, stays where it was on the screen: a report opened or closed above it
-// scrolls the page by as much, so that what the person looks at does not move. A box of text that scrolls (a pre with a key: the event,
-// the first turn) keeps its scroll, found again by its key, whether or not it had the focus.
+// scrolls the page by as much, so that what the person looks at does not move. A box that scrolls (a pre with a key: the event, the
+// first turn; a list of events with a key) keeps its scroll, found again by its key, whether or not it had the focus.
 function keepFocus(draw) {
-  const scrolled = [...document.querySelectorAll('pre[data-key]')]
+  const scrolled = [...document.querySelectorAll('pre[data-key], .event-list[data-key]')]
     .filter((n) => n.scrollTop > 0 || n.scrollLeft > 0)
     .map((n) => [n.dataset.key, n.scrollTop, n.scrollLeft]);
   const had = document.activeElement;
@@ -351,10 +357,12 @@ function drawHeader(st) {
   }
   // The mark of the last save is the same element across draws: one that had the focus gets it back once it is in the header again.
   const had = document.activeElement;
-  fill(headState, objects.pill(h), mark);
+  fill(headState, motion.marked(objects.pill(h), 'arrive', 'headline', h.text),
+    mark === null ? null : motion.marked(mark, 'arrive', 'mark', mark.textContent));
   if (had !== null && had !== document.activeElement && had.isConnected) {
     had.focus({ preventScroll: true });
   }
+  moves.play(headState);
 }
 
 // savedShown is the mark of the last save, made once so that it stays open or closed as the person left it across draws: it says
@@ -453,6 +461,7 @@ function startFromRecipe() {
   view.started = false;
   view.add.open = false;
   view.add.error = '';
+  view.add.input = '';
   draw(view.st);
   const first = content.querySelector('[data-key^="recipe:"]');
   if (first !== null) {
@@ -521,7 +530,7 @@ function drawMain(st) {
       problems: el('div', {}),
       events: el('div', { className: 'events-wrap' }, eventsPane.element),
     };
-    fill(content, el('div', { className: 'objects-wrap' }, skeleton.objects, adder.form), el('div', { className: 'work' },
+    fill(content, el('div', { className: 'objects-wrap' }, skeleton.objects), el('div', { className: 'add-place' }, adder.form), el('div', { className: 'work' },
       el('main', { className: 'editor', attrs: { 'aria-labelledby': 'editor-title' } },
         skeleton.head, skeleton.problems, skeleton.summary, yaml.element),
       skeleton.events));
@@ -534,8 +543,21 @@ function drawMain(st) {
   const o = st.objects.find((x) => keyOf(x) === view.key);
   const open = st.open !== null && st.open.object === view.open && !view.fileOnly ? st.open : null;
   let formShown = false; // the form is shown in the YAML view's place
+  // A backend has no events to try: the events pane gives the editor its width.
+  skeleton.events.hidden = o !== undefined && !view.fileOnly && o.kind === 'AgentBackend';
+  const on = routeOf(st, o);
+  const known = on !== null && open !== null && keyOf(on.binding) === view.key;
   keepFocus(() => {
-    fill(skeleton.objects, objects.render(st, view.key, (x) => openObject(x, x.line, false), (x) => add.besideOf(st, x, addActs), adder.toggle));
+    fill(skeleton.objects, route.render(st, {
+      route: on,
+      event: known && !view.closed ? events.shownEvent(open, view.chosen) : null,
+      known,
+      why: on === null ? route.whyNone(st, view.fileOnly ? undefined : o, open) : '',
+      openKey: view.fileOnly ? '' : view.key,
+      choose: (x) => openObject(x, x.line, false),
+      beside: (x) => add.besideOf(st, x, addActs),
+      add: adder.toggle,
+    }));
     adder.update(st, view.add);
     const where = o !== undefined && !view.fileOnly ? [o.namespace, o.platform].filter((x) => x !== '') : [];
     fill(skeleton.head, el('div', { className: 'editor-name' },
@@ -565,6 +587,34 @@ function drawMain(st) {
     });
   });
   drawYAML(st, file, formShown);
+  moves.play(content);
+}
+
+// routeOf is the route to draw, its objects in st: that of the Binding open last, as st gives it, so that the route stays on that
+// Binding while a connection, a backend or a file is open, and is drawn as soon as a Binding opens; null when st gives it none (as
+// while the files do not load), and when that Binding is gone. o is the object open, or undefined. The Binding is found again by its
+// place and its ID, else by its ID (its document moved), else not: another Binding in its place is not it. A Binding renamed while it
+// is open keeps its route, since the page notes the open Binding at each draw.
+function routeOf(st, o) {
+  if (o !== undefined && !view.fileOnly && o.kind === 'Binding') {
+    view.binding = { key: keyOf(o), id: o.id };
+  }
+  const was = view.binding;
+  if (was === null) {
+    return null;
+  }
+  const bindings = st.objects.filter((x) => x.kind === 'Binding');
+  const binding = bindings.find((x) => keyOf(x) === was.key && x.id === was.id) || bindings.find((x) => x.id === was.id);
+  if (binding === undefined) {
+    return null;
+  }
+  view.binding = { key: keyOf(binding), id: binding.id };
+  if (binding.route === null) {
+    return null;
+  }
+  const connection = st.objects.find((x) => x.id === binding.route.connection);
+  const backend = st.objects.find((x) => x.id === binding.route.backend);
+  return connection === undefined || backend === undefined ? null : { connection, binding, backend };
 }
 
 // markedEvent is the event whose values and marks the form of open shows: the one whose report the events pane shows, when it is
@@ -644,6 +694,12 @@ const eventActs = {
     drawMain(view.st);
     api.ask();
   },
+  toReport() {
+    const title = byKey('report-title');
+    if (title !== null) {
+      title.focus();
+    }
+  },
   toggleOthers() {
     // The list is open while one of its events is shown: closing it closes that report too.
     view.anchor = 'toggle-others';
@@ -703,11 +759,13 @@ const eventActs = {
 
 // addActs is what the add form calls on the person's acts. view.add holds: open, whether the form is open; offer, the key of the
 // offer chosen ('' for the first); values, what the person gave each input, by offer key and input name; error, why the last add
-// was not made, in the server's words; pending, the add to send; sending, whether one was sent and its answer has not come.
+// was not made, in the server's words, and input, the name of the input it is about ('' for none); pending, the add to send;
+// sending, whether one was sent and its answer has not come.
 const addActs = {
   toggle(open) {
     view.add.open = open;
     view.add.error = '';
+    view.add.input = '';
     drawMain(view.st);
     if (open) {
       adder.focusForm('');
@@ -716,6 +774,7 @@ const addActs = {
   choose(key) {
     view.add.offer = key;
     view.add.error = '';
+    view.add.input = '';
     drawMain(view.st);
   },
   input(key, name, value) {
@@ -723,6 +782,7 @@ const addActs = {
   },
   send(change) {
     view.add.error = '';
+    view.add.input = '';
     view.add.pending = change;
     drawMain(view.st);
     api.ask();
@@ -731,6 +791,7 @@ const addActs = {
     view.add.open = true;
     view.add.offer = key;
     view.add.error = '';
+    view.add.input = '';
     view.add.values[key] = { ...(view.add.values[key] || {}), [name]: id };
     drawMain(view.st);
     adder.focusForm('name');
@@ -745,7 +806,7 @@ function finishAdd(st) {
   if (!view.add.sending) {
     return '';
   }
-  view.add = { open: false, offer: '', values: {}, error: '', pending: null, sending: false };
+  view.add = { open: false, offer: '', values: {}, error: '', input: '', pending: null, sending: false };
   const o = st.open === null ? undefined : st.objects.find((x) => x.id === st.open.object);
   if (o === undefined || o.id === view.open) {
     return '';
@@ -768,6 +829,7 @@ function finishAdd(st) {
 function addFailed(why, input) {
   view.add.sending = false;
   view.add.error = why;
+  view.add.input = input === undefined ? '' : input;
   drawMain(view.st);
   if (input !== undefined) {
     adder.focusForm(input === '' ? 'name' : input);

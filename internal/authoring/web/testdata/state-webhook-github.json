@@ -34,7 +34,8 @@
       "endLine": 10,
       "platform": "",
       "state": "ok",
-      "problems": 0
+      "problems": 0,
+      "route": null
     },
     {
       "id": "Binding/acme-webhooks/github-reviews",
@@ -47,7 +48,12 @@
       "endLine": 57,
       "platform": "webhook",
       "state": "ok",
-      "problems": 0
+      "problems": 0,
+      "route": {
+        "connection": "ChatConnection/acme-webhooks/github",
+        "binding": "Binding/acme-webhooks/github-reviews",
+        "backend": "AgentBackend/acme-webhooks/github-agent"
+      }
     },
     {
       "id": "ChatConnection/acme-webhooks/github",
@@ -60,7 +66,8 @@
       "endLine": 32,
       "platform": "webhook",
       "state": "ok",
-      "problems": 0
+      "problems": 0,
+      "route": null
     }
   ],
   "problems": [],
@@ -880,6 +887,21 @@
             "signature not checked: try reads a file, not a signed request"
           ]
         },
+        "way": {
+          "end": "agent",
+          "connection": {
+            "did": "read",
+            "fields": 13,
+            "drop": "",
+            "reason": ""
+          },
+          "binding": {
+            "did": "matched",
+            "triggers": [
+              0
+            ]
+          }
+        },
         "ran": true,
         "input": null
       },
@@ -1096,6 +1118,22 @@
             "signature not checked: try reads a file, not a signed request"
           ]
         },
+        "way": {
+          "end": "binding",
+          "connection": {
+            "did": "read",
+            "fields": 13,
+            "drop": "",
+            "reason": ""
+          },
+          "binding": {
+            "did": "excluded",
+            "triggers": [
+              0,
+              1
+            ]
+          }
+        },
         "ran": true,
         "input": null
       },
@@ -1306,6 +1344,21 @@
             "signature not checked: try reads a file, not a signed request"
           ]
         },
+        "way": {
+          "end": "agent",
+          "connection": {
+            "did": "read",
+            "fields": 13,
+            "drop": "",
+            "reason": ""
+          },
+          "binding": {
+            "did": "matched",
+            "triggers": [
+              1
+            ]
+          }
+        },
         "ran": true,
         "input": null
       },
@@ -1315,6 +1368,7 @@
         "source": "sample",
         "expected": false,
         "report": null,
+        "way": null,
         "ran": false,
         "input": null
       },
@@ -1324,6 +1378,7 @@
         "source": "sample",
         "expected": false,
         "report": null,
+        "way": null,
         "ran": false,
         "input": null
       },
@@ -1333,6 +1388,7 @@
         "source": "sample",
         "expected": false,
         "report": null,
+        "way": null,
         "ran": false,
         "input": null
       },
@@ -1342,6 +1398,7 @@
         "source": "sample",
         "expected": false,
         "report": null,
+        "way": null,
         "ran": false,
         "input": null
       },
@@ -1351,6 +1408,7 @@
         "source": "sample",
         "expected": false,
         "report": null,
+        "way": null,
         "ran": false,
         "input": null
       },
@@ -1360,6 +1418,7 @@
         "source": "sample",
         "expected": false,
         "report": null,
+        "way": null,
         "ran": false,
         "input": null
       },
@@ -1369,6 +1428,7 @@
         "source": "sample",
         "expected": false,
         "report": null,
+        "way": null,
         "ran": false,
         "input": null
       },
@@ -1378,6 +1438,7 @@
         "source": "sample",
         "expected": false,
         "report": null,
+        "way": null,
         "ran": false,
         "input": null
       },
@@ -1387,6 +1448,7 @@
         "source": "sample",
         "expected": false,
         "report": null,
+        "way": null,
         "ran": false,
         "input": null
       },
@@ -1396,6 +1458,7 @@
         "source": "sample",
         "expected": false,
         "report": null,
+        "way": null,
         "ran": false,
         "input": null
       }

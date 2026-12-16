@@ -117,11 +117,14 @@ Nothing is written until you save. A save into a directory that did not exist cr
 After each change the page asks its server for a check: at once for a choice or a button, and once typing has paused
 for text. The answer is the broker's own:
 
-- **Objects.** One row of buttons, one for each object of the files, which wraps, with **Add an object** at its end. A
-  button names the object's kind and name. When another object has the same kind and name, it adds the namespace, or,
-  when the namespace does not tell them apart, the file too, and the document in a file of several. An object with no
-  problem shows a check mark. One with problems shows their number, and a ChatConnection or an AgentBackend that no
-  Binding names says "unused". The editor's heading names the open object and its file, and its namespace and platform
+- **Objects.** Under the header, [the route](#follow-an-event-along-the-route) of the open Binding: the event shown, its
+  ChatConnection, the Binding and its AgentBackend, each object a button that opens it. The objects that are not on
+  the route follow, one button each, with **Add an object** at the end, which shares the route's line in a window at
+  least 720px wide when no other object is listed. A button names the object's kind and name.
+  When another object has the same kind and name, it adds the namespace, or, when the namespace does not tell them
+  apart, the file too, and the document in a file of several. An object with problems shows their number, and a
+  ChatConnection or an AgentBackend that no Binding names says "unused". The open object is marked, and a screen reader
+  hears it as the current one. The editor's heading names the open object and its file, and its namespace and platform
   when it has them.
 - **Problems.** Every problem the broker's loader finds or, once the files load, every reason its reference check gives
   for refusing a Binding, listed at the top of the editor; with none, there is no list. Each is marked at its line: the
@@ -130,8 +133,9 @@ for text. The answer is the broker's own:
 - **The header.** What the check came to: no problem, the number of problems and of example events not as expected, or
   "No verdict" when the files do not load. While the set differs from the directory it says "Changed, not saved". After
   a save it says how many files the save wrote, such as "Saved 3 files", which opens on their names. A screen reader
-  hears the result whenever a check changes it, from a line that is hidden from the eye. In a window at least 900px
-  wide the header is as tall whatever it says, so that a check does not move the page under it.
+  hears the result whenever a check changes it, from a line that is hidden from the eye. The header is as tall
+  whatever a check says, so that a check does not move the page under it: in a window at least 720px wide it has one
+  height for a set, and from 900px the start screen's too.
 
 The YAML view is the file's text with its line numbers, and a mark on each problem's line. Tab moves the focus out of
 it: indent with spaces.
@@ -139,6 +143,35 @@ it: indent with spaces.
 A problem that stops the loader stops every example event, as it stops `try`. Its message is said once, in the list
 at the top of the editor. The events pane says "No verdict" and that no event runs until it is fixed. For a problem in
 a file, it has **Show the problem**, which opens the first problem as choosing it in the list does.
+
+### Follow an event along the route
+
+The route is drawn for the open Binding, and is a list of four stops: the event whose report is shown, the Binding's
+ChatConnection, the Binding, and its AgentBackend. The line between them is solid as far as the event went and dashed
+after it. Each object's stop says what it did with the event, in the words of the event's report:
+
+| Stop | What it says |
+|---|---|
+| ChatConnection | how many fields it read from a webhook event; that the Slack adapter handed the message on; or that it dropped the event, and why, such as "dropped: no channel in it". A Slack message of a bot that no `botMessage` trigger names says "dropped: no trigger names this bot": look at the Binding's triggers. |
+| Binding | which trigger takes the event, closes its thread, or takes it with its turn refused; which triggers turned it away, or excluded it; or that the event is of another channel, or a bot's reply in a thread, which no trigger is tried on. |
+| AgentBackend | "would get the first turn", or "not called". The preview calls no agent. |
+
+Only the stop where the event ended is marked: with a tick when the event came out as its expectation says, with a
+warning when it did not, and with no mark for an event that has no expectation, such as one of your own. A code the
+page has no words for is shown as the code.
+
+The stops keep their places, and the route its height, whatever the event did: a check moves the line and the words,
+not the stops. In a window at least 1100px wide each stop's words are beside it, and from 720px under it; in a narrower
+window the route goes down the page.
+
+The route is the Binding's as its file is now, even when you edit the Binding in another object's YAML; renamed or
+removed there, it is no longer the Binding the route was of, and the page says to open one. A Binding renamed while it
+is open keeps its route. When you open a Binding, its route is drawn at once, and its event once the check of it comes
+in; until then the event's stop says "No event shown". While a ChatConnection, an AgentBackend or a file is open, the
+route of the last Binding opened stays, with no event on it, and the event's stop says "Open the Binding to see an
+event on it"; before you open a Binding, the page says to open one. There is no route, and the page says why in its
+place, while the files do not load, while the set has no Binding, and while the open Binding's connection or backend is
+not in the set. Every object is still a button then.
 
 ## Try the example events
 
@@ -148,7 +181,16 @@ known, and its events have a plain icon:
 
 - The samples that carry an expectation for this Binding, by its namespace and name, are listed first. They run on
   every change, and the header counts them.
-- The others run when you choose one, with no expectation.
+- The others run when you choose one, with no expectation. They are behind **Other example events**, in a box that
+  scrolls when they are more than it holds.
+
+When the events are not split in two, because every event, or none, has an expectation for this Binding or is your own,
+as on a webhook ChatConnection, they are one list, which scrolls in a box of its own when it has more than six. A box
+keeps its scroll when you choose an event in it, and the page does not move.
+
+The list stays as it is when you choose an event: the report of the event shown comes under it. With the keyboard, the
+next control after the event shown is **Go to its report**, which is seen only while it has the focus, and moves the
+focus to the report's title.
 
 A report has the parts and the words of `try`'s report ([Read the report](try-a-sample.md#read-the-report)), in an
 order of its own, which puts the result and its cause first:
@@ -225,7 +267,8 @@ Some documents have no form that edits:
 
 ## Add a connection, a backend or a Binding
 
-**Add an object**, at the end of the objects row, or beside or under the panel of a set with no file, adds one of:
+**Add an object**, at the end of the objects under the route, or beside or under the panel of a set with no file, adds
+one of:
 
 - a ChatConnection for Slack, for Microsoft Teams, the webhook connection of one of the webhook recipes, or an empty
   webhook connection;
@@ -294,7 +337,7 @@ a regular file, not a link, that gives the group and others no permission. `--ag
 URL whose host is `127.0.0.1`, `::1` or `localhost`, with no credentials, query or fragment. Any other stops the start
 (exit code `2`).
 
-Open an AgentBackend. The page shows what its check would do: the URL it calls, which is `--agent-url`, the Binding
+Open an AgentBackend. It has no events, and its editor takes the window's width. The page shows what its check would do: the URL it calls, which is `--agent-url`, the Binding
 whose credentials it sends, and the files under `--secrets` it reads for them. The Binding is the first, by name, that
 uses the backend and that the broker accepts, else the first of them all. **Check the agent** fetches the agent's card
 with those credentials, as the Binding's `BackendReachable` condition does. It sends the agent no turn.
@@ -315,6 +358,15 @@ the AgentBackend's headers) into an error can have it shown in the cause, on the
 redaction knows.
 
 Without both flags, the page does not offer the check and says which flags it needs.
+
+## Motion
+
+When a check changes what the page shows, the part that changed moves, once, and nothing else does: the route's line
+draws leg by leg, 140ms each, and the words of the stop where the event ended come as soon as its leg is drawn; a state
+that changes, in the header or on an event or a trigger, comes in over 180ms; a fold you open unfolds over 160ms; and a
+button you press moves down a pixel over 80ms. A check that changes nothing moves nothing, and neither does going back to
+a Binding whose event went the same way as when you left it. The header's verdict and the
+report are drawn at once: only the words at the route's end wait for its line. When your system asks for reduced motion (`prefers-reduced-motion: reduce`), nothing moves.
 
 ## Limits
 

@@ -237,6 +237,8 @@ test("a save writes the files, and the files on disk are the page's text", async
     const file = ((await yaml.getAttribute('aria-label')) ?? '').slice('YAML of '.length);
     texts.set(file, await yaml.inputValue());
   }
+  // The route's last stop is the AgentBackend, which has no events: the ChatConnection is opened last, for its events below.
+  await page.locator('[data-key="object:chatconnection.yaml#1"]').click();
   const names = [...texts.keys()].sort();
   expect(names).toEqual(['agentbackend.yaml', 'binding.yaml', 'chatconnection.yaml']);
   await page.locator('[data-key="save-open"]').click();
@@ -350,6 +352,12 @@ test('as expected and after a miss, the result and every expected event are in o
   const report = page.getByRole('region', { name: 'Report of github/pull_request.opened' });
   const events = page.locator('[data-key^="event:"]'); // the three that carry an expectation; the others are behind a disclosure
   await expect(events).toHaveCount(3);
+  // The patterns have the room of the rule table: their column is at least twice as wide as the event's value.
+  const [pattern, value] = await page.evaluate(() => {
+    const table = document.querySelector('.trigger .rules')!;
+    return ['th:nth-child(2)', 'th:nth-child(3)'].map((q) => table.querySelector(q)!.getBoundingClientRect().width);
+  });
+  expect(pattern, `the pattern column, against the value column of ${value}px`).toBeGreaterThanOrEqual(2 * value);
   const all = (first: [string, ReturnType<Page['locator']>][]) =>
     first.concat([['event 1', events.nth(0)], ['event 2', events.nth(1)], ['event 3', events.nth(2)]]);
   // As expected: the expectation held, then what took the event.
@@ -396,8 +404,9 @@ async function headerHeights(page: Page, widths: number[]): Promise<number[]> {
   return out;
 }
 
-test("the header is as tall in every state at a given width from 900px up, so that a check moves nothing under it", async ({ page }) => {
-  const widths = [1440, 1200, 1100, 900];
+test("the header is as tall in every state at a given width from 720px up, so that a check moves nothing under it", async ({ page }) => {
+  // Under 900px the state has a row of its own, which the start screen, with no state, does not have.
+  const widths = [1440, 1200, 1100, 900, 760, 720];
   const seen: [string, number[]][] = [];
   const note = async (state: string) => seen.push([state, await headerHeights(page, widths)]);
   await note('the start screen');
@@ -429,8 +438,9 @@ test("the header is as tall in every state at a given width from 900px up, so th
   await expect(headState(page, 'No verdict: 1 problem stops the files loading')).toBeVisible();
   await note('a problem that stops the files loading');
   widths.forEach((width, i) => {
-    const heights = seen.map(([state, h]) => `${state}: ${h[i]}`);
-    expect(new Set(seen.map(([, h]) => h[i])).size, `the header's height at ${width}px, by state: ${heights.join('; ')}`).toBe(1);
+    const states = width < 900 ? seen.filter(([state]) => state !== 'the start screen') : seen;
+    const heights = states.map(([state, h]) => `${state}: ${h[i]}`);
+    expect(new Set(states.map(([, h]) => h[i])).size, `the header's height at ${width}px, by state: ${heights.join('; ')}`).toBe(1);
   });
 });
 
@@ -505,6 +515,10 @@ test('in an empty set, a name the server refuses keeps the form open, with the f
   await expect(form.getByRole('alert')).toContainText('Not added');
   await expect(form).toBeVisible();
   await expect(name).toBeFocused();
+  // The message is under the name, which is marked invalid and names it.
+  await expect(name).toHaveAttribute('aria-invalid', 'true');
+  await expect(name).toHaveAttribute('aria-errormessage', 'add-error');
+  expect(await name.evaluate((node) => node.nextElementSibling?.id), 'what follows the name').toBe('add-error');
   // Still the screen of an empty set: the panel's way back, and no editor.
   await expect(page.locator('[data-key="start-from-recipe"]')).toBeVisible();
   await expect(page.locator('main.editor')).toHaveCount(0);
@@ -517,15 +531,15 @@ async function discIcon(node: ReturnType<Page['locator']>): Promise<string> {
 }
 
 // Each event's disc draws its connection's platform, which the State gives: the same icon as the recipe's card and the connection's
-// tab, both drawn from it, and another for a set on another platform.
+// stop on the route, both drawn from it, and another for a set on another platform.
 for (const [recipe, other] of [['webhook-github', 'custom-bot-trigger'], ['custom-bot-trigger', 'webhook-github']]) {
   test(`each event of ${recipe} has the disc of its connection's platform`, async ({ page }) => {
     const card = await discIcon(page.locator(`[data-key="recipe:${recipe}"] .disc`));
     expect(card, 'the icon of a webhook set and of a Slack set').not.toBe(await discIcon(page.locator(`[data-key="recipe:${other}"] .disc`)));
     await openRecipe(page, recipe);
     await expect(page.getByRole('banner').getByText(/^No problem, \d example events as expected$/)).toBeVisible();
-    const tab = page.getByRole('navigation', { name: 'Objects' }).locator('[data-key^="object:"]').filter({ hasText: 'ChatConnection' });
-    expect(await discIcon(tab.locator('.object-icon')), "the connection's tab").toBe(card);
+    const stop = page.getByRole('navigation', { name: 'Objects' }).locator('[data-key^="object:"]').filter({ hasText: 'ChatConnection' });
+    expect(await discIcon(stop.locator('.object-icon')), "the connection's stop").toBe(card);
     const events = page.locator('[data-key^="event:"]');
     expect(await events.count(), 'the events').toBeGreaterThan(1);
     for (const event of await events.all()) {
@@ -574,6 +588,18 @@ test("the mark that a trigger turned the event away moves no rule under the trig
   await expect(headState(page, '2 of 3 example events not as expected')).toBeVisible();
   await expect(head.getByText('turned the event away', { exact: true })).toBeVisible();
   expect(await places(), `the first rule's place under the heading at ${widths.join(', ')}px`).toEqual(before);
+  // The mark under the event's value is one line wherever the table has columns, and so makes its row no taller.
+  const mark = page.locator('.rule-value .miss-mark');
+  for (const width of [1440, 1200, 1100]) {
+    await page.setViewportSize({ width, height: 900 });
+    const lines = await mark.evaluate((node) => {
+      const text = [...node.childNodes].find((c) => c.nodeType === Node.TEXT_NODE)!;
+      const range = document.createRange();
+      range.selectNodeContents(text);
+      return new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size;
+    });
+    expect(lines, `the lines of "Turned it away" at ${width}px`).toBe(1);
+  }
 });
 
 test('every control the keyboard reaches in the form shows its whole focus ring', async ({ page }) => {
@@ -826,3 +852,479 @@ test("a YAML error's message is said once, at the editor, and the events pane sa
   await noVerdict.getByRole('button', { name: 'Show the problem' }).click();
   await expect(yaml).toBeFocused();
 });
+
+// routeOf is the route under the header: the list of its stops, named for the event whose way it draws, or for its Binding.
+function routeOf(page: Page) {
+  return page.getByRole('navigation', { name: 'Objects' }).getByRole('list', { name: /^The (way|route) of / });
+}
+
+// stopsOf is what the route says, stop by stop, as a screen reader reads each: the event, then each object's stop, the button that
+// opens it, named by its kind, its name, what it did and, at the end, how the event ended there.
+async function stopsOf(page: Page): Promise<string[]> {
+  return routeOf(page).locator(':scope > li').evaluateAll((items) => items.map((li) => {
+    const button = li.querySelector('button.object');
+    return (button === null ? li.textContent ?? '' : button.textContent ?? '').replace(/\s+/g, ' ').trim();
+  }));
+}
+
+// endOf is the stop where the event ended: its index, and the tone of its words (ok, bad, or plain with no expectation); the line is
+// solid up to it, so the stops up to it are reached and those after it beyond.
+async function endOf(page: Page): Promise<{ end: number; tone: string; reached: number; beyond: number }> {
+  return routeOf(page).evaluate((ol) => {
+    const stops = [...ol.querySelectorAll(':scope > li:not(.event-stop)')];
+    const end = stops.findIndex((li) => li.classList.contains('end'));
+    const says = end < 0 ? null : stops[end].querySelector('.stop-says.end');
+    const tone = says === null ? '' : ['ok', 'bad'].find((t) => says.classList.contains(t)) ?? 'plain';
+    const count = (c: string) => stops.filter((li) => li.classList.contains(c)).length;
+    return { end, tone, reached: count('reached'), beyond: count('beyond') };
+  });
+}
+
+test('the route says what each stop did with the event shown, and marks only where it ended, by the expectation', async ({ page }) => {
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  await expect(routeOf(page)).toHaveAccessibleName('The way of github/pull_request.opened');
+  expect(await stopsOf(page)).toEqual([
+    'Example event github/pull_request.opened',
+    'ChatConnection github read 13 fields, no problem',
+    'Binding github-reviews trigger 0 takes it, no problem',
+    'AgentBackend github-agent would get the first turn (it ended here, as expected), no problem',
+  ]);
+  expect(await endOf(page)).toEqual({ end: 2, tone: 'ok', reached: 3, beyond: 0 });
+  // A screen reader has a list of four stops, each object's stop a button named by what it says, the open one current.
+  await expect(routeOf(page).getByRole('listitem')).toHaveCount(4);
+  const agent = routeOf(page).getByRole('button', { name: /^AgentBackend github-agent would get the first turn \(it ended here, as expected\) ?, no problem$/ });
+  await expect(agent).toBeVisible();
+  await expect(routeOf(page).getByRole('button', { name: /^Binding github-reviews / })).toHaveAttribute('aria-current', 'true');
+
+  // Missed: two triggers turned it away at the Binding, and the agent is not called.
+  await actionOf(page).fill('^closed$');
+  await expect(headState(page, '2 of 3 example events not as expected')).toBeVisible();
+  expect((await stopsOf(page)).slice(2)).toEqual([
+    'Binding github-reviews 2 triggers turned it away (it ended here, not as expected), no problem',
+    'AgentBackend github-agent not called, no problem',
+  ]);
+  expect(await endOf(page)).toEqual({ end: 1, tone: 'bad', reached: 2, beyond: 1 });
+
+  // Excluded, as expected: the draft, which the exclude turns away.
+  await actionOf(page).fill('^(opened|reopened|synchronize|ready_for_review)$');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  await page.locator('[data-key="event:github/pull_request.draft"]').click();
+  await expect(routeOf(page)).toHaveAccessibleName('The way of github/pull_request.draft');
+  expect((await stopsOf(page)).slice(2)).toEqual([
+    'Binding github-reviews excluded: 2 triggers turned it away (it ended here, as expected), no problem',
+    'AgentBackend github-agent not called, no problem',
+  ]);
+  expect(await endOf(page)).toEqual({ end: 1, tone: 'ok', reached: 2, beyond: 1 });
+
+  // An event of the person's own, which has no expectation: the end is neutral. One the connection drops ends at the connection.
+  await tryOwn(page, 'webhook', '{"action":"opened"}', 'X-GitHub-Event: pull_request');
+  await expect(routeOf(page)).toHaveAccessibleName('The way of your event');
+  expect(await stopsOf(page)).toEqual([
+    'Your event tried on this page',
+    'ChatConnection github dropped: no channel in it (it ended here), no problem',
+    'Binding github-reviews, no problem',
+    'AgentBackend github-agent not called, no problem',
+  ]);
+  expect(await endOf(page)).toEqual({ end: 0, tone: 'plain', reached: 1, beyond: 2 });
+
+  // One of another channel ends at the Binding, which no trigger of saw it.
+  await page.getByLabel('The body').fill(
+    '{"action":"opened","repository":{"full_name":"acme/other"},"sender":{"login":"octocat"},"pull_request":{"number":7,"draft":false}}');
+  await page.getByRole('button', { name: 'Try it', exact: true }).click();
+  await expect(routeOf(page).getByRole('button', { name: /^Binding github-reviews an event of another channel/ })).toBeVisible();
+  expect(await endOf(page)).toEqual({ end: 1, tone: 'plain', reached: 2, beyond: 1 });
+});
+
+test("a Slack set's route says the adapter handed the message on, and a bot no trigger names sends the person to the triggers", async ({ page }) => {
+  await openRecipe(page, 'custom-bot-trigger');
+  await expect(headState(page, 'No problem, 2 example events as expected')).toBeVisible();
+  expect(await stopsOf(page)).toEqual([
+    'Example event ci/pipeline.failed',
+    'ChatConnection slack handed the message on, no problem',
+    'Binding ci-failures trigger 0 takes it, no problem',
+    'AgentBackend ci-agents would get the first turn (it ended here, as expected), no problem',
+  ]);
+  await tryOwn(page, 'slackJSON', '{"type":"message","subtype":"bot_message","bot_id":"B0OTHER","text":"hello","ts":"1700000000.000200"}');
+  await expect(routeOf(page)).toHaveAccessibleName('The way of your event');
+  expect((await stopsOf(page))[1]).toBe('ChatConnection slack dropped: no trigger names this bot (it ended here), no problem');
+  expect(await endOf(page)).toEqual({ end: 0, tone: 'plain', reached: 1, beyond: 2 });
+});
+
+test('while the files do not load there is no route, the page says so, and every object is still a button', async ({ page }) => {
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  await bindingView(page, 'YAML');
+  const yaml = yamlOf(page, 'binding.yaml');
+  await yaml.fill((await yaml.inputValue()) + 'spec: [\n');
+  await expect(headState(page, 'No verdict: 1 problem stops the files loading')).toBeVisible();
+  const nav = page.getByRole('navigation', { name: 'Objects' });
+  await expect(routeOf(page)).toHaveCount(0);
+  await expect(nav.getByText('No route: the files do not load.', { exact: true })).toBeVisible();
+  await expect(nav.locator('[data-key^="object:"]')).toHaveCount(3);
+  await nav.locator('[data-key="object:chatconnection.yaml#1"]').click();
+  await expect(page.getByRole('heading', { level: 1, name: /^ChatConnection github/ })).toBeVisible();
+});
+
+test("each stop opens its object and keeps the focus, and with a connection open the route stays on the Binding with no verdict", async ({ page }) => {
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  const stop = (key: string) => routeOf(page).locator(`[data-key="object:${key}"]`);
+  await expect(stop('binding.yaml#1')).toHaveAttribute('aria-current', 'true');
+  await stop('chatconnection.yaml#1').click();
+  await expect(page.getByRole('heading', { level: 1, name: /^ChatConnection github/ })).toBeVisible();
+  await expect(stop('chatconnection.yaml#1')).toBeFocused();
+  await expect(stop('chatconnection.yaml#1')).toHaveAttribute('aria-current', 'true');
+  await expect(stop('binding.yaml#1')).not.toHaveAttribute('aria-current', /.*/);
+  // The route is the last Binding's, with no event on it: nothing is reached, no stop says anything, and the event's stop sends the
+  // person to the Binding.
+  await expect(routeOf(page)).toHaveAccessibleName('The route of Binding github-reviews');
+  expect(await stopsOf(page)).toEqual([
+    'Open the Binding to see an event on it',
+    'ChatConnection github, no problem',
+    'Binding github-reviews, no problem',
+    'AgentBackend github-agent, no problem',
+  ]);
+  expect(await endOf(page)).toEqual({ end: -1, tone: '', reached: 0, beyond: 0 });
+  await stop('agentbackend.yaml#1').focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('heading', { level: 1, name: /^AgentBackend github-agent/ })).toBeVisible();
+  await expect(stop('agentbackend.yaml#1')).toBeFocused();
+  expect((await stopsOf(page))[0]).toBe('Open the Binding to see an event on it');
+  await page.keyboard.press('Shift+Tab');
+  await expect(stop('binding.yaml#1')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('heading', { level: 1, name: /^Binding github-reviews/ })).toBeVisible();
+  await expect(stop('binding.yaml#1')).toBeFocused();
+  await expect(routeOf(page)).toHaveAccessibleName('The way of github/pull_request.opened');
+});
+
+// stopKeysOf is the place of each object on the route, in its order: "<file>#<document>".
+async function stopKeysOf(page: Page): Promise<string[]> {
+  return routeOf(page).locator('button.object').evaluateAll((buttons) => buttons.map((b) => (b as HTMLElement).dataset.key!.replace(/^object:/, '')));
+}
+
+test("the route follows an edit of its Binding made in another object's YAML", async ({ page }) => {
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  // A second backend, in the Binding's file: opened, its YAML view is that file, the Binding's document included.
+  const recipe = path.resolve(__dirname, '..', '..', 'examples', 'recipes', 'webhook-github', 'kourier');
+  const other = (await readFile(path.join(recipe, 'agentbackend.yaml'), 'utf8')).replace('name: github-agent', 'name: other-agent');
+  await bindingView(page, 'YAML');
+  const yaml = yamlOf(page, 'binding.yaml');
+  await yaml.fill((await yaml.inputValue()) + '\n---\n' + other);
+  const nav = page.getByRole('navigation', { name: 'Objects' });
+  await nav.locator('[data-key="object:binding.yaml#2"]').click();
+  await expect(page.getByRole('heading', { level: 1, name: /^AgentBackend other-agent/ })).toBeVisible();
+  expect(await stopKeysOf(page)).toEqual(['chatconnection.yaml#1', 'binding.yaml#1', 'agentbackend.yaml#1']);
+  // With the backend open, the Binding is edited to name it: the route is the Binding's as it is now.
+  await yaml.fill((await yaml.inputValue()).replace('backendRef: {name: github-agent}', 'backendRef: {name: other-agent}'));
+  await expect.poll(() => stopKeysOf(page), 'the route after the edit').toEqual(['chatconnection.yaml#1', 'binding.yaml#1', 'binding.yaml#2']);
+  expect((await stopsOf(page))[3]).toBe('AgentBackend other-agent, no problem');
+  await expect(nav.locator('.object-list [data-key="object:agentbackend.yaml#1"]')).toBeVisible();
+});
+
+test('a Binding opened draws its own route at once, with no event on it until its State comes', async ({ page }) => {
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  await twelveObjects(page);
+  await expect(routeOf(page)).toHaveAccessibleName('The way of github/pull_request.opened');
+  // The State of the Binding of acme-a is held until the route has been looked at.
+  let release = () => {};
+  const held = new Promise<void>((done) => { release = done; });
+  await page.route((url) => url.pathname === '/api/state' && url.searchParams.get('open') === 'Binding/acme-a/github-reviews', async (route) => {
+    await held;
+    await route.continue();
+  });
+  const nav = page.getByRole('navigation', { name: 'Objects' });
+  await nav.locator('[data-key="object:binding.yaml#4"]').click();
+  await expect(routeOf(page)).toHaveAccessibleName('The route of Binding github-reviews');
+  expect(await stopKeysOf(page)).toEqual(['binding.yaml#2', 'binding.yaml#4', 'binding.yaml#3']);
+  expect((await stopsOf(page))[0]).toBe('No event shown');
+  await expect(routeOf(page).locator('.leg.went')).toHaveCount(0);
+  release();
+  await expect(page.getByRole('heading', { level: 1, name: /^Binding github-reviews/ })).toBeVisible();
+  await expect(page.locator('[data-key^="event:"]').first()).toBeVisible();
+  await expect.poll(() => stopKeysOf(page)).toEqual(['binding.yaml#2', 'binding.yaml#4', 'binding.yaml#3']);
+});
+
+test('the route stays on a Binding renamed while it is open, and never moves to another Binding that takes its place', async ({ page }) => {
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  // binding.yaml: a backend no Binding names, github-reviews, and a second Binding of the same connection and backend.
+  const recipe = path.resolve(__dirname, '..', '..', 'examples', 'recipes', 'webhook-github', 'kourier');
+  const backend = (await readFile(path.join(recipe, 'agentbackend.yaml'), 'utf8')).replace('name: github-agent', 'name: other-agent');
+  await bindingView(page, 'YAML');
+  const yaml = yamlOf(page, 'binding.yaml');
+  const text = await yaml.inputValue();
+  const second = text.replace('name: github-reviews,', 'name: second,').replace(/channel: [^\n]*/, 'channel: acme/other');
+  await yaml.fill([backend, text, second].join('\n---\n'));
+  const nav = page.getByRole('navigation', { name: 'Objects' });
+  await nav.locator('[data-key="object:binding.yaml#2"]').click();
+  await expect(page.getByRole('heading', { level: 1, name: /^Binding github-reviews/ })).toBeVisible();
+  await expect.poll(() => stopKeysOf(page)).toEqual(['chatconnection.yaml#1', 'binding.yaml#2', 'agentbackend.yaml#1']);
+  // Renamed while it is open: the same Binding, by its place, with its route.
+  await yaml.fill((await yaml.inputValue()).replace('name: github-reviews,', 'name: renamed-reviews,'));
+  await expect(page.getByRole('heading', { level: 1, name: /^Binding renamed-reviews/ })).toBeVisible();
+  await expect.poll(() => stopKeysOf(page)).toEqual(['chatconnection.yaml#1', 'binding.yaml#2', 'agentbackend.yaml#1']);
+  expect((await stopsOf(page))[2]).toMatch(/^Binding renamed-reviews\b/);
+  // With the backend of the first document open, the Binding's document goes: the second Binding takes its place in the file,
+  // and the route is not its.
+  await nav.locator('[data-key="object:binding.yaml#1"]').click();
+  await expect(page.getByRole('heading', { level: 1, name: /^AgentBackend other-agent/ })).toBeVisible();
+  await expect(routeOf(page)).toHaveAccessibleName('The route of Binding renamed-reviews');
+  const docs = (await yaml.inputValue()).split('\n---\n');
+  await yaml.fill([docs[0], docs[2]].join('\n---\n'));
+  await expect(nav.locator('[data-key="object:binding.yaml#2"]')).toContainText('second');
+  await expect(routeOf(page)).toHaveCount(0);
+  await expect(nav.getByText('Open a Binding to see the way of an event along it.', { exact: true })).toBeVisible();
+});
+
+// discsAndBand are, at each of widths, the centres of the route's discs, from the band's left and top, and the height of the band that
+// holds the route and the objects not on it.
+async function discsAndBand(page: Page, widths: number[]): Promise<{ discs: string; band: number }[]> {
+  const out: { discs: string; band: number }[] = [];
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: 900 });
+    out.push(await page.evaluate(() => {
+      const band = document.querySelector('.objects-wrap')!.getBoundingClientRect();
+      return {
+        discs: [...document.querySelectorAll('.route-stops > li .disc')].map((d) => {
+          const box = d.getBoundingClientRect();
+          return `${Math.round(box.left + box.width / 2 - band.left)}:${Math.round(box.top + box.height / 2 - band.top)}`;
+        }).join(' '),
+        band: band.height,
+      };
+    }));
+  }
+  return out;
+}
+
+test('the discs keep their places whatever the event did, and the band its height, with no route too', async ({ page }) => {
+  const widths = [1440, 1100, 760];
+  const seen: [string, { discs: string; band: number }[]][] = [];
+  const note = async (state: string) => seen.push([state, await discsAndBand(page, widths)]);
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  await note('expected');
+  await actionOf(page).fill('^closed$');
+  await expect(headState(page, '2 of 3 example events not as expected')).toBeVisible();
+  await note('missed');
+  await actionOf(page).fill('^(opened|reopened|synchronize|ready_for_review)$');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  await page.locator('[data-key="event:github/pull_request.draft"]').click();
+  await expect(routeOf(page)).toHaveAccessibleName('The way of github/pull_request.draft');
+  await note('excluded');
+  await tryOwn(page, 'webhook', '{"action":"opened"}', 'X-GitHub-Event: pull_request');
+  await expect(routeOf(page).getByRole('button', { name: /^ChatConnection github dropped: / })).toBeVisible();
+  await note('dropped');
+  await routeOf(page).locator('[data-key="object:chatconnection.yaml#1"]').click();
+  await expect(page.getByRole('heading', { level: 1, name: /^ChatConnection github/ })).toBeVisible();
+  await note('a connection open');
+  const yaml = yamlOf(page, 'chatconnection.yaml');
+  await yaml.fill((await yaml.inputValue()) + 'spec: [\n');
+  await expect(headState(page, 'No verdict: 1 problem stops the files loading')).toBeVisible();
+  await expect(routeOf(page)).toHaveCount(0);
+  const blocked = await discsAndBand(page, widths);
+  widths.forEach((width, i) => {
+    const all = seen.map(([state, m]) => `${state}: discs ${m[i].discs}, band ${m[i].band}`).join('; ');
+    expect(new Set(seen.map(([, m]) => m[i].discs)).size, `the discs at ${width}px, by state: ${all}`).toBe(1);
+    expect(new Set(seen.map(([, m]) => m[i].band)).size, `the band at ${width}px, by state: ${all}`).toBe(1);
+    expect(blocked[i].band, `the band at ${width}px with no route, against ${all}`).toBe(seen[0][1][i].band);
+  });
+});
+
+for (const width of [1060, 900]) {
+  test(`at ${width}px a recipe opens with the page at its top`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await openRecipe(page, 'webhook-github');
+    await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+    await expect(routeOf(page)).toHaveAccessibleName('The way of github/pull_request.opened');
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  });
+}
+
+test('a long list of events keeps its scroll, and the page its place, when one is chosen', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  // The last of the other examples, in their box scrolled to its end.
+  await page.locator('[data-key="toggle-others"]').click();
+  const others = page.locator('#other-events');
+  const last = others.locator('[data-key^="event:"]').last();
+  await last.scrollIntoViewIfNeeded();
+  const name = (await last.getAttribute('data-key'))!.replace(/^event:/, '');
+  // Read in one go from the page as it is: each draw replaces the list, and a node held from an earlier one reads as unscrolled.
+  const where = () => page.evaluate(() => ({ list: document.getElementById('other-events')!.scrollTop, page: window.scrollY }));
+  const before = await where();
+  expect(before.list, 'the box scrolled').toBeGreaterThan(0);
+  await last.click();
+  await ranAndDrawn(page, name);
+  expect(await where(), 'the box and the page, the event chosen').toEqual(before);
+  // A connection's events are one list, which scrolls when it is long, so that the report of the fourth is in the window.
+  await routeOf(page).locator('[data-key="object:chatconnection.yaml#1"]').click();
+  await expect(page.getByRole('heading', { level: 1, name: /^ChatConnection github/ })).toBeVisible();
+  const list = page.locator('.event-list[data-key="events"]');
+  await expect(list.locator('[data-key^="event:"]').first()).toBeVisible();
+  expect(await list.locator('[data-key^="event:"]').count(), 'the events of the connection').toBeGreaterThan(6);
+  expect(await page.evaluate(() => {
+    const n = document.querySelector('.event-list[data-key="events"]')!;
+    return n.scrollHeight > n.clientHeight;
+  }), 'the list scrolls').toBe(true);
+  const fourth = list.locator('[data-key^="event:"]').nth(3);
+  const fourthName = (await fourth.getAttribute('data-key'))!.replace(/^event:/, '');
+  await fourth.click();
+  await ranAndDrawn(page, fourthName);
+  await expect(page.getByRole('heading', { name: 'Report of ' + fourthName })).toBeInViewport();
+});
+
+// ranAndDrawn waits until the report of the event called name shows its result: the page draws it "Running it…" first, then again
+// when the check of it comes in, which replaces the pane's nodes.
+async function ranAndDrawn(page: Page, name: string): Promise<void> {
+  const report = page.getByRole('region', { name: 'Report of ' + name });
+  await expect(report).toHaveCount(1);
+  await expect(report.getByText('Running it…', { exact: true })).toHaveCount(0);
+  await expect(report.getByText('Not run in this check.', { exact: true })).toHaveCount(0);
+}
+
+// twelveObjects fills binding.yaml with webhook-github's three objects and three more sets of them, each in a namespace of its own.
+async function twelveObjects(page: Page): Promise<void> {
+  const recipe = path.resolve(__dirname, '..', '..', 'examples', 'recipes', 'webhook-github', 'kourier');
+  const all = (await Promise.all(['chatconnection', 'agentbackend', 'binding'].map((f) => readFile(path.join(recipe, f + '.yaml'), 'utf8')))).join('\n---\n');
+  await bindingView(page, 'YAML');
+  const yaml = yamlOf(page, 'binding.yaml');
+  const more = ['acme-a', 'acme-b', 'acme-c'].map((ns) => all.replace(/namespace: acme-webhooks/g, 'namespace: ' + ns));
+  await yaml.fill((await yaml.inputValue()) + '\n---\n' + more.join('\n---\n'));
+  await expect(page.getByRole('navigation', { name: 'Objects' }).locator('[data-key^="object:"]')).toHaveCount(12);
+  await expect(page.getByRole('banner').getByText(/^No problem/)).toBeVisible();
+  await bindingView(page, 'Form');
+}
+
+test('at 1440x900 the header, the route and the objects not on it take at most 200px for a set of twelve objects', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  await twelveObjects(page);
+  await expect(routeOf(page)).toHaveAccessibleName('The way of github/pull_request.opened');
+  const bottom = await page.locator('.objects-wrap').evaluate((node) => node.getBoundingClientRect().bottom);
+  expect(bottom, 'the bottom of the objects, under the header').toBeLessThanOrEqual(200);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), 'sideways overflow').toBe(0);
+});
+
+test("on a phone the header and the route take at most 400px before the editor's title, and the header's height holds over a check", async ({ page }) => {
+  await page.setViewportSize({ width: 420, height: 900 });
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  // In the page's coordinates: the window scrolls to the rule edited.
+  const measure = () => page.evaluate(() => ({
+    header: document.querySelector('header.top')!.getBoundingClientRect().height,
+    route: document.querySelector('.objects-wrap')!.getBoundingClientRect().bottom + window.scrollY,
+    title: document.querySelector('.editor h1')!.getBoundingClientRect().top + window.scrollY,
+    overflow: document.documentElement.scrollWidth - window.innerWidth,
+  }));
+  const expected = await measure();
+  expect(expected.route, 'the bottom of the route').toBeLessThanOrEqual(400);
+  expect(expected.title, "the editor's title").toBeGreaterThanOrEqual(expected.route);
+  expect(expected.overflow, 'sideways overflow').toBe(0);
+  await actionOf(page).fill('^closed$');
+  await expect(headState(page, '2 of 3 example events not as expected')).toBeVisible();
+  const missed = await measure();
+  expect(missed, 'as expected, then missed').toEqual(expected);
+  // The mark of a save, and the longest verdict, hold the header's height too.
+  await actionOf(page).fill('^(opened|reopened|synchronize|ready_for_review)$');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  await page.locator('[data-key="save-open"]').click();
+  await expect(page.locator('[data-key="save-confirm"]')).toHaveText('Save 3 files');
+  await page.locator('[data-key="save-confirm"]').click();
+  await expect(headState(page, 'Saved 3 files')).toBeVisible();
+  expect((await measure()).header, "the header's height with the mark of a save").toBe(expected.header);
+  await actionOf(page).fill('^closed$');
+  await expect(headState(page, '2 of 3 example events not as expected')).toBeVisible();
+  await bindingView(page, 'YAML');
+  const yaml = yamlOf(page, 'binding.yaml');
+  await yaml.fill((await yaml.inputValue()) + unservedBinding);
+  await expect(headState(page, '1 problem, 2 of 3 example events not as expected')).toBeVisible();
+  expect((await measure()).header, "the header's height under the longest verdict").toBe(expected.header);
+});
+
+test('the keyboard goes from the event shown to its report, by a control seen only when it has the focus', async ({ page }) => {
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  const toReport = page.locator('[data-key="to-report"]');
+  await expect(toReport).toHaveCount(1);
+  expect(await toReport.evaluate((node) => node.getBoundingClientRect().width), 'its width, without the focus').toBeLessThanOrEqual(1);
+  // Choose the second event by the keyboard: the list stays as it is, and its control comes after it.
+  const draft = page.locator('[data-key="event:github/pull_request.draft"]');
+  await draft.focus();
+  await page.keyboard.press('Enter');
+  const title = page.getByRole('heading', { name: 'Report of github/pull_request.draft' });
+  await expect(title).toBeVisible();
+  await expect(draft).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(toReport).toBeFocused();
+  await expect(toReport).toHaveText('Go to its report');
+  await expect(toReport).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press('Enter');
+  await expect(title).toBeFocused();
+  await expect(page.locator('[data-key^="event:"]').nth(1)).toHaveAttribute('data-key', 'event:github/pull_request.draft');
+});
+
+// motionLog makes the page note the id of each motion it starts, and returns what it noted since the last call.
+async function motionLog(page: Page): Promise<() => Promise<string[]>> {
+  await page.evaluate(() => {
+    const w = window as unknown as { motions: string[] };
+    w.motions = [];
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (this: Element, frames: Keyframe[] | PropertyIndexedKeyframes | null, options?: number | KeyframeAnimationOptions) {
+      w.motions.push(typeof options === 'object' && options.id !== undefined ? options.id : '(no id)');
+      return animate.call(this, frames, options);
+    };
+  });
+  return () => page.evaluate(() => (window as unknown as { motions: string[] }).motions.splice(0));
+}
+
+for (const reduce of [false, true]) {
+  test(`the page moves what a check changed, and nothing else${reduce ? ', and nothing at all with reduced motion' : ''}`, async ({ page }) => {
+    if (reduce) {
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+    }
+    const motions = await motionLog(page);
+    await openRecipe(page, 'webhook-github');
+    await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+    // Opening the set draws its route for the first time, which does not move: only the header's verdict comes in, once the first
+    // check has it.
+    const opened = await motions();
+    expect(reduce ? opened : opened.filter((m) => m !== 'arrive'), 'opening the set').toEqual([]);
+    await actionOf(page).fill('^closed$');
+    await expect(headState(page, '2 of 3 example events not as expected')).toBeVisible();
+    const missed = await motions();
+    if (reduce) {
+      expect(missed, 'a miss').toEqual([]);
+    } else {
+      // Two legs to the Binding, then its words; the header's state, the two events' states and the trigger's pill come in.
+      expect(missed.filter((m) => m === 'leg'), 'the legs drawn').toHaveLength(2);
+      expect(missed, 'a miss').toEqual(expect.arrayContaining(['leg', 'words', 'arrive']));
+      expect(missed.filter((m) => !['leg', 'words', 'arrive'].includes(m)), 'other motions').toEqual([]);
+    }
+    // A check that changes nothing the page shows moves nothing, once the miss's motion is over.
+    await page.waitForFunction(() => document.getAnimations().length === 0);
+    await motions();
+    const draft = page.locator('[data-key="form:binding.yaml#1|exclude|spec.chat.triggers[0].exclude.draft"]');
+    const checked = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/change');
+    await draft.fill('^(true)$');
+    await checked;
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    expect(await motions(), 'a check that changes nothing').toEqual([]);
+    // A fold the person opens unfolds.
+    await page.getByRole('button', { name: /^What the connection read \(\d+ fields\)$/ }).click();
+    expect(await motions(), 'a fold opened').toEqual(reduce ? [] : ['unfold', 'turn']);
+    // Going to the connection and back to the Binding, with nothing changed, draws no way again: the Binding's way is as it was.
+    await page.waitForFunction(() => document.getAnimations().length === 0);
+    await motions();
+    await routeOf(page).locator('[data-key="object:chatconnection.yaml#1"]').click();
+    await expect(page.getByRole('heading', { level: 1, name: /^ChatConnection github/ })).toBeVisible();
+    await routeOf(page).locator('[data-key="object:binding.yaml#1"]').click();
+    await expect(routeOf(page)).toHaveAccessibleName('The way of github/pull_request.opened');
+    expect((await motions()).filter((m) => m === 'leg' || m === 'words'), 'the way of the Binding opened again').toEqual([]);
+  });
+}

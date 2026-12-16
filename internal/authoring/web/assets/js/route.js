@@ -1,0 +1,202 @@
+// The route under the header: the stops a message of the open Binding passes, the event shown, its ChatConnection, the Binding and its
+// AgentBackend, with the way the event went drawn through them; and after it the objects that are not on it, with "Add an object".
+// Each object's stop is the button that opens it. The route and the way are the server's (a Binding's route in State.objects,
+// EventState.way): the page words their codes and draws them, and decides nothing. The line is solid as far as the event went and
+// dashed after; only the stop where it ended is marked, with a tick or a warning by the report's expectation, and with none it is
+// neutral. Nothing is called by the preview, the agent included, so the agent's stop says whether it would get the first turn.
+
+import { el, plural, soft } from './dom.js';
+import { icon } from './icons.js';
+import { apartOf, kindIcon, pill, stateOf } from './objects.js';
+
+// The stops of a way's end, in the order a message meets them: way.end names one.
+const stops = ['connection', 'binding', 'agent'];
+
+// connectionSays is what the connection did with an event, as way.connection gives it.
+export function connectionSays(c) {
+  switch (c.did) {
+    case 'read':
+      return c.fields === 0 ? 'read no field' : 'read ' + plural(c.fields, 'field', 'fields');
+    case 'handed_on':
+      return 'handed the message on';
+    case 'dropped':
+      return 'dropped: ' + dropSays(c.drop, c.reason);
+  }
+  return c.did;
+}
+
+// dropSays is why a connection dropped an event: the drop's word and its reason code, as the webhook platform and the Slack adapter
+// give them. A Slack message of a bot that no botMessage trigger names is dropped before any trigger sees it, so the words send the
+// person to the Binding's triggers.
+function dropSays(drop, reason) {
+  const words = {
+    malformed: { schema: 'not one JSON object', depth: 'nested too deep', duplicate_key: 'a key it reads is there twice' },
+    unmapped: { no_channel: 'no channel in it', no_thread: 'no thread in it', bad_id: 'its thread fails the id check' },
+    ignored: { no_actor: 'no actor in it', '': 'not a message it reads' },
+    self: { '': 'the agent\'s own event' },
+    other_bot: { '': 'no trigger names this bot' },
+  }[drop];
+  if (words !== undefined && Object.hasOwn(words, reason)) {
+    return words[reason];
+  }
+  return reason === '' ? drop : drop + ' (' + reason + ')';
+}
+
+// bindingSays is what the Binding did with an event, as way.binding gives it: the report's outcome, and the triggers of it.
+export function bindingSays(b) {
+  const t = b.triggers;
+  const which = t.length === 1 ? 'trigger ' + t[0] : plural(t.length, 'trigger', 'triggers');
+  switch (b.did) {
+    case 'other_channel':
+      return 'an event of another channel';
+    case 'thread_reply':
+      return 'a bot\'s reply in a thread';
+    case 'unmatched':
+      return t.length === 0 ? 'no trigger took it' : which + ' turned it away';
+    case 'excluded':
+      return t.length === 1 ? which + ' excluded it' : 'excluded: ' + which + ' turned it away';
+    case 'matched':
+      return which + ' takes it';
+    case 'closed':
+      return which + ' closes its thread';
+    case 'refused':
+      return which + ' takes it, its turn refused';
+  }
+  return b.did;
+}
+
+// agentSays is what is said of the agent: the preview calls it in no case.
+export function agentSays(end) {
+  return end === 'agent' ? 'would get the first turn' : 'not called';
+}
+
+// toneOf is how the stop where an event ended is marked, by its report's expectation: ok, bad, or plain with none.
+function toneOf(report) {
+  if (report.expect === null) {
+    return 'plain';
+  }
+  return report.expect.held ? 'ok' : 'bad';
+}
+
+const endIcon = { ok: 'check-circle-outline', bad: 'alert-circle-outline' };
+const endWords = { ok: 'it ended here, as expected', bad: 'it ended here, not as expected', plain: 'it ended here' };
+
+const keyOf = (o) => o.file + '#' + o.document;
+
+// render draws the route and the objects that are not on it. opts holds:
+//   route     the route's objects, {connection, binding, backend}, or null for none;
+//   event     the event whose way is drawn along it, or null: none is shown, or the route is of a Binding that is not open;
+//   known     whether the route's Binding is open with its State drawn, so that event says which event is shown: while it is not, the
+//             way is not marked for motion, and the one drawn last for that Binding is remembered;
+//   why       what the page says in the route's place when there is none, or '' while the open Binding is asked for;
+//   openKey   the place of the object open, "<file>#<document>", or '';
+//   choose(o) opens o; beside(o) is what is drawn beside the button of o, or null; add is the control that adds an object.
+export function render(st, opts) {
+  const on = opts.route === null ? [] : [opts.route.connection, opts.route.binding, opts.route.backend];
+  const rest = st.objects.filter((o) => !on.includes(o));
+  const way = opts.event === null ? null : opts.event.way;
+  const tone = way === null ? '' : toneOf(opts.event.report);
+  const button = (o, says, stop) => {
+    const open = keyOf(o) === opts.openKey;
+    const apart = apartOf(st.objects, o);
+    const state = stateOf(o);
+    return el('button', {
+      type: 'button',
+      className: open ? 'object open' : 'object',
+      attrs: { 'aria-current': open ? 'true' : false, 'data-key': 'object:' + keyOf(o) },
+      on: { click: () => opts.choose(o) },
+    },
+    mark(kindIcon(o.kind, o.platform), stop && o.kind === 'Binding'),
+    // The spaces between the parts, which a flex box does not draw, keep them apart in the button's name.
+    el('span', { className: 'object-text' },
+      el('span', { className: 'object-kind' }, o.kind || 'Document', apart === '' ? null : [' · ', soft(apart)]), ' ',
+      el('span', { className: 'object-name' }, soft(o.name || '(no name)')),
+      says === null ? null : [' ', says]),
+    state.tone === 'ok' ? el('span', { className: 'sr-only', text: ', ' + state.text }) : [' ', pill(state)]);
+  };
+  const items = [];
+  if (opts.route !== null) {
+    const end = way === null ? -1 : stops.indexOf(way.end);
+    const words = way === null ? [null, null, null]
+      : [connectionSays(way.connection), way.binding === null ? null : bindingSays(way.binding), agentSays(way.end)];
+    // A leg is drawn in the stop it leaves, after its words: a stop's disc keeps its place, and the leg takes what the words leave.
+    const leg = (i) => el('span', { className: i <= end ? 'leg went' : 'leg', attrs: { 'aria-hidden': 'true' } });
+    const stopsDrawn = on.map((o, i) => {
+      const at = i === end ? ' end ' + tone : i > end ? ' beyond' : '';
+      const says = words[i] === null ? null : el('span', { className: 'stop-says' + at },
+        i === end && tone !== 'plain' ? icon(endIcon[tone], 14) : null, words[i],
+        i === end ? el('span', { className: 'sr-only', text: ' (' + endWords[tone] + ')' }) : null);
+      return el('li', { className: 'route-stop' + (way === null ? '' : i <= end ? ' reached' : ' beyond') + (i === end ? ' end' : '') },
+        button(o, says, true), opts.beside(o), i + 1 < on.length ? leg(i + 1) : null);
+    });
+    const e = opts.event;
+    const name = e === null ? 'Binding ' + (opts.route.binding.name || '(no name)') : e.source === 'own' ? 'your event' : e.name;
+    items.push(el('ol', {
+      className: 'route-stops',
+      attrs: {
+        'aria-label': (e === null ? 'The route of ' : 'The way of ') + name,
+        // The way is drawn when it changes for this Binding: another Binding's route, seen for the first time, does not move, and
+        // neither does a way that comes back when the Binding is opened again.
+        'data-motion': opts.known ? 'way' : false,
+        'data-motion-key': opts.known ? 'route\n' + keyOf(opts.route.binding) : false,
+        'data-motion-value': opts.known ? (way === null ? 'none' : [e.name, JSON.stringify(way), tone].join('\n')) : false,
+      },
+    },
+    el('li', { className: 'route-stop event-stop' }, mark('play-circle-outline', false),
+      el('span', { className: 'object-text' },
+        el('span', { className: 'object-kind', text: eventKind(e, keyOf(opts.route.binding) === opts.openKey) }),
+        e === null ? null : [' ', el('span', { className: 'object-name' }, e.source === 'own' ? 'tried on this page' : soft(e.name))]), leg(0)),
+    stopsDrawn));
+  } else {
+    items.push(el('p', { className: 'route-none', text: opts.why }));
+  }
+  return el('nav', { className: 'objects', attrs: { 'aria-label': 'Objects' } },
+    el('h2', { className: 'sr-only', text: 'Objects' }),
+    items,
+    el('ul', { className: 'object-list' },
+      rest.map((o) => el('li', { className: 'object-item' }, button(o, null, false), opts.beside(o))),
+      el('li', { className: 'object-add' }, opts.add)));
+}
+
+// eventKind is the first words of the event's stop: what the event is, else that none is shown on the open Binding, else, with another
+// object open, that the Binding shows one.
+function eventKind(e, bindingOpen) {
+  if (e !== null) {
+    return e.source === 'own' ? 'Your event' : 'Example event';
+  }
+  return bindingOpen ? 'No event shown' : 'Open the Binding to see an event on it';
+}
+
+// whyNone is what the page says in the route's place when it has none to draw: that the set has no object, that the files do not
+// load, that it has no Binding, that the open Binding's connection or backend is not in the set, as the engine reads it, or else that a Binding draws one.
+// o is the object open, or undefined, and open its State, or null while it is asked for.
+export function whyNone(st, o, open) {
+  if (st.objects.length === 0) {
+    return 'No object yet.';
+  }
+  if (st.blocked) {
+    return 'No route: the files do not load.';
+  }
+  if (!st.objects.some((x) => x.kind === 'Binding')) {
+    return 'No route: the set has no Binding yet.';
+  }
+  if (o === undefined || o.kind !== 'Binding') {
+    return 'Open a Binding to see the way of an event along it.';
+  }
+  const b = open === null || open.summary.kind !== 'Binding' ? null : open.summary.binding;
+  if (b === null) {
+    return '';
+  }
+  const missing = [b.connection === '' ? 'ChatConnection' : '', b.backend === '' ? 'AgentBackend' : ''].filter((x) => x !== '');
+  if (missing.length > 0) {
+    return 'No route: this Binding\'s ' + missing.join(' and ') + (missing.length === 1 ? ' is' : ' are') + ' not in the set.';
+  }
+  return 'No route: this Binding\'s connection or backend is not an object the page can open.';
+}
+
+// mark is a stop's disc, with the mark's wings on the Binding's when it is on the route.
+function mark(name, winged) {
+  const wing = (side) => el('span', { className: 'wing ' + side }, el('span'), el('span'), el('span'));
+  return el('span', { className: winged ? 'stop-mark winged' : 'stop-mark', attrs: { 'aria-hidden': 'true' } },
+    winged ? wing('left') : null, el('span', { className: 'disc object-icon' }, icon(name, 20)), winged ? wing('right') : null);
+}
