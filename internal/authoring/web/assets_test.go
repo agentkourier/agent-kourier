@@ -977,7 +977,7 @@ func TestStyleContrast(t *testing.T) {
 			// The question before a replacement is a sheet on the surface: its title and words are text there, Keep my files the
 			// filled button, and the replace button's words and border bad, as on its hover.
 			{"text", []string{"ground", "pane", "surface", "code", "hover", "dim-bg", "selected"}, "text"},
-			{"muted", []string{"ground", "pane", "surface", "code", "hover", "dim-bg", "selected"}, "a label, a note, a fact of the header, a rule's Remove, the summary of the event shown, a field's placeholder"},
+			{"muted", []string{"ground", "pane", "surface", "code", "hover", "dim-bg", "selected"}, "a label, a note, a fact of the header, a rule's Remove, the summary of the event shown, a field's placeholder, New rule"},
 			// No link or outline button's words are on the pane: the save step's Cancel, on its bar on the pane, has a surface fill.
 			{"primary", []string{"ground", "surface", "hover"}, "a link or an outline button, and one hovered"},
 			{"on-primary", []string{"primary", "primary-hover"}, "the filled button, and it hovered"},
@@ -994,7 +994,7 @@ func TestStyleContrast(t *testing.T) {
 		for _, b := range []struct{ border, fill, around, what string }{
 			{"rule-strong", "surface", "ground", "a field or an outline button on the ground"},
 			{"rule-strong", "surface", "pane", "an outline button on the pane, as the save step's Cancel"},
-			{"rule-strong", "surface", "surface", "a field on a sheet, in the Binding form, the add form or the form of an event of your own"},
+			{"rule-strong", "surface", "surface", "a field on a sheet, in the Binding form, the add form or the form of an event of your own, and the dashed border of a new rule"},
 			{"rule-strong", "code", "surface", "a rule's field, joined to its pattern, and a chip"},
 			{"rule-strong", "dim-bg", "pane", "the view switch"},
 			{"signal", "surface", "surface", "the pattern of a rule that turned away an event not as expected"},
@@ -1344,8 +1344,10 @@ func TestPageSaysOneWordForEachThing(t *testing.T) {
 }
 
 // The page's own lines in the list before a save, the text the server did not take (heldText) and a preview or a save of an old
-// revision (staleSave), stop no save, so neither says that a save writes nothing: the list's rule is that only such a warning stops it.
+// revision (staleSave), stop no save, so neither says that a save writes nothing: the list says that only a warning about a file
+// changed on disk or a symbolic link stops it, and each of those says that a save writes nothing.
 func TestPageWarningsBeforeASaveStopNothing(t *testing.T) {
+	const saveRule = "These warnings do not stop the save, except one about a file changed on disk or a symbolic link: then a save writes nothing."
 	files := embedded(t)
 	for _, fn := range []struct{ file, name string }{{"js/save.js", "heldText"}, {"js/main.js", "staleSave"}} {
 		body := regexp.MustCompile(`(?s)\n(?:export )?function ` + fn.name + `\([^)]*\) \{\n(.*?)\n\}\n`).FindStringSubmatch(string(files[fn.file]))
@@ -1356,7 +1358,7 @@ func TestPageWarningsBeforeASaveStopNothing(t *testing.T) {
 			t.Errorf("%s %s says that a save writes nothing, which it does not stop", fn.file, fn.name)
 		}
 	}
-	if !strings.Contains(string(files["js/save.js"]), "'Only a warning that says a save writes nothing stops it.'") {
+	if !strings.Contains(string(files["js/save.js"]), "'"+saveRule+"'") {
 		t.Error("js/save.js does not say which warning stops the save")
 	}
 }

@@ -925,7 +925,7 @@
       },
       {
         "name": "github/pull_request.draft",
-        "summary": "a draft pull request, which the exclude turns away",
+        "summary": "a draft pull request, which an exclude rule turns away",
         "source": "sample",
         "expected": true,
         "forConnection": false,
@@ -1159,7 +1159,7 @@
       },
       {
         "name": "github/issue_comment.mention",
-        "summary": "a comment that mentions the agent, which trigger 1 takes",
+        "summary": "a comment that mentions the agent, which trigger 1 matches",
         "source": "sample",
         "expected": true,
         "forConnection": false,

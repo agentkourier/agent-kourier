@@ -489,9 +489,9 @@ function headline(st) {
   if (parts.length > 0) {
     return { tone: 'bad', icon: 'alert-circle-outline', text: parts.join(', ') }; // a problem or a miss outranks a warning
   }
-  // A warning is what the broker accepts and is not finished: the header names them, in the warning colour, never in green.
+  // A warning is what the broker accepts and is not finished: the header names them first, in the warning colour, never in green.
   const said = c.warnings > 0
-    ? { tone: 'warn', icon: 'alert-outline', text: 'No problem, ' + plural(c.warnings, 'warning', 'warnings') }
+    ? { tone: 'warn', icon: 'alert-outline', text: plural(c.warnings, 'warning', 'warnings') + ', no problem' }
     : { tone: 'ok', icon: 'check-circle-outline', text: 'No problem' };
   if (c.eventsExpected > 0) {
     said.text += ', ' + plural(c.eventsExpected, 'example event', 'example events') + ' as expected';

@@ -20,24 +20,24 @@ import (
 // listing is the sample set, in its order, as try --samples lists it: name, recipe, kind and what it shows; and what the event is,
 // alone, the start of what it shows.
 var listing = []struct{ name, recipe, kind, summary, event string }{
-	{"alertmanager/firing", "sre-triage", "message", "a FIRING alert that trigger 0 takes", "a FIRING alert"},
+	{"alertmanager/firing", "sre-triage", "message", "a FIRING alert that trigger 0 matches", "a FIRING alert"},
 	{"alertmanager/resolved", "sre-triage", "message", "the RESOLVED post that closes the alert's thread", "the RESOLVED post"},
-	{"alertmanager/watchdog", "sre-triage", "message", "the Watchdog alert, which the exclude turns away", "the Watchdog alert"},
-	{"ci/pipeline.failed", "custom-bot-trigger", "message", "a failed pipeline that trigger 0 takes", "a failed pipeline"},
-	{"ci/retry.scheduled", "custom-bot-trigger", "message", "a retry notice, which the exclude turns away", "a retry notice"},
+	{"alertmanager/watchdog", "sre-triage", "message", "the Watchdog alert, which an exclude rule turns away", "the Watchdog alert"},
+	{"ci/pipeline.failed", "custom-bot-trigger", "message", "a failed pipeline that trigger 0 matches", "a failed pipeline"},
+	{"ci/retry.scheduled", "custom-bot-trigger", "message", "a retry notice, which an exclude rule turns away", "a retry notice"},
 	{"github/pull_request.opened", "webhook-github", "webhook", "a pull request opened, which starts a review", "a pull request opened"},
-	{"github/pull_request.draft", "webhook-github", "webhook", "a draft pull request, which the exclude turns away", "a draft pull request"},
-	{"github/issue_comment.mention", "webhook-github", "webhook", "a comment that mentions the agent, which trigger 1 takes", "a comment that mentions the agent"},
+	{"github/pull_request.draft", "webhook-github", "webhook", "a draft pull request, which an exclude rule turns away", "a draft pull request"},
+	{"github/issue_comment.mention", "webhook-github", "webhook", "a comment that mentions the agent, which trigger 1 matches", "a comment that mentions the agent"},
 	{"bitbucket/pullrequest.created", "webhook-bitbucket", "webhook", "a pull request created, which starts a review", "a pull request created"},
-	{"bitbucket/pullrequest.draft", "webhook-bitbucket", "webhook", "a draft pull request, which the exclude turns away", "a draft pull request"},
-	{"bitbucket/pullrequest.comment_created", "webhook-bitbucket", "webhook", "a comment that mentions the agent, which trigger 1 takes", "a comment that mentions the agent"},
-	{"jira/issue_created", "webhook-jira", "webhook", "an issue created, which trigger 0 takes", "an issue created"},
-	{"jira/issue_updated.summary", "webhook-jira", "webhook", "a summary change, which trigger 1 takes", "a summary change"},
-	{"jira/issue_updated.other", "webhook-jira", "webhook", "a change to another field, which no trigger takes", "a change to another field"},
-	{"linear/issue.create", "webhook-linear", "webhook", "an issue created, which trigger 0 takes", "an issue created"},
-	{"linear/issue.update.description", "webhook-linear", "webhook", "a description change, which trigger 1 takes", "a description change"},
-	{"linear/issue.update.title", "webhook-linear", "webhook", "a title change, which no trigger takes", "a title change"},
-	{"linear/comment.create", "webhook-linear", "webhook", "a comment that mentions the agent, which trigger 2 takes", "a comment that mentions the agent"},
+	{"bitbucket/pullrequest.draft", "webhook-bitbucket", "webhook", "a draft pull request, which an exclude rule turns away", "a draft pull request"},
+	{"bitbucket/pullrequest.comment_created", "webhook-bitbucket", "webhook", "a comment that mentions the agent, which trigger 1 matches", "a comment that mentions the agent"},
+	{"jira/issue_created", "webhook-jira", "webhook", "an issue created, which trigger 0 matches", "an issue created"},
+	{"jira/issue_updated.summary", "webhook-jira", "webhook", "a summary change, which trigger 1 matches", "a summary change"},
+	{"jira/issue_updated.other", "webhook-jira", "webhook", "a change to another field, which no trigger matches", "a change to another field"},
+	{"linear/issue.create", "webhook-linear", "webhook", "an issue created, which trigger 0 matches", "an issue created"},
+	{"linear/issue.update.description", "webhook-linear", "webhook", "a description change, which trigger 1 matches", "a description change"},
+	{"linear/issue.update.title", "webhook-linear", "webhook", "a title change, which no trigger matches", "a title change"},
+	{"linear/comment.create", "webhook-linear", "webhook", "a comment that mentions the agent, which trigger 2 matches", "a comment that mentions the agent"},
 }
 
 func all(t *testing.T) []samples.Sample {
@@ -72,6 +72,17 @@ func TestEverySampleSaysWhatItsEventIs(t *testing.T) {
 	for _, s := range all(t) {
 		if s.Event == "" || !strings.HasPrefix(s.Summary, s.Event) {
 			t.Errorf("%s: event %q, summary %q; want an event that the summary starts with", s.Name, s.Event, s.Summary)
+		}
+	}
+}
+
+// What a summary says the Binding does is in plain words: a trigger matches the event, an exclude rule turns it away, no trigger
+// matches it. Neither a trigger that "takes" an event nor "the exclude", as a noun, is said.
+func TestEverySummarySaysTheOutcomeInPlainWords(t *testing.T) {
+	jargon := regexp.MustCompile(`\btakes\b|\bthe exclude\b`)
+	for _, s := range all(t) {
+		if m := jargon.FindString(s.Summary); m != "" {
+			t.Errorf("%s: summary %q says %q", s.Name, s.Summary, m)
 		}
 	}
 }

@@ -177,8 +177,8 @@ for text. The answer is the broker's own:
   the Binding form under the field it is about, such as the channel, or under the trigger's empty **Match**; a
   trigger's heading counts its own. Choose a warning to open its object there. A warning stops no event and no save.
 - **The header.** What the check came to: no problem, the number of problems and of example events not as expected, or
-  "No result" when the files do not load. With no problem and warnings, it says so in amber, such as "No problem, 3
-  warnings", with the example events as expected after it when the Binding has some; a problem, or an example event not
+  "No result" when the files do not load. With no problem and warnings, it says so in amber, such as "3 warnings, no
+  problem", with the example events as expected after it when the Binding has some; a problem, or an example event not
   as expected, outranks a warning, and the header then names no warning. While the set differs from the directory it
   says "Changed, not saved". After a save it says how many files the save wrote, such as "Saved 3 files", which opens
   on their names. A screen reader hears the result whenever a check changes it, from a line that is hidden from the
@@ -250,7 +250,7 @@ known, and its events have a plain icon:
   that scrolls when they are more than it holds.
 
 Each sample says what its event is, such as "a draft pull request". On the Binding it carries an expectation for, it
-also says what that Binding does with it, such as "which the exclude turns away"; elsewhere that part is left out,
+also says what that Binding does with it, such as "which an exclude rule turns away"; elsewhere that part is left out,
 since it is true of that Binding only. `try --samples` shows both parts.
 
 When the events are not split in two, because every event, or none, is listed first, they are one list, which scrolls
@@ -339,7 +339,8 @@ Under **Channel**, the form says where the connection takes the channel from: a 
 pointers or its fixed `channel.value`, or, on Slack and Teams, what a channel ID looks like there. Each trigger opens
 and closes, the first open at the start. Its `match` and `exclude` rules are two tables, "Match, every rule must hold"
 and "Exclude, any rule turns the event away", each with the columns Field, Pattern and In this event, and, while a field
-is left to add, a row under it that adds a rule, whose empty pattern box says "a pattern". A Match with no rule says "No rule, so every event matches." Under the
+is left to add, a row under it that adds a rule: it says "New rule", has a dashed border, shows no value of the event,
+and its empty pattern box says "a pattern". A Match with no rule says "No rule, so every event matches." Under the
 first table of a trigger, the form says that each pattern is a regular expression, which matches anywhere in the value:
 `^` anchors it to the start, and `$` to the end.
 
@@ -403,8 +404,8 @@ the directory of the files, joined to the command's working directory when it is
 again and shows, for each file that differs from it, a diff with up to three lines around each change, and a new file
 whole. A `␍` marks a carriage return. Under **Before you save** it warns of each problem, each example event that does
 not come to what its Binding expects, each file that changed on disk, and each file to replace that is a symbolic link,
-and says that only a warning that says a save writes nothing stops it: a file that changed on disk or is a symbolic
-link. You can save with problems. Nothing is written until you confirm.
+and says that these warnings do not stop the save, except one about a file changed on disk or a symbolic link: then a
+save writes nothing. You can save with problems. Nothing is written until you confirm.
 
 A save:
 
