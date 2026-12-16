@@ -1881,6 +1881,71 @@ test("after another tab replaced the set, a text refused as of the old one, whos
   await allowRefusal(ui.problems, 409, '/api/change');
 });
 
+// A preview of an old revision is answered 409, with the State of the set as it is or, when another tab's check replaced the one that
+// came with it, with where the set is (Held). Text typed in the YAML view before the page has the set as it is was typed over the old
+// text: it is not sent, and the alert says so.
+for (const answer of ['as is', 'stale 409'] as const) {
+  test(`text typed while a preview of an old revision is answered ${answer === 'as is' ? 'with its State' : '409 with no State'} is said lost, and not sent`, async ({ page, ui }) => {
+    await openRecipe(page, 'webhook-github');
+    await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+    await bindingView(page, 'YAML');
+    const other = await otherTab(page, 'github-reviews');
+    const edited = other.waitForResponse((r) => r.url().endsWith('/api/change') && r.status() === 200);
+    await bindingForm(other, 'github-reviews').getByRole('textbox', { name: 'Channel', exact: true }).fill('acme/edited-in-b');
+    await edited;
+    // What brings the set as it is waits until the text is typed: the 409 itself, or the check the page asks for after it.
+    let go = () => {};
+    const held = new Promise<void>((resolve) => (go = resolve));
+    await page.route('**/api/save/preview', async (route) => {
+      const real = await route.fetch();
+      if (real.status() !== 409) {
+        throw new Error(`the preview was answered ${real.status()}, not 409`);
+      }
+      if (answer === 'as is') {
+        await held;
+        await route.fulfill({ response: real });
+        return;
+      }
+      const st = await real.json();
+      await route.fulfill({
+        status: 409, contentType: 'application/json; charset=utf-8',
+        body: JSON.stringify({ revision: st.revision, start: st.start, superseded: true }) + '\n',
+      });
+    });
+    await page.route('**/api/state?*', async (route) => {
+      await held;
+      await route.continue();
+    });
+    const changes: string[] = [];
+    page.on('request', (r) => {
+      if (r.url().endsWith('/api/change')) {
+        changes.push(r.postData() ?? '');
+      }
+    });
+    const waiting = answer === 'as is'
+      ? page.waitForRequest((r) => r.url().endsWith('/api/save/preview'))
+      : page.waitForRequest((r) => r.url().includes('/api/state?'));
+    await page.locator('[data-key="save-open"]').click();
+    await waiting;
+    await page.keyboard.press('Escape'); // the panel closes, and the YAML view takes typing again
+    const yaml = yamlOf(page, 'binding.yaml');
+    await yaml.fill((await yaml.inputValue()) + '# typed meanwhile\n');
+    go();
+    await expect(page.getByRole('alert')).toContainText('Your change to binding.yaml was not applied');
+    await expect(yaml).toHaveValue(/acme\/edited-in-b/);
+    await page.unroute('**/api/state?*');
+    // A check of another object, asked for now and answered, comes after anything the page would have sent of the text.
+    const checked = page.waitForResponse((r) => r.url().includes('/api/state?') && r.url().includes('ChatConnection') && r.status() === 200);
+    await page.locator('[data-key="object:chatconnection.yaml#1"]').click();
+    await checked;
+    await expect(page.getByRole('alert'), 'the alert, over the checks the page asked for').toContainText('Your change to binding.yaml was not applied');
+    expect(changes, 'the changes sent from the preview on').toEqual([]);
+    expect(await serverSet(page), 'the set the server holds').toEqual({ heading: 'Binding github-reviews', channel: 'acme/edited-in-b' });
+    expect((await textsOf(page)).join(''), 'the YAML views').not.toContain('# typed meanwhile');
+    await allowRefusal(ui.problems, 409, '/api/save/preview');
+  });
+}
+
 // pausedChecks answers page's first answered checks 204, as a check that another tab's replaced, and the others as the server does,
 // and returns the times at which each check was asked for.
 async function pausedChecks(page: Page, answered: number): Promise<number[]> {
@@ -1912,6 +1977,7 @@ for (const replaced of [1, 2]) {
 test('a check that another tab\'s replaced while this tab wants a newer one is not asked again', async ({ page }) => {
   await openRecipe(page, 'webhook-github');
   await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  await page.clock.install(); // the page's timers run only when the test moves its clock
   let go = () => {};
   const held = new Promise<void>((resolve) => (go = resolve));
   const asked: string[] = [];
@@ -1930,8 +1996,13 @@ test('a check that another tab\'s replaced while this tab wants a newer one is n
   await page.locator('[data-key="object:agentbackend.yaml#1"]').click(); // wanted while the check in flight waits
   go();
   await expect(page.getByRole('heading', { level: 1, name: /^AgentBackend / })).toBeVisible();
-  await page.waitForTimeout(1000); // more than the first pause: a check asked again after the 204 would have been sent
-  expect(asked.map((open) => open.split('/')[0]), 'the checks asked for').toEqual(['ChatConnection', 'AgentBackend']);
+  // The page's clock is moved past the longest pause before a check asked again after a 204, so that such a check, had a timer been
+  // set, is asked for before the next check of this tab's, which marks the end of the list.
+  await page.clock.runFor(5000);
+  const binding = page.waitForResponse((r) => r.url().includes('/api/state?') && r.url().includes('Binding') && r.status() === 200);
+  await page.locator('[data-key="object:binding.yaml#1"]').click();
+  await binding;
+  expect(asked.map((open) => open.split('/')[0]), 'the checks asked for').toEqual(['ChatConnection', 'AgentBackend', 'Binding']);
 });
 
 test('a replacement with no question is dropped when a check brings another tab\'s edit before it is sent', async ({ page }) => {

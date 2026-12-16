@@ -1146,20 +1146,18 @@ function heldAlertText() {
   return files.map((f) => save.heldText(f, heldOf(f))).join(' ') + ' What you typed stays in the view: change it to send it again.';
 }
 
-// staleSave says that the preview or the save of req was of an old revision, and asks for a new preview while the panel is open:
-// nothing was written.
+// staleSave notes that the preview or the save of req was of an old revision, and asks for a new preview while the panel is open,
+// which says so. With the panel closed, it returns what the alert is to say of a save, '' for a preview: nothing was written.
 function staleSave(req) {
   if (!saveUI.isOpen()) {
-    if (req.kind === 'save') {
-      showAlert('Not saved: the files changed since the preview, in another tab perhaps. Nothing was written.');
-    }
-    return;
+    return req.kind === 'save' ? 'Not saved: the files changed since the preview, in another tab perhaps. Nothing was written.' : '';
   }
   view.saveNote = req.kind === 'save'
     ? 'Not saved: the files changed since the preview, in another tab perhaps, and nothing was written. This preview is of them as they are now.'
     : 'The files changed while the preview was asked for, in another tab perhaps. This preview is of them as they are now.';
   view.saveStep = 'preview';
   api.ask();
+  return '';
 }
 
 // notSaved says why a preview or a save did not happen: in the panel while it is open, else in the alert.
@@ -1177,35 +1175,47 @@ function sentence(text) {
 }
 
 // notApplied draws st, the set as it is, after req, a change, a preview or a save, was refused as of an old revision (409), and says
-// so: a save's preview is asked for again, and a change's text typed and not taken, its form edits and its add are dropped, as they
-// were of the old revision; dropped says a replacement waiting was dropped too.
+// so. Text typed and not taken, waiting or held, and the form's edits not answered are dropped, as they were made over the old
+// revision, and the alert names their files: sent now, a file's text would replace the set's as it is. A save's preview is asked for
+// again, and its own word is said first; when nothing of the person's was lost, that is all it says. A change's add is no longer
+// sending, while an add typed in its form and not sent stays. dropped says a replacement waiting was dropped too.
 function notApplied(st, req, dropped) {
-  if (req.kind === 'preview' || req.kind === 'save') {
-    draw(st);
-    staleSave(req);
-    return;
-  }
+  const saving = req.kind === 'preview' || req.kind === 'save';
   const lost = req.typed !== undefined ? [req.typed.file] : [];
   for (const f of typedText.files()) {
     if (!lost.includes(f)) {
       lost.push(f);
     }
   }
+  if (saving && lost.length === 0 && !bindingForm.unsent()) {
+    draw(st);
+    const word = staleSave(req);
+    if (word !== '') {
+      showAlert(word);
+    }
+    return;
+  }
   window.clearTimeout(pause);
   typedText.forget();
   heldWhy.clear();
-  view.add.sending = false;
   bindingForm.forget();
+  if (!saving) {
+    view.add.sending = false;
+  }
   draw(st);
+  const saveWord = saving ? staleSave(req) : '';
   if (req.replace !== undefined && lost.length === 0) {
     stick(NOT_REPLACED);
     return;
   }
   const what = lost.length === 0 ? 'Your change was not applied' :
     'Your ' + (lost.length === 1 ? 'change to ' : 'changes to ') + save.names(lost) + (lost.length === 1 ? ' was' : ' were') + ' not applied';
-  const said = what + ': the files changed since the page last had them, in another tab perhaps. The page now shows them as they are.';
+  const said = [saveWord, what + ': the files changed since the page last had them, in another tab perhaps. The page now shows them as they are.']
+    .filter((t) => t !== '').join(' ');
   if (dropped) {
     stick(NOT_REPLACED + ' ' + said);
+  } else if (saving) {
+    stick(said); // the page asks for a check of the object open, or a preview, at once: what was lost stays said over it
   } else {
     showAlert(said);
   }
