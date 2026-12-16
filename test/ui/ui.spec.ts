@@ -355,18 +355,18 @@ test("a half-built set says No problem with its warnings, in the warning colour,
     await expect(gutterMark(page, n), at).toHaveAttribute('title', /^Warning: /);
   }
 
-  // The objects: each with warnings and no problem says so in the warning colour, and the one with none is fine.
+  // The objects: each with warnings and no problem has the warning's mark, which says how many, and the one with none has no mark.
   const objects = page.getByRole('navigation', { name: 'Objects' });
   const pillOf = (kind: string) => objects.locator('button.object').filter({ hasText: new RegExp('^' + kind + ' ') }).locator('.pill');
-  await expect(pillOf('Binding')).toHaveText('no problem, 2 warnings');
-  await expect(pillOf('Binding')).toHaveClass(/\bpill warn\b/);
-  await expect(pillOf('AgentBackend')).toHaveText('no problem, 1 warning');
-  await expect(pillOf('AgentBackend')).toHaveClass(/\bpill warn\b/);
+  await expect(pillOf('Binding')).toHaveAttribute('title', '2 warnings');
+  await expect(pillOf('Binding')).toHaveClass(/\bpill warn mark-only\b/);
+  await expect(pillOf('AgentBackend')).toHaveAttribute('title', '1 warning');
+  await expect(pillOf('AgentBackend')).toHaveClass(/\bpill warn mark-only\b/);
   await expect(pillOf('ChatConnection')).toHaveCount(0);
   expect((await stopsOf(page)).slice(1)).toEqual([
     expect.stringMatching(/^ChatConnection .*, no problem$/),
-    expect.stringMatching(/^Binding .* no problem, 2 warnings$/),
-    expect.stringMatching(/^AgentBackend .* no problem, 1 warning$/),
+    expect.stringMatching(/^Binding .*, 2 warnings$/),
+    expect.stringMatching(/^AgentBackend .*, 1 warning$/),
   ]);
 
   // The list leads to the backend's url, at its line.
@@ -1253,8 +1253,8 @@ test("a Slack set's route says the adapter handed the message on, and a bot no t
     'Example event ci/pipeline.failed',
     'ChatConnection slack handed the message on, no problem',
     // The recipe's placeholders: the sender's bot ID in the Binding, the URL in the backend.
-    'Binding ci-failures trigger 0 takes it no problem, 1 warning',
-    'AgentBackend ci-agents would get the first turn (it ended here, as expected) no problem, 1 warning',
+    'Binding ci-failures trigger 0 takes it, 1 warning',
+    'AgentBackend ci-agents would get the first turn (it ended here, as expected), 1 warning',
   ]);
   await tryOwn(page, 'slackJSON', '{"type":"message","subtype":"bot_message","bot_id":"B0OTHER","text":"hello","ts":"1700000000.000200"}');
   await expect(routeOf(page)).toHaveAccessibleName('The way of your event');

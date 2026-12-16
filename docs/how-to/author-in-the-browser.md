@@ -161,8 +161,9 @@ for text. The answer is the broker's own:
   least 720px wide when no other object is listed. A button names the object's kind and name.
   When another object has the same kind and name, it adds the namespace, or, when the namespace does not tell them
   apart, the file too, and the document in a file of several. An object with problems shows their number, and a
-  ChatConnection or an AgentBackend that no Binding names says "unused". Any other object with warnings says so in
-  amber, such as "no problem, 1 warning". The open object is marked, and a screen reader hears it as the current one. The editor's heading names the open object and its file, and its namespace and platform
+  ChatConnection or an AgentBackend that no Binding names says "unused". Any other object with warnings has an amber
+  warning mark, whose tooltip, and a screen reader, say how many. The open object is marked, and a screen reader hears
+  it as the current one. The editor's heading names the open object and its file, and its namespace and platform
   when it has them.
 - **Problems.** Every problem the broker's loader finds or, once the files load, every reason its reference check gives
   for refusing a Binding, listed at the top of the editor; with none, there is no list. Each is marked at its line: the

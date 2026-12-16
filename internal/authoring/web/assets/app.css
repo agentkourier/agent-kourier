@@ -74,9 +74,12 @@
   --bad-bg: light-dark(#fdecec, #3a1518);
   --bad: light-dark(#8f1c22, #ffa9ad);
   --bad-band: light-dark(#fdecec, #3a1518);
-  /* A warning: what the broker accepts and is not finished. Amber, apart from the problem's red and the green of no problem. */
-  --warn-bg: light-dark(#fdf1dc, #332409);
-  --warn: light-dark(#7a4200, #f5c069);
+  /* A warning: what the broker accepts and is not finished, apart from the problem's red and the green of no problem. The site's
+     palette has no warning colour of its own: these are tones of the brand's one warm accent, #F59E0B (hue 38, saturation 92%),
+     from docs/brand/logo-brief.md. Dark text is the accent itself; the light text and both grounds keep its hue and saturation
+     at a lightness of 24% (text) and 93% and 10% (grounds). */
+  --warn-bg: light-dark(#fef1dd, #312002);
+  --warn: light-dark(#764c05, #f59e0b);
   --signal: #e5484d;
   --dim-bg: light-dark(#eef1f8, #1b2335);
   /* The navy, a disc on it, and the mark's body: drawn under color-scheme: dark, so one colour each. */
@@ -482,6 +485,10 @@ a {
 .pill.warn {
   background: var(--warn-bg);
   color: var(--warn);
+}
+/* A state with no words beside an object's name: the icon alone. */
+.pill.mark-only {
+  padding: 2px 4px;
 }
 .pill.dim,
 .pill.plain {
@@ -1112,8 +1119,9 @@ a {
 }
 /* Two lines of words: 72px for the route, and 40px for the line that says why there is none. */
 @media (max-width: 1439.98px) {
+  /* The backend's column holds its kind, AgentBackend, beside its disc and a warning's mark. */
   .route-stops {
-    grid-template-columns: minmax(0, 11.5fr) minmax(0, 10fr) minmax(0, 12.5fr) 11rem;
+    grid-template-columns: minmax(0, 11.5fr) minmax(0, 10fr) minmax(0, 12.5fr) 12rem;
     min-height: 72px;
   }
   .route-stop .object {
