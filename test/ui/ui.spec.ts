@@ -889,6 +889,33 @@ test('the own-event form lists what the webhook connection reads, on its Binding
   await page.locator('[data-key="object:chatconnection.yaml#1"]').click();
   await expect(page.getByRole('heading', { level: 1, name: 'ChatConnection github' })).toBeVisible();
   expect(await readsOf(reads), 'the connection\'s own').toEqual(got);
+
+  // A half-written connection, with no verify and a field with no source, lists what it writes: no signature, and the field's none.
+  const yaml = yamlOf(page, 'chatconnection.yaml');
+  await yaml.fill((await yaml.inputValue()).replace(/^ {4}verify: .*\n/m, '').replace('{name: comment, from: [/comment/body]}', '{name: comment}'));
+  await expect.poll(() => readsOf(reads)).toContain('comment | text | none');
+  const half = await readsOf(reads);
+  expect(half.filter((r) => r.startsWith('Signature')), `the signature, in ${JSON.stringify(half)}`).toEqual([]);
+  expect(half, 'the rest as before').toContain('Delivery ID: header X-GitHub-Delivery');
+});
+
+test('the question before Start from this event replaces typed text closes, keeping it, when another tab replaces the set', async ({ page, ui }) => {
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  const other = await otherTab(page, 'github-reviews');
+  await goHome(other);
+  await openRecipe(other, 'webhook-linear'); // the other tab edited nothing: no question
+  await expect(other.getByRole('heading', { level: 1, name: 'Binding linear-plans' })).toBeVisible();
+  const form = await ownForm(page);
+  await form.getByLabel('The body').fill('{"typed": true}');
+  // An edit of the old set, sent after the pause while the question is open, is answered with the other tab's set.
+  await bindingForm(page, 'github-reviews').getByRole('textbox', { name: 'Channel', exact: true }).fill('acme/gadgets');
+  await form.getByRole('button', { name: 'Start from this event' }).click();
+  await expect(replaceOwn(page)).toBeVisible();
+  await expect(page.getByRole('alert')).toContainText('The set was replaced in another tab');
+  await expect(replaceOwn(page)).toHaveCount(0);
+  await expect(page.getByRole('heading', { level: 1, name: 'Binding linear-plans' })).toBeVisible();
+  await allowRefusal(ui.problems, 409, '/api/change');
 });
 
 test("the form's Channel says where the connection takes the channel from", async ({ page }) => {

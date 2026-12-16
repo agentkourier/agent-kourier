@@ -118,18 +118,27 @@ func TestReadsAsWritten(t *testing.T) {
 	}
 }
 
-// A connection with no thread, no delivery and no actor (actor.none) reads none of them; the lists are empty, not null.
+// A connection with no thread, no delivery and no actor (actor.none) reads none of them, and a half-written one, with no verify and a
+// field with no source, reads what it writes and no more: the lists are empty, not null, and nothing is filled in.
 func TestReadsOfASparseConnection(t *testing.T) {
-	const conn = "apiVersion: agentkourier.dev/v1alpha1\nkind: ChatConnection\nmetadata: {name: hook, namespace: ns}\n" +
-		"spec:\n  platform: webhook\n  credentialsSecretRef: {name: s}\n  webhook:\n" +
-		"    verify: {scheme: token, header: X-Token}\n    channel: {value: OPS}\n    actor: {none: true}\n"
-	st := stateOf(t, newSession(t, []config.File{{Name: "c.yaml", Data: []byte(conn)}}), "ChatConnection/ns/hook", "")
-	r := st.Open.Reads
-	if r == nil {
-		t.Fatal("no reads")
-	}
-	if got := asJSON(t, r); got != `{"fields":[],"delivery":"","signature":"X-Token","channel":{"from":[],"value":"OPS","shape":""},"actor":[],"thread":null}` {
-		t.Errorf("reads %s", got)
+	const head = "apiVersion: agentkourier.dev/v1alpha1\nkind: ChatConnection\nmetadata: {name: hook, namespace: ns}\n" +
+		"spec:\n  platform: webhook\n  credentialsSecretRef: {name: s}\n  webhook:\n"
+	for _, tc := range []struct{ name, webhook, want string }{
+		{"no thread, delivery or actor", "    verify: {scheme: token, header: X-Token}\n    channel: {value: OPS}\n    actor: {none: true}\n",
+			`{"fields":[],"delivery":"","signature":"X-Token","channel":{"from":[],"value":"OPS","shape":""},"actor":[],"thread":null}`},
+		{"no verify, a field with no source", "    channel: {from: [/repo]}\n    fields:\n      - {name: event}\n",
+			`{"fields":[{"name":"event","header":"","from":[],"kind":"text"}],"delivery":"","signature":"",` +
+				`"channel":{"from":["/repo"],"value":"","shape":""},"actor":[],"thread":null}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := stateOf(t, newSession(t, []config.File{{Name: "c.yaml", Data: []byte(head + tc.webhook)}}), "ChatConnection/ns/hook", "")
+			if st.Open.Reads == nil {
+				t.Fatal("no reads")
+			}
+			if got := asJSON(t, st.Open.Reads); got != tc.want {
+				t.Errorf("reads %s; want %s", got, tc.want)
+			}
+		})
 	}
 }
 

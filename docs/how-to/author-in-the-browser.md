@@ -298,11 +298,12 @@ A Binding has two views, **Form** and **YAML**, switched at the end of the edito
 - its triggers, added and removed, and for each its type, a `botMessage` trigger's `from.id`, its `match` and `exclude`
   rules, its `extract` entries, its `promptTemplate`, and its `limits`.
 
-The form has the connection, the backend and the channel first, then the triggers under **Triggers**, first match
-wins. Under **Channel**, the form says where the connection takes the channel from: a webhook connection's
-`channel.from` pointers or its fixed `channel.value`, or, on Slack and Teams, what a channel ID looks like there. Each trigger opens and closes, the first open at the start. Its `match` and `exclude` rules are two tables,
-"Match, every rule must hold" and "Exclude, any rule turns the event away", each with the columns Field, Pattern and In
-this event, and, while a field is left to add, a row under it that adds a rule.
+The form has the connection, the backend and the channel first, then the triggers under **Triggers**, first match wins.
+Under **Channel**, the form says where the connection takes the channel from: a webhook connection's `channel.from`
+pointers or its fixed `channel.value`, or, on Slack and Teams, what a channel ID looks like there. Each trigger opens
+and closes, the first open at the start. Its `match` and `exclude` rules are two tables, "Match, every rule must hold"
+and "Exclude, any rule turns the event away", each with the columns Field, Pattern and In this event, and, while a field
+is left to add, a row under it that adds a rule.
 
 A trigger's `thread` is shown, and is edited in the YAML view. What the form offers comes from the broker's own lists:
 the trigger types of the connection's platform, the fields a rule may read, and the names a template may read.

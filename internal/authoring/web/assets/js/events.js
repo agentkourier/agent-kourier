@@ -359,14 +359,14 @@ function readsList(r) {
     el('td', { className: 'field-name', attrs: { 'data-label': 'Field' } }, code(f.name)),
     el('td', { className: 'field-kind', attrs: { 'data-label': 'Kind' }, text: f.kind }),
     el('td', { className: 'field-from', attrs: { 'data-label': 'Read from' } },
-      f.header !== '' ? ['header ', code(f.header)] : pointers(f.from, ' then '))));
+      f.header !== '' ? ['header ', code(f.header)] : f.from.length > 0 ? pointers(f.from, ' then ') : 'none')));
   const more = [
     ['Channel', r.channel.value !== '' ? ['always ', code(r.channel.value)] : r.channel.from.length > 0 ? pointers(r.channel.from, ' then ') : 'none'],
     ['Actor', r.actor.length === 0 ? 'none' : pointers(r.actor, ' or ')],
     ['Thread', r.thread === null ? 'none: each event is a thread of its own'
       : ['field ', code(r.thread.field), r.thread.prefix === '' ? '' : [' after ', code(r.thread.prefix)]]],
     r.delivery === '' ? null : ['Delivery ID', ['header ', code(r.delivery)]],
-    ['Signature', ['header ', code(r.signature)], ', not checked here'],
+    r.signature === '' ? null : ['Signature', ['header ', code(r.signature)], ', not checked here'],
   ].filter((x) => x !== null);
   return [
     el('h3', { id: 'own-reads-title', className: 'own-reads-title', text: 'What the connection reads' }),
@@ -415,6 +415,20 @@ function replaceQuestion() {
       dialog.showModal();
       keep.focus();
     },
+    // dismiss closes the question as Keep what I typed does, when it is open.
+    dismiss() {
+      if (dialog.open) {
+        dialog.close('keep');
+      }
+    },
   };
   return replacing;
+}
+
+// dismissReplace closes the question asked before Start from this event replaces what the own-event form holds, as Keep what I typed
+// does, when it is open: for a set that another took the place of.
+export function dismissReplace() {
+  if (replacing !== null) {
+    replacing.dismiss();
+  }
 }

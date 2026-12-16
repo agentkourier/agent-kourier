@@ -778,6 +778,7 @@ function newSet(st) {
   agentCheck.reset();
   moves = motion.create();
   question.dismiss();
+  events.dismissReplace();
   if (saveUI.isOpen()) {
     saveUI.close();
   }
