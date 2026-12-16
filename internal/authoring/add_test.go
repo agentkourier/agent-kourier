@@ -203,14 +203,15 @@ func TestAddOffers(t *testing.T) {
 		t.Errorf("a Binding on an a2a backend takes %q", names)
 	}
 	if conn := inputOf(t, b, inputConnection); conn.Value != githubConnection || len(conn.Choices) != 1 ||
-		conn.Choices[0] != (AddChoice{Value: githubConnection, Label: "acme-webhooks/github (webhook)"}) {
+		conn.Choices[0] != (AddChoice{Value: githubConnection, Label: "acme-webhooks/github (webhook)", Name: "github"}) {
 		t.Errorf("the connection input is %+v", conn)
 	}
-	if be := inputOf(t, b, inputBackend); be.Value != "AgentBackend/acme-webhooks/github-agent" || len(be.Choices) != 1 {
+	if be := inputOf(t, b, inputBackend); be.Value != "AgentBackend/acme-webhooks/github-agent" || len(be.Choices) != 1 ||
+		be.Choices[0].Name != "" {
 		t.Errorf("the backend input is %+v", be)
 	}
-	if inputOf(t, b, inputName).Value != "binding" {
-		t.Errorf("a Binding is offered the name %q, want binding", inputOf(t, b, inputName).Value)
+	if inputOf(t, b, inputName).Value != "github" {
+		t.Errorf("a Binding is offered the name %q, want its connection's, github", inputOf(t, b, inputName).Value)
 	}
 
 	sre := stateOf(t, newSession(t, recipeFiles(t, "sre-triage")), "", "")
@@ -225,6 +226,100 @@ func TestAddOffers(t *testing.T) {
 	broken := append(recipeFiles(t, "webhook-github"), config.File{Name: "broken.yaml", Data: []byte("kind: [\n")})
 	if st := stateOf(t, newSession(t, broken), "", ""); !st.Blocked || len(addOffersOf(st, kindBinding)) != 1 {
 		t.Errorf("a set that does not load: blocked %v, Binding offers %+v", st.Blocked, addOffersOf(st, kindBinding))
+	}
+}
+
+// A Binding is offered its connection's name, made free as any added name is (freeName): with the defaults its file is
+// binding-<connection>.yaml, and the next on the connection is <connection>-2. Each connection the offer can name gives, as its
+// choice's Name, the name the Binding is offered with that connection chosen; the name input starts with the first's.
+func TestABindingIsNamedAfterItsConnection(t *testing.T) {
+	s := newSession(t, nil)
+	for _, v := range []struct{ kind, variant string }{
+		{kindChatConnection, "webhook-github"}, {kindChatConnection, variantSlack}, {kindAgentBackend, "a2a"},
+	} {
+		mustAdd(t, s, addOf(t, offer(t, stateOf(t, s, "", ""), v.kind, v.variant), nil), v.kind+" "+v.variant)
+	}
+	github, slack := "ChatConnection/default/github", "ChatConnection/default/slack"
+	for _, step := range []struct {
+		connection string // the connection chosen
+		names      []string
+		name, file string
+		opens      string
+	}{
+		{github, []string{"github", "slack"}, "github", "binding-github.yaml", "Binding/default/github"},
+		{github, []string{"github-2", "slack"}, "github-2", "binding-github-2.yaml", "Binding/default/github-2"},
+		{slack, []string{"github-3", "slack"}, "slack", "binding-slack.yaml", "Binding/default/slack"},
+	} {
+		o := offer(t, stateOf(t, s, "", ""), kindBinding, "a2a")
+		conn := inputOf(t, o, inputConnection)
+		var names []string
+		for _, c := range conn.Choices {
+			names = append(names, c.Name)
+		}
+		if conn.Choices[0].Value != github || !slices.Equal(names, step.names) {
+			t.Fatalf("the connections are offered as %+v, want github then slack, named %q", conn.Choices, step.names)
+		}
+		if got := inputOf(t, o, inputName).Value; got != step.names[0] {
+			t.Errorf("the name input starts with %q, want the first connection's, %q", got, step.names[0])
+		}
+		i := slices.IndexFunc(conn.Choices, func(c AddChoice) bool { return c.Value == step.connection })
+		a := addOf(t, o, map[string]string{inputConnection: step.connection, inputName: conn.Choices[i].Name})
+		st := mustAdd(t, s, a, "a Binding on "+step.connection)
+		if a.Name != step.name || fileName(a.Kind, a.Name) != step.file || st.Open.Object != step.opens {
+			t.Errorf("the Binding on %s is %s in %s, open %s; want %s in %s", step.connection, a.Name, fileName(a.Kind, a.Name),
+				st.Open.Object, step.name, step.file)
+		}
+	}
+}
+
+// A Binding's default name is free of every file and Binding of the set, as freeName makes any added name free: a file of the name,
+// in any case, or a Binding of it in any namespace, takes the connection's name, and the Binding is offered the next. A connection
+// whose name makes no Binding name the add takes (the API's check of it, or a file name past MaxFileNameBytes) gives the starter's
+// name, binding.
+func TestABindingsDefaultNameIsFree(t *testing.T) {
+	long := func(n int) string { // labels of 60 bytes, as the API's check takes them
+		b := bytes.Repeat([]byte("a"), n)
+		for i := 60; i < n-1; i += 61 {
+			b[i] = '.'
+		}
+		return string(b)
+	}
+	// renamed is the webhook-github recipe with its connection called name, in its file and in its Binding's connectionRef.
+	renamed := func(name string) []config.File {
+		var out []config.File
+		for _, f := range recipeFiles(t, "webhook-github") {
+			data := bytes.Replace(f.Data, []byte("{name: github, namespace: acme-webhooks}"), []byte("{name: "+name+", namespace: acme-webhooks}"), 1)
+			data = bytes.Replace(data, []byte("connectionRef: {name: github}"), []byte("connectionRef: {name: "+name+"}"), 1)
+			out = append(out, config.File{Name: f.Name, Data: data})
+		}
+		return out
+	}
+	other := "apiVersion: agentkourier.dev/v1alpha1\nkind: Binding\nmetadata: {name: github, namespace: elsewhere}\n"
+	for _, tc := range []struct {
+		name  string
+		files []config.File
+		want  string
+	}{
+		{"free", recipeFiles(t, "webhook-github"), "github"},
+		{"a file of the name, in another case", append(recipeFiles(t, "webhook-github"),
+			config.File{Name: "Binding-GitHub.yaml", Data: []byte("# taken\n")}), "github-2"},
+		{"a Binding of the name in another namespace", append(recipeFiles(t, "webhook-github"),
+			config.File{Name: "other.yaml", Data: []byte(other)}), "github-2"},
+		{"the longest name whose file fits", renamed(long(242)), long(242)},
+		{"a name whose file is a byte too long", renamed(long(243)), "binding"},
+		{"a name the API refuses", renamed("Not_A_Name"), "binding"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := stateOf(t, newSession(t, tc.files), "", "")
+			bindings := addOffersOf(st, kindBinding)
+			if len(bindings) != 1 {
+				t.Fatalf("Binding offers %+v, want one", bindings)
+			}
+			conn := inputOf(t, bindings[0], inputConnection)
+			if got := inputOf(t, bindings[0], inputName).Value; got != tc.want || len(conn.Choices) != 1 || conn.Choices[0].Name != tc.want {
+				t.Errorf("a Binding is offered the name %q, its connection's choice %+v; want %q", got, conn.Choices, tc.want)
+			}
+		})
 	}
 }
 

@@ -185,6 +185,9 @@ type AddChoice struct {
 	Value string `json:"value"`
 	// Label is how the page names it.
 	Label string `json:"label"`
+	// Name is, on a Binding's connection, the name the Binding is offered with this connection chosen (bindingName); the name input
+	// starts with the first choice's. Empty on any other choice.
+	Name string `json:"name"`
 }
 
 // start is an object that can be added in one variant: its kind, its text before it is named, and the name and namespace that text
@@ -345,6 +348,19 @@ func freeName(files []config.File, ts []target, kind, namespace, base string) st
 	return name
 }
 
+// bindingName is the name a Binding on the connection conn is offered: the connection's name, made free by freeName, so that its file
+// is binding-<connection>.yaml. When that name is not one the add takes (the API's check of it, or a file name past MaxFileNameBytes),
+// it is starter, the starter's name, made free the same way.
+func bindingName(files []config.File, ts []target, conn *target, starter string) string {
+	if conn != nil {
+		name := freeName(files, ts, kindBinding, "", conn.Name)
+		if len(fileName(kindBinding, name)) <= MaxFileNameBytes && checkIdentity(kindBinding, name, conn.Namespace) == nil {
+			return name
+		}
+	}
+	return freeName(files, ts, kindBinding, "", starter)
+}
+
 // freeChannel is the placeholder channel of platform that no Binding of ts on the connection of ID conn holds: the first, else the
 // first followed by 2, 3 and on (with the platform's separator), in the platform's shape.
 func freeChannel(ts []target, platform, conn string) string {
@@ -389,13 +405,16 @@ func (c *check) addOffers() ([]AddOffer, error) {
 	if err != nil {
 		return nil, err
 	}
+	for i := range conns {
+		conns[i].Name = bindingName(c.files, ts, find(ts, kindChatConnection, conns[i].Value), base.name)
+	}
 	for _, d := range dialects {
 		backends := choices(ts, kindAgentBackend, func(t target) bool { return t.dialect == string(d) })
 		if len(conns) == 0 || len(backends) == 0 {
 			continue
 		}
 		o := AddOffer{Kind: kindBinding, Variant: string(d), Label: "on an agent backend of dialect " + string(d), Inputs: []AddInput{
-			{Name: inputName, Label: "Name", Value: freeName(c.files, ts, kindBinding, "", base.name), Hint: nameHint},
+			{Name: inputName, Label: "Name", Value: conns[0].Name, Hint: nameHint},
 			{Name: inputConnection, Label: "Chat connection", Value: conns[0].Value, Hint: "The Binding takes its namespace.", Choices: conns},
 			{Name: inputBackend, Label: "Agent backend", Value: backends[0].Value, Choices: backends},
 			{Name: inputChannel, Label: "Channel", Hint: "On Slack and Microsoft Teams the channel's ID, not its name; on a webhook " +

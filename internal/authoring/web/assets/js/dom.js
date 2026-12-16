@@ -6,8 +6,8 @@
 // direction of each name and value.
 
 // The plain properties el sets: none of them takes markup, a style or code.
-const plainProps = new Set(['className', 'id', 'type', 'value', 'disabled', 'hidden', 'htmlFor', 'title', 'rows', 'spellcheck',
-  'selected', 'tabIndex', 'scope']);
+const plainProps = new Set(['className', 'id', 'type', 'value', 'disabled', 'hidden', 'htmlFor', 'title', 'placeholder', 'rows',
+  'spellcheck', 'selected', 'tabIndex', 'scope']);
 
 // The attributes el sets besides aria-* and data-*: none of them takes a URL, a style or code.
 const plainAttrs = new Set(['role', 'wrap', 'autocomplete', 'autocapitalize', 'autocorrect']);
@@ -58,7 +58,7 @@ export function el(tag, props, ...children) {
           if (!plainProps.has(k)) {
             throw new Error('el sets no property ' + k);
           }
-          node[k] = k === 'title' ? clean(v) : v;
+          node[k] = k === 'title' || k === 'placeholder' ? clean(v) : v;
       }
     }
   }

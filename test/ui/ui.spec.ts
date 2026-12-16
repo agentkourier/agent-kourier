@@ -353,7 +353,7 @@ test("a half-built set says No problem with its warnings, in the warning colour,
   await expect(page.locator('[data-key^="problem:"]')).toHaveCount(0);
 
   // In the form: under the channel, under the trigger's empty Match, and on the trigger's head.
-  const form = bindingForm(page, 'binding');
+  const form = bindingForm(page, 'github');
   await expect(form.locator('.warn-note').filter({ hasText: 'holds the placeholder REPLACE-ME' })).toHaveCount(1);
   await expect(form.getByRole('textbox', { name: 'Channel' })).toHaveAccessibleDescription(/Warning: holds the placeholder REPLACE-ME/);
   await expect(form.locator('.warn-note').filter({ hasText: 'takes every event on the Binding' })).toBeVisible();
@@ -365,7 +365,7 @@ test("a half-built set says No problem with its warnings, in the warning colour,
 
   // In the YAML view: the channel's line and the trigger's, in the warning colour.
   await bindingView(page, 'YAML');
-  const yaml = yamlOf(page, 'binding-binding.yaml');
+  const yaml = yamlOf(page, 'binding-github.yaml');
   const text = await yaml.inputValue();
   for (const at of ['    channel: REPLACE-ME', '- type: webhookEvent']) {
     const n = lineIn(text, at);
@@ -946,6 +946,138 @@ test("an add row's button is as tall as the fields beside it", async ({ page }) 
       expect(heights.button, `"${heights.label}" beside a field ${h}px tall`).toBe(h);
     }
   }
+});
+
+// triggerControls is the open Binding form's Triggers heading, the group that adds a trigger, its button, and the triggers.
+function triggerControls(page: Page, binding: string) {
+  const form = bindingForm(page, binding);
+  const add = form.getByRole('group', { name: 'Add a trigger' });
+  return {
+    heading: form.getByRole('heading', { level: 2, name: /^Triggers/ }),
+    add,
+    button: add.getByRole('button', { name: 'Add a trigger', exact: true }),
+    heads: form.locator('.trigger-head'),
+  };
+}
+
+// box is the bounding box of l, which must be drawn.
+async function box(l: Locator) {
+  const b = await l.boundingBox();
+  expect(b, 'a box drawn').not.toBeNull();
+  return b!;
+}
+
+test('Add a trigger stands beside the Triggers heading, in view at 1440x900 with both triggers open, and adds a trigger', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  const c = triggerControls(page, 'github-reviews');
+  await expect(c.heads).toHaveCount(2);
+  await expect(c.heads.nth(0)).toHaveAttribute('aria-expanded', 'true');
+  await c.heads.nth(1).click(); // the click scrolls to the second trigger's head
+  await expect(c.heads.nth(1)).toHaveAttribute('aria-expanded', 'true');
+  // At the top of the page and of the editor, which scrolls, it is whole in the window and in the editor.
+  await page.evaluate(() => {
+    window.scrollTo(0, 0);
+    document.querySelector('.editor')!.scrollTop = 0;
+  });
+  await expect(c.button).toBeInViewport({ ratio: 1 });
+  await expect(c.add.getByRole('combobox', { name: 'Type of a new trigger' })).toBeInViewport({ ratio: 1 });
+  // Beside the heading: on its line, above the first trigger.
+  const heading = await box(c.heading);
+  const button = await box(c.button);
+  expect(button.y < heading.y + heading.height && heading.y < button.y + button.height, 'the button on the heading\'s line').toBe(true);
+  expect(button.x, 'the button after the heading').toBeGreaterThan(heading.x);
+  expect(button.y + button.height, 'the button above the first trigger').toBeLessThanOrEqual((await box(c.heads.nth(0))).y);
+  await c.button.click();
+  await expect(c.heads).toHaveCount(3);
+  await expect(c.heads.nth(2)).toBeFocused();
+  await expect(c.heads.nth(2)).toHaveAttribute('aria-expanded', 'true');
+});
+
+test('on a phone, Add a trigger is under the Triggers heading, above the first trigger, whole in the form', async ({ page }) => {
+  await page.setViewportSize({ width: 420, height: 900 });
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  const c = triggerControls(page, 'github-reviews');
+  await c.heading.scrollIntoViewIfNeeded();
+  await expect(c.button).toBeInViewport({ ratio: 1 });
+  const heading = await box(c.heading);
+  const button = await box(c.button);
+  const form = await box(bindingForm(page, 'github-reviews'));
+  expect(button.y, 'the button at or under the heading').toBeGreaterThanOrEqual(heading.y);
+  expect(button.y + button.height, 'the button above the first trigger').toBeLessThanOrEqual((await box(c.heads.nth(0))).y);
+  expect(button.x + button.width, 'the button inside the form').toBeLessThanOrEqual(form.x + form.width);
+});
+
+test('the row that adds a rule reads as a row to fill: its pattern box says a pattern', async ({ page }) => {
+  await addThree(page);
+  const row = bindingForm(page, 'github').getByRole('group', { name: 'Add a rule to match' });
+  const pattern = row.getByRole('textbox', { name: 'Pattern', exact: true });
+  await expect(pattern).toHaveValue('');
+  await expect(pattern).toHaveAttribute('placeholder', 'a pattern');
+});
+
+// objectKeys is the data-key of each object's button in the objects band, in the order drawn.
+function objectKeys(page: Page) {
+  return page.getByRole('navigation', { name: 'Objects' }).locator('[data-key^="object:"]')
+    .evaluateAll((nodes) => nodes.map((n) => (n as HTMLElement).dataset.key));
+}
+
+test('with no route the band lists the objects in the route\'s order, each kind by name: with no Binding, and while the files do not load', async ({ page }) => {
+  await page.locator('[data-key="start-empty"]').click();
+  const form = page.getByRole('form', { name: 'Add an object' });
+  const add = async (offer: string) => {
+    if (!(await form.isVisible())) {
+      await page.locator('[data-key="add-toggle"]').click();
+    }
+    await form.locator('[data-key="add-offer"]').selectOption(offer);
+    await form.locator('[data-key="add-submit"]').click();
+    await expect(form).toBeHidden();
+  };
+  // The files are in the order of their names, the backend's first.
+  await add('AgentBackend/a2a');
+  await add('ChatConnection/webhook-github');
+  const nav = page.getByRole('navigation', { name: 'Objects' });
+  await expect(nav.getByText('No route: the set has no Binding yet.', { exact: true })).toBeVisible();
+  await expect.poll(() => objectKeys(page)).toEqual(['object:chatconnection-github.yaml#1', 'object:agentbackend-agent.yaml#1']);
+
+  // The Binding is on the first connection the add offers, the first of the set: bitbucket.
+  await add('ChatConnection/webhook-bitbucket');
+  await add('Binding/a2a');
+  await expect(page.getByRole('heading', { level: 1, name: /^Binding bitbucket/ })).toBeVisible();
+  await bindingView(page, 'YAML');
+  const yaml = yamlOf(page, 'binding-bitbucket.yaml');
+  await yaml.fill((await yaml.inputValue()) + 'spec: [\n');
+  await expect(nav.getByText('No route: the files do not load.', { exact: true })).toBeVisible();
+  await expect.poll(() => objectKeys(page)).toEqual(['object:chatconnection-bitbucket.yaml#1', 'object:chatconnection-github.yaml#1',
+    'object:binding-bitbucket.yaml#1', 'object:agentbackend-agent.yaml#1']);
+});
+
+test("a Binding added from the start screen takes its connection's name, and the name follows the connection chosen until one is typed", async ({ page }) => {
+  await addThree(page);
+  await expect(page.getByRole('heading', { level: 1, name: /^Binding github/ })).toBeVisible();
+  await expect(page.locator('.editor-head .file-name')).toHaveText('binding-github.yaml');
+
+  const form = page.getByRole('form', { name: 'Add an object' });
+  await page.locator('[data-key="add-toggle"]').click();
+  await form.locator('[data-key="add-offer"]').selectOption('ChatConnection/slack');
+  await form.locator('[data-key="add-submit"]').click();
+  await expect(form).toBeHidden();
+  // Add a Binding beside the connection no Binding uses chooses it, and its name.
+  await page.locator('[data-key="add-binding:chatconnection-slack.yaml#1"]').click();
+  const name = form.locator('[data-key="add-input:name"]');
+  const connection = form.locator('[data-key="add-input:connection"]');
+  await expect(connection).toHaveValue('ChatConnection/default/slack');
+  await expect(name).toHaveValue('slack');
+  await connection.selectOption('ChatConnection/default/github');
+  await expect(name).toHaveValue('github-2');
+  await name.fill('reviews');
+  await connection.selectOption('ChatConnection/default/slack');
+  await expect(name).toHaveValue('reviews');
+  await name.fill('');
+  await connection.selectOption('ChatConnection/default/github');
+  await expect(name, 'a name typed and emptied is still the person\'s').toHaveValue('');
 });
 
 // signal is the colour of the border of a rule that missed an event that did not come out as expected.

@@ -9,6 +9,12 @@ function offerKey(o) {
   return o.kind + '/' + o.variant;
 }
 
+// nameOf is the name that the choice of input whose value is value gives the added object, or '' when it gives none.
+function nameOf(input, value) {
+  const c = input.choices === null ? undefined : input.choices.find((x) => x.value === value);
+  return c === undefined ? '' : c.name;
+}
+
 // offerFor is the first offer of a Binding that can name the object of ID id as its connection or its backend, with the input that
 // names it, or null.
 function offerFor(offers, id) {
@@ -103,12 +109,18 @@ export function create(act) {
   },
   el('label', { htmlFor: 'add-offer', text: 'What to add' }), select, fields, error, actions);
 
-  // drawFields draws the inputs of the offer o, each with the value the person gave it, else the one it starts with.
+  // drawFields draws the inputs of the offer o, each with the value the person gave it, else the one it starts with. A choice may
+  // give the name the object is offered with it chosen (a Binding's connection gives the Binding its name): until the person types a
+  // name, the name input holds the one the chosen choice gives.
   const drawFields = (o, given) => {
+    const valueOf = (input) => (given[input.name] !== undefined ? given[input.name] : input.value);
+    let typed = given.name !== undefined;
+    let nameControl = null;
+    const chosenName = o.inputs.map((input) => nameOf(input, valueOf(input))).find((n) => n !== '');
     fill(fields, o.inputs.map((input) => {
       const id = 'add-input-' + input.name;
       const hintID = id + '-hint';
-      const value = given[input.name] !== undefined ? given[input.name] : input.value;
+      const value = input.name === 'name' && !typed && chosenName !== undefined ? chosenName : valueOf(input);
       const attrs = { 'data-key': 'add-input:' + input.name, 'data-input': input.name, 'aria-describedby': input.hint === '' ? false : hintID };
       let control;
       if (input.choices !== null) {
@@ -118,7 +130,18 @@ export function create(act) {
           id, type: 'text', value, spellcheck: false, attrs: { ...attrs, autocomplete: 'off', autocapitalize: 'none', autocorrect: 'off' },
         });
       }
-      const report = () => act.input(offerKey(o), input.name, control.value);
+      if (input.name === 'name') {
+        nameControl = control;
+      }
+      const report = () => {
+        act.input(offerKey(o), input.name, control.value);
+        const name = nameOf(input, control.value);
+        if (input.name === 'name') {
+          typed = true;
+        } else if (!typed && nameControl !== null && name !== '') {
+          nameControl.value = name;
+        }
+      };
       control.addEventListener(input.choices !== null ? 'change' : 'input', report);
       return el('div', { className: 'add-field' },
         el('label', { htmlFor: id, text: input.label }), control,
