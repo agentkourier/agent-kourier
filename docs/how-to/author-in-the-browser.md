@@ -339,8 +339,11 @@ Under **Channel**, the form says where the connection takes the channel from: a 
 pointers or its fixed `channel.value`, or, on Slack and Teams, what a channel ID looks like there. Each trigger opens
 and closes, the first open at the start. Its `match` and `exclude` rules are two tables, "Match, every rule must hold"
 and "Exclude, any rule turns the event away", each with the columns Field, Pattern and In this event, and, while a field
-is left to add, a row under it that adds a rule: it says "New rule", has a dashed border, shows no value of the event,
-and its empty pattern box says "a pattern". A Match with no rule says "No rule, so every event matches." Under the
+is left to add or the Binding's connection is a webhook connection in the files, a row under it that adds a rule: it says
+"New rule", has a dashed border, shows no value of the event, and its empty pattern box says "a pattern". On a webhook
+connection, the row's last line, after **Add the rule**, is **Add a field to the connection…**, and the Match table is there
+even when the trigger has no rule and the connection names no field: see
+[Add a field to a webhook connection](#add-a-field-to-a-webhook-connection). A Match with no rule says "No rule, so every event matches." Under the
 first table of a trigger, the form says that each pattern is a regular expression, which matches anywhere in the value:
 `^` anchors it to the start, and `$` to the end.
 
@@ -369,6 +372,50 @@ Some documents have no form that edits:
   inside a line, a byte order mark, or a line break other than a line feed (U+0085, U+2028 or U+2029) has a form that
   shows the values and takes no edit. The form says why.
 - A rule or an extract entry whose name holds a `.` or a `[` is shown, and is edited in the YAML view.
+
+## Add a field to a webhook connection
+
+A rule of a `webhookEvent` trigger reads one of its connection's fields. A field the connection does not read yet is
+added in the connection's own form, which a webhook ChatConnection has as a Binding does: two views, **Form** and
+**YAML**, switched at the end of the editor's heading, the form first. The page keeps the view you choose for every
+webhook connection for the rest of the run, apart from a Binding's. A ChatConnection on Slack or Microsoft Teams has no
+form.
+
+To add one from the rule that needs it, press **Add a field to the connection…**, the last line of the row that adds a rule
+to the trigger's Match or Exclude, after **Add the rule**. The row is there even when no field is left to add: its Field list then says "No field left
+to add", and **Add the rule** is disabled. The connection opens in its form, with the focus on the name of a new field.
+Once the field is added, **Back to Binding `<name>`**, above the fields, opens the Binding again at that row, with the
+new field chosen.
+
+The form shows the connection's platform and the Bindings that use it, then its fields under **Fields**, with how many
+it has of the 32 the API allows, in a table:
+
+- **Name**, the name the rules and the template read.
+- **Reads from**: **A header**, with the header's name, or **JSON Pointers into the body**, one a line, tried in order.
+  A field with more than one pointer has **Remove** beside each, and **Add a pointer** adds an empty one after the last,
+  up to 8, with the focus on it. Choosing the other source adds it, empty, and removes the one the field had. Until you
+  fill it, the broker reports the field as a problem.
+- **Kind**, `id` or `text`. A field that names no kind is `text`, which the list says as "text (the default)".
+- **In this event**, with an event chosen on the connection: the value the connection's decode read from it, "reads
+  nothing from this event" when the field read no value from it, or "the decode did not reach it" when the event did not
+  run or the decode ended before the fields. With no event chosen it says so.
+- **Remove**, which removes the field.
+
+Under the table, the row that says "New field" adds one after the last, from its name, where it reads from, its header
+or its first pointer, and its kind: with **Add the field**, in the style of the fields before it, such as a recipe's
+one-line `{name: …, from: […]}`. A kind that is the default is left out of the file. A field with no name is not
+added: the row says "Give the field a name." With 32 fields the row is not there, and the form says to remove one to add
+another.
+
+The connection's identity, verify, channel, actor, thread and delivery are edited in the YAML view, and the form says
+so. Its edits are made and checked as the Binding form's are: each changes only the lines it sets, and is refused when
+the edited file does not read as the old one with that one change. Of a ChatConnection, the server takes an edit only
+when its document says `platform: webhook`, and then only an edit inside one field of `spec.webhook.fields`, a field
+removed from the list or appended to it, or the list added to `spec.webhook` as its `fields` key. It refuses any other edit of a
+ChatConnection, renaming, removing or replacing the list included, and says that only a Binding and a webhook
+connection's fields have a form. What a field may be, its name, its pointers, its header and its kind, is the broker's own check of the
+files: a problem of a field is in the list of problems, and choosing it opens the form at that field's control. A
+problem elsewhere in the connection opens its YAML view at its line. A warning about a field shows under its row.
 
 ## Add a connection, a backend or a Binding
 

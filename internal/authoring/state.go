@@ -9,6 +9,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/agentkourier/agent-kourier/api/v1alpha1"
 	"github.com/agentkourier/agent-kourier/examples/recipes"
 	"github.com/agentkourier/agent-kourier/internal/broker/tryout"
 	"github.com/agentkourier/agent-kourier/internal/config"
@@ -143,6 +144,9 @@ type OpenState struct {
 	// Form is the form of a Binding, null for another kind and for a Binding whose document does not parse. Beside its rules it shows
 	// what the report of the chosen event says of them.
 	Form *Form `json:"form"`
+	// ConnectionForm is the form of a webhook ChatConnection's fields, null for another object, a connection on another platform, and
+	// one whose document does not parse. Beside each field it shows what the decode of the chosen event read for it.
+	ConnectionForm *ConnectionForm `json:"connectionForm"`
 	// Events are, for a Binding, the built-in samples of its connection's platform, those that carry an expect for it first, and then
 	// the person's own event; for a webhook ChatConnection, the webhook samples, those for a Binding that uses it first, and the
 	// person's own event, tried on a Binding of the connection. Empty for any other object.
@@ -328,8 +332,13 @@ func (c *check) state(ctx context.Context, open, event string) (*State, error) {
 	if st.Open, err = c.open(ctx, open, event); err != nil {
 		return nil, err
 	}
-	if o := c.object(open); st.Open != nil && o.Kind == kindBinding {
-		st.Open.Form = c.form(o, chosenReport(st.Open.Events, event))
+	if o := c.object(open); st.Open != nil {
+		switch {
+		case o.Kind == kindBinding:
+			st.Open.Form = c.form(o, chosenReport(st.Open.Events, event))
+		case o.Kind == kindChatConnection && o.Platform == v1alpha1.PlatformWebhook:
+			st.Open.ConnectionForm = c.connectionForm(o, chosenReport(st.Open.Events, event))
+		}
 	}
 	st.Counts.Problems, st.Counts.Warnings = len(st.Problems), len(st.Warnings)
 	if st.Open != nil {

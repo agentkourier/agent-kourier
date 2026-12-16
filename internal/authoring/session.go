@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 
+	"github.com/agentkourier/agent-kourier/api/v1alpha1"
 	"github.com/agentkourier/agent-kourier/examples/recipes"
 	"github.com/agentkourier/agent-kourier/internal/broker/tryout"
 	"github.com/agentkourier/agent-kourier/internal/config"
@@ -119,15 +121,16 @@ type Change struct {
 	UseRecipe string `json:"useRecipe,omitempty"`
 	// EmptySet makes the set empty: it has no file after it. As UseRecipe, only a set that may be replaced takes it.
 	EmptySet bool `json:"emptySet,omitempty"`
-	// Edit is an edit of a Binding's form. It is not read from JSON as it stands, since its value is a Go value (Edit.Value): the
+	// Edit is an edit of a Binding's form, or of the form of a webhook connection's fields. It is not read from JSON as it stands, since its value is a Go value (Edit.Value): the
 	// page's handler builds it.
 	Edit *EditChange `json:"-"`
 	// Add adds an object to the set, in a new file (Add).
 	Add *Add `json:"add,omitempty"`
 }
 
-// EditChange is the change that makes Edit in the document of the Binding whose ID is Object (Object.ID): the first object of the
-// set with that ID, the one whose form State gives. Edit.Document is that document's number, whatever the edit gives. An edit with an
+// EditChange is the change that makes Edit in the document of the object whose ID is Object (Object.ID): the first object of the
+// set with that ID, the one whose form State gives. The object is a Binding, or a webhook ChatConnection whose edit is in its
+// spec.webhook.fields (hasForm); any other is refused with ErrBadEdit. Edit.Document is that document's number, whatever the edit gives. An edit with an
 // empty path is refused with ErrBadEdit: that path is the document's root, which holds no value of the form, and the form gives it to
 // an entry whose key cannot be written in a path.
 type EditChange struct {
@@ -145,7 +148,7 @@ type ReplaceFile struct {
 // current one is ErrStale. A change the session does not take is an error that wraps ErrRefused: a change that is not exactly one
 // change, a file the set does not have, a recipe that is no recipe, a recipe or an empty start on a set that may not be replaced
 // (replaceable), and a set past the engine's bounds on config files (tryout.MaxConfigFiles, tryout.MaxConfigBytes). An edit that cannot be made in place is an error that wraps
-// ErrNotLocal, and one that does not fit the document, or names an object that is not a Binding of the set, wraps ErrBadEdit. On any
+// ErrNotLocal, and one that does not fit the document, or names an object or a path of the set that no form edits (hasForm), wraps ErrBadEdit. On any
 // error the set and its revision are as they were.
 func (s *Session) Apply(ctx context.Context, revision int64, c Change) (int64, error) {
 	if err := ctx.Err(); err != nil {
@@ -265,14 +268,15 @@ func edited(files []config.File, e EditChange) ([]config.File, error) {
 	switch {
 	case i < 0:
 		return nil, fmt.Errorf("%w: the set has no object %s", ErrBadEdit, e.Object)
-	case objects[i].Kind != kindBinding:
-		return nil, fmt.Errorf("%w: %s is not a Binding, and only a Binding has a form", ErrBadEdit, e.Object)
-	}
-	if e.Edit.Path == "" {
+	case e.Edit.Path == "":
 		return nil, fmt.Errorf("%w: the form names no value at the document's root", ErrBadEdit)
 	}
 	o := objects[i]
 	f := slices.IndexFunc(files, func(f config.File) bool { return f.Name == o.File })
+	if !hasForm(o, files[f].Data, e.Edit) {
+		return nil, fmt.Errorf("%w: %s at %s is in no form: only a Binding and a webhook connection's fields have a form", ErrBadEdit,
+			e.Object, e.Edit.Path)
+	}
 	edit := e.Edit
 	edit.Document = o.Document
 	data, err := edit.Apply(files[f].Data)
@@ -282,6 +286,32 @@ func edited(files []config.File, e EditChange) ([]config.File, error) {
 	out := slices.Clone(files)
 	out[f] = config.File{Name: o.File, Data: data}
 	return out, nil
+}
+
+// hasForm says whether the edit e, of the object o in the file whose text is data, is one that a form makes: any edit of a Binding;
+// and, of a ChatConnection whose document writes spec.platform: webhook, an edit inside an item of spec.webhook.fields, a field
+// removed from that list (an edit at an item's own path), a field appended to it, or the list added to spec.webhook as its fields
+// key. Nothing renames, removes or replaces the list itself.
+func hasForm(o Object, data []byte, e Edit) bool {
+	switch o.Kind {
+	case kindBinding:
+		return true
+	case kindChatConnection:
+	default:
+		return false
+	}
+	docs := parseFile(data)
+	if o.Document < 1 || o.Document > len(docs) || text(value(docs[o.Document-1].readable, "spec"), "platform") != string(v1alpha1.PlatformWebhook) {
+		return false
+	}
+	switch {
+	case strings.HasPrefix(e.Path, fieldsPath+"["):
+		return true
+	case e.Path == fieldsPath:
+		return e.Op == AppendItem
+	default:
+		return e.Op == AddEntry && e.Path == webhookPath && e.Key == fieldsKey
+	}
 }
 
 // withinBounds is an error that wraps ErrRefused when files are past the engine's bounds on the config files of a request, which are

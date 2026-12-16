@@ -34,7 +34,7 @@ func (r *Report) expectFields() map[string]string {
 	case r.Decode != nil:
 		fields := map[string]string{}
 		for _, f := range r.Decode.Fields {
-			if f.present() {
+			if f.Present() {
 				fields[f.Name] = f.Value
 			}
 		}
@@ -45,8 +45,8 @@ func (r *Report) expectFields() map[string]string {
 	return nil
 }
 
-// present says whether the field has a value: one of its pointers resolved or its header is there, and it is not Invalid.
-func (f FieldReport) present() bool { return f.From != "" && !f.AbsentHeader && !f.Invalid }
+// Present says whether the field has a value: one of its pointers resolved or its header is there, and it is not Invalid.
+func (f FieldReport) Present() bool { return f.From != "" && !f.AbsentHeader && !f.Invalid }
 
 // Mismatches says how the report's input did not come to its expect, with each value of a field as show writes it: a text report cuts and
 // cleans them. Expect.Mismatches are these with each value quoted whole. The outcome is compared first and, when it is the one expected,

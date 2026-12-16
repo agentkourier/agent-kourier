@@ -1,5 +1,6 @@
 // The Binding form: what the server's form of a Binding (State.open.form) shows and offers, drawn in the editor where the summary
-// is, with a switch between it and the YAML view. Every value, path, line, choice and mark is the server's: the page decides no rule,
+// is, with a switch between it and the YAML view. The form of a webhook connection's fields (State.open.connectionForm, connform.js)
+// is drawn here too, with the same switch, builders and queue: what is said below of the Binding form is said of it. Every value, path, line, choice and mark is the server's: the page decides no rule,
 // field, type or template, and offers only what the form's choices hold. An edit is one edit change, {edit: {object, op, path, key,
 // value, quoted}}, that main.js sends through the page's one request path (build), so that it carries the newest revision, a 409
 // draws the current State, and only the newest answer is drawn.
@@ -17,6 +18,7 @@
 //
 // A refused edit keeps what the person typed in its control, with why under it, until they change it or the file's paths move.
 
+import * as connform from './connform.js';
 import { clean, code, el, fill, plural, setAttr, setText } from './dom.js';
 import { icon } from './icons.js';
 import { marked } from './motion.js';
@@ -51,12 +53,13 @@ function lastStep(path) {
   return dot < 0 ? { parent: '', key: path } : { parent: path.slice(0, dot), key: path.slice(dot + 1) };
 }
 
-// knownPaths is every path the document of form has: each value the form says is set, and every path that holds one.
-function knownPaths(form) {
-  const out = new Set();
+// pathSet is a set of the paths of a document, paths, that add(path) adds path to, with every path that holds it, and section(s) adds
+// the path of s, a section of a form, to when the document has it.
+function pathSet() {
+  const paths = new Set();
   const add = (path) => {
     for (let at = path; at !== ''; at = lastStep(at).parent) {
-      out.add(at);
+      paths.add(at);
     }
   };
   const section = (s) => {
@@ -64,6 +67,12 @@ function knownPaths(form) {
       add(s.path);
     }
   };
+  return { paths, add, section };
+}
+
+// knownPaths is every path the document of form has: each value the form says is set, and every path that holds one.
+function knownPaths(form) {
+  const { paths: out, add, section } = pathSet();
   [form.backend.name, form.backend.namespace, form.connection.name, form.connection.namespace, form.channel, form.triggers].forEach(section);
   for (const t of form.triggers.items) {
     add(t.path);
@@ -165,8 +174,11 @@ function cut(text) {
 //   showLine(line, focus)  move the YAML view to line when it is next drawn, giving it the focus with focus
 //   local(file)      text typed in the YAML view of file that the server does not have: waiting or held; null when none
 //   edited()         an edit was made: the page counts it as not saved until it is answered
+//   open(id)         open the first object of the set whose ID is id
 export function create(act) {
-  let mode = 'form'; // the view the person chose for a Binding, for the run: 'form' or 'yaml'
+  const modes = new Map(); // kind -> the view the person chose for a Binding, or for a connection's fields, for the run: 'form' (the
+  // default) or 'yaml'
+  const modeOf = (kind) => modes.get(kind) || 'form';
   const queue = []; // edits not sent, oldest first
   let flight = null; // {edit, revision}: the edit sent last, until its answer is drawn or refused
   let settledFocus = ''; // the control to focus once an edit whose answer was not drawn is
@@ -179,7 +191,9 @@ export function create(act) {
   const known = new Map(); // object key -> the paths its form has, with those of edits sent and not yet drawn
   const knownFrom = new Map(); // object key -> the form its known paths were read from
   const expanded = new Map(); // object key -> the paths of its triggers that are open
-  let goal = null; // {path, line}: a problem chosen, to open at its field or line once its object's form is drawn
+  let goal = null; // {path, line, objectKey}: a problem chosen, to open at its field or line once its object's form is drawn; or
+  // {objectKey, addField: true}: a connection opened from a rule, to open at the row that adds a field
+  let back = null; // {connKey, id, name, draft}: the Binding whose rule opened the connection connKey, and the key of that rule's add row
   let target = null; // {trigger, step, st, now}: a miss chosen, to open once the form marks it
   let lastSt = null;
   let root = null;
@@ -240,6 +254,9 @@ export function create(act) {
       drafts.delete(e.draft);
     }
     settledFocus = e.focusAfter;
+    if (e.after !== undefined) {
+      e.after();
+    }
   }
 
   // pending says whether an edit made with the control k waits or is not answered: its button takes no second press until then.
@@ -306,7 +323,8 @@ export function create(act) {
   }
 
   // enqueue notes the edit e, made in the form ctx drew, and asks for it to be sent: now, or after the server's pause in typing.
-  // e is {make(known), control, shown, focusAfter, draft, group, line}; make returns the edit against the paths known when it is sent.
+  // e is {make(known), control, shown, focusAfter, draft, group, line, after}; make returns the edit against the paths known when it is
+  // sent, and after, when given, is called once the edit was made.
   // Edits of one group (a reference's name and namespace) stand or fall together.
   function enqueue(ctx, e, now) {
     if (e.shown === undefined && pending(e.control)) {
@@ -363,9 +381,9 @@ export function create(act) {
     }
   }
 
-  // openYaml shows the YAML view at line: read-only while the form's edits of its file are not answered (busy).
-  function openYaml(line, focus) {
-    mode = 'yaml';
+  // openYaml shows the YAML view of an object of kind at line: read-only while the form's edits of its file are not answered (busy).
+  function openYaml(kind, line, focus) {
+    modes.set(kind, 'yaml');
     if (line > 0) {
       act.showLine(line, focus);
     }
@@ -385,7 +403,7 @@ export function create(act) {
   function yamlButton(ctx, line, role) {
     return el('button', {
       type: 'button', className: 'link-button', attrs: { 'data-key': key(ctx, 'yaml-' + role, String(line)) },
-      on: { click: () => openYaml(line, true) },
+      on: { click: () => openYaml(ctx.kind, line, true) },
     }, icon('code-braces', 18), 'Open the YAML view at line ' + line);
   }
 
@@ -586,6 +604,12 @@ export function create(act) {
   // anywhere in the value unless ^ and $ anchor it to the ends.
   const patternHint = 'Each pattern is a regular expression, which matches anywhere in the value: ^ anchors it to the start, and $ to the end.';
 
+  // toConnection says whether a trigger whose offers are offers reads the fields of the Binding's connection that the server gives a
+  // form of (form.fieldsForm): its row that adds a rule then leads to that form.
+  function toConnection(ctx, offers) {
+    return ctx.form.fieldsForm !== '' && offers !== null;
+  }
+
   // rulesTable is a trigger's match or exclude rules: field, pattern, the chosen event's value; each can be removed, and one added.
   // With hint, it says under them what a pattern is. An empty match says that every event passes it.
   function rulesTable(ctx, t, which, rules, offers, caption, hint) {
@@ -634,27 +658,39 @@ export function create(act) {
           el('th', { scope: 'col' }, el('span', { className: 'sr-only', text: 'Remove' })))),
         el('tbody', {}, rows)));
     const addable = fields.filter((f) => !rules.rules.some((r) => r.field === f));
+    const connection = toConnection(ctx, offers);
     const title = rows.length === 0 ? el('h4', { className: 'form-caption', text: caption }) : null;
     return el('div', { className: 'form-group' }, title, table, warnNote(ctx, rules.path),
       hint ? el('p', { className: 'hint', text: patternHint }) : null,
-      addable.length > 0 ? addRule(ctx, t, which, rules, addable) : null);
+      addable.length > 0 || connection ? addRule(ctx, t, which, rules, addable, connection) : null);
   }
 
   // addRule is the row that adds a rule to a trigger's match or exclude: one of the fields offered that the rules do not have yet. It
-  // says New rule and is drawn unfilled, so that under a table of rules it does not read as one more rule.
-  function addRule(ctx, t, which, rules, fields) {
+  // says New rule and is drawn unfilled, so that under a table of rules it does not read as one more rule. With connection, a button on
+  // the row's last line, after Add the rule, Add a field to the connection…, opens the connection's form at the row that adds a field;
+  // the row is drawn then even with no field left to add. The button is not an entry of the Field list, so that moving through the
+  // list opens nothing.
+  function addRule(ctx, t, which, rules, fields, connection) {
     const dk = key(ctx, which + '-add', t.path);
-    const draft = drafts.get(dk) || { field: fields[0], pattern: '' };
+    const draft = drafts.get(dk) || { field: fields.length > 0 ? fields[0] : '', pattern: '' };
     if (!fields.includes(draft.field)) {
-      draft.field = fields[0];
+      draft.field = fields.length > 0 ? fields[0] : '';
     }
     drafts.set(dk, draft);
     const fieldId = nextId(ctx);
     const patternId = nextId(ctx);
+    const options = fields.map((f) => el('option', { value: f, text: f, selected: f === draft.field }));
+    if (fields.length === 0) {
+      options.push(el('option', { value: '', text: 'No field left to add', disabled: true, selected: true }));
+    }
     const select = el('select', {
       id: fieldId, className: 'form-input', disabled: ctx.lock !== null, attrs: { 'data-key': dk + ':field' },
       on: { change: () => { draft.field = select.value; } },
-    }, fields.map((f) => el('option', { value: f, text: f, selected: f === draft.field })));
+    }, options);
+    const toField = connection ? el('div', { className: 'to-connection' }, el('button', {
+      type: 'button', className: 'link-button', text: 'Add a field to the connection…',
+      attrs: { 'data-key': dk + ':connection' }, on: { click: () => openConnectionField(ctx, t, dk) },
+    })) : null;
     // The empty pattern box reads as a box to fill, not as a rule whose pattern is empty.
     const pattern = el('input', {
       id: patternId, type: 'text', className: 'form-input', value: draft.pattern, spellcheck: false, disabled: ctx.lock !== null,
@@ -662,7 +698,7 @@ export function create(act) {
       on: { input: () => { draft.pattern = pattern.value; } },
     });
     const add = () => {
-      if (pending(dk + ':add')) {
+      if (pending(dk + ':add') || draft.field === '') {
         return;
       }
       const field = draft.field;
@@ -677,9 +713,53 @@ export function create(act) {
       el('div', { className: 'form-field rule-field' }, el('label', { htmlFor: fieldId, className: 'form-label', text: 'Field' }), select),
       el('div', { className: 'form-field wide' }, el('label', { htmlFor: patternId, className: 'form-label', text: 'Pattern' }), pattern),
       el('button', {
-        type: 'button', className: 'button', text: 'Add the rule', disabled: ctx.lock !== null,
+        type: 'button', className: 'button', text: 'Add the rule', disabled: ctx.lock !== null || fields.length === 0,
         attrs: pressable(dk + ':add'), on: { click: add },
-      }));
+      }),
+      toField);
+  }
+
+  // openConnectionField opens the Binding's connection, whose fields the server gives a form (form.fieldsForm), at the row that adds
+  // a field, its Name in focus; dk is the add row of the trigger t that asked. Once a field is added there, that row offers it first,
+  // and the connection's form leads back to the Binding.
+  function openConnectionField(ctx, t, dk) {
+    const c = ctx.st.objects.find((x) => x.id === ctx.form.fieldsForm);
+    if (c === undefined) {
+      return;
+    }
+    const connKey = c.file + '#' + c.document;
+    goal = { objectKey: connKey, addField: true };
+    back = { connKey, id: ctx.o.id, key: ctx.objectKey, name: ctx.o.name, draft: dk, trigger: t.path };
+    act.open(c.id);
+  }
+
+  // added notes that the field name was added on the connection ctx draws: the rule that opened it offers that field first.
+  function added(ctx, name) {
+    if (back === null || back.connKey !== ctx.objectKey) {
+      return;
+    }
+    const d = drafts.get(back.draft) || { pattern: '' };
+    d.field = name;
+    drafts.set(back.draft, d);
+  }
+
+  // backButton leads from the connection ctx draws back to the Binding whose rule opened it, at that rule's add row; null when no rule
+  // opened it.
+  function backButton(ctx) {
+    if (back === null || back.connKey !== ctx.objectKey) {
+      return null;
+    }
+    const b = back;
+    return el('button', {
+      type: 'button', className: 'link-button back-link', attrs: { 'data-key': key(ctx, 'back', b.key) },
+      on: {
+        click: () => {
+          back = null;
+          goal = { objectKey: b.key, keys: [b.draft + ':field'], trigger: b.trigger };
+          act.open(b.id);
+        },
+      },
+    }, icon('transit-connection-variant', 18), 'Back to Binding ' + (b.name || '(no name)'));
   }
 
   // extractTable is a botMessage trigger's extract entries: name, field, regular expression and the chosen event's value.
@@ -942,7 +1022,8 @@ export function create(act) {
       }
     }
     // What a pattern is is said once a trigger, under its first table of rules.
-    const showMatch = t.match.set || (offers !== null && offers.ruleFields.length > 0);
+    // A trigger whose connection's fields have a form always has the row that adds a rule to match, the way to add a field there.
+    const showMatch = t.match.set || (offers !== null && offers.ruleFields.length > 0) || toConnection(ctx, offers);
     if (showMatch) {
       parts.push(rulesTable(ctx, t, 'match', t.match, offers, 'Match, every rule must hold', true));
     }
@@ -1006,7 +1087,10 @@ export function create(act) {
   // lockOf says why the form ctx draws takes no edit now, as {text, line}; null when it takes them.
   function lockOf(ctx, o) {
     if (ctx.form.readOnly !== '') {
-      return { text: 'The form takes no edit of this Binding: ' + cut(ctx.form.readOnly) + ' Edit it in the YAML view.', line: o.line };
+      return {
+        text: 'The form takes no edit of this ' + (ctx.conn ? 'connection' : 'Binding') + ': ' + cut(ctx.form.readOnly) + ' Edit it in the YAML view.',
+        line: o.line,
+      };
     }
     if (act.local(ctx.file) !== null || ctx.st.revision < (typedLayout.get(ctx.file) || 0)) {
       return {
@@ -1018,9 +1102,8 @@ export function create(act) {
     return null;
   }
 
-  // formBody draws the form of ctx.
-  function formBody(ctx) {
-    const f = ctx.form;
+  // heads are the lines a form of ctx starts with: why it takes no edit now, and why an edit with no control of its own was not made.
+  function heads(ctx) {
     const parts = [];
     if (ctx.lock !== null) {
       parts.push(note(ctx, ctx.lock.text, ctx.lock.line, 'lock', true));
@@ -1028,6 +1111,13 @@ export function create(act) {
     if (notice !== null && notice.objectKey === ctx.objectKey) {
       parts.push(note(ctx, notice.text, notice.line, 'notice', true));
     }
+    return parts;
+  }
+
+  // formBody draws the form of ctx.
+  function formBody(ctx) {
+    const f = ctx.form;
+    const parts = heads(ctx);
     parts.push(el('div', { className: 'form-row refs' },
       refField(ctx, 'connection', 'Connection', f.connection, f.choices.connections),
       refField(ctx, 'backend', 'Agent backend', f.backend, f.choices.backends),
@@ -1136,20 +1226,31 @@ export function create(act) {
     if (goal !== null && goal.objectKey !== ctx.objectKey) {
       goal = null; // another object was opened since
     }
-    if (goal !== null) {
+    if (goal !== null && (goal.addField || goal.keys !== undefined)) {
       const g = goal;
       goal = null;
-      const c = ctx.form === null ? null : controlOf(ctx, g.path);
+      modes.set(ctx.kind, 'form');
+      if (ctx.form !== null && g.trigger !== undefined && !ctx.conn) {
+        setOpen(ctx.objectKey, ctx.form.triggers.items, g.trigger, true);
+      }
+      focus = g.addField ? [connform.addNameKey(kit, ctx)] : g.keys;
+    } else if (goal !== null) {
+      const g = goal;
+      goal = null;
+      const c = ctx.form === null ? null : ctx.conn ? connform.controlOf(kit, ctx, g.path) : controlOf(ctx, g.path);
       if (c !== null && ctx.lock === null) {
-        mode = 'form';
+        modes.set(ctx.kind, 'form');
         if (c.trigger !== '') {
           setOpen(ctx.objectKey, ctx.form.triggers.items, c.trigger, true);
         }
         focus = [c.key, c.trigger === '' ? '' : key(ctx, 'trigger', c.trigger)];
       } else {
-        mode = 'yaml';
+        modes.set(ctx.kind, 'yaml');
         act.showLine(g.line, true);
       }
+    }
+    if (ctx.conn) {
+      target = null; // a miss is a Binding's
     }
     if (target !== null) {
       const t = ctx.form === null ? undefined : ctx.form.triggers.items[target.trigger];
@@ -1170,16 +1271,16 @@ export function create(act) {
     return focus;
   }
 
-  // viewSwitch is the pair of buttons that shows the form or the YAML view of a Binding.
+  // viewSwitch is the pair of buttons that shows the form or the YAML view of a Binding, or of a webhook connection.
   function viewSwitch(ctx, formOK) {
-    const isForm = mode === 'form' && formOK;
-    return el('div', { className: 'view-switch', attrs: { role: 'group', 'aria-label': 'View of this Binding' } },
+    const isForm = modeOf(ctx.kind) === 'form' && formOK;
+    return el('div', { className: 'view-switch', attrs: { role: 'group', 'aria-label': 'View of this ' + ctx.kind } },
       el('button', {
         type: 'button', className: 'switch-button', disabled: !formOK,
         attrs: { 'aria-pressed': isForm ? 'true' : 'false', 'data-key': 'form-view:form' },
         on: {
           click: () => {
-            mode = 'form';
+            modes.set(ctx.kind, 'form');
             if (act.local(ctx.file) !== null) {
               act.ask(); // typed text goes now, not after the pause: the form waits for it
             }
@@ -1190,17 +1291,24 @@ export function create(act) {
       el('button', {
         type: 'button', className: 'switch-button',
         attrs: { 'aria-pressed': isForm ? 'false' : 'true', 'data-key': 'form-view:yaml' },
-        on: { click: () => openYaml(ctx.o.line, false) },
+        on: { click: () => openYaml(ctx.kind, ctx.o.line, false) },
       }, icon('code-braces', 18), 'YAML'));
   }
 
+  // kit is what connform.js draws the form of a connection's fields with: this form's builders, paths and queue.
+  const kit = {
+    key, nextId, scalarField, choiceField, enqueue, pressable, pending, note, heads, backButton, added, place, addTo, pathSet, drafts,
+  };
+
   return {
-    // draw draws, in place of the summary, the open Binding's form or summary, and its view switch on the editor's heading line, and
-    // returns whether the form is shown, in the YAML view's place: the page hides the YAML view then, and shows it otherwise. st is
-    // the State drawn; open is its open object when it is the one the page has open, else null; o is that object as st.objects has
-    // it; ui holds {fileOnly, chosen, summary, viewSwitch}: the event whose report the events pane shows and that st was asked for,
-    // whose values and marks the form shows ('' for none), the element of the summary and that of the switch. Another kind of
-    // object, or a file shown with none open, leaves the summary as it is, and shows no form and no switch.
+    // draw draws, in place of the summary, the open Binding's form or summary, or the open webhook connection's, and its view switch
+    // on the editor's heading line, and returns whether the form is shown, in the YAML view's place: the page hides the YAML view then,
+    // and shows it otherwise. st is the State drawn; open is its open object when it is the one the page has open, else null; o is
+    // that object as st.objects has it; ui holds {fileOnly, chosen, summary, viewSwitch}: the event whose report the events pane shows
+    // and that st was asked for, whose values and marks the form shows ('' for none), the element of the summary and that of the
+    // switch. Another kind of object, a connection the server gives no form, or a file shown with none open, leaves the summary as it
+    // is, and shows no form and no switch. Until the State of the connection opened comes, a connection whose platform is webhook is
+    // taken to have one.
     draw(st, open, o, ui) {
       const fresh = st !== lastSt;
       lastSt = st;
@@ -1219,18 +1327,20 @@ export function create(act) {
         }
       }
       prune();
-      if (ui.fileOnly || o === undefined || o.kind !== 'Binding') {
+      const conn = o !== undefined && o.kind === 'ChatConnection' && (open === null ? o.platform === 'webhook' : open.connectionForm !== null);
+      if (ui.fileOnly || o === undefined || (o.kind !== 'Binding' && !conn)) {
         fill(ui.viewSwitch);
         root = null;
         goal = null;
         target = null;
         return false;
       }
-      const form = open === null ? null : open.form;
+      const form = open === null ? null : conn ? open.connectionForm : open.form;
       const ctx = {
-        st, open, o, form, file: o.file, objectKey: o.file + '#' + o.document, namespace: o.namespace, chosen: ui.chosen, ids: 0,
-        known: form === null ? new Set() : knownPaths(form), lock: null,
+        st, open, o, form, kind: o.kind, conn, file: o.file, objectKey: o.file + '#' + o.document, namespace: o.namespace,
+        chosen: ui.chosen, ids: 0, lock: null,
       };
+      ctx.known = form === null ? new Set() : conn ? connform.knownPaths(kit, form) : knownPaths(form);
       if (form !== null) {
         if (knownFrom.get(ctx.objectKey) !== form) {
           known.set(ctx.objectKey, ctx.known);
@@ -1247,7 +1357,7 @@ export function create(act) {
         focus = focus.concat(settledFocus);
         settledFocus = '';
       }
-      const showForm = mode === 'form' && (open === null || form !== null);
+      const showForm = modeOf(ctx.kind) === 'form' && (open === null || form !== null);
       fill(ui.viewSwitch, viewSwitch(ctx, open === null || form !== null));
       const parts = [];
       if (open === null) {
@@ -1255,11 +1365,11 @@ export function create(act) {
       } else if (form === null) {
         parts.push(el('p', { className: 'muted', text: 'The form returns when the YAML parses.' }));
       } else if (showForm) {
-        parts.push(formBody(ctx));
+        parts.push(conn ? connform.body(kit, ctx) : formBody(ctx));
       } else {
         parts.push(objectSummary(open));
       }
-      root = el('section', { className: 'bform', attrs: { 'aria-label': 'Binding ' + (o.name || '') } }, parts);
+      root = el('section', { className: 'bform', attrs: { 'aria-label': o.kind + ' ' + (o.name || '') } }, parts);
       fill(ui.summary, root);
       if (focus.length > 0) {
         focusLater(focus);
@@ -1353,6 +1463,7 @@ export function create(act) {
       knownFrom.clear();
       expanded.clear();
       goal = null;
+      back = null;
       target = null;
       lastSt = null;
       root = null;
@@ -1366,9 +1477,11 @@ export function create(act) {
       return queue.length > 0;
     },
 
-    // drafted says whether text is typed in an add row and not added: a rule's pattern, or an extract entry's name or pattern.
+    // drafted says whether text is typed in an add row and not added: a rule's pattern, an extract entry's name or pattern, or a
+    // connection field's name or source.
     drafted() {
-      return [...drafts.values()].some((d) => (d.pattern || '') !== '' || (d.name || '') !== '' || (d.regex || '') !== '');
+      return [...drafts.values()].some((d) => (d.pattern || '') !== '' || (d.name || '') !== '' || (d.regex || '') !== '' ||
+        (d.value || '') !== '');
     },
 
     // unsent says whether an edit waits or is not answered: the page counts it as not saved.
@@ -1376,15 +1489,17 @@ export function create(act) {
       return queue.length > 0 || flight !== null;
     },
 
-    // goTo notes a problem chosen: once its object's form is drawn, the field of its path opens, else the YAML view at its line.
+    // goTo notes a problem chosen: once its object's form is drawn, the field of its path opens, else the YAML view at its line. A
+    // connection the server gives no form shows its YAML view.
     goTo(problem, o) {
-      goal = problem.path === '' || o.kind !== 'Binding' ? null : { path: problem.path, line: problem.line, objectKey: o.file + '#' + o.document };
+      const formed = o.kind === 'Binding' || o.kind === 'ChatConnection';
+      goal = problem.path === '' || !formed ? null : { path: problem.path, line: problem.line, objectKey: o.file + '#' + o.document };
     },
 
     // follow notes a miss chosen in a report: the form opens at its trigger, and at the rule, sender or entry the form marks there.
     // now says the report is of the event the State drawn was asked for, so its marks are the miss's.
     follow(miss, now) {
-      mode = 'form';
+      modes.set('Binding', 'form');
       target = { trigger: miss.trigger, step: miss.step, st: lastSt, now };
     },
   };

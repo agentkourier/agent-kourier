@@ -245,7 +245,7 @@ type changeBody struct {
 	Edit json.RawMessage `json:"edit,omitempty"`
 }
 
-// editRequest is an edit of a Binding's form as the page sends it: the object's ID, the operation (ops), the path, the key, and the
+// editRequest is an edit of a Binding's form, or of a webhook connection's fields' form, as the page sends it: the object's ID, the operation (ops), the path, the key, and the
 // value as JSON, whose strings are written quoted when Quoted is set (editValue).
 type editRequest struct {
 	Object string          `json:"object"`

@@ -153,6 +153,13 @@ const bindingForm = formView.create({
     changed();
     guardLeaving();
   },
+  // open opens the first object of the set whose ID is id: a rule's connection, to add a field there, and the Binding again.
+  open(id) {
+    const o = view.st.objects.find((x) => x.id === id);
+    if (o !== undefined) {
+      openObject(o, o.line, false);
+    }
+  },
 });
 
 // brandUI is the header's title, a button that shows the start screen while a set is shown; question is the question asked before a

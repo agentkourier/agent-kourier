@@ -764,6 +764,14 @@ func TestEditExact(t *testing.T) {
 		{"flow sequence of triggers", "triggers: [{type: mention}]\n", appendItem("triggers", Map{{"type", "botMessage"}}), "triggers: [{type: mention}, {type: botMessage}]\n"},
 		{"flow rename", "m: {a: 1, b: 2}\n", rename("m.b", "c"), "m: {a: 1, c: 2}\n"},
 		{"set in a flow over lines", "m: {a: 1,\n  b: 2}\n", set(1, "m.b", 3), "m: {a: 1,\n  b: 3}\n"},
+
+		// A webhook connection's fields: flow mappings, one a line, each an item of a block sequence, holding a flow sequence.
+		{"field pointer set", "f:\n  - {n: a, p: [/x, /y], k: id}\n", set(1, "f[0].p[1]", "/z"), "f:\n  - {n: a, p: [/x, /z], k: id}\n"},
+		{"field pointer appended", "f:\n  - {n: a, p: [/x]}\n", appendItem("f[0].p", "/y"), "f:\n  - {n: a, p: [/x, /y]}\n"},
+		{"field pointer removed", "f:\n  - {n: a, p: [/x, /y], k: id}\n", removeItem("f[0].p[0]"), "f:\n  - {n: a, p: [/y], k: id}\n"},
+		{"field entry added", "f:\n  - {n: a, h: X}\n", add(1, "f[0]", "p", []any{Quoted("")}), "f:\n  - {n: a, h: X, p: ['']}\n"},
+		{"field entry removed", "f:\n  - {n: a, h: X, k: id}\n", remove("f[0].h"), "f:\n  - {n: a, k: id}\n"},
+		{"field removed", "f:\n  - {n: a}\n  - {n: b}\n  - {n: c}\n", removeItem("f[1]"), "f:\n  - {n: a}\n  - {n: c}\n"},
 		{"explicit key's value", "? a\n: 1\n", set(1, "a", 2), "? a\n: 2\n"},
 	}
 	for _, c := range cases {

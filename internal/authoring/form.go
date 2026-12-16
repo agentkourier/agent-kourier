@@ -29,6 +29,9 @@ type Form struct {
 	// Triggers is spec.chat.triggers, with each of its items in the file's order.
 	Triggers Triggers `json:"triggers"`
 	Choices  Choices  `json:"choices"`
+	// FieldsForm is the ID of the Binding's connection when the set has it and it is a webhook connection, whose fields have a form of
+	// their own (ConnectionForm): the page offers, beside a rule's fields, to add one there. Empty otherwise.
+	FieldsForm string `json:"fieldsForm"`
 	// ReadOnly says why the form takes no edit, and is empty when it takes them. It is set when the document holds what an Edit
 	// refuses for the whole document, by the same check (Edit.Apply): a merge key, whose entries the form does not show; a tagged,
 	// complex or null key, or two keys the loader reads as one; a carriage return inside a line, a byte order mark, or a line break
@@ -167,8 +170,12 @@ func (c *check) form(o *ObjectState, chosen *tryout.Report) *Form {
 		Channel:    r.scalar("spec.chat.channel"),
 		Triggers:   Triggers{Section: r.section("spec.chat.triggers"), Items: []Trigger{}},
 	}
-	conn := c.connectionOf(o, r.d)
+	connObject := c.connectionObject(o, r.d)
+	conn := c.specOf(connObject)
 	platform, known := platformOf(conn)
+	if connObject != nil && connObject.Platform == v1alpha1.PlatformWebhook {
+		f.FieldsForm = connObject.ID
+	}
 	f.Choices = c.choices(platform, known)
 	f.ChannelSource = channelSource(conn, platform, known)
 	f.ReadOnly = c.readOnly(o)
@@ -404,4 +411,113 @@ func (r formReader) member(m *yaml.Node, key string, line int) Scalar {
 		return Scalar{Section: Section{Line: line}}
 	}
 	return Scalar{Section: Section{Line: r.d.Line - 1 + at, Set: true}, Text: scalarText(deref(v))}
+}
+
+// ConnectionForm is the form of a webhook ChatConnection's fields, spec.webhook.fields: each field's name, where it is read from (a
+// header, or JSON Pointers into the body, tried in order) and its kind, read from the document's YAML as a Binding's form is, so that
+// it keeps the file's order and is there while another object of the set has a problem. Beside each field it shows what the engine's
+// decode of the chosen event read for it. Its other settings are edited as YAML. What it offers is the API's: the kinds, and the
+// bounds on the fields and their pointers; the broker's own check of the set says what is wrong with a value.
+type ConnectionForm struct {
+	// Fields is spec.webhook.fields: an Edit appends a field to it, or adds it to spec.webhook when it is not set.
+	Fields Section `json:"fields"`
+	// Items are its fields, in the file's order.
+	Items []FieldRow `json:"items"`
+	// Kinds are the kinds a field may have, and DefaultKind the one a field that names none has.
+	Kinds       []string    `json:"kinds"`
+	DefaultKind string      `json:"defaultKind"`
+	Limits      FieldLimits `json:"limits"`
+	// ReadOnly is as a Binding's form's (Form.ReadOnly), for the connection's document.
+	ReadOnly string `json:"readOnly"`
+}
+
+// FieldLimits are the API's bounds on a webhook connection's fields: how many fields it names, and how many pointers a field's from
+// lists. The broker refuses a connection past them.
+type FieldLimits struct {
+	Fields int `json:"fields"`
+	From   int `json:"from"`
+}
+
+// FieldRow is one item of spec.webhook.fields.
+type FieldRow struct {
+	// Path is the item's path, spec.webhook.fields[<index>], and Line its line.
+	Path string `json:"path"`
+	Line int    `json:"line"`
+	Name Scalar `json:"name"`
+	// Header is the request header the field reads, and From the pointers into the body it tries in order: the broker takes one of
+	// the two.
+	Header Scalar   `json:"header"`
+	From   Pointers `json:"from"`
+	// Kind is the field's kind as the file writes it: empty, and not Set, when it names none.
+	Kind Scalar `json:"kind"`
+	// Value is the value the engine's decode of the chosen event read for the field, as its report gives it (decode.fields): null when
+	// no event is chosen, the chosen one did not run, or its report has no decode of the fields. Reads says the field read a value
+	// from the event: one of its pointers resolved, or its header is there, and the value passed the id check of an id field.
+	Value *string `json:"value"`
+	Reads bool    `json:"reads"`
+}
+
+// Pointers is a field's from and its items.
+type Pointers struct {
+	Section
+	Items []Scalar `json:"items"`
+}
+
+// connectionForm returns the form of the fields of the webhook ChatConnection o, with what the report chosen, of the event chosen,
+// read for each; nil when o's document does not parse.
+func (c *check) connectionForm(o *ObjectState, chosen *tryout.Report) *ConnectionForm {
+	r := formReader{d: c.document(o)}
+	if r.d.root == nil {
+		return nil
+	}
+	f := &ConnectionForm{
+		Fields: r.section(fieldsPath), Items: []FieldRow{},
+		Kinds:       []string{string(v1alpha1.WebhookKindID), string(v1alpha1.WebhookKindText)},
+		DefaultKind: string(v1alpha1.WebhookKindText),
+		Limits:      FieldLimits{Fields: v1alpha1.MaxWebhookFields, From: v1alpha1.MaxWebhookFrom},
+		ReadOnly:    c.readOnly(o),
+	}
+	if seq := r.lookup(fieldsPath); seq != nil && seq.Kind == yaml.SequenceNode {
+		for i := range seq.Content {
+			f.Items = append(f.Items, r.field(fmt.Sprintf("%s[%d]", fieldsPath, i)))
+		}
+	}
+	if chosen == nil || chosen.Decode == nil || chosen.Decode.Fields == nil {
+		return f
+	}
+	for i := range f.Items {
+		row := &f.Items[i]
+		for _, d := range chosen.Decode.Fields {
+			if d.Name == row.Name.Text {
+				row.Value, row.Reads = &d.Value, d.Present()
+				break
+			}
+		}
+	}
+	return f
+}
+
+// webhookPath, fieldsKey and fieldsPath are the path of a webhook connection's spec.webhook, the key of its fields in it, and the path
+// of the fields, the one part of a ChatConnection that has a form.
+const (
+	webhookPath = "spec.webhook"
+	fieldsKey   = "fields"
+	fieldsPath  = webhookPath + "." + fieldsKey
+)
+
+// field returns the FieldRow at path, an item of spec.webhook.fields, with no value.
+func (r formReader) field(path string) FieldRow {
+	row := FieldRow{
+		Path: path, Line: r.d.line(path),
+		Name:   r.scalar(path + ".name"),
+		Header: r.scalar(path + ".header"),
+		From:   Pointers{Section: r.section(path + ".from"), Items: []Scalar{}},
+		Kind:   r.scalar(path + ".kind"),
+	}
+	if seq := r.lookup(row.From.Path); seq != nil && seq.Kind == yaml.SequenceNode {
+		for j := range seq.Content {
+			row.From.Items = append(row.From.Items, r.scalar(fmt.Sprintf("%s[%d]", row.From.Path, j)))
+		}
+	}
+	return row
 }

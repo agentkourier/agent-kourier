@@ -670,6 +670,7 @@ func TestEditChange(t *testing.T) {
 		{`{"object": "` + githubBindingID + `", "op": "set", "path": "spec.chat.nope", "value": "x"}`, "badEdit"},
 		{`{"object": "Binding/acme-webhooks/nope", "op": "set", "path": "spec.chat.channel", "value": "x"}`, "badEdit"},
 		{`{"object": "` + githubBindingID + `", "op": "addEntry", "path": "", "key": "k", "value": "x"}`, "badEdit"},
+		{`{"object": "ChatConnection/acme-webhooks/github", "op": "set", "path": "spec.webhook.identity", "value": "x"}`, "badEdit"},
 	} {
 		w := serve(h, request(http.MethodPost, "/api/change", editBody(1, tc.edit)))
 		var body map[string]string
@@ -698,6 +699,15 @@ func TestEditChange(t *testing.T) {
 	stale := stateOf(t, serve(h, request(http.MethodPost, "/api/change", editBody(1, set))), http.StatusConflict)
 	if stale.Revision != 2 {
 		t.Errorf("an edit against an old revision: revision %d; want the current State", stale.Revision)
+	}
+
+	// An edit of a webhook connection's fields, with the connection open, is answered with its form after the edit.
+	const conn = "ChatConnection/acme-webhooks/github"
+	rename := `{"revision": 2, "open": "` + conn + `", "event": "", "change": {"edit": {"object": "` + conn +
+		`", "op": "set", "path": "spec.webhook.fields[12].name", "value": "note"}}}`
+	st = stateOf(t, serve(h, request(http.MethodPost, "/api/change", strings.NewReader(rename))), http.StatusOK)
+	if f := st.Open.ConnectionForm; st.Revision != 3 || f == nil || f.Items[12].Name.Text != "note" {
+		t.Errorf("an edit of the connection's fields: revision %d, form %+v", st.Revision, f)
 	}
 }
 

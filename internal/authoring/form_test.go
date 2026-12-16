@@ -26,8 +26,9 @@ func formOf(t *testing.T, st *State) *Form {
 	return st.Open.Form
 }
 
-// placed calls fn with the path and line of each value of f that has a path: each object of its JSON with a "path" and a "line".
-func placed(t *testing.T, f *Form, fn func(path string, line int)) {
+// placed calls fn with the path and line of each value of f, a form, that has a path: each object of its JSON with a "path" and a
+// "line".
+func placed(t *testing.T, f any, fn func(path string, line int)) {
 	t.Helper()
 	var v any
 	if err := json.Unmarshal([]byte(asJSON(t, f)), &v); err != nil {
