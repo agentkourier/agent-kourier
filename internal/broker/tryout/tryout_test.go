@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -363,4 +365,27 @@ func TestRunConcurrently(t *testing.T) {
 		}
 	}
 	wg.Wait()
+}
+
+// A report's notes and an input's problems are shown on the page as well as by try, so they name no command: a signature header that
+// an input carries is ignored, and the note says why in words true for both.
+func TestNotesNameNoCommand(t *testing.T) {
+	github := configFiles(t, githubRecipe)
+	signed := append(slices.Clone(eventHeader), samples.Header{Name: "X-Hub-Signature-256", Value: "sha256=0000"})
+	r, err := tryout.Run(t.Context(), tryout.RunRequest{Config: github, Binding: "acme-webhooks/github-reviews", Input: body(t, "pr.json", signed...)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"signature not checked: the event did not arrive as a webhook request",
+		"header X-Hub-Signature-256 ignored: it carries the signature, which is not checked when the event did not arrive as a webhook request",
+	}
+	if !reflect.DeepEqual(r.Notes, want) {
+		t.Errorf("the notes: %q; want %q", r.Notes, want)
+	}
+	for _, n := range r.Notes {
+		if regexp.MustCompile(`\btry\b`).MatchString(n) {
+			t.Errorf("the note %q names the command", n)
+		}
+	}
 }

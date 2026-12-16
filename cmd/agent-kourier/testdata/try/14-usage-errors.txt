@@ -23,7 +23,7 @@ $ agent-kourier try --config my-bindings --body pr.json
 agent-kourier try: --binding: the config holds 2 Bindings; name one: acme-webhooks/github-reviews, acme-webhooks/jira-triage
 
 $ agent-kourier try --config examples/recipes/webhook-github/kourier/ --body pr.json --header 'Authorization: Bearer abc'
-agent-kourier try: --body pr.json: header Authorization: try does not take credential headers (Authorization, Proxy-Authorization, Cookie)
+agent-kourier try: --body pr.json: header Authorization: credential headers are refused (Authorization, Proxy-Authorization, Cookie)
 
 $ agent-kourier try --config examples/recipes/webhook-github/kourier/ --sample github/pull_request.opened --agent
 agent-kourier try: --secrets: the Binding reads Secret acme-webhooks/github-review-agent-bearer, and no secrets were given; give --secrets <dir>, with the value in <dir>/acme-webhooks/github-review-agent-bearer/token, a regular file that gives the group and others no permission (chmod 600)

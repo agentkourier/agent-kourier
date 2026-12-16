@@ -815,8 +815,8 @@ func kjsonStrict(data []byte, v any) error {
 	return d.Decode(v)
 }
 
-// A preview answers the files that differ with their diffs and the warnings; a save answers the files written, 412 with the files that
-// changed on disk, 422 with the reason of a refusal, and either 409 with the current State for an old revision.
+// A preview answers the directory, the files that differ with their diffs and the warnings; a save answers the files written, 412
+// with the files that changed on disk, 422 with the reason of a refusal, and either 409 with the current State for an old revision.
 func TestSave(t *testing.T) {
 	dir, s := githubDirSession(t)
 	h := newHandler(t, s)
@@ -828,11 +828,12 @@ func TestSave(t *testing.T) {
 	revision := fmt.Sprintf(`{"revision": %d}`, after.Revision)
 
 	var preview struct {
-		Files    []map[string]any `json:"files"`
-		Warnings []string         `json:"warnings"`
+		Directory string           `json:"directory"`
+		Files     []map[string]any `json:"files"`
+		Warnings  []string         `json:"warnings"`
 	}
 	jsonOf(t, post(h, "/api/save/preview", revision), http.StatusOK, &preview)
-	if len(preview.Files) != 1 || preview.Files[0]["name"] != "binding.yaml" || preview.Files[0]["new"] != false ||
+	if preview.Directory != dir || len(preview.Files) != 1 || preview.Files[0]["name"] != "binding.yaml" || preview.Files[0]["new"] != false ||
 		preview.Files[0]["more"] != float64(0) || !strings.Contains(preview.Files[0]["diff"].(string), "+          action: '^deleted$'") ||
 		preview.Files[0]["conflict"] != "" || preview.Files[0]["tooLarge"] != false ||
 		preview.Files[0]["oldLines"] != preview.Files[0]["newLines"] || len(preview.Warnings) != 1 {

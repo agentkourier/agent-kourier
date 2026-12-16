@@ -113,9 +113,11 @@ export function create(head, content, acts) {
     type: 'button', className: 'button', attrs: { 'data-key': 'save-cancel' }, on: { click: () => close() },
   }, 'Cancel');
   const title = el('h1', { id: 'save-title', tabIndex: -1, text: 'Save to the directory' });
+  // where names the directory, from the server's preview: empty until it comes.
+  const where = el('p', { className: 'save-where', hidden: true });
   const panel = el('section', {
     id: 'save-panel', className: 'save-panel', hidden: true, attrs: { role: 'region', 'aria-labelledby': 'save-title' },
-  }, title,
+  }, title, where,
   el('p', { className: 'muted' }, 'Each file that differs from the directory, as the server reads it now, with up to three lines around each change. Lines that start with + are added, and lines that start with - are removed. A ',
     el('span', { className: 'diff-cr', text: '\u240d' }), ' marks a carriage return. Nothing is written until you save.'),
   status, warnings, files, el('div', { className: 'save-actions' }, confirm, cancel));
@@ -157,12 +159,15 @@ export function create(head, content, acts) {
     acts.closed();
   }
 
+  // warningList is what to know before a save, and whether it stops the save: only a file that changed on disk or is a symbolic link
+  // does, and its warning says that a save writes nothing.
   function warningList(list) {
     if (list.length === 0) {
       return null;
     }
     return el('section', { className: 'save-warnings', attrs: { 'aria-labelledby': 'save-warnings-title' } },
       el('h2', { id: 'save-warnings-title', className: 'eyebrow bad-text', text: 'Before you save' }),
+      el('p', { className: 'muted', text: 'Only a warning that says a save writes nothing stops it.' }),
       el('ul', {}, list.map((w) => el('li', {}, icon('alert-circle-outline', 16), el('span', { text: w })))));
   }
 
@@ -179,6 +184,8 @@ export function create(head, content, acts) {
     open() {
       fill(files);
       fill(warnings);
+      fill(where);
+      where.hidden = true;
       confirm.hidden = true;
       setText(status, 'Reading the directory…');
       content.hidden = true;
@@ -194,6 +201,8 @@ export function create(head, content, acts) {
       const own = [...held].map(([f, h]) => heldText(f, h) + (h.status === 500
         ? ' This diff is of the files as the server has them, which may not be what the view shows.'
         : ' It is not in this diff, and a save does not write it.'));
+      fill(where, 'The files go to ', code(p.directory), '.');
+      where.hidden = false;
       fill(warnings, warningList(own.concat(p.warnings)));
       fill(files, p.files.map(fileDiff));
       confirm.hidden = p.files.length === 0;

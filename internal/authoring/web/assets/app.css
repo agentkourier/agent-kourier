@@ -567,13 +567,13 @@ a {
 }
 
 /*
- * The start screen. On the left, a navy panel: what a set is, drawn as well as said, and the two ways to start with no recipe: Start
- * empty, a button drawn in outline on it, and the command that opens files you already have. On the right, on the pane, every recipe
- * as a sheet: those with example events one to a row, the name and platform, then each event with what it is; the others as short
- * cards. Under 1100px the panel is a band over the recipes, what a set is beside the ways to start; under 760px it is one short
- * column, so that the recipes come soon. A set started with no file keeps the panel, which says what to add first and has Start from
- * a recipe, an outlined button too, with the add form, or the button that opens it, in the recipes' place; under 760px its panel has
- * no picture, so that the form comes soon.
+ * The start screen. On the left, a navy panel: what a set is, drawn as well as said, with a sentence on each kind under the drawing,
+ * and the two ways to start with no recipe: Start empty, a button drawn in outline on it, and the command that opens files you already
+ * have. On the right, on the pane, every recipe as a sheet: those with example events one to a row, the name and platform, then each
+ * event with what it is; the others as short cards. Under 1100px the panel is a band over the recipes, what a set is beside the ways
+ * to start; under 760px it is one short column, so that the recipes come soon. A set started with no file keeps the panel, which says
+ * what to add first and has Start from a recipe, an outlined button too, with the add form, or the button that opens it, in the
+ * recipes' place; under 760px its panel has no picture and no sentences on the kinds, so that the form comes soon.
  */
 .content:has(.start) {
   background: var(--pane);
@@ -754,6 +754,23 @@ a {
   border-width: 2px 2px 0 0;
   transform: rotate(45deg);
 }
+/* Under the picture, what each kind is: its name, and a sentence in the muted colour under it. */
+.kinds {
+  margin: 0;
+  display: grid;
+  gap: 2px;
+  font-size: 13px;
+}
+.kinds dt {
+  font-weight: 600;
+}
+.kinds dd {
+  margin: 0 0 8px;
+  color: var(--muted);
+}
+.kinds dd:last-child {
+  margin-bottom: 0;
+}
 .recipes {
   list-style: none;
   margin: 6px 0 0;
@@ -851,7 +868,8 @@ a {
   .start h1 {
     font-size: 26px;
   }
-  .start-none .picture {
+  .start-none .picture,
+  .start-none .kinds {
     display: none;
   }
   .start-body {
@@ -897,16 +915,16 @@ a {
   }
 }
 /*
- * The route, on the navy under the header: the event shown, then its ChatConnection, the Binding with the mark's wings, and its
- * AgentBackend, each the button that opens it, and the legs of the way between them. A leg is solid as far as the event went, with a
- * head at the stop it reaches, and dashed after; the words of the stop where it ended carry a tick or a warning. Each stop has a
- * column of its own, whatever its words, with room for the longest words a stop says: one line at 1440px, two under it. A leg is drawn
- * in the stop it leaves, after its words, so that a check moves a line and its words, never a disc. Under 1100px the words go under
- * the discs and the line runs from disc to disc; under 720px the route goes down the page. The objects not on the route follow on a
- * line of their own, one line each, with "Add an object" at the end, which shares the route's line from 720px when no other object
- * is listed. With no route, a line says why (or nothing, while the open Binding is asked for), and every object follows it on a line
- * of its own: the two are as tall as the route, so that a check that draws the route, or changes what it says, moves nothing under
- * it.
+ * The route, on the navy under the header, under its heading, Where the event goes: the event shown, then its ChatConnection, the
+ * Binding with the mark's wings, and its AgentBackend, each the button that opens it, and the legs of the way between them. A leg is
+ * solid as far as the event went, with a head at the stop it reaches, and dashed after; the words of the stop where it ended carry a
+ * tick or a warning. Each stop has a column of its own, whatever its words, with room for the longest words a stop says: one line at
+ * 1440px, two under it. A leg is drawn in the stop it leaves, after its words, so that a check moves a line and its words, never a
+ * disc. Under 1100px the words go under the discs and the line runs from disc to disc; under 720px the route goes down the page. The
+ * objects not on the route follow on a line of their own, one line each, with "Add an object" at the end, which shares the route's
+ * line from 720px when no other object is listed. With no route, a line says why (or nothing, while the open Binding is asked for),
+ * and every object follows it on a line of its own: the two are as tall as the route, so that a check that draws the route, or changes
+ * what it says, moves nothing under it.
  */
 .objects-wrap {
   color-scheme: dark;
@@ -923,6 +941,14 @@ a {
   align-content: flex-start;
   align-items: center;
   gap: 4px 16px;
+}
+/* The band's heading, a line of its own over the route, or over the line that says why there is none. */
+.route-title {
+  flex: 1 1 100%;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 16px;
+  color: var(--muted);
 }
 .route-stops,
 .object-list {
@@ -1135,11 +1161,11 @@ a {
 }
 /* Under 1100px the words go under the discs, as in the picture of the start screen, and the line runs from disc to disc, its place
    the same whatever the words are: 20px is half a disc, 19px a wing with its gap, 8px the space the line leaves. The object open has
-   its words in the box, so that the line stays clear. The band holds a stop with three lines of words, the most one says from 720px,
-   and is as tall with no route. */
+   its words in the box, so that the line stays clear. The band holds its heading and a stop with three lines of words, the most one
+   says from 720px, and is as tall with no route. */
 @media (max-width: 1099.98px) {
   .objects {
-    min-height: 146px;
+    min-height: 166px;
   }
   .route-stops {
     grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -1476,7 +1502,8 @@ a {
  * before it does, the page is the header and the loading line, with nothing under the header to hide. On a window less than 600px
  * tall the header, two or three rows at 900px wide, would keep a large part of the height for itself: there it scrolls away as the
  * page does, and the editor has the whole window.
- * The scroll padding keeps a control the keyboard reaches, and its focus ring (2px, 2px out), from coming to rest under the header.
+ * The scroll padding keeps a control the keyboard reaches, and its focus ring (2px, 2px out), from coming to rest under the header,
+ * or at the window's foot: until the page scrolls past the route, the editor's box runs past the window's foot by the route's height.
  */
 :root {
   --top: 0px;
@@ -1487,6 +1514,7 @@ a {
   }
   html {
     scroll-padding-top: calc(var(--top) + 8px);
+    scroll-padding-bottom: 8px;
   }
   .top {
     position: sticky;
@@ -1847,8 +1875,8 @@ button.problem {
   padding: 10px 12px;
   font-size: 13px;
 }
-/* No verdict: the problem itself is said at the editor; here, on a sheet, that no event runs and the way to it. */
-.no-verdict {
+/* No result: the problem itself is said at the editor; here, on a sheet, that no event runs and the way to it. */
+.no-result {
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -1858,7 +1886,7 @@ button.problem {
   padding: 12px 14px;
   font-size: 13px;
 }
-.no-verdict-head {
+.no-result-head {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -2943,7 +2971,7 @@ select.form-input,
   .agent-check,
   .add-form,
   .own-form,
-  .no-verdict,
+  .no-result,
   .save-file,
   .events-body > .link-button,
   .own > .link-button,

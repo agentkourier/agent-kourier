@@ -539,20 +539,20 @@ export function create(act) {
   }
 
   // unexpected says whether the event the form shows did not come out as its expectation says: its report has an expectation, and the
-  // expectation did not hold. Where that event was turned away the form says so in red only then; as expected, or with no
+  // expectation did not hold. Where a trigger missed that event the form says so in red only then; as expected, or with no
   // expectation, in no red.
   function unexpected(ctx) {
     const e = ctx.open === null ? undefined : ctx.open.events.find((x) => x.name === ctx.chosen);
     return e !== undefined && e.report !== null && e.report.expect !== null && !e.report.expect.held;
   }
 
-  // missMark is the mark of where the event the form shows was turned away: words with an icon, red when it was not as expected.
+  // missMark is the mark of where a trigger missed the event the form shows: words with an icon, red when it was not as expected.
   function missMark(ctx, tag, size, text) {
     return el(tag, { className: unexpected(ctx) ? 'miss-mark bad-text' : 'miss-mark' }, icon('alert-circle-outline', size), text);
   }
 
-  // turnedRow is the class of a row of a rule or an entry: turned where the report names it as where the event shown was turned
-  // away, and unexpected too when that event did not come out as expected.
+  // turnedRow is the class of a row of a rule or an entry: turned where the report names it as where the trigger missed the event
+  // shown, and unexpected too when that event did not come out as expected.
   function turnedRow(ctx, missed) {
     if (!missed || ctx.chosen === '') {
       return '';
@@ -560,13 +560,20 @@ export function create(act) {
     return unexpected(ctx) ? 'turned unexpected' : 'turned';
   }
 
-  // valueCell is what the chosen event has for a rule's or an entry's field, and whether the report names it as the miss.
-  function valueCell(ctx, value, missed) {
+  // missWords say what a rule or an entry of step did when the report names it as the miss: an exclude rule turned the event away;
+  // a match rule, or an extract entry's regular expression, did not match it.
+  function missWords(step) {
+    return step === 'exclude' ? 'Turned it away' : 'Did not match';
+  }
+
+  // valueCell is what the chosen event has for a rule's or an entry's field, and, when the report names it as the miss, what it did
+  // at step: match, exclude or extract.
+  function valueCell(ctx, value, missed, step) {
     if (ctx.chosen === '') {
       return el('span', { className: 'muted', text: 'no event chosen' });
     }
     const shown = value === null ? el('span', { className: 'muted', text: 'not in this event' }) : code(value === '' ? '""' : value);
-    return [shown, missed ? missMark(ctx, 'span', 14, 'Turned it away') : null];
+    return [shown, missed ? missMark(ctx, 'span', 14, missWords(step)) : null];
   }
 
   // offersOf is what the choices offer a trigger of type: {ruleFields, extractFields, templateNames}, or null for a type the
@@ -575,8 +582,13 @@ export function create(act) {
     return ctx.form.choices.types.find((x) => x.type === type) || null;
   }
 
+  // patternHint says what a rule's pattern is, as the trigger reads it: a regular expression of Go's syntax, which finds a match
+  // anywhere in the value unless ^ and $ anchor it to the ends.
+  const patternHint = 'Each pattern is a regular expression, which matches anywhere in the value: ^ anchors it to the start, and $ to the end.';
+
   // rulesTable is a trigger's match or exclude rules: field, pattern, the chosen event's value; each can be removed, and one added.
-  function rulesTable(ctx, t, which, rules, offers, caption) {
+  // With hint, it says under them what a pattern is. An empty match says that every event passes it.
+  function rulesTable(ctx, t, which, rules, offers, caption, hint) {
     const fields = offers === null ? [] : offers.ruleFields;
     const rows = rules.rules.map((r) => {
       const at = r.path === '' ? 'line' + r.line : r.path;
@@ -611,11 +623,11 @@ export function create(act) {
       return el('tr', { className: turnedRow(ctx, r.missed) },
         el('td', { className: 'rule-field', attrs: { 'data-label': 'Field' } }, fieldControl),
         el('td', { className: 'rule-pattern', attrs: { 'data-label': 'Pattern' } }, pattern),
-        el('td', { className: 'rule-value', attrs: { 'data-label': 'In this event' } }, valueCell(ctx, r.value, r.missed)),
+        el('td', { className: 'rule-value', attrs: { 'data-label': 'In this event' } }, valueCell(ctx, r.value, r.missed, which)),
         el('td', { className: 'rule-remove' }, remove));
     });
     const table = rows.length === 0
-      ? el('p', { className: 'muted', text: 'No rule.' })
+      ? el('p', { className: 'muted', text: which === 'match' ? 'No rule, so every event matches.' : 'No rule.' })
       : el('div', { className: 'table-wrap' }, el('table', { className: 'rules' },
         el('caption', { className: 'form-caption', text: caption }),
         el('thead', {}, el('tr', {}, ['Field', 'Pattern', 'In this event'].map((h) => el('th', { scope: 'col', text: h })),
@@ -624,6 +636,7 @@ export function create(act) {
     const addable = fields.filter((f) => !rules.rules.some((r) => r.field === f));
     const title = rows.length === 0 ? el('h4', { className: 'form-caption', text: caption }) : null;
     return el('div', { className: 'form-group' }, title, table, warnNote(ctx, rules.path),
+      hint ? el('p', { className: 'hint', text: patternHint }) : null,
       addable.length > 0 ? addRule(ctx, t, which, rules, addable) : null);
   }
 
@@ -717,7 +730,7 @@ export function create(act) {
         el('td', { className: 'rule-name', attrs: { 'data-label': 'Name' } }, name),
         el('td', { className: 'rule-field', attrs: { 'data-label': 'Field' } }, field),
         el('td', { className: 'rule-pattern', attrs: { 'data-label': 'Regular expression' } }, regex),
-        el('td', { className: 'rule-value', attrs: { 'data-label': 'In this event' } }, valueCell(ctx, e.value, e.missed)),
+        el('td', { className: 'rule-value', attrs: { 'data-label': 'In this event' } }, valueCell(ctx, e.value, e.missed, 'extract')),
         el('td', { className: 'rule-remove' }, remove));
     });
     const caption = 'Extract: values the template reads as .Fields.<name>';
@@ -832,7 +845,7 @@ export function create(act) {
     return parts.join(' · ');
   }
 
-  // missedIn says whether the form marks trigger t as where the event the pane shows was turned away.
+  // missedIn says whether the form marks trigger t as where it missed the event the pane shows.
   function missedIn(ctx, t) {
     const marked = t.from.missed || t.match.rules.some((r) => r.missed) || t.exclude.rules.some((r) => r.missed) ||
       t.extract.entries.some((e) => e.missed);
@@ -880,8 +893,9 @@ export function create(act) {
     el('span', { className: 'trigger-title', text: 'Trigger ' + i }),
     el('span', { className: 'trigger-summary', text: summaryOf(t) }),
     warnedPill(warningsAt(ctx, t.path, true).length),
-    missed ? el('span', { className: unexpected(ctx) ? 'pill bad' : 'pill plain' }, icon('alert-circle-outline', 14), 'turned the event away') : null);
-    // The head holds the pill when the event shown was turned away here: the pill comes in when it comes or changes.
+    missed ? el('span', { className: unexpected(ctx) ? 'pill bad' : 'pill plain' }, icon('alert-circle-outline', 14),
+      t.exclude.rules.some((r) => r.missed) ? 'turned the event away' : 'did not match the event') : null);
+    // The head holds the pill when the trigger missed the event shown: the pill comes in when it comes or changes.
     marked(head, 'holds', ctx.objectKey + '\n' + t.path, missed ? (unexpected(ctx) ? 'bad' : 'plain') : '');
     if (!open) {
       return el('li', { className: 'trigger' }, el('h3', { className: 'trigger-h' }, head));
@@ -921,14 +935,16 @@ export function create(act) {
     if (t.from.set || t.type.text === 'botMessage') {
       parts.push(scalarField(ctx, 'sender', 'Sender ID (from.id)', t.from.id, {}));
       if (t.from.missed && ctx.chosen !== '') {
-        parts.push(missMark(ctx, 'p', 16, 'The chosen event\'s sender is not this one: this turned the event away.'));
+        parts.push(missMark(ctx, 'p', 16, 'The chosen event\'s sender is not this one, so the trigger did not match it.'));
       }
     }
-    if (t.match.set || (offers !== null && offers.ruleFields.length > 0)) {
-      parts.push(rulesTable(ctx, t, 'match', t.match, offers, 'Match, every rule must hold'));
+    // What a pattern is is said once a trigger, under its first table of rules.
+    const showMatch = t.match.set || (offers !== null && offers.ruleFields.length > 0);
+    if (showMatch) {
+      parts.push(rulesTable(ctx, t, 'match', t.match, offers, 'Match, every rule must hold', true));
     }
     if (t.exclude.set || (offers !== null && offers.ruleFields.length > 0)) {
-      parts.push(rulesTable(ctx, t, 'exclude', t.exclude, offers, 'Exclude, any rule turns the event away'));
+      parts.push(rulesTable(ctx, t, 'exclude', t.exclude, offers, 'Exclude, any rule turns the event away', !showMatch));
     }
     if (t.extract.set || (offers !== null && offers.extractFields.length > 0)) {
       parts.push(extractTable(ctx, t, offers));

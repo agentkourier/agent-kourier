@@ -247,6 +247,65 @@ func TestPreview(t *testing.T) {
 	}
 }
 
+// The preview names the directory a save writes to, whole, so that the person knows where the files go: a directory given relative to
+// the command's working directory is named from the root.
+func TestPreviewNamesTheDirectory(t *testing.T) {
+	dir, s := githubDir(t)
+	p, err := s.Preview(t.Context(), revisionOf(t, s))
+	if err != nil || p.Directory != dir {
+		t.Errorf("the directory of the preview: %q, %v; want %q", p.Directory, err, dir)
+	}
+
+	parent := filepath.Dir(dir)
+	t.Chdir(parent)
+	rel, err := New(nil, Options{Dir: "kourier"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err = rel.Preview(t.Context(), revisionOf(t, rel))
+	// The temporary directory may sit under a link (/var on macOS): the working directory is named as the system gives it.
+	wd, wdErr := os.Getwd()
+	if err != nil || wdErr != nil || p.Directory != filepath.Join(wd, "kourier") {
+		t.Errorf("the directory of a preview of --config kourier: %q, %v, %v; want %q", p.Directory, err, wdErr, filepath.Join(wd, "kourier"))
+	}
+}
+
+// A warning of the preview says that a save writes nothing exactly when it stops the save: a file in conflict, for each reason, and a
+// link to replace do; an example event that misses, and a set that does not load, with its problems, do not, and say nothing of it.
+// The page tells the person so: only a warning that says a save writes nothing stops it.
+func TestOnlyAWarningThatStopsTheSaveSaysItWritesNothing(t *testing.T) {
+	const stops = "writes nothing"
+	for _, reason := range []string{ConflictChanged, ConflictRemoved, ConflictAppeared} {
+		if w := conflictWarning("binding.yaml", reason); !strings.Contains(w, stops) {
+			t.Errorf("the warning of a conflict %s: %q; want it to say a save %s", reason, w, stops)
+		}
+	}
+	if w := linkWarning("binding.yaml"); !strings.Contains(w, stops) {
+		t.Errorf("the warning of a link: %q; want it to say a save %s", w, stops)
+	}
+
+	_, s := githubDir(t)
+	files := recipeFiles(t, "webhook-github")
+	for _, tc := range []struct{ name, text string }{
+		{"examples that miss", replace(t, files, "binding.yaml", "'^created$'", "'^deleted$'")},
+		{"files that do not load", "kind: [\n"},
+	} {
+		change(t, s, "binding.yaml", tc.text)
+		s.mu.Lock()
+		set := s.files
+		s.mu.Unlock()
+		warnings, err := s.checkWarnings(t.Context(), set)
+		if err != nil || len(warnings) == 0 {
+			t.Fatalf("%s: the warnings %q, %v; want some", tc.name, warnings, err)
+		}
+		for _, w := range warnings {
+			if strings.Contains(w, stops) {
+				t.Errorf("%s: the warning %q says a save %s, which it does not stop", tc.name, w, stops)
+			}
+		}
+	}
+}
+
 // previewNames are the names of the files of p.
 func previewNames(p *Preview) []string {
 	var out []string

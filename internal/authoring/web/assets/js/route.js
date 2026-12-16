@@ -1,5 +1,6 @@
-// The route under the header: the stops a message of the open Binding passes, the event shown, its ChatConnection, the Binding and its
-// AgentBackend, with the way the event went drawn through them; and after it the objects that are not on it, with "Add an object".
+// The route under the header, headed "Where the event goes": the stops a message of the open Binding passes, the event shown, its
+// ChatConnection, the Binding and its AgentBackend, with the way the event went drawn through them; and after it the objects that are
+// not on it, with "Add an object".
 // Each object's stop is the button that opens it. The route and the way are the server's (a Binding's route in State.objects,
 // EventState.way): the page words their codes and draws them, and decides nothing. The line is solid as far as the event went and
 // dashed after; only the stop where it ended is marked, with a tick or a warning by the report's expectation, and with none it is
@@ -42,7 +43,9 @@ function dropSays(drop, reason) {
   return reason === '' ? drop : drop + ' (' + reason + ')';
 }
 
-// bindingSays is what the Binding did with an event, as way.binding gives it: the report's outcome, and the triggers of it.
+// bindingSays is what the Binding did with an event, as way.binding gives it: the report's outcome, and the triggers of it. A trigger
+// whose match rule failed did not match the event; only an exclude excluded it. Of several triggers that missed an excluded event, at
+// least one excluded it, and the route does not say which: the report does.
 export function bindingSays(b) {
   const t = b.triggers;
   const which = t.length === 1 ? 'trigger ' + t[0] : plural(t.length, 'trigger', 'triggers');
@@ -52,9 +55,9 @@ export function bindingSays(b) {
     case 'thread_reply':
       return 'a bot\'s reply in a thread';
     case 'unmatched':
-      return t.length === 0 ? 'no trigger took it' : which + ' turned it away';
+      return t.length === 0 ? 'no trigger took it' : which + ' did not match';
     case 'excluded':
-      return t.length === 1 ? which + ' excluded it' : 'excluded: ' + which + ' turned it away';
+      return t.length === 1 ? which + ' excluded it' : 'excluded: ' + which + ' did not take it';
     case 'matched':
       return which + ' takes it';
     case 'closed':
@@ -165,7 +168,7 @@ export function render(st, opts) {
     items.push(el('p', { className: 'route-none', text: opts.why }));
   }
   return el('nav', { className: 'objects', attrs: { 'aria-label': 'Objects' } },
-    el('h2', { className: 'sr-only', text: 'Objects' }),
+    el('h2', { className: 'route-title', text: 'Where the event goes' }),
     items,
     el('ul', { className: 'object-list' },
       rest.map((o) => el('li', { className: 'object-item' }, button(o, null, false), opts.beside(o))),

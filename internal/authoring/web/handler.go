@@ -12,7 +12,7 @@
 //	POST /api/event  {kind, body, headers}   the person's own event, for the run: {"name": "own"}
 //	POST /api/agent-check {backend}   the agent check of an AgentBackend: {revision, binding, report}; only when the session offers it
 //	POST /api/save/preview {revision}   what a save would write:
-//	                 {files: [{name, new, conflict, diff, more, tooLarge, oldLines, newLines}], warnings}
+//	                 {directory, files: [{name, new, conflict, diff, more, tooLarge, oldLines, newLines}], warnings}
 //	POST /api/save   {revision}   {written: [names]}; 412 with {conflicts: [{name, reason}]} when files changed on disk
 //
 // A preview or a save of an old revision is answered 409 with the current State, as a change is, and one the session refuses 422
