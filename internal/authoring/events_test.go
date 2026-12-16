@@ -568,3 +568,99 @@ func TestABindingListsItsConnectionsIntegrationFirst(t *testing.T) {
 		})
 	}
 }
+
+// A webhook connection added in this run from a recipe, and a Binding on it, list that recipe's samples first, marked ForConnection,
+// though Jira's and Linear's mark no header read; the same YAML written by hand lists them with the others. What was added is kept for
+// the run, and goes when another set takes the set's place.
+func TestAConnectionAddedFromARecipeListsItsSamplesFirst(t *testing.T) {
+	all, err := tryout.Samples()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const (
+		binding    = "Binding/acme/reviews"
+		connection = "ChatConnection/acme/conn"
+	)
+	// check says what open lists in s: first, the samples of integration (none for ""), then the other webhook samples.
+	check := func(t *testing.T, s *Session, integration string) {
+		t.Helper()
+		var wantFirst, wantOthers []string
+		for _, smp := range all {
+			switch {
+			case smp.Platform != "webhook":
+			case smp.Integration == integration:
+				wantFirst = append(wantFirst, smp.Name)
+			default:
+				wantOthers = append(wantOthers, smp.Name)
+			}
+		}
+		for _, open := range []string{binding, connection} {
+			st := stateOf(t, s, open, "")
+			if len(st.Problems) != 0 {
+				t.Fatalf("problems %+v", st.Problems)
+			}
+			first, others := listed(st.Open.Events)
+			if !slices.Equal(first, wantFirst) || !slices.Equal(others, wantOthers) {
+				t.Errorf("%s lists first %q, then %q; want %q, then %q", open, first, others, wantFirst, wantOthers)
+			}
+			for _, e := range st.Open.Events {
+				smp := all[slices.IndexFunc(all, func(s tryout.BuiltinSample) bool { return s.Name == e.Name })]
+				if e.Expected || e.ForConnection != slices.Contains(wantFirst, e.Name) || e.Summary != smp.Event {
+					t.Errorf("%s: %s is expected %v, for the connection %v, says %q", open, e.Name, e.Expected, e.ForConnection, e.Summary)
+				}
+			}
+		}
+	}
+	// build adds to s the connection of variant, an a2a backend and a Binding on both, and returns the revision after.
+	build := func(t *testing.T, s *Session, rev int64, variant string) int64 {
+		t.Helper()
+		for _, a := range []Add{
+			{Kind: kindChatConnection, Variant: variant, Name: "conn", Namespace: "acme"},
+			{Kind: kindAgentBackend, Variant: "a2a", Name: "agent", Namespace: "acme"},
+			{Kind: kindBinding, Variant: "a2a", Name: "reviews", Connection: connection, Backend: "AgentBackend/acme/agent", Channel: "x"},
+		} {
+			var err error
+			if rev, err = s.Apply(t.Context(), rev, Change{Add: &a}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return rev
+	}
+	for _, tc := range []struct{ recipe, integration string }{
+		{"webhook-jira", "jira"},
+		{"webhook-linear", "linear"},
+		{"webhook-github", "github"},
+	} {
+		t.Run(tc.recipe, func(t *testing.T) {
+			s := newSession(t, nil)
+			rev := build(t, s, 1, tc.recipe)
+			check(t, s, tc.integration)
+
+			// The same files, read as written by hand: Jira's and Linear's samples are no longer of the connection.
+			var files []config.File
+			for _, f := range stateOf(t, s, "", "").Files {
+				files = append(files, config.File{Name: f.Name, Data: []byte(f.Text)})
+			}
+			byHand := tc.integration
+			if tc.integration != "github" { // GitHub's are of it by the header they mark
+				byHand = ""
+			}
+			check(t, newSession(t, files), byHand)
+
+			// Another set takes the set's place: the same file, from the empty webhook connection, given the recipe's text by hand.
+			rev, err := s.Apply(t.Context(), rev, Change{EmptySet: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(s.added) != 0 {
+				t.Errorf("after an empty start the session still has the adds of the set before: %v", s.added)
+			}
+			rev = build(t, s, rev, "webhook")
+			conn := files[slices.IndexFunc(files, func(f config.File) bool { return strings.HasPrefix(f.Name, "chatconnection-") })]
+			if _, err := s.Apply(t.Context(), rev, Change{ReplaceFile: &ReplaceFile{Name: conn.Name, Text: string(conn.Data)}}); err != nil {
+				t.Fatal(err)
+			}
+			check(t, s, byHand)
+		})
+	}
+}

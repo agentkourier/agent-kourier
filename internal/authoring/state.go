@@ -241,6 +241,8 @@ type check struct {
 	disk     map[string][sha256.Size]byte
 	start    int64
 	own      *Event
+	// added is Session.added as the check began.
+	added map[string]string
 
 	// docs are the documents of each file, by its name, each parsed once.
 	docs map[string][]parsedDocument

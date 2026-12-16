@@ -498,6 +498,25 @@ test("a Binding added to an empty set lists its connection's integration's examp
   ]);
 });
 
+test("a Binding on a Jira connection added from its recipe lists Jira's example events first, though they mark no header", async ({ page }) => {
+  await page.locator('[data-key="start-empty"]').click();
+  const form = page.getByRole('form', { name: 'Add an object' });
+  for (const offer of ['ChatConnection/webhook-jira', 'AgentBackend/a2a', 'Binding/a2a']) {
+    if (!(await form.isVisible())) {
+      await page.locator('[data-key="add-toggle"]').click();
+    }
+    await form.locator('[data-key="add-offer"]').selectOption(offer);
+    await form.locator('[data-key="add-submit"]').click();
+    await expect(form).toBeHidden();
+  }
+  await expect(page.getByRole('heading', { level: 1, name: /^Binding / })).toBeVisible();
+  await expect(page.locator('.events button.event').first()).toBeVisible();
+  expect(await eventLists(page)).toEqual({
+    first: ['jira/issue_created', 'jira/issue_updated.summary', 'jira/issue_updated.other'], others: [], othersOpen: 'false', shown: '', expectedWords: false,
+  });
+  await expect(page.locator('[data-key="toggle-others"]')).toHaveText('Other example events (10)');
+});
+
 test('an edit in the form makes two events miss, a miss leads to its rule, and undoing it clears it', async ({ page }) => {
   await openRecipe(page, 'webhook-github');
   await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();

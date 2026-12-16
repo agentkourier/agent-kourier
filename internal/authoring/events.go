@@ -38,12 +38,13 @@ func (c *check) open(ctx context.Context, id, event string) (*OpenState, error) 
 	var err error
 	switch o.Kind {
 	case kindBinding:
-		out.Reads = readsOf(c.connectionOf(o, c.document(o)))
-		err = c.openBinding(ctx, out, o, spec, event)
+		conn := c.connectionObject(o, c.document(o))
+		out.Reads = readsOf(c.specOf(conn))
+		err = c.openBinding(ctx, out, o, spec, c.addedFrom(conn), event)
 	case kindChatConnection:
 		out.Reads = readsOf(c.specOf(o))
 		out.Summary.UsedBy = c.usedBy(func(b tryout.BindingInfo) string { return b.Connection }, o)
-		err = c.openConnection(ctx, out, o, event)
+		err = c.openConnection(ctx, out, o, c.addedFrom(o), event)
 	case kindAgentBackend:
 		out.Summary.UsedBy = c.usedBy(func(b tryout.BindingInfo) string { return b.Backend }, o)
 		out.Summary.Dialect, out.Summary.URL = text(spec, "dialect"), text(spec, "url")
@@ -72,9 +73,9 @@ func (c *check) usedBy(ref func(tryout.BindingInfo) string, o *ObjectState) []st
 // openBinding fills in the summary, notes and events of the open Binding o, whose spec is spec. Its events are the built-in
 // samples for its connection's platform and the person's own event. A sample carries its expect only for the Binding it names: those
 // run on every check, are listed first, and say what the Binding does with the event (its summary). Next come the samples of the
-// connection's integration (ofConnection), then the others; all of these run when chosen, with no expect, and say only what the event
+// connection's integration (ofConnection, with from the recipe the connection was added from in this run), then the others; all of these run when chosen, with no expect, and say only what the event
 // is. While the set does not load nothing runs, and the platform is not known, so only the samples that name the Binding are listed.
-func (c *check) openBinding(ctx context.Context, out *OpenState, o *ObjectState, spec *yaml.Node, event string) error {
+func (c *check) openBinding(ctx context.Context, out *OpenState, o *ObjectState, spec *yaml.Node, from, event string) error {
 	name := v1alpha1.NamespacedName(o.Namespace, o.Name)
 	var info *tryout.BindingInfo
 	if c.inspection != nil {
@@ -98,7 +99,7 @@ func (c *check) openBinding(ctx context.Context, out *OpenState, o *ObjectState,
 		if ev.Expected {
 			ev.Summary = s.Summary
 		} else {
-			ev.ForConnection = ofConnection(s, out.Reads)
+			ev.ForConnection = ofConnection(s, out.Reads, from)
 		}
 		if s.Name == event {
 			ev.Input = sampleInput(s)
@@ -140,9 +141,9 @@ func hasUnreadTrigger(spec *yaml.Node) bool {
 // and the person's own event, none with an expect, and the one chosen runs against a Binding of the connection: the first by name
 // that the broker serves, else the first by name. Its report holds the decode of the event. The samples of the connection are listed
 // first, each in the index's order: those whose Binding uses the connection, served or not, and those of its integration
-// (ofConnection); while the set does not load no Binding is known to use it, and only those of its integration count. Each says only
+// (ofConnection, with from the recipe it was added from in this run); while the set does not load no Binding is known to use it, and only those of its integration count. Each says only
 // what the event is: no Binding is open.
-func (c *check) openConnection(ctx context.Context, out *OpenState, o *ObjectState, event string) error {
+func (c *check) openConnection(ctx context.Context, out *OpenState, o *ObjectState, from, event string) error {
 	switch o.Platform {
 	case v1alpha1.PlatformTeams:
 		out.Notes = append(out.Notes, noteTeams)
@@ -174,7 +175,7 @@ func (c *check) openConnection(ctx context.Context, out *OpenState, o *ObjectSta
 			continue
 		}
 		ev := EventState{Name: s.Name, Summary: s.Event, Source: SourceSample,
-			ForConnection: slices.Contains(uses, s.Binding) || ofConnection(s, out.Reads)}
+			ForConnection: slices.Contains(uses, s.Binding) || ofConnection(s, out.Reads, from)}
 		if s.Name == event {
 			ev.Input = sampleInput(s)
 		}
@@ -193,13 +194,17 @@ func (c *check) openConnection(ctx context.Context, out *OpenState, o *ObjectSta
 	return c.ownEvent(ctx, out, binding, binding != "", event)
 }
 
-// ofConnection says whether the sample s is of the integration of the connection that reads reads: s marks at least one header read
+// ofConnection says whether the sample s is of the integration of the webhook connection that reads reads, and that the add form
+// added in this run from the recipe from ("" for none): s is a sample of that recipe; or s marks at least one header read
 // (samples.Header.Read), and the connection reads every header s marks, as a field's header, delivery.header or verify.header, by name
-// in any case. A sample that marks none, as those of an integration whose fields are all in the body, is of no connection by this
-// rule, nor is any sample of a connection that is not a webhook connection (reads is nil).
-func ofConnection(s tryout.BuiltinSample, reads *Reads) bool {
-	if reads == nil {
+// in any case. By its headers, a sample that marks none, as those of an integration whose fields are all in the body, is of no
+// connection. No sample is of a connection that is not a webhook connection (reads is nil).
+func ofConnection(s tryout.BuiltinSample, reads *Reads, from string) bool {
+	switch {
+	case reads == nil:
 		return false
+	case from != "" && s.Recipe == from:
+		return true
 	}
 	marked := 0
 	for _, h := range s.Headers {
@@ -212,6 +217,15 @@ func ofConnection(s tryout.BuiltinSample, reads *Reads) bool {
 		}
 	}
 	return marked > 0
+}
+
+// addedFrom is the recipe that the ChatConnection conn was added from in this run, by the file the add wrote: "" for none, and for a
+// nil conn.
+func (c *check) addedFrom(conn *ObjectState) string {
+	if conn == nil {
+		return ""
+	}
+	return c.added[conn.File]
 }
 
 // ownEvent adds the person's own event, when there is one, to out's events, and runs it against binding when it is chosen and runs
