@@ -1069,6 +1069,26 @@ test('while the files do not load, the band lists the objects in the route\'s or
     'object:binding.yaml#1', 'object:agentbackend.yaml#1']);
 });
 
+test("a Binding added from an empty start, with a typo in its YAML, shows the problem and its YAML, and the page throws nothing", async ({ page }) => {
+  await addThree(page);
+  await bindingView(page, 'YAML');
+  const yaml = yamlOf(page, 'binding-github.yaml');
+  const text = await yaml.inputValue();
+  await yaml.fill(text + 'spec: [\n');
+  const nav = page.getByRole('navigation', { name: 'Objects' });
+  await expect(nav.getByText('No route: the files do not load.', { exact: true })).toBeVisible();
+  await expect(page.locator('[data-key="problem:0"]')).toContainText('binding-github.yaml');
+  await expect(page.getByText('The form returns when the YAML parses.', { exact: true })).toBeVisible();
+  await expect(yaml).toBeVisible();
+  await expect.poll(() => objectKeys(page)).toEqual(['object:chatconnection-github.yaml#1', 'object:binding-github.yaml#1',
+    'object:agentbackend-agent.yaml#1']);
+  // Fixed, the route and the form come back. The fixture fails the test on any error the page threw.
+  await yaml.fill(text);
+  await expect(routeOf(page)).toHaveCount(1);
+  await bindingView(page, 'Form');
+  await expect(bindingForm(page, 'github').getByRole('textbox', { name: 'Channel', exact: true })).toBeVisible();
+});
+
 test("a Binding added from the start screen takes its connection's name, and the name follows the connection chosen until one is typed", async ({ page }) => {
   await addThree(page);
   await expect(page.getByRole('heading', { level: 1, name: /^Binding github/ })).toBeVisible();

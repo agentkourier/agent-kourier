@@ -1,6 +1,7 @@
 package authoring
 
 import (
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -780,5 +781,43 @@ func TestABindingListsOnlyItsOwnConnectionsSamplesFirst(t *testing.T) {
 	}
 	if first, others := listed(st.Open.Events); !slices.Equal(first, wantFirst) || !slices.Equal(others, wantOthers) {
 		t.Errorf("lists first %q, then %q; want %q, then %q", first, others, wantFirst, wantOthers)
+	}
+}
+
+// While the files do not load, every object opened sends its events as a list, never null: a Binding added from an empty start, whose
+// connection's samples carry no expectation for it, lists none then, and the page reads the list. The path is the page's: Start
+// empty, a webhook-github connection, an a2a backend and a Binding, each as the add form starts it, then a typo in the Binding.
+func TestEventsAreAListWhileTheFilesDoNotLoad(t *testing.T) {
+	s := newSession(t, nil)
+	var ids []string
+	for _, v := range []struct{ kind, variant string }{
+		{kindChatConnection, "webhook-github"}, {kindAgentBackend, "a2a"}, {kindBinding, "a2a"},
+	} {
+		st := mustAdd(t, s, addOf(t, offer(t, stateOf(t, s, "", ""), v.kind, v.variant), nil), v.kind+" "+v.variant)
+		ids = append(ids, st.Open.Object)
+	}
+	st := stateOf(t, s, ids[2], "")
+	text := textOf(t, st, "binding-github.yaml")
+	if _, err := s.Apply(t.Context(), st.Revision, Change{ReplaceFile: &ReplaceFile{Name: "binding-github.yaml", Text: text + "spec: [\n"}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range ids {
+		st := stateOf(t, s, id, "")
+		if !st.Blocked || st.Open == nil {
+			t.Fatalf("%s: blocked %v, open %+v; want the files not to load, with the object open", id, st.Blocked, st.Open)
+		}
+		data, err := json.Marshal(st.Open)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var open struct {
+			Events json.RawMessage `json:"events"`
+		}
+		if err := json.Unmarshal(data, &open); err != nil {
+			t.Fatal(err)
+		}
+		if got := string(open.Events); !strings.HasPrefix(got, "[") || (id == ids[2] && got != "[]") {
+			t.Errorf("%s: events %s; want a list, [] for the Binding", id, got)
+		}
 	}
 }
