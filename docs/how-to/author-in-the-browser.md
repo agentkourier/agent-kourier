@@ -114,13 +114,13 @@ Nothing is written until you save. A save into a directory that did not exist cr
 
 ### Go back to the start screen
 
-Over a set, the header's title, the mark with **Agent Kourier ui**, is a button that shows the start screen, with a home
-icon in a box after it. In a window 400px to 899px wide, 1024px to 1199px wide, or at least 1280px wide, the box also
-says **Start screen**; at other widths the icon alone shows it. On the start screen the title is no button. The
-browser's **Back** does the same from a set, and **Forward** goes back to the set: the page adds one entry to the
-history for a set, and nothing to the address. **Back** from the start screen leaves the page, which asks first when the
-set has unsaved changes. A reload asks the running command for the set, which it holds in memory with every edit it has
-taken; it does not read the directory again. The page then shows the screen of the entry it is on.
+Over a set, the header's title, the mark with **Agent Kourier ui**, is a button that shows the start screen. Its tooltip
+says **Back to the start screen**, and the name is underlined while the pointer is over it or the keyboard's focus is on
+it. On the start screen the title is no button. The browser's **Back** does the same from a set, and **Forward** goes
+back to the set: the page adds one entry to the history for a set, and nothing to the address. **Back** from the start
+screen leaves the page, which asks first when the set has unsaved changes. A reload asks the running command for the
+set, which it holds in memory with every edit it has taken; it does not read the directory again. The page then shows
+the screen of the entry it is on.
 
 The start screen is only a view: the set, the text you typed, the form's edits, the open object and the event chosen
 stay as they were, and text still in [its pause](../reference/limits.md#author-in-the-browser) is sent as usual. The

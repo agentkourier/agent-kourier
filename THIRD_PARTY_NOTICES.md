@@ -49,4 +49,4 @@ The MIT license applies to all non-font and non-icon files.
 ```
 
 Icons in `internal/authoring/web/assets/js/icons.js`, by their names in the set:
-`alert-circle-outline`, `brightness-4`, `brightness-7`, `brightness-auto`, `chat-outline`, `check-circle-outline`, `clipboard-text-outline`, `code-braces`, `eye-off-outline`, `eye-outline`, `file-document-outline`, `home-outline`, `information-outline`, `minus-circle-outline`, `pencil-outline`, `play-circle-outline`, `robot-outline`, `transit-connection-variant`, `webhook`.
+`alert-circle-outline`, `brightness-4`, `brightness-7`, `brightness-auto`, `chat-outline`, `check-circle-outline`, `clipboard-text-outline`, `code-braces`, `eye-off-outline`, `eye-outline`, `file-document-outline`, `information-outline`, `minus-circle-outline`, `pencil-outline`, `play-circle-outline`, `robot-outline`, `transit-connection-variant`, `webhook`.
