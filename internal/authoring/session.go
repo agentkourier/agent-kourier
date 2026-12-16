@@ -288,9 +288,9 @@ func edited(files []config.File, e EditChange) ([]config.File, error) {
 	return out, nil
 }
 
-// hasForm says whether the edit e, of the object o in the file whose text is data, is one that a form makes: any edit of a Binding,
-// and an edit of a webhook ChatConnection, by its spec.platform as its document writes it, at or under spec.webhook.fields, or that
-// adds the fields to spec.webhook.
+// hasForm says whether the edit e, of the object o in the file whose text is data, is one that a form makes: any edit of a Binding;
+// and, of a ChatConnection whose document writes spec.platform: webhook, an edit inside an item of spec.webhook.fields, a field
+// appended to that list, or the list added to spec.webhook as its fields key. Nothing renames, removes or replaces the list itself.
 func hasForm(o Object, data []byte, e Edit) bool {
 	switch o.Kind {
 	case kindBinding:
@@ -303,8 +303,14 @@ func hasForm(o Object, data []byte, e Edit) bool {
 	if o.Document < 1 || o.Document > len(docs) || text(value(docs[o.Document-1].readable, "spec"), "platform") != string(v1alpha1.PlatformWebhook) {
 		return false
 	}
-	under := e.Path == fieldsPath || strings.HasPrefix(e.Path, fieldsPath+".") || strings.HasPrefix(e.Path, fieldsPath+"[")
-	return under || (e.Op == AddEntry && e.Path+"."+e.Key == fieldsPath)
+	switch {
+	case strings.HasPrefix(e.Path, fieldsPath+"["):
+		return true
+	case e.Path == fieldsPath:
+		return e.Op == AppendItem
+	default:
+		return e.Op == AddEntry && e.Path == webhookPath && e.Key == fieldsKey
+	}
 }
 
 // withinBounds is an error that wraps ErrRefused when files are past the engine's bounds on the config files of a request, which are

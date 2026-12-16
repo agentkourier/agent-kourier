@@ -247,6 +247,11 @@ func TestConnectionEditsOutsideTheFields(t *testing.T) {
 		{"a key beside the fields", Edit{Op: AddEntry, Path: "spec.webhook", Key: "fieldsX", Value: "x"}},
 		{"a path that only starts as the fields'", Edit{Op: SetScalar, Path: "spec.webhook.fieldsX", Value: "x"}},
 		{"the thread", Edit{Op: SetScalar, Path: "spec.webhook.thread.field", Value: "action"}},
+		{"a dotted key whose joined path is the fields'", Edit{Op: AddEntry, Path: "spec", Key: "webhook.fields", Value: "x"}},
+		{"the fields renamed", Edit{Op: RenameEntry, Path: "spec.webhook.fields", Key: "fieldz"}},
+		{"the fields removed", Edit{Op: RemoveEntry, Path: "spec.webhook.fields"}},
+		{"the fields set whole", Edit{Op: SetScalar, Path: "spec.webhook.fields", Value: "x"}},
+		{"a key under the list", Edit{Op: SetScalar, Path: "spec.webhook.fields.x", Value: "x"}},
 	} {
 		_, err := s.Apply(t.Context(), 1, editOf(githubConnection, tc.e))
 		if !errors.Is(err, ErrBadEdit) || !strings.Contains(err.Error(), "only a Binding and a webhook connection's fields have a form") {
@@ -259,8 +264,25 @@ func TestConnectionEditsOutsideTheFields(t *testing.T) {
 
 	slack := newSession(t, recipeFiles(t, "prompt-agent"))
 	id := idOf(t, stateOf(t, slack, "", ""), kindChatConnection)
-	if _, err := slack.Apply(t.Context(), 1, editOf(id, Edit{Op: AddEntry, Path: "spec", Key: "webhook", Value: Map{{"fields", []any{}}}})); !errors.Is(err, ErrBadEdit) {
-		t.Errorf("an edit of a Slack connection: %v; want ErrBadEdit", err)
+	if _, err := slack.Apply(t.Context(), 1, editOf(id, Edit{Op: AddEntry, Path: "spec", Key: "webhook", Value: Map{{"fields", []any{}}}})); !errors.Is(err, ErrBadEdit) ||
+		!strings.Contains(err.Error(), "only a Binding and a webhook connection's fields have a form") {
+		t.Errorf("an edit of a Slack connection: %v; want ErrBadEdit saying what has a form", err)
+	}
+
+	// The gate reads the platform of the document, not the path: a connection that is not on webhook has no form even when its text
+	// holds webhook fields.
+	for _, tc := range []struct{ name, from, to string }{
+		{"on slack", "  platform: webhook\n", "  platform: slack\n"},
+		{"with no platform", "  platform: webhook\n", ""},
+	} {
+		files := slices.Clone(recipeFiles(t, "webhook-github"))
+		i := slices.IndexFunc(files, func(f config.File) bool { return f.Name == "chatconnection.yaml" })
+		files[i] = config.File{Name: "chatconnection.yaml", Data: []byte(replace(t, files, "chatconnection.yaml", tc.from, tc.to))}
+		other := newSession(t, files)
+		_, err := other.Apply(t.Context(), 1, editOf(githubConnection, Edit{Op: SetScalar, Path: "spec.webhook.fields[0].name", Value: "kind"}))
+		if !errors.Is(err, ErrBadEdit) || !strings.Contains(err.Error(), "only a Binding and a webhook connection's fields have a form") {
+			t.Errorf("a field's name on a connection %s: %v; want ErrBadEdit saying what has a form", tc.name, err)
+		}
 	}
 
 	files := slices.Clone(recipeFiles(t, "webhook-github"))

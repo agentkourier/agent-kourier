@@ -497,8 +497,13 @@ func (c *check) connectionForm(o *ObjectState, chosen *tryout.Report) *Connectio
 	return f
 }
 
-// fieldsPath is the path of a webhook connection's fields, the one part of a ChatConnection that has a form.
-const fieldsPath = "spec.webhook.fields"
+// webhookPath, fieldsKey and fieldsPath are the path of a webhook connection's spec.webhook, the key of its fields in it, and the path
+// of the fields, the one part of a ChatConnection that has a form.
+const (
+	webhookPath = "spec.webhook"
+	fieldsKey   = "fields"
+	fieldsPath  = webhookPath + "." + fieldsKey
+)
 
 // field returns the FieldRow at path, an item of spec.webhook.fields, with no value.
 func (r formReader) field(path string) FieldRow {
