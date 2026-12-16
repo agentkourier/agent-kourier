@@ -1066,8 +1066,10 @@ function fieldValue(form: Locator, name: string) {
 test("a rule's field list adds a field to the webhook connection, which the rule then offers", async ({ page }) => {
   await openRecipe(page, 'webhook-github');
   await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
-  await bindingForm(page, 'github-reviews').getByRole('group', { name: 'Add a rule to match' }).first().getByLabel('Field', { exact: true })
-    .selectOption({ label: 'Add a field to the connection…' });
+  const addRow = bindingForm(page, 'github-reviews').getByRole('group', { name: 'Add a rule to match' }).first();
+  // The way to the connection is a button: the Field list holds fields only, so that moving through it opens nothing.
+  await expect(addRow.getByLabel('Field', { exact: true }).locator('option', { hasText: 'connection' })).toHaveCount(0);
+  await addRow.getByRole('button', { name: 'Add a field to the connection…', exact: true }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'ChatConnection github' })).toBeVisible();
   const form = connectionForm(page, 'github');
   const add = form.getByRole('group', { name: 'Add a field' });
@@ -1096,6 +1098,35 @@ test("a rule's field list adds a field to the webhook connection, which the rule
   const field = bindingForm(page, 'github-reviews').getByRole('group', { name: 'Add a rule to match' }).first().getByLabel('Field', { exact: true });
   await expect(field).toBeFocused();
   await expect(field).toHaveValue('release');
+});
+
+// A Binding whose webhook connection names no field, with a trigger that has no rule, still has the row that adds a rule, and from it
+// the way to the connection's form: with no field to choose, the row says so and adds no rule.
+test('a trigger with no rule on a connection with no field leads to the connection', async ({ page }) => {
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  await bindingView(page, 'YAML');
+  const binding = yamlOf(page, 'binding.yaml');
+  const text = await binding.inputValue();
+  await binding.fill(text.slice(0, text.indexOf('    triggers:\n')) + '    triggers:\n' +
+    '      - type: webhookEvent\n        promptTemplate: Review the pull request.\n' +
+    '        limits: {rateLimit: {maxRuns: 10, per: 1h, maxConcurrent: 1}, maxRunsPerDay: 40}\n');
+  await page.locator('[data-key="object:chatconnection.yaml#1"]').click();
+  await objectView(page, 'ChatConnection', 'YAML');
+  const connection = yamlOf(page, 'chatconnection.yaml');
+  const conn = await connection.inputValue();
+  await connection.fill(conn.slice(0, conn.indexOf('    fields:\n')).replace(/^ {4}thread: .*\n/m, ''));
+  // The trigger with no rule takes every event, which the broker warns of; the files load.
+  await expect(page.getByRole('banner').getByText(/^1 warning, no problem/)).toBeVisible();
+  await page.locator('[data-key="object:binding.yaml#1"]').click();
+  await bindingView(page, 'Form');
+  const addRow = bindingForm(page, 'github-reviews').getByRole('group', { name: 'Add a rule to match' });
+  await expect(addRow).toHaveCount(1);
+  await expect(addRow.getByLabel('Field', { exact: true })).toHaveValue('');
+  await expect(addRow.getByRole('button', { name: 'Add the rule', exact: true })).toBeDisabled();
+  await addRow.getByRole('button', { name: 'Add a field to the connection…', exact: true }).click();
+  await expect(connectionForm(page, 'github').getByRole('group', { name: 'Add a field' }).getByRole('textbox', { name: 'Name', exact: true }))
+    .toBeFocused();
 });
 
 // The form of a webhook connection's fields edits each in place: a pointer added and typed, a header field made to read pointers, a

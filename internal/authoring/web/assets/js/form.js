@@ -604,6 +604,12 @@ export function create(act) {
   // anywhere in the value unless ^ and $ anchor it to the ends.
   const patternHint = 'Each pattern is a regular expression, which matches anywhere in the value: ^ anchors it to the start, and $ to the end.';
 
+  // toConnection says whether a trigger whose offers are offers reads the fields of the Binding's connection that the server gives a
+  // form of (form.fieldsForm): its row that adds a rule then leads to that form.
+  function toConnection(ctx, offers) {
+    return ctx.form.fieldsForm !== '' && offers !== null;
+  }
+
   // rulesTable is a trigger's match or exclude rules: field, pattern, the chosen event's value; each can be removed, and one added.
   // With hint, it says under them what a pattern is. An empty match says that every event passes it.
   function rulesTable(ctx, t, which, rules, offers, caption, hint) {
@@ -652,19 +658,19 @@ export function create(act) {
           el('th', { scope: 'col' }, el('span', { className: 'sr-only', text: 'Remove' })))),
         el('tbody', {}, rows)));
     const addable = fields.filter((f) => !rules.rules.some((r) => r.field === f));
-    // A type the connection's platform offers reads the connection's fields when the server names a form of them.
-    const toConnection = ctx.form.fieldsForm !== '' && offers !== null;
+    const connection = toConnection(ctx, offers);
     const title = rows.length === 0 ? el('h4', { className: 'form-caption', text: caption }) : null;
     return el('div', { className: 'form-group' }, title, table, warnNote(ctx, rules.path),
       hint ? el('p', { className: 'hint', text: patternHint }) : null,
-      addable.length > 0 || toConnection ? addRule(ctx, t, which, rules, addable, toConnection) : null);
+      addable.length > 0 || connection ? addRule(ctx, t, which, rules, addable, connection) : null);
   }
 
   // addRule is the row that adds a rule to a trigger's match or exclude: one of the fields offered that the rules do not have yet. It
-  // says New rule and is drawn unfilled, so that under a table of rules it does not read as one more rule. With toConnection its
-  // field list ends with Add a field to the connection…, which opens the connection's form at the row that adds a field; it is
-  // drawn then even with no field left to add.
-  function addRule(ctx, t, which, rules, fields, toConnection) {
+  // says New rule and is drawn unfilled, so that under a table of rules it does not read as one more rule. With connection, a button on
+  // a line of its own under the Field list, Add a field to the connection…, opens the connection's form at the row that adds a field;
+  // the row is drawn then even with no field left to add. The button is not an entry of the list, so that moving through the list
+  // opens nothing.
+  function addRule(ctx, t, which, rules, fields, connection) {
     const dk = key(ctx, which + '-add', t.path);
     const draft = drafts.get(dk) || { field: fields.length > 0 ? fields[0] : '', pattern: '' };
     if (!fields.includes(draft.field)) {
@@ -677,22 +683,14 @@ export function create(act) {
     if (fields.length === 0) {
       options.push(el('option', { value: '', text: 'No field left to add', disabled: true, selected: true }));
     }
-    if (toConnection) {
-      options.push(el('option', { value: '', text: 'Add a field to the connection…' }));
-    }
     const select = el('select', {
       id: fieldId, className: 'form-input', disabled: ctx.lock !== null, attrs: { 'data-key': dk + ':field' },
-      on: {
-        change: () => {
-          if (toConnection && select.selectedIndex === select.options.length - 1) {
-            select.value = draft.field;
-            openConnectionField(ctx, t, dk);
-            return;
-          }
-          draft.field = select.value;
-        },
-      },
+      on: { change: () => { draft.field = select.value; } },
     }, options);
+    const toField = connection ? el('div', { className: 'to-connection' }, el('button', {
+      type: 'button', className: 'link-button', text: 'Add a field to the connection…',
+      attrs: { 'data-key': dk + ':connection' }, on: { click: () => openConnectionField(ctx, t, dk) },
+    })) : null;
     // The empty pattern box reads as a box to fill, not as a rule whose pattern is empty.
     const pattern = el('input', {
       id: patternId, type: 'text', className: 'form-input', value: draft.pattern, spellcheck: false, disabled: ctx.lock !== null,
@@ -717,7 +715,8 @@ export function create(act) {
       el('button', {
         type: 'button', className: 'button', text: 'Add the rule', disabled: ctx.lock !== null || fields.length === 0,
         attrs: pressable(dk + ':add'), on: { click: add },
-      }));
+      }),
+      toField);
   }
 
   // openConnectionField opens the Binding's connection, whose fields the server gives a form (form.fieldsForm), at the row that adds
@@ -1023,7 +1022,8 @@ export function create(act) {
       }
     }
     // What a pattern is is said once a trigger, under its first table of rules.
-    const showMatch = t.match.set || (offers !== null && offers.ruleFields.length > 0);
+    // A trigger whose connection's fields have a form always has the row that adds a rule to match, the way to add a field there.
+    const showMatch = t.match.set || (offers !== null && offers.ruleFields.length > 0) || toConnection(ctx, offers);
     if (showMatch) {
       parts.push(rulesTable(ctx, t, 'match', t.match, offers, 'Match, every rule must hold', true));
     }
