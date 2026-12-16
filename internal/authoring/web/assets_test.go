@@ -1336,3 +1336,21 @@ func TestPageSaysOneWordForEachThing(t *testing.T) {
 		}
 	}
 }
+
+// The page's own lines in the list before a save, the text the server did not take (heldText) and a preview or a save of an old
+// revision (staleSave), stop no save, so neither says that a save writes nothing: the list's rule is that only such a warning stops it.
+func TestPageWarningsBeforeASaveStopNothing(t *testing.T) {
+	files := embedded(t)
+	for _, fn := range []struct{ file, name string }{{"js/save.js", "heldText"}, {"js/main.js", "staleSave"}} {
+		body := regexp.MustCompile(`(?s)\n(?:export )?function ` + fn.name + `\([^)]*\) \{\n(.*?)\n\}\n`).FindStringSubmatch(string(files[fn.file]))
+		if body == nil {
+			t.Fatalf("%s has no function %s", fn.file, fn.name)
+		}
+		if strings.Contains(body[1], "writes nothing") {
+			t.Errorf("%s %s says that a save writes nothing, which it does not stop", fn.file, fn.name)
+		}
+	}
+	if !strings.Contains(string(files["js/save.js"]), "'Only a warning that says a save writes nothing stops it.'") {
+		t.Error("js/save.js does not say which warning stops the save")
+	}
+}

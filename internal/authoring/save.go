@@ -160,7 +160,7 @@ func (s *Session) Preview(ctx context.Context, revision int64) (*Preview, error)
 			continue
 		}
 		if d.link {
-			p.Warnings = append(p.Warnings, f.Name+" is a symbolic link: a save does not replace one, and writes nothing while it differs.")
+			p.Warnings = append(p.Warnings, linkWarning(f.Name))
 		}
 		p.Files = append(p.Files, fileDiff(f.Name, d, reason, f.Data))
 	}
@@ -182,7 +182,13 @@ func fileDiff(name string, d onDisk, conflict string, data []byte) FileDiff {
 	return fd
 }
 
-// conflictWarning is the warning of a preview about the file name, in conflict for reason.
+// linkWarning is the warning of a preview about the file name, a symbolic link that differs: a save refuses it, and writes nothing.
+func linkWarning(name string) string {
+	return name + " is a symbolic link: a save does not replace one, and writes nothing while it differs."
+}
+
+// conflictWarning is the warning of a preview about the file name, in conflict for reason. Each says that a save writes nothing, as
+// the page's rule over the warnings has it: only a warning that says so stops the save.
 func conflictWarning(name, reason string) string {
 	switch reason {
 	case ConflictRemoved:

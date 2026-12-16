@@ -167,7 +167,7 @@ export function create(head, content, acts) {
     }
     return el('section', { className: 'save-warnings', attrs: { 'aria-labelledby': 'save-warnings-title' } },
       el('h2', { id: 'save-warnings-title', className: 'eyebrow bad-text', text: 'Before you save' }),
-      el('p', { className: 'muted', text: 'These do not stop the save, except one that says a save writes nothing.' }),
+      el('p', { className: 'muted', text: 'Only a warning that says a save writes nothing stops it.' }),
       el('ul', {}, list.map((w) => el('li', {}, icon('alert-circle-outline', 16), el('span', { text: w })))));
   }
 

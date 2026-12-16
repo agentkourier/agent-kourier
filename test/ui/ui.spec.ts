@@ -214,9 +214,9 @@ test('the start screen opens the webhook-github recipe', async ({ page }) => {
 test('the start screen says what each object is, and what a trigger and an example event are before the recipes', async ({ page }) => {
   const kinds = page.locator('.start-idea dl');
   await expect(kinds.locator('dt')).toHaveText(['ChatConnection', 'Binding', 'AgentBackend']);
-  await expect(kinds.locator('dd')).toHaveText([/^Connects to one chat platform, such as Slack, or to one service's webhooks/,
+  await expect(kinds.locator('dd')).toHaveText([/^Events come in through it, .* on Slack and Teams the agent's replies go out through it\.$/,
     /^Joins one channel of a connection to one agent: its triggers pick the events the agent is sent\.$/,
-    /^Names the A2A address the agent is reached at, and the dialect to speak to it\.$/]);
+    /^Names the A2A server the agents run on, by its URL, and the dialect the broker speaks to it\.$/]);
   const words = page.getByText(/A trigger is a rule of a Binding .* An example event is an event built into the binary/);
   await expect(words).toBeVisible();
   expect(await words.evaluate((n) => Boolean(n.compareDocumentPosition(document.querySelector('[data-key^="recipe:"]')!) & Node.DOCUMENT_POSITION_FOLLOWING)),
@@ -570,14 +570,14 @@ test('an edit in the form makes two events miss, a miss leads to its rule, and u
 });
 
 // What the save warns of stops it only when it says so: an example event not as expected does not.
-test('the save says that its warnings do not stop it, but one that says a save writes nothing', async ({ page, ui }) => {
+test('the save says that only a warning that says a save writes nothing stops it', async ({ page, ui }) => {
   await openRecipe(page, 'webhook-github');
   await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
   await actionOf(page).fill('^closed$');
   await expect(headState(page, '2 of 3 example events not as expected')).toBeVisible();
   await page.locator('[data-key="save-open"]').click();
   const warnings = page.getByRole('region', { name: 'Save to the directory' }).getByRole('region', { name: 'Before you save' });
-  await expect(warnings.getByText('These do not stop the save, except one that says a save writes nothing.', { exact: true })).toBeVisible();
+  await expect(warnings.getByText('Only a warning that says a save writes nothing stops it.', { exact: true })).toBeVisible();
   await expect(warnings.getByRole('listitem')).toHaveCount(2);
   await page.locator('[data-key="save-confirm"]').click();
   await expect(headState(page, 'Saved 3 files')).toBeVisible();
@@ -1082,7 +1082,7 @@ test('Start from this event fills the own-event form with the example event show
   // The form names no command: it says how the event runs in the page's words.
   await expect(form.getByText('It runs against the files as they are now, as an example event does, and is kept in memory for this run only, never saved.',
     { exact: true })).toBeVisible();
-  await expect(form.getByLabel('Kind').locator('option')).toHaveText(['A webhook event: its headers and body', 'A message case (YAML)',
+  await expect(form.getByLabel('Kind').locator('option')).toHaveText(['A webhook event: its headers and body', "A Slack bot's message as a case (YAML): the bot, what it posted, and what it should come to",
     'A Slack message\'s JSON, as Slack\'s API returns it']);
   await expect(form.getByText(/agent-kourier/)).toHaveCount(0);
   const start = form.getByRole('button', { name: 'Start from this event' });
