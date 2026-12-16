@@ -1,0 +1,1315 @@
+{
+  "webhook-bitbucket": {
+    "fields": {
+      "path": "spec.webhook.fields",
+      "line": 19,
+      "set": true
+    },
+    "items": [
+      {
+        "path": "spec.webhook.fields[0]",
+        "line": 20,
+        "name": {
+          "path": "spec.webhook.fields[0].name",
+          "line": 20,
+          "set": true,
+          "text": "event"
+        },
+        "header": {
+          "path": "spec.webhook.fields[0].header",
+          "line": 20,
+          "set": true,
+          "text": "X-Event-Key"
+        },
+        "from": {
+          "path": "spec.webhook.fields[0].from",
+          "line": 20,
+          "set": false,
+          "items": []
+        },
+        "kind": {
+          "path": "spec.webhook.fields[0].kind",
+          "line": 20,
+          "set": true,
+          "text": "id"
+        },
+        "value": null,
+        "reads": false
+      },
+      {
+        "path": "spec.webhook.fields[1]",
+        "line": 21,
+        "name": {
+          "path": "spec.webhook.fields[1].name",
+          "line": 21,
+          "set": true,
+          "text": "pr"
+        },
+        "header": {
+          "path": "spec.webhook.fields[1].header",
+          "line": 21,
+          "set": false,
+          "text": ""
+        },
+        "from": {
+          "path": "spec.webhook.fields[1].from",
+          "line": 21,
+          "set": true,
+          "items": [
+            {
+              "path": "spec.webhook.fields[1].from[0]",
+              "line": 21,
+              "set": true,
+              "text": "/pullrequest/id"
+            }
+          ]
+        },
+        "kind": {
+          "path": "spec.webhook.fields[1].kind",
+          "line": 21,
+          "set": true,
+          "text": "id"
+        },
+        "value": null,
+        "reads": false
+      },
+      {
+        "path": "spec.webhook.fields[2]",
+        "line": 22,
+        "name": {
+          "path": "spec.webhook.fields[2].name",
+          "line": 22,
+          "set": true,
+          "text": "draft"
+        },
+        "header": {
+          "path": "spec.webhook.fields[2].header",
+          "line": 22,
+          "set": false,
+          "text": ""
+        },
+        "from": {
+          "path": "spec.webhook.fields[2].from",
+          "line": 22,
+          "set": true,
+          "items": [
+            {
+              "path": "spec.webhook.fields[2].from[0]",
+              "line": 22,
+              "set": true,
+              "text": "/pullrequest/draft"
+            }
+          ]
+        },
+        "kind": {
+          "path": "spec.webhook.fields[2].kind",
+          "line": 22,
+          "set": true,
+          "text": "id"
+        },
+        "value": null,
+        "reads": false
+      },
+      {
+        "path": "spec.webhook.fields[3]",
+        "line": 23,
+        "name": {
+          "path": "spec.webhook.fields[3].name",
+          "line": 23,
+          "set": true,
+          "text": "commit"
+        },
+        "header": {
+          "path": "spec.webhook.fields[3].header",
+          "line": 23,
+          "set": false,
+          "text": ""
+        },
+        "from": {
+          "path": "spec.webhook.fields[3].from",
+          "line": 23,
+          "set": true,
+          "items": [
+            {
+              "path": "spec.webhook.fields[3].from[0]",
+              "line": 23,
+              "set": true,
+              "text": "/pullrequest/source/commit/hash"
+            }
+          ]
+        },
+        "kind": {
+          "path": "spec.webhook.fields[3].kind",
+          "line": 23,
+          "set": true,
+          "text": "id"
+        },
+        "value": null,
+        "reads": false
+      },
+      {
+        "path": "spec.webhook.fields[4]",
+        "line": 24,
+        "name": {
+          "path": "spec.webhook.fields[4].name",
+          "line": 24,
+          "set": true,
+          "text": "title"
+        },
+        "header": {
+          "path": "spec.webhook.fields[4].header",
+          "line": 24,
+          "set": false,
+          "text": ""
+        },
+        "from": {
+          "path": "spec.webhook.fields[4].from",
+          "line": 24,
+          "set": true,
+          "items": [
+            {
+              "path": "spec.webhook.fields[4].from[0]",
+              "line": 24,
+              "set": true,
+              "text": "/pullrequest/title"
+            }
+          ]
+        },
+        "kind": {
+          "path": "spec.webhook.fields[4].kind",
+          "line": 24,
+          "set": false,
+          "text": ""
+        },
+        "value": null,
+        "reads": false
+      },
+      {
+        "path": "spec.webhook.fields[5]",
+        "line": 25,
+        "name": {
+          "path": "spec.webhook.fields[5].name",
+          "line": 25,
+          "set": true,
+          "text": "description"
+        },
+        "header": {
+          "path": "spec.webhook.fields[5].header",
+          "line": 25,
+          "set": false,
+          "text": ""
+        },
+        "from": {
+          "path": "spec.webhook.fields[5].from",
+          "line": 25,
+          "set": true,
+          "items": [
+            {
+              "path": "spec.webhook.fields[5].from[0]",
+              "line": 25,
+              "set": true,
+              "text": "/pullrequest/description"
+            }
+          ]
+        },
+        "kind": {
+          "path": "spec.webhook.fields[5].kind",
+          "line": 25,
+          "set": false,
+          "text": ""
+        },
+        "value": null,
+        "reads": false
+      },
+      {
+        "path": "spec.webhook.fields[6]",
+        "line": 26,
+        "name": {
+          "path": "spec.webhook.fields[6].name",
+          "line": 26,
+          "set": true,
+          "text": "comment"
+        },
+        "header": {
+          "path": "spec.webhook.fields[6].header",
+          "line": 26,
+          "set": false,
+          "text": ""
+        },
+        "from": {
+          "path": "spec.webhook.fields[6].from",
+          "line": 26,
+          "set": true,
+          "items": [
+            {
+              "path": "spec.webhook.fields[6].from[0]",
+              "line": 26,
+              "set": true,
+              "text": "/comment/content/raw"
+            }
+          ]
+        },
+        "kind": {
+          "path": "spec.webhook.fields[6].kind",
+          "line": 26,
+          "set": false,
+          "text": ""
+        },
+        "value": null,
+        "reads": false
+      }
+    ],
+    "kinds": [
+      "id",
+      "text"
+    ],
+    "defaultKind": "text",
+    "limits": {
+      "fields": 32,
+      "from": 8
+    },
+    "readOnly": ""
+  },
+  "webhook-github": {
+    "fields": {
+      "path": "spec.webhook.fields",
+      "line": 19,
+      "set": true
+    },
+    "items": [
+      {
+        "path": "spec.webhook.fields[0]",
+        "line": 20,
+        "name": {
+          "path": "spec.webhook.fields[0].name",
+          "line": 20,
+          "set": true,
+          "text": "event"
+        },
+        "header": {
+          "path": "spec.webhook.fields[0].header",
+          "line": 20,
+          "set": true,
+          "text": "X-GitHub-Event"
+        },
+        "from": {
+          "path": "spec.webhook.fields[0].from",
+          "line": 20,
+          "set": false,
+          "items": []
+        },
+        "kind": {
+          "path": "spec.webhook.fields[0].kind",
+          "line": 20,
+          "set": true,
+          "text": "id"
+        },
+        "value": null,
+        "reads": false
+      },
+      {
+        "path": "spec.webhook.fields[1]",
+        "line": 21,
+        "name": {
+          "path": "spec.webhook.fields[1].name",
+          "line": 21,
+          "set": true,
+          "text": "action"
+        },
+        "header": {
+          "path": "spec.webhook.fields[1].header",
+          "line": 21,
+          "set": false,
+          "text": ""
+        },
+        "from": {
+          "path": "spec.webhook.fields[1].from",
+          "line": 21,
+          "set": true,
+          "items": [
+            {
+              "path": "spec.webhook.fields[1].from[0]",
+              "line": 21,
+              "set": true,
+              "text": "/action"
+            }
+          ]
+        },
+        "kind": {
+          "path": "spec.webhook.fields[1].kind",
+          "line": 21,
+          "set": true,
+          "text": "id"
+        },
+        "value": null,
+        "reads": false
+      },
+      {
+        "path": "spec.webhook.fields[2]",
+        "line": 22,
+        "name": {
+          "path": "spec.webhook.fields[2].name",
+          "line": 22,
+          "set": true,
+          "text": "number"
+        },
+        "header": {
+          "path": "spec.webhook.fields[2].header",
+          "line": 22,
+          "set": false,
+          "text": ""
+        },
+        "from": {
+          "path": "spec.webhook.fields[2].from",
+          "line": 22,
+          "set": true,
+          "items": [
+            {
+              "path": "spec.webhook.fields[2].from[0]",
+              "line": 22,
+              "set": true,
+              "text": "/pull_request/number"
+            },
+            {
+              "path": "spec.webhook.fields[2].from[1]",
+              "line": 22,
+              "set": true,
+              "text": "/issue/number"
+            }
+          ]
+        },
+        "kind": {
+          "path": "spec.webhook.fields[2].kind",
+          "line": 22,
+          "set": true,
+          "text": "id"
+        },
+        "value": null,
+        "reads": false
+      },
+      {
+        "path": "spec.webhook.fields[3]",
+        "line": 23,
+        "name": {
+          "path": "spec.webhook.fields[3].name",
+          "line": 23,
+          "set": true,
+          "text": "prNumber"
+        },
+        "header": {
+          "path": "spec.webhook.fields[3].header",
+          "line": 23,
+          "set": false,
+          "text": ""
+        },
+        "from": {
+          "path": "spec.webhook.fields[3].from",
+          "line": 23,
+          "set": true,
+          "items": [
+            {
+              "path": "spec.webhook.fields[3].from[0]",
+              "line": 23,
+              "set": true,
+              "text": "/pull_request/number"
+            }
+          ]
+        },
+        "kind": {
+          "path": "spec.webhook.fields[3].kind",
+          "line": 23,
+          "set": true,
+          "text": "id"
+        },
+        "value": null,
+        "reads": false
+      },
+      {
+        "path": "spec.webhook.fields[4]",
+        "line": 24,
+        "name": {
+          "path": "spec.webhook.fields[4].name",
+          "line": 24,
+          "set": true,
+          "text": "draft"
+        },
+        "header": {
+          "path": "spec.webhook.fields[4].header",
+          "line": 24,
+          "set": false,
+          "text": ""
+        },
+        "from": {
+          "path": "spec.webhook.fields[4].from",
+          "line": 24,
+          "set": true,
+          "items": [
+            {
+              "path": "spec.webhook.fields[4].from[0]",
+              "line": 24,
+              "set": true,
+              "text": "/pull_request/draft"
+            }
+          ]
+        },
+        "kind": {
+          "path": "spec.webhook.fields[4].kind",
+          "line": 24,
+          "set": true,
+          "text": "id"
+        },
+        "value": null,
+        "reads": false
+      },
+      {
+        "path": "spec.webhook.fields[5]",
+        "line": 25,
+        "name": {
+          "path": "spec.webhook.fields[5].name",
+          "line": 25,
+          "set": true,
+          "text": "repo"
+        },
+        "header": {
+          "path": "spec.webhook.fields[5].header",
+          "line": 25,
+          "set": false,
+          "text": ""
+        },
+        "from": {
+          "path": "spec.webhook.fields[5].from",
+          "line": 25,
+          "set": true,
+          "items": [
+            {
+              "path": "spec.webhook.fields[5].from[0]",
+              "line": 25,
+              "set": true,
+              "text": "/repository/full_name"
+            }
+          ]
+        },
+        "kind": {
+          "path": "spec.webhook.fields[5].kind",
+          "line": 25,
+          "set": true,
+          "text": "id"
+        },
+        "value": null,
+        "reads": false
+      },
+      {
+        "path": "spec.webhook.fields[6]",
+        "line": 26,
+        "name": {
+          "path": "spec.webhook.fields[6].name",
+          "line": 26,
+          "set": true,
+          "text": "headSHA"
+        },
+        "header": {
+          "path": "spec.webhook.fields[6].header",
+          "line": 26,
+          "set": false,
+          "text": ""
+        },
+        "from": {
+          "path": "spec.webhook.fields[6].from",
+          "line": 26,
+          "set": true,
+          "items": [
+            {
+              "path": "spec.webhook.fields[6].from[0]",
+              "line": 26,
+              "set": true,
+              "text": "/pull_request/head/sha"
+            }
+          ]
+        },
+        "kind": {
+          "path": "spec.webhook.fields[6].kind",
+          "line": 26,
+          "set": true,
+          "text": "id"
+        },
+        "value": null,
+        "reads": false
+      },
+      {
+        "path": "spec.webhook.fields[7]",
+        "line": 27,
+        "name": {
+          "path": "spec.webhook.fields[7].name",
+          "line": 27,
+          "set": true,
+          "text": "baseSHA"
+        },
+        "header": {
+          "path": "spec.webhook.fields[7].header",
+          "line": 27,
+          "set": false,
+          "text": ""
+        },
+        "from": {
+          "path": "spec.webhook.fields[7].from",
+          "line": 27,
+          "set": true,
+          "items": [
+            {
+              "path": "spec.webhook.fields[7].from[0]",
+              "line": 27,
+              "set": true,
+              "text": "/pull_request/base/sha"
+            }
+          ]
+        },
+        "kind": {
+          "path": "spec.webhook.fields[7].kind",
+          "line": 27,
+          "set": true,
+          "text": "id"
+        },
+        "value": null,
+        "reads": false
+      },
+      {
+        "path": "spec.webhook.fields[8]",
+        "line": 28,
+        "name": {
+          "path": "spec.webhook.fields[8].name",
+          "line": 28,
+          "set": true,
+          "text": "title"
+        },
+        "header": {
+          "path": "spec.webhook.fields[8].header",
+          "line": 28,
+          "set": false,
+          "text": ""
+        },
+        "from": {
+          "path": "spec.webhook.fields[8].from",
+          "line": 28,
+          "set": true,
+          "items": [
+            {
+              "path": "spec.webhook.fields[8].from[0]",
+              "line": 28,
+              "set": true,
+              "text": "/pull_request/title"
+            },
+            {
+              "path": "spec.webhook.fields[8].from[1]",
+              "line": 28,
+              "set": true,
+              "text": "/issue/title"
+            }
+          ]
+        },
+        "kind": {
+          "path": "spec.webhook.fields[8].kind",
+          "line": 28,
+          "set": false,
+          "text": ""
+        },
+        "value": null,
+        "reads": false
+      },
+      {
+        "path": "spec.webhook.fields[9]",
+        "line": 29,
+        "name": {
+          "path": "spec.webhook.fields[9].name",
+          "line": 29,
+          "set": true,
+          "text": "body"
+        },
+        "header": {
+          "path": "spec.webhook.fields[9].header",
+          "line": 29,
+          "set": false,
+          "text": ""
+        },
+        "from": {
+          "path": "spec.webhook.fields[9].from",
+          "line": 29,
+          "set": true,
+          "items": [
+            {
+              "path": "spec.webhook.fields[9].from[0]",
+              "line": 29,
+              "set": true,
+              "text": "/pull_request/body"
+            }
+          ]
+        },
+        "kind": {
+          "path": "spec.webhook.fields[9].kind",
+          "line": 29,
+          "set": false,
+          "text": ""
+        },
+        "value": null,
+        "reads": false
+      },
+      {
+        "path": "spec.webhook.fields[10]",
+        "line": 30,
+        "name": {
+          "path": "spec.webhook.fields[10].name",
+          "line": 30,
+          "set": true,
+          "text": "headRef"
+        },
+        "header": {
+          "path": "spec.webhook.fields[10].header",
+          "line": 30,
+          "set": false,
+          "text": ""
+        },
+        "from": {
+          "path": "spec.webhook.fields[10].from",
+          "line": 30,
+          "set": true,
+          "items": [
+            {
+              "path": "spec.webhook.fields[10].from[0]",
+              "line": 30,
+              "set": true,
+              "text": "/pull_request/head/ref"
+            }
+          ]
+        },
+        "kind": {
+          "path": "spec.webhook.fields[10].kind",
+          "line": 30,
+          "set": false,
+          "text": ""
+        },
+        "value": null,
+        "reads": false
+      },
+      {
+        "path": "spec.webhook.fields[11]",
+        "line": 31,
+        "name": {
+          "path": "spec.webhook.fields[11].name",
+          "line": 31,
+          "set": true,
+          "text": "url"
+        },
+        "header": {
+          "path": "spec.webhook.fields[11].header",
+          "line": 31,
+          "set": false,
+          "text": ""
+        },
+        "from": {
+          "path": "spec.webhook.fields[11].from",
+          "line": 31,
+          "set": true,
+          "items": [
+            {
+              "path": "spec.webhook.fields[11].from[0]",
+              "line": 31,
+              "set": true,
+              "text": "/pull_request/html_url"
+            },
+            {
+              "path": "spec.webhook.fields[11].from[1]",
+              "line": 31,
+              "set": true,
+              "text": "/issue/pull_request/html_url"
+            }
+          ]
+        },
+        "kind": {
+          "path": "spec.webhook.fields[11].kind",
+          "line": 31,
+          "set": false,
+          "text": ""
+        },
+        "value": null,
+        "reads": false
+      },
+      {
+        "path": "spec.webhook.fields[12]",
+        "line": 32,
+        "name": {
+          "path": "spec.webhook.fields[12].name",
+          "line": 32,
+          "set": true,
+          "text": "comment"
+        },
+        "header": {
+          "path": "spec.webhook.fields[12].header",
+          "line": 32,
+          "set": false,
+          "text": ""
+        },
+        "from": {
+          "path": "spec.webhook.fields[12].from",
+          "line": 32,
+          "set": true,
+          "items": [
+            {
+              "path": "spec.webhook.fields[12].from[0]",
+              "line": 32,
+              "set": true,
+              "text": "/comment/body"
+            }
+          ]
+        },
+        "kind": {
+          "path": "spec.webhook.fields[12].kind",
+          "line": 32,
+          "set": false,
+          "text": ""
+        },
+        "value": null,
+        "reads": false
+      }
+    ],
+    "kinds": [
+      "id",
+      "text"
+    ],
+    "defaultKind": "text",
+    "limits": {
+      "fields": 32,
+      "from": 8
+    },
+    "readOnly": ""
+  },
+  "webhook-jira": {
+    "fields": {
+      "path": "spec.webhook.fields",
+      "line": 18,
+      "set": true
+    },
+    "items": [
+      {
+        "path": "spec.webhook.fields[0]",
+        "line": 19,
+        "name": {
+          "path": "spec.webhook.fields[0].name",
+          "line": 19,
+          "set": true,
+          "text": "event"
+        },
+        "header": {
+          "path": "spec.webhook.fields[0].header",
+          "line": 19,
+          "set": false,
+          "text": ""
+        },
+        "from": {
+          "path": "spec.webhook.fields[0].from",
+          "line": 19,
+          "set": true,
+          "items": [
+            {
+              "path": "spec.webhook.fields[0].from[0]",
+              "line": 19,
+              "set": true,
+              "text": "/webhookEvent"
+            }
+          ]
+        },
+        "kind": {
+          "path": "spec.webhook.fields[0].kind",
+          "line": 19,
+          "set": true,
+          "text": "id"
+        },
+        "value": null,
+        "reads": false
+      },
+      {
+        "path": "spec.webhook.fields[1]",
+        "line": 20,
+        "name": {
+          "path": "spec.webhook.fields[1].name",
+          "line": 20,
+          "set": true,
+          "text": "issue"
+        },
+        "header": {
+          "path": "spec.webhook.fields[1].header",
+          "line": 20,
+          "set": false,
+          "text": ""
+        },
+        "from": {
+          "path": "spec.webhook.fields[1].from",
+          "line": 20,
+          "set": true,
+          "items": [
+            {
+              "path": "spec.webhook.fields[1].from[0]",
+              "line": 20,
+              "set": true,
+              "text": "/issue/key"
+            }
+          ]
+        },
+        "kind": {
+          "path": "spec.webhook.fields[1].kind",
+          "line": 20,
+          "set": true,
+          "text": "id"
+        },
+        "value": null,
+        "reads": false
+      },
+      {
+        "path": "spec.webhook.fields[2]",
+        "line": 21,
+        "name": {
+          "path": "spec.webhook.fields[2].name",
+          "line": 21,
+          "set": true,
+          "text": "changed"
+        },
+        "header": {
+          "path": "spec.webhook.fields[2].header",
+          "line": 21,
+          "set": false,
+          "text": ""
+        },
+        "from": {
+          "path": "spec.webhook.fields[2].from",
+          "line": 21,
+          "set": true,
+          "items": [
+            {
+              "path": "spec.webhook.fields[2].from[0]",
+              "line": 21,
+              "set": true,
+              "text": "/changelog/items/0/field"
+            }
+          ]
+        },
+        "kind": {
+          "path": "spec.webhook.fields[2].kind",
+          "line": 21,
+          "set": true,
+          "text": "id"
+        },
+        "value": null,
+        "reads": false
+      },
+      {
+        "path": "spec.webhook.fields[3]",
+        "line": 22,
+        "name": {
+          "path": "spec.webhook.fields[3].name",
+          "line": 22,
+          "set": true,
+          "text": "type"
+        },
+        "header": {
+          "path": "spec.webhook.fields[3].header",
+          "line": 22,
+          "set": false,
+          "text": ""
+        },
+        "from": {
+          "path": "spec.webhook.fields[3].from",
+          "line": 22,
+          "set": true,
+          "items": [
+            {
+              "path": "spec.webhook.fields[3].from[0]",
+              "line": 22,
+              "set": true,
+              "text": "/issue/fields/issuetype/name"
+            }
+          ]
+        },
+        "kind": {
+          "path": "spec.webhook.fields[3].kind",
+          "line": 22,
+          "set": false,
+          "text": ""
+        },
+        "value": null,
+        "reads": false
+      },
+      {
+        "path": "spec.webhook.fields[4]",
+        "line": 23,
+        "name": {
+          "path": "spec.webhook.fields[4].name",
+          "line": 23,
+          "set": true,
+          "text": "summary"
+        },
+        "header": {
+          "path": "spec.webhook.fields[4].header",
+          "line": 23,
+          "set": false,
+          "text": ""
+        },
+        "from": {
+          "path": "spec.webhook.fields[4].from",
+          "line": 23,
+          "set": true,
+          "items": [
+            {
+              "path": "spec.webhook.fields[4].from[0]",
+              "line": 23,
+              "set": true,
+              "text": "/issue/fields/summary"
+            }
+          ]
+        },
+        "kind": {
+          "path": "spec.webhook.fields[4].kind",
+          "line": 23,
+          "set": false,
+          "text": ""
+        },
+        "value": null,
+        "reads": false
+      },
+      {
+        "path": "spec.webhook.fields[5]",
+        "line": 24,
+        "name": {
+          "path": "spec.webhook.fields[5].name",
+          "line": 24,
+          "set": true,
+          "text": "description"
+        },
+        "header": {
+          "path": "spec.webhook.fields[5].header",
+          "line": 24,
+          "set": false,
+          "text": ""
+        },
+        "from": {
+          "path": "spec.webhook.fields[5].from",
+          "line": 24,
+          "set": true,
+          "items": [
+            {
+              "path": "spec.webhook.fields[5].from[0]",
+              "line": 24,
+              "set": true,
+              "text": "/issue/fields/description"
+            }
+          ]
+        },
+        "kind": {
+          "path": "spec.webhook.fields[5].kind",
+          "line": 24,
+          "set": false,
+          "text": ""
+        },
+        "value": null,
+        "reads": false
+      },
+      {
+        "path": "spec.webhook.fields[6]",
+        "line": 25,
+        "name": {
+          "path": "spec.webhook.fields[6].name",
+          "line": 25,
+          "set": true,
+          "text": "comment"
+        },
+        "header": {
+          "path": "spec.webhook.fields[6].header",
+          "line": 25,
+          "set": false,
+          "text": ""
+        },
+        "from": {
+          "path": "spec.webhook.fields[6].from",
+          "line": 25,
+          "set": true,
+          "items": [
+            {
+              "path": "spec.webhook.fields[6].from[0]",
+              "line": 25,
+              "set": true,
+              "text": "/comment/body"
+            }
+          ]
+        },
+        "kind": {
+          "path": "spec.webhook.fields[6].kind",
+          "line": 25,
+          "set": false,
+          "text": ""
+        },
+        "value": null,
+        "reads": false
+      }
+    ],
+    "kinds": [
+      "id",
+      "text"
+    ],
+    "defaultKind": "text",
+    "limits": {
+      "fields": 32,
+      "from": 8
+    },
+    "readOnly": ""
+  },
+  "webhook-linear": {
+    "fields": {
+      "path": "spec.webhook.fields",
+      "line": 22,
+      "set": true
+    },
+    "items": [
+      {
+        "path": "spec.webhook.fields[0]",
+        "line": 23,
+        "name": {
+          "path": "spec.webhook.fields[0].name",
+          "line": 23,
+          "set": true,
+          "text": "type"
+        },
+        "header": {
+          "path": "spec.webhook.fields[0].header",
+          "line": 23,
+          "set": false,
+          "text": ""
+        },
+        "from": {
+          "path": "spec.webhook.fields[0].from",
+          "line": 23,
+          "set": true,
+          "items": [
+            {
+              "path": "spec.webhook.fields[0].from[0]",
+              "line": 23,
+              "set": true,
+              "text": "/type"
+            }
+          ]
+        },
+        "kind": {
+          "path": "spec.webhook.fields[0].kind",
+          "line": 23,
+          "set": true,
+          "text": "id"
+        },
+        "value": null,
+        "reads": false
+      },
+      {
+        "path": "spec.webhook.fields[1]",
+        "line": 24,
+        "name": {
+          "path": "spec.webhook.fields[1].name",
+          "line": 24,
+          "set": true,
+          "text": "action"
+        },
+        "header": {
+          "path": "spec.webhook.fields[1].header",
+          "line": 24,
+          "set": false,
+          "text": ""
+        },
+        "from": {
+          "path": "spec.webhook.fields[1].from",
+          "line": 24,
+          "set": true,
+          "items": [
+            {
+              "path": "spec.webhook.fields[1].from[0]",
+              "line": 24,
+              "set": true,
+              "text": "/action"
+            }
+          ]
+        },
+        "kind": {
+          "path": "spec.webhook.fields[1].kind",
+          "line": 24,
+          "set": true,
+          "text": "id"
+        },
+        "value": null,
+        "reads": false
+      },
+      {
+        "path": "spec.webhook.fields[2]",
+        "line": 25,
+        "name": {
+          "path": "spec.webhook.fields[2].name",
+          "line": 25,
+          "set": true,
+          "text": "issue"
+        },
+        "header": {
+          "path": "spec.webhook.fields[2].header",
+          "line": 25,
+          "set": false,
+          "text": ""
+        },
+        "from": {
+          "path": "spec.webhook.fields[2].from",
+          "line": 25,
+          "set": true,
+          "items": [
+            {
+              "path": "spec.webhook.fields[2].from[0]",
+              "line": 25,
+              "set": true,
+              "text": "/data/identifier"
+            },
+            {
+              "path": "spec.webhook.fields[2].from[1]",
+              "line": 25,
+              "set": true,
+              "text": "/data/issue/identifier"
+            }
+          ]
+        },
+        "kind": {
+          "path": "spec.webhook.fields[2].kind",
+          "line": 25,
+          "set": true,
+          "text": "id"
+        },
+        "value": null,
+        "reads": false
+      },
+      {
+        "path": "spec.webhook.fields[3]",
+        "line": 26,
+        "name": {
+          "path": "spec.webhook.fields[3].name",
+          "line": 26,
+          "set": true,
+          "text": "title"
+        },
+        "header": {
+          "path": "spec.webhook.fields[3].header",
+          "line": 26,
+          "set": false,
+          "text": ""
+        },
+        "from": {
+          "path": "spec.webhook.fields[3].from",
+          "line": 26,
+          "set": true,
+          "items": [
+            {
+              "path": "spec.webhook.fields[3].from[0]",
+              "line": 26,
+              "set": true,
+              "text": "/data/title"
+            },
+            {
+              "path": "spec.webhook.fields[3].from[1]",
+              "line": 26,
+              "set": true,
+              "text": "/data/issue/title"
+            }
+          ]
+        },
+        "kind": {
+          "path": "spec.webhook.fields[3].kind",
+          "line": 26,
+          "set": false,
+          "text": ""
+        },
+        "value": null,
+        "reads": false
+      },
+      {
+        "path": "spec.webhook.fields[4]",
+        "line": 27,
+        "name": {
+          "path": "spec.webhook.fields[4].name",
+          "line": 27,
+          "set": true,
+          "text": "prevDescription"
+        },
+        "header": {
+          "path": "spec.webhook.fields[4].header",
+          "line": 27,
+          "set": false,
+          "text": ""
+        },
+        "from": {
+          "path": "spec.webhook.fields[4].from",
+          "line": 27,
+          "set": true,
+          "items": [
+            {
+              "path": "spec.webhook.fields[4].from[0]",
+              "line": 27,
+              "set": true,
+              "text": "/updatedFrom/description"
+            }
+          ]
+        },
+        "kind": {
+          "path": "spec.webhook.fields[4].kind",
+          "line": 27,
+          "set": false,
+          "text": ""
+        },
+        "value": null,
+        "reads": false
+      },
+      {
+        "path": "spec.webhook.fields[5]",
+        "line": 28,
+        "name": {
+          "path": "spec.webhook.fields[5].name",
+          "line": 28,
+          "set": true,
+          "text": "comment"
+        },
+        "header": {
+          "path": "spec.webhook.fields[5].header",
+          "line": 28,
+          "set": false,
+          "text": ""
+        },
+        "from": {
+          "path": "spec.webhook.fields[5].from",
+          "line": 28,
+          "set": true,
+          "items": [
+            {
+              "path": "spec.webhook.fields[5].from[0]",
+              "line": 28,
+              "set": true,
+              "text": "/data/body"
+            }
+          ]
+        },
+        "kind": {
+          "path": "spec.webhook.fields[5].kind",
+          "line": 28,
+          "set": false,
+          "text": ""
+        },
+        "value": null,
+        "reads": false
+      }
+    ],
+    "kinds": [
+      "id",
+      "text"
+    ],
+    "defaultKind": "text",
+    "limits": {
+      "fields": 32,
+      "from": 8
+    },
+    "readOnly": ""
+  }
+}
