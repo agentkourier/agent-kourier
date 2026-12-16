@@ -88,11 +88,13 @@ nothing, starts no session, and sends no request unless `--agent` is given. How 
 
 ```text
 agent-kourier try --config <dir> [--binding <namespace/name>] <input> [options]
+agent-kourier try --config <dir> --examples [--json]
 agent-kourier try --samples [--json]
 agent-kourier try --print-sample <name>
 ```
 
-Give exactly one input: `--input`, `--body` or `--sample`. `-` as the file of `--input` or `--body` reads standard input.
+Give exactly one input: `--input`, `--body` or `--sample`, or check the set's kept example events with `--examples`.
+`-` as the file of `--input` or `--body` reads standard input.
 
 | Flag | Default | Meaning |
 |---|---|---|
@@ -109,6 +111,7 @@ Give exactly one input: `--input`, `--body` or `--sample`. `-` as the file of `-
 | `--secrets` | | With `--agent`: the directory of the Secrets the Binding reads, as `<dir>/<namespace>/<name>/<key>`. Each file must be a regular file, not a link, of at most 64 KiB, with no permission for the group or others. Required when the Binding reads a Secret: without it, the error names each file to create. |
 | `--agent-url` | the AgentBackend's | With `--agent`: a URL to fetch the card from instead, such as a `kubectl port-forward`. An `http` or `https` URL whose host is `127.0.0.1`, `::1` or `localhost`, with no credentials, query or fragment. |
 | `--samples` | | List the built-in samples and exit; with `--json`, as a JSON array. It goes with no other flag but `--json`. |
+| `--examples` | `false` | Run every kept example event of the set, in `<dir>/examples`, against the Binding it was kept on, and compare it with its expect, as `--sample` does for a built-in sample. It prints one line for each event, `held`, `missed` or `not run`, then how many did each; with `--json`, one report, schema `try-examples/v1` ([The try report](try-json.md#-examples-json)). With no `examples` directory, or an index that lists no event, it says there is none and exits `0`. Only `examples/index.yaml` and the files it names are read: each must be a regular file, no symbolic link is followed on the way to it, the `examples` directory itself included, and each is held to the bounds on [Limits](limits.md#try-an-input-before-you-go-live). The text does not list the config's warnings; each report of `--json` has them. It goes with no other flag but `--config` and `--json`. |
 | `--print-sample` | | Write a built-in sample to standard output and exit: a message sample's case file, or a webhook sample's body, with a `run it with:` line on standard error: the command that runs the body, with its Binding and the headers a field of its connection reads, and the placeholders `<dir>` for the config's directory and `<file>` for the body. It goes with no other flag. |
 
 | Exit code | Meaning |
@@ -118,6 +121,15 @@ Give exactly one input: `--input`, `--body` or `--sample`. `-` as the file of `-
 | 4 | Anything else, such as an error writing the report. |
 | 5 | The expect does not hold or, with none, no turn would start: the connection dropped the event, it is of another channel, no trigger matched, an exclude took it, the message is a close, or the first turn was refused. `5` wins over `6`. |
 | 6 | The expect holds or, with none, a turn would start; and the agent check is not `OK`. |
+
+With `--examples` the codes are the run's of all the kept events:
+
+| Exit code | Meaning |
+|---|---|
+| 0 | Every kept event's expect holds, or the set keeps none. |
+| 2 | A wrong command line, a config that does not load, kept events that do not read (a file past its bound, a symbolic link, an index or case that does not parse or check), or an event that cannot be run on the set: its Binding is not there, or the broker refuses it. The others still run and are listed. |
+| 4 | Anything else, such as an error writing the report. |
+| 5 | An event's expect does not hold, and every event could be run. |
 
 A run also reports warnings: what the config holds that Agent Kourier accepts as written and that is not finished. There
 are two: a string value that holds `REPLACE-ME` or `REPLACEME`, the placeholders of the recipes and of the starting

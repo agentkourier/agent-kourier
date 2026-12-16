@@ -283,7 +283,8 @@ type CardReport struct {
 
 // ExpectReport compares the input's outcome with what was expected.
 type ExpectReport struct {
-	// Want is the expect: the request's, else the input's own. From says which: ExpectFromSample, ExpectFromCase or ExpectFromFlag.
+	// Want is the expect: the request's, else the input's own. From says which: ExpectFromSample, ExpectFromCase, ExpectFromExample or
+	// ExpectFromFlag.
 	Want ExpectWant `json:"want"`
 	From string     `json:"from"`
 	// Held says the input came to what was expected; Mismatches says how it did not ("outcome: want matched, got refused",
@@ -301,6 +302,8 @@ const (
 	ExpectFromCase = "case"
 	// ExpectFromFlag is RunRequest.Expect: the --expect flag's.
 	ExpectFromFlag = "flag"
+	// ExpectFromExample is the expect of a kept example event of the set (Kept), from its index entry or its case.
+	ExpectFromExample = "example"
 )
 
 // ExpectWant is an expect as the report shows it.
@@ -329,6 +332,8 @@ const (
 	PartAgentURL = "agentURL"
 	// PartSecrets is the Secrets the agent check reads.
 	PartSecrets = "secrets"
+	// PartExamples is the kept example events of a set (Kept): its examples/ directory.
+	PartExamples = "examples"
 )
 
 // Problem is one problem with a request: in which part, and where in it when that is known.

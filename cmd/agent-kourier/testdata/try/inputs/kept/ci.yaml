@@ -1,0 +1,34 @@
+# A CI bot's posts in a Slack channel: a failed pipeline starts an investigation, and one with a retry scheduled does not.
+apiVersion: agentkourier.dev/v1alpha1
+kind: ChatConnection
+metadata: {name: slack, namespace: agent-kourier}
+spec:
+  platform: slack
+  credentialsSecretRef: {name: slack}
+---
+apiVersion: agentkourier.dev/v1alpha1
+kind: AgentBackend
+metadata: {name: ci-agents, namespace: agent-kourier}
+spec:
+  dialect: a2a
+  url: http://ci-triage.agents.svc.cluster.local:8080
+---
+apiVersion: agentkourier.dev/v1alpha1
+kind: Binding
+metadata: {name: ci-failures, namespace: agent-kourier}
+spec:
+  agent: {backendRef: {name: ci-agents}, name: ci-triage, namespace: agents}
+  identity: {userId: agent-kourier-ci}
+  chat:
+    connectionRef: {name: slack}
+    channel: C0123456789
+    triggers:
+      - type: botMessage
+        from: {id: B0123456789}
+        match: {title: '^Pipeline FAILED - '}
+        exclude: {body: '(?i)\bretry \d+ of \d+ scheduled\b'}
+        extract:
+          pipeline: {field: title, regex: ' - (?P<pipeline>[A-Za-z0-9_.-]+)$'}
+        limits: {rateLimit: {maxRuns: 3, per: 15m, maxConcurrent: 1}, maxRunsPerDay: 20}
+        promptTemplate: |
+          Pipeline {{ .Fields.pipeline }} failed in channel {{ .Channel }}. Find out why with the tools you have.

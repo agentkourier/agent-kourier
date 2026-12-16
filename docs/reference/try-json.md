@@ -54,7 +54,7 @@ Each entry of either list:
 
 | Field | Meaning |
 |---|---|
-| `part` | What the problem is in: `config`, `binding` (the choice of the Binding, or the broker's refusal of it), `input`, `workspaceURL`, `agentURL` or `secrets`. |
+| `part` | What the problem is in: `config`, `binding` (the choice of the Binding, or the broker's refusal of it), `input`, `workspaceURL`, `agentURL` or `secrets`; and, in a report of [`--examples --json`](#-examples-json), `examples` (the set's kept example events). |
 | `file` | The config file, for a problem of one; else empty. |
 | `document` | The YAML document in `file`, counted from 1; `0` when the problem is of the file itself, or there is no file. |
 | `path` | The field the problem is about, as the loader names it, such as `spec.chat.triggers[0].match.evnt`; empty when there is none. |
@@ -226,7 +226,7 @@ The words are those of `--expect`:
 | Field | Meaning |
 |---|---|
 | `want` | The expect: `--expect`'s, else the input's own (below). |
-| `from` | Where the expect came from: `sample` (a built-in sample's), `case` (a case file's) or `flag` (`--expect`'s). |
+| `from` | Where the expect came from: `sample` (a built-in sample's), `case` (a case file's), `example` (a kept example event's, under [`--examples`](#-examples-json)) or `flag` (`--expect`'s). |
 | `held` | The input came to the outcome expected, and, where the expect names them, to the trigger and the fields. With an expect, it decides the exit code ([Command line](cli.md#agent-kourier-try)). |
 | `mismatches` | Each difference: the outcome (`outcome: want matched, got refused`), or else the trigger (`trigger: want 1, got 0`) and one line for each field that differs (`field state: want "FIRING", got "RESOLVED"`, with `none` for a field that is not there), in the order of their names. `[]` when it held. |
 
@@ -306,3 +306,27 @@ Each entry of `headers`:
 | `read` | `true` for a header that a field of the connection reads, which a run of the body needs. |
 
 The list has no body: `--print-sample <name>` writes a webhook sample's body.
+
+## `--examples --json`
+
+`agent-kourier try --config <dir> --examples --json` runs every kept example event of the set, in `<dir>/examples`, and
+prints one JSON object, schema `try-examples/v1`, which holds a `try/v1` report for each event. A field may be added to
+`try-examples/v1`; a field renamed or removed would be `try-examples/v2`. How to keep and check events is in
+[Check your kept example events](../how-to/try-a-sample.md#check-your-kept-example-events).
+
+| Field | Type | Meaning |
+|---|---|---|
+| `schema` | string | Always `try-examples/v1`. |
+| `problems` | array | What stopped the run before any event was tried (exit code `2`): a wrong command line, a config that does not load, or kept example events that do not read, each as in [`problems`](#problems-and-warnings), with `part` `examples` for a problem of `<dir>/examples`. `examples` is then `[]`. `[]` when there is none. |
+| `examples` | array | Each kept example event, in the order of `examples/index.yaml`. `[]` when the set keeps none, or `<dir>/examples` does not exist. |
+
+Each entry of `examples`:
+
+| Field | Meaning |
+|---|---|
+| `name` | The event's name, `<binding>/<event>`: its files are `examples/cases/<name>.json` or `.yaml`. |
+| `event` | What the event is, as it was kept. |
+| `summary` | The event and what it is expected to come to, in one line, made from `event` and the expect. |
+| `binding` | The Binding it was kept on and is tried against, `namespace/name`. |
+| `held` | The event came to what it is expected to: `report.expect.held`. `false` when it could not be run. |
+| `report` | The event's `try/v1` report, whose `expect.from` is `example`. When the event cannot be run on the set (its Binding is not there, or the broker refuses it), the report of its problems, and the run exits `2`. |

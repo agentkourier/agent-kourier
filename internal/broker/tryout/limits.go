@@ -18,4 +18,7 @@ const (
 	// to the loader's cap on one file.
 	MaxConfigFiles = 256
 	MaxConfigBytes = 16 << 20
+	// MaxKeptIndex is the largest index.yaml of a set's kept example events, which holds the headers of its webhook events. Each body
+	// beside it is held to MaxBody, and each message case to MaxCaseBytes; samples.MaxKept bounds how many there are.
+	MaxKeptIndex = 1 << 20
 )

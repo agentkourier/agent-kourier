@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -301,6 +302,38 @@ func TestLoadEmptyAndMissingDirectory(t *testing.T) {
 	_, err = Load(context.Background(), filepath.Join(t.TempDir(), "missing"))
 	if !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("Load(missing) error = %v, want one wrapping fs.ErrNotExist", err)
+	}
+}
+
+// A set's kept example events live in examples/ inside its directory, the files of agent-kourier try --examples. Load reads only the
+// files directly inside the directory, so a set with them loads the same objects as without, a broken index and YAML bodies among
+// them.
+func TestLoadDoesNotReadTheKeptExampleEvents(t *testing.T) {
+	dir := write(t, map[string]string{"backend.yaml": backendDoc, "connection.yaml": connectionDoc, "binding.yaml": bindingDoc})
+	without, err := Load(context.Background(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := filepath.Join(dir, "examples", "cases", "sre-alerts")
+	if err := os.MkdirAll(cases, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, content := range map[string]string{
+		filepath.Join(dir, "examples", "index.yaml"): "samples: [{name: sre-alerts/x, kind: message, event: x}]\nkind: Binding\n",
+		filepath.Join(cases, "x.yaml"):               "binding: sre/sre-alerts\nmessage: {bot: B1, text: hi}\nexpect: {outcome: matched}\n",
+		filepath.Join(cases, "y.json"):               `{"apiVersion":"agentkourier.dev/v1alpha1"}`,
+	} {
+		if err := os.WriteFile(name, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	with, err := Load(context.Background(), dir)
+	if err != nil {
+		t.Fatalf("Load of a set with examples/: %v", err)
+	}
+	if !reflect.DeepEqual(with.Bindings, without.Bindings) || !reflect.DeepEqual(with.AgentBackends, without.AgentBackends) ||
+		!reflect.DeepEqual(with.ChatConnections, without.ChatConnections) {
+		t.Errorf("Load of a set with examples/ = %+v; want the objects of the set without them, %+v", with, without)
 	}
 }
 

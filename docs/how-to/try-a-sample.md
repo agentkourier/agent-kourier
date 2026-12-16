@@ -285,6 +285,71 @@ names a recipe's own directory, whose resources are in its `kourier/` subdirecto
 --8<-- "14-usage-errors.txt"
 ```
 
+## Check your kept example events
+
+A set can keep example events of its own, each with what it should come to, so that a change that breaks one is caught
+before you apply it. They live in the `examples` directory inside the config directory. The broker reads only the files
+directly in a config directory, so it never reads them:
+
+```text
+kept/
+  ci.yaml
+  jira.yaml
+  examples/
+    index.yaml
+    cases/
+      ci-failures/a-failed-pipeline.yaml
+      jira-triage/an-issue-created.json
+```
+
+`examples/index.yaml` lists the events:
+
+```yaml
+--8<-- "inputs/kept/examples/index.yaml"
+```
+
+Each entry has a `name`, `<binding>/<event>`, which names its file under `cases/`: the Binding's name in lower-case
+letters, digits and `-`, a slash, then letters, digits, `_`, `.` and `-`. It also has a `kind`, `webhook` or `message`,
+and an `event`, what the event is, in one line. A webhook event's entry also has the `binding` it is tried
+against, as `namespace/name`, the `headers` it is tried with, if any, and its `expect`; its body is
+`cases/<name>.json`, the JSON as the service sends it, on one line with no space between tokens. A message event's
+`binding` and `expect` are in its case, `cases/<name>.yaml`, a message case as `--input` takes it:
+
+```yaml
+--8<-- "inputs/kept/examples/cases/ci-failures/a-failed-pipeline.yaml"
+```
+
+An `expect` that names `fields` must name every field the event resolves, with its value, as a sample's does. An entry
+has no summary: `try` makes one from the `event` and the `expect`. `Authorization`, `Proxy-Authorization` and `Cookie`
+are refused as headers, as they are by `--header`.
+
+`--examples` runs each event against its Binding and compares it with its expect:
+
+```text
+--8<-- "16-examples.txt"
+```
+
+An event whose expect does not hold says how, and the run exits `5`:
+
+```text
+--8<-- "17-examples-miss.txt"
+```
+
+| Exit code | Means |
+|---|---|
+| `0` | Every kept event's expect holds, or the set keeps none. |
+| `2` | A wrong command line, a config that does not load, kept events that do not read, or an event that cannot be run on the set, such as one whose Binding is not there. |
+| `4` | Anything else, such as an error writing the report. |
+| `5` | An event's expect does not hold. |
+
+So a CI job can run `agent-kourier try --config kept/ --examples` on every change to the set, and fail on any code but
+`0`. `--json` prints one report for every event, schema `try-examples/v1`
+([The try report](../reference/try-json.md#-examples-json)). The bounds on the events are on
+[Limits](../reference/limits.md#try-an-input-before-you-go-live).
+
+Apply the set with `kubectl apply -f kept/`, without `-R`: a recursive apply would also read the files under
+`examples/`, which are not resources.
+
 ## Check the agent
 
 `--agent` also fetches the Binding's agent card with the Binding's own credentials: the request the Binding's

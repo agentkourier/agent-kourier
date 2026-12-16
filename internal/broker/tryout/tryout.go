@@ -65,6 +65,10 @@ type Input struct {
 	// place, and Expect then says only that the case is a sample's (ExpectFromSample).
 	Binding string
 	Expect  *samples.Expect
+
+	// example says the input is a kept example event's (BuiltinSample.Input of one Kept returns), whose expect comes from
+	// ExpectFromExample.
+	example bool
 }
 
 // The fixed ts of a message case, and of the thread of one in a thread: valid ts, so that a permalink can be made.
@@ -122,6 +126,9 @@ func Run(ctx context.Context, req RunRequest) (*Report, error) {
 		if in.Expect == nil {
 			from = ExpectFromCase
 		}
+	}
+	if in.example {
+		from = ExpectFromExample
 	}
 	if req.Binding != "" {
 		named = req.Binding
@@ -194,8 +201,8 @@ func inputShapeProblems(in Input) []Problem {
 		switch {
 		case !headerName(h.Name):
 			add("header %q: the name is not a header name", h.Name)
-		case slices.ContainsFunc(credentialHeaders, func(c string) bool { return strings.EqualFold(c, h.Name) }):
-			add("header %s: credential headers are refused (%s)", h.Name, strings.Join(credentialHeaders, ", "))
+		case samples.CredentialHeader(h.Name):
+			add("header %s: credential headers are refused (%s)", h.Name, strings.Join(samples.CredentialHeaders(), ", "))
 		case len(h.Value) > MaxHeaderValue:
 			add("header %s: the value is longer than %s", h.Name, size(MaxHeaderValue))
 		case strings.ContainsFunc(h.Value, func(r rune) bool { return r < ' ' && r != '\t' || r == 0x7f }):
@@ -204,9 +211,6 @@ func inputShapeProblems(in Input) []Problem {
 	}
 	return out
 }
-
-// credentialHeaders are the headers an input may not carry: the ones the webhook platform keeps out of fields and the delivery ID.
-var credentialHeaders = []string{"Authorization", "Proxy-Authorization", "Cookie"}
 
 // headerName says whether s is a header field name: one or more token characters (RFC 9110, section 5.1).
 func headerName(s string) bool {
