@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sync"
 
@@ -65,6 +66,10 @@ type Session struct {
 	disk map[string][sha256.Size]byte
 	// start counts the changes that took the set's place (State.Start).
 	start int64
+	// added is the recipe that each file the add form wrote a ChatConnection to was added from, by the file's name, for the run: it is
+	// in no file, so a set read from the directory again has none. A change that takes the set's place empties it. As disk, it is
+	// never changed in place.
+	added map[string]string
 	own   *Event
 	// check is the check in flight, nil when there is none.
 	check *inFlight
@@ -160,8 +165,12 @@ func (s *Session) Apply(ctx context.Context, revision int64, c Change) (int64, e
 	if err := withinBounds(files); err != nil {
 		return 0, fmt.Errorf("apply a change: %w", err)
 	}
-	if c.UseRecipe != "" || c.EmptySet {
+	switch {
+	case c.UseRecipe != "" || c.EmptySet:
 		s.start++
+		s.added = nil
+	case c.Add != nil:
+		s.added = addedFrom(s.added, s.files, files, c.Add.recipe())
 	}
 	s.files = files
 	s.revision++
@@ -217,6 +226,25 @@ func applied(files []config.File, c Change, replace bool) ([]config.File, error)
 		return nil, fmt.Errorf("%w: there is no recipe %s", ErrRefused, c.UseRecipe)
 	}
 	return r.Files, nil // sorted by name, and a copy of their own
+}
+
+// addedFrom returns added with the file that an add made, the one of after that before does not have, as added from recipe, or with
+// no entry for it when recipe is "": a new map, which leaves added as it is.
+func addedFrom(added map[string]string, before, after []config.File, recipe string) map[string]string {
+	out := maps.Clone(added)
+	if out == nil {
+		out = map[string]string{}
+	}
+	for _, f := range after {
+		if !slices.ContainsFunc(before, func(b config.File) bool { return b.Name == f.Name }) {
+			if recipe == "" {
+				delete(out, f.Name)
+			} else {
+				out[f.Name] = recipe
+			}
+		}
+	}
+	return out
 }
 
 // countSet is how many of c's changes are set.
@@ -345,7 +373,8 @@ func (s *Session) State(ctx context.Context, open, event string) (*State, error)
 		return nil, fmt.Errorf("check the set: %w", context.Cause(ctx))
 	}
 	s.mu.Lock()
-	c := &check{opts: s.opts, samples: s.samples, files: s.files, revision: s.revision, disk: s.disk, start: s.start, own: s.own}
+	c := &check{opts: s.opts, samples: s.samples, files: s.files, revision: s.revision, disk: s.disk, start: s.start, own: s.own,
+		added: s.added}
 	s.mu.Unlock()
 	st, err := c.state(ctx, open, event)
 	return answer(ctx, st, err)

@@ -443,6 +443,22 @@ func added(files []config.File, a Add) ([]config.File, error) {
 	return out, nil
 }
 
+// recipe is the recipe whose ChatConnection a adds, for a ChatConnection added from one: "" for any other add, and for a variant
+// that is none.
+func (a Add) recipe() string {
+	if a.Kind != kindChatConnection {
+		return ""
+	}
+	all, err := starts()
+	if err != nil {
+		return ""
+	}
+	if i := slices.IndexFunc(all, func(s start) bool { return s.kind == a.Kind && s.variant == a.Variant }); i >= 0 {
+		return all[i].recipe
+	}
+	return ""
+}
+
 // file returns the file of the object that a adds to files, or an error that wraps ErrRefused.
 func (a Add) file(files []config.File) (config.File, error) {
 	ts := targets(files, parsed)

@@ -50,8 +50,11 @@ type Sample struct {
 	Recipe string
 	// Binding is "namespace/name" of that Binding.
 	Binding string
-	// Summary says, in one line, what the sample shows.
+	// Summary says, in one line, what the sample shows: what the event is (Event), then what its recipe's Binding does with it, which
+	// is true of that Binding only.
 	Summary string
+	// Event says what the event is, alone, as "a draft pull request": Summary starts with it.
+	Event string
 	// Expect is the verdict the sample gets from its recipe.
 	Expect Expect
 	// File is the sample's file in the package's tree, cases/<name>.yaml or cases/<name>.json, and Data its bytes: the
@@ -87,11 +90,12 @@ type index struct {
 	Samples []entry `json:"samples"`
 }
 
-// entry is one sample of the index. A message sample has only the first four fields: the rest are in its case.
+// entry is one sample of the index. A message sample has only the first five fields: the rest are in its case.
 type entry struct {
 	Name    string   `json:"name"`
 	Kind    Kind     `json:"kind"`
 	Recipe  string   `json:"recipe"`
+	Event   string   `json:"event"`
 	Summary string   `json:"summary"`
 	Binding string   `json:"binding,omitempty"`
 	Headers []Header `json:"headers,omitempty"`
@@ -170,8 +174,14 @@ func load(fsys fs.FS, e entry) (Sample, error) {
 	if e.Summary == "" {
 		problems = append(problems, errors.New("summary is required"))
 	}
+	switch {
+	case e.Event == "":
+		problems = append(problems, errors.New("event is required"))
+	case e.Summary != "" && !strings.HasPrefix(e.Summary, e.Event):
+		problems = append(problems, fmt.Errorf("summary %q must start with the event, %q", e.Summary, e.Event))
+	}
 	integration, _, _ := strings.Cut(e.Name, "/")
-	s := Sample{Name: e.Name, Integration: integration, Kind: e.Kind, Recipe: e.Recipe, Summary: e.Summary}
+	s := Sample{Name: e.Name, Integration: integration, Kind: e.Kind, Recipe: e.Recipe, Summary: e.Summary, Event: e.Event}
 	switch e.Kind {
 	case KindMessage:
 		s.File = "cases/" + e.Name + ".yaml"

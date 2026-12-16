@@ -184,15 +184,20 @@ const (
 // EventState is one event that can be tried on the open object.
 type EventState struct {
 	// Name is a sample's name, or OwnEvent.
-	Name    string `json:"name"`
+	Name string `json:"name"`
+	// Summary says what a sample's event is and, on the Binding it carries an expect for, what that Binding does with it; elsewhere,
+	// what the event is alone, since the rest is true of that Binding only. For the person's own event, its kind.
 	Summary string `json:"summary"`
 	// Source is SourceSample or SourceOwn.
 	Source string `json:"source"`
 	// Expected says the sample carries an expect for the open Binding: it runs on every check, and its report compares its outcome.
 	Expected bool `json:"expected"`
-	// ForConnection says the sample is for a Binding that uses the open ChatConnection, by the Binding it names: such samples are
-	// listed first. Unlike Expected, it says nothing of the outcome: on a connection no event carries an expect, so Expected stays
-	// false and the sample runs only when it is chosen. False for a Binding's events and for the person's own event.
+	// ForConnection says the sample is of the open object's connection, a webhook connection: the open ChatConnection, or the open
+	// Binding's. It is, when the Binding the sample is for uses that connection, by the Binding it names; when the add form added
+	// the connection in this run from the sample's recipe; or when the connection reads every header the sample marks read, and it
+	// marks one. Such samples are listed first, after a Binding's expected ones. Unlike Expected, it says nothing of the outcome: the
+	// sample carries no expect for the object, and runs only when it is chosen. On a Binding, false for its expected samples; false
+	// for the person's own event.
 	ForConnection bool `json:"forConnection"`
 	// Report is the engine's report of the run, as agent-kourier try --json gives it: tryout.ProblemReport for a request the engine
 	// does not run. Null when the event did not run.
@@ -238,6 +243,8 @@ type check struct {
 	disk     map[string][sha256.Size]byte
 	start    int64
 	own      *Event
+	// added is Session.added as the check began.
+	added map[string]string
 
 	// docs are the documents of each file, by its name, each parsed once.
 	docs map[string][]parsedDocument

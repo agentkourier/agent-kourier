@@ -34,7 +34,8 @@ export function shownEvent(open, chosen) {
 }
 
 // listedFirst says whether the event e is listed before the other examples: it carries an expectation for the open Binding, it is a
-// sample for a Binding that uses the open connection (which carries none there), or it is the person's own.
+// sample of the open object's connection (forConnection: of its integration, or for a Binding that uses the open connection; it
+// carries none there), or it is the person's own.
 export function listedFirst(e) {
   return e.expected || e.forConnection || e.source === 'own';
 }
@@ -69,7 +70,7 @@ export function parseHeaders(text) {
 // The events are a list that stays as it is when one is chosen, and the report of the one shown comes under it. Each event is a
 // disclosure of that report; the one shown has, next in the keyboard's order, a control that takes the focus to the report. The events
 // listed first (listedFirst) come first; the samples of the other integrations follow behind a disclosure of their own, open while one
-// of them is shown, in a box that scrolls. A list of one kind (a connection's none of whose samples is for its Bindings) scrolls too
+// of them is shown, in a box that scrolls. A list of one kind (a connection's none of whose samples is listed first) scrolls too
 // when it is long. A list that scrolls keeps its scroll over a draw.
 export function create(act) {
   const head = el('div', { className: 'events-body' });

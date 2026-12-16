@@ -115,19 +115,26 @@ func templateNamesOf(platform v1alpha1.ChatPlatform, t v1alpha1.TriggerType, ext
 // connectionOf returns the spec of the ChatConnection that the Binding o, whose document is d, names: nil when the set does not have
 // it, or its document does not parse or decode (specOf).
 func (c *check) connectionOf(o *ObjectState, d parsedDocument) *v1alpha1.ChatConnectionSpec {
+	return c.specOf(c.connectionObject(o, d))
+}
+
+// connectionObject returns the ChatConnection that the Binding o, whose document is d, names: nil when the set does not have it.
+func (c *check) connectionObject(o *ObjectState, d parsedDocument) *ObjectState {
 	ref := value(value(value(d.root, "spec"), "chat"), "connectionRef")
 	name := v1alpha1.ObjectRef{Namespace: text(ref, "namespace"), Name: text(ref, "name")}
 	ns := name.NamespaceOr(o.Namespace)
-	conn := c.object(kindChatConnection + "/" + ns + "/" + name.Name)
-	if ns == "" || name.Name == "" || conn == nil {
+	if ns == "" || name.Name == "" {
 		return nil
 	}
-	return c.specOf(conn)
+	return c.object(kindChatConnection + "/" + ns + "/" + name.Name)
 }
 
 // specOf returns the spec of the ChatConnection conn, decoded as the loader's parser reads it, and not defaulted or validated: nil
-// when its document does not parse or decode.
+// when conn is nil, or its document does not parse or decode.
 func (c *check) specOf(conn *ObjectState) *v1alpha1.ChatConnectionSpec {
+	if conn == nil {
+		return nil
+	}
 	cd := c.document(conn)
 	var cc v1alpha1.ChatConnection
 	if cd.root == nil || sigsyaml.Unmarshal(cd.Data, &cc) != nil {

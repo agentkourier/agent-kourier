@@ -118,8 +118,11 @@ type BuiltinSample struct {
 	// Recipe names the recipe under examples/recipes whose Binding, "namespace/name", the sample is for.
 	Recipe  string `json:"recipe"`
 	Binding string `json:"binding"`
-	// Summary says in one line what the sample shows.
+	// Summary says in one line what the sample shows: what the event is, then what its recipe's Binding does with it.
 	Summary string `json:"summary"`
+	// Event says what the event is, alone: the start of Summary, and true of any Binding. It is left out of try --samples --json,
+	// whose entries keep their shape: their summary already starts with it.
+	Event string `json:"-"`
 	// Expect is the verdict the recipe's Binding gives the sample.
 	Expect samples.Expect `json:"expect"`
 	// Case is a message sample's case, parsed. Nil for a webhook sample.
@@ -174,7 +177,7 @@ func Sample(name string) (BuiltinSample, error) {
 // builtin is the BuiltinSample of s.
 func builtin(s samples.Sample) BuiltinSample {
 	out := BuiltinSample{Name: s.Name, Integration: s.Integration, Platform: v1alpha1.PlatformSlack, Recipe: s.Recipe, Binding: s.Binding,
-		Summary: s.Summary, Expect: s.Expect, Case: s.Case, data: s.Data}
+		Summary: s.Summary, Event: s.Event, Expect: s.Expect, Case: s.Case, data: s.Data}
 	if s.Kind == samples.KindWebhook {
 		out.Platform, out.Body, out.Headers = v1alpha1.PlatformWebhook, s.Data, s.Headers
 	}

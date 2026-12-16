@@ -454,6 +454,69 @@ test("an example event that did not run says it runs when chosen, and that it ca
   await expect(event.locator('.pill')).not.toHaveText(/not run/);
 });
 
+// The GitHub samples, in the order of the index, and what each event is, alone.
+const githubEvents = ['github/pull_request.opened', 'github/pull_request.draft', 'github/issue_comment.mention'];
+const githubWhat = ['a pull request opened', 'a draft pull request', 'a comment that mentions the agent'];
+
+test("a Binding added to an empty set lists its connection's integration's example events first, each saying only what it is", async ({ page }) => {
+  await page.locator('[data-key="start-empty"]').click();
+  const form = page.getByRole('form', { name: 'Add an object' });
+  for (const offer of ['ChatConnection/webhook-github', 'AgentBackend/a2a', 'Binding/a2a']) {
+    if (!(await form.isVisible())) {
+      await page.locator('[data-key="add-toggle"]').click();
+    }
+    await form.locator('[data-key="add-offer"]').selectOption(offer);
+    await form.locator('[data-key="add-submit"]').click();
+    await expect(form).toBeHidden();
+  }
+  await expect(page.getByRole('heading', { level: 1, name: /^Binding / })).toBeVisible();
+  await expect(page.locator('.events button.event').first()).toBeVisible();
+  expect(await eventLists(page)).toEqual({ first: githubEvents, others: [], othersOpen: 'false', shown: '', expectedWords: false });
+  const toggle = page.locator('[data-key="toggle-others"]');
+  await expect(toggle).toHaveText('Other example events (10)');
+  await toggle.click();
+  const lists = await eventLists(page);
+  expect(lists.others, 'the others').toHaveLength(10);
+  expect(lists.others.filter((n) => n.startsWith('github/')), 'the others of GitHub').toEqual([]);
+  // No event says what a recipe's Binding does with it: this Binding is none of theirs.
+  const summaries = await page.locator('.events .event-summary').allTextContents();
+  expect(summaries).toHaveLength(13);
+  githubWhat.forEach((what, i) => expect(summaries[i].startsWith(what), summaries[i]).toBe(true));
+  for (const summary of summaries) {
+    expect(summary).not.toMatch(/takes|turns away|starts a review/);
+  }
+
+  // The recipe's own Binding still says, of each of its events, what it does with it.
+  await goHome(page);
+  await openRecipe(page, 'webhook-github');
+  await question(page).getByRole('button', { name: 'Replace with webhook-github' }).click();
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  await expect(page.locator('.events .event-list:not(#other-events) .event-summary')).toHaveText([
+    /^a pull request opened, which starts a review\b/,
+    /^a draft pull request, which the exclude turns away\b/,
+    /^a comment that mentions the agent, which trigger 1 takes\b/,
+  ]);
+});
+
+test("a Binding on a Jira connection added from its recipe lists Jira's example events first, though they mark no header", async ({ page }) => {
+  await page.locator('[data-key="start-empty"]').click();
+  const form = page.getByRole('form', { name: 'Add an object' });
+  for (const offer of ['ChatConnection/webhook-jira', 'AgentBackend/a2a', 'Binding/a2a']) {
+    if (!(await form.isVisible())) {
+      await page.locator('[data-key="add-toggle"]').click();
+    }
+    await form.locator('[data-key="add-offer"]').selectOption(offer);
+    await form.locator('[data-key="add-submit"]').click();
+    await expect(form).toBeHidden();
+  }
+  await expect(page.getByRole('heading', { level: 1, name: /^Binding / })).toBeVisible();
+  await expect(page.locator('.events button.event').first()).toBeVisible();
+  expect(await eventLists(page)).toEqual({
+    first: ['jira/issue_created', 'jira/issue_updated.summary', 'jira/issue_updated.other'], others: [], othersOpen: 'false', shown: '', expectedWords: false,
+  });
+  await expect(page.locator('[data-key="toggle-others"]')).toHaveText('Other example events (10)');
+});
+
 test('an edit in the form makes two events miss, a miss leads to its rule, and undoing it clears it', async ({ page }) => {
   await openRecipe(page, 'webhook-github');
   await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
@@ -1501,14 +1564,17 @@ test('a long list of events keeps its scroll, and the page its place, when one i
   await last.click();
   await ranAndDrawn(page, name);
   expect(await where(), 'the box and the page, the event chosen').toEqual(before);
-  // The events of a connection none of whose Bindings a sample names are one list, which scrolls when it is long, so that the report
-  // of the fourth is in the window.
+  // The events of a connection none of whose Bindings a sample names, and that reads no header a sample marks read, are one list,
+  // which scrolls when it is long, so that the report of the fourth is in the window.
+  await goHome(page);
+  await openRecipe(page, 'webhook-jira');
+  await expect(page.getByRole('heading', { level: 1, name: 'Binding jira-plans' })).toBeVisible();
   await bindingView(page, 'YAML');
   const yaml = yamlOf(page, 'binding.yaml');
-  await yaml.fill((await yaml.inputValue()).replace('name: github-reviews,', 'name: reviews,'));
-  await expect(page.getByRole('heading', { level: 1, name: /^Binding reviews/ })).toBeVisible();
+  await yaml.fill((await yaml.inputValue()).replace('name: jira-plans,', 'name: plans,'));
+  await expect(page.getByRole('heading', { level: 1, name: /^Binding plans/ })).toBeVisible();
   await routeOf(page).locator('[data-key="object:chatconnection.yaml#1"]').click();
-  await expect(page.getByRole('heading', { level: 1, name: /^ChatConnection github/ })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: /^ChatConnection jira/ })).toBeVisible();
   const list = page.locator('.event-list[data-key="events"]');
   await expect(list.locator('[data-key^="event:"]').first()).toBeVisible();
   expect(await list.locator('[data-key^="event:"]').count(), 'the events of the connection').toBeGreaterThan(6);
@@ -2822,18 +2888,18 @@ test('the list that scrolls keeps its scroll when its object is opened again, an
   const second = await comeBack(page, linearConnection, 'chatconnection.yaml#1', others.name);
   expect(second.after, 'the second list, back on the connection').toEqual({ list: others.before.list, page: second.at.page, rowInBox: true });
 
-  // The one list of a connection none of whose Bindings a sample names.
+  // The one list of a connection none of whose Bindings a sample names, and that reads no header a sample marks read.
   await goHome(page);
-  await openRecipe(page, 'webhook-github');
-  await expect(page.getByRole('heading', { level: 1, name: 'Binding github-reviews' })).toBeVisible();
+  await openRecipe(page, 'webhook-jira');
+  await expect(page.getByRole('heading', { level: 1, name: 'Binding jira-plans' })).toBeVisible();
   await bindingView(page, 'YAML');
   const yaml = yamlOf(page, 'binding.yaml');
-  await yaml.fill((await yaml.inputValue()).replace('name: github-reviews,', 'name: reviews,'));
-  await expect(page.getByRole('heading', { level: 1, name: /^Binding reviews/ })).toBeVisible();
-  await openFrom(page, 'chatconnection.yaml#1', 'ChatConnection github');
+  await yaml.fill((await yaml.inputValue()).replace('name: jira-plans,', 'name: plans,'));
+  await expect(page.getByRole('heading', { level: 1, name: /^Binding plans/ })).toBeVisible();
+  await openFrom(page, 'chatconnection.yaml#1', 'ChatConnection jira');
   const one = await chooseLast(page, page.locator('.event-list[data-key="events"]'));
-  await openFrom(page, 'binding.yaml#1', 'Binding reviews');
-  const flat = await comeBack(page, 'ChatConnection/acme-webhooks/github', 'chatconnection.yaml#1', one.name);
+  await openFrom(page, 'binding.yaml#1', 'Binding plans');
+  const flat = await comeBack(page, 'ChatConnection/acme-webhooks/jira', 'chatconnection.yaml#1', one.name);
   expect(flat.after, 'the one list, back on the connection').toEqual({ list: one.before.list, page: flat.at.page, rowInBox: true });
 });
 
