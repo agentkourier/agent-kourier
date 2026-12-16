@@ -1014,7 +1014,7 @@ test('Start from this event asks before it replaces what the form holds, and Esc
 
 test('on a Slack set, Start from this event fills a message case, and the form lists nothing the connection reads', async ({ page }) => {
   await openRecipe(page, 'custom-bot-trigger');
-  await expect(headState(page, 'No problem, 2 example events as expected')).toBeVisible();
+  await expect(headState(page, 'No problem, 2 warnings, 2 example events as expected')).toBeVisible();
   const form = await ownForm(page);
   await form.getByLabel('Kind').selectOption('webhook');
   await form.getByRole('button', { name: 'Start from this event' }).click();
