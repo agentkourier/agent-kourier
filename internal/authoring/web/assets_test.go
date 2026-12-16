@@ -599,22 +599,25 @@ func TestFormSendsEditsTheHandlerTakes(t *testing.T) {
 	files := embedded(t)
 	form := string(files["js/form.js"])
 
-	// Every op the form writes or compares is a string literal, in either quote, except editBody's copy of the edit's own op.
-	named := 0
-	for _, m := range regexp.MustCompile(`\bop\s*(?::|===|!==|==|!=)\s*([^\s,;)}]+)`).FindAllStringSubmatch(form, -1) {
-		lit := regexp.MustCompile(`^(['"])([A-Za-z]+)(['"])$`).FindStringSubmatch(m[1])
-		switch {
-		case lit != nil && lit[1] == lit[3]:
-			named++
-			if _, ok := ops[lit[2]]; !ok {
-				t.Errorf("js/form.js sends the operation %q, which the handler does not take (ops)", lit[2])
+	// Every op the form, and the form of a connection's fields, writes or compares is a string literal, in either quote, except
+	// editBody's copy of the edit's own op.
+	for _, name := range []string{"js/form.js", "js/connform.js"} {
+		named := 0
+		for _, m := range regexp.MustCompile(`\bop\s*(?::|===|!==|==|!=)\s*([^\s,;)}]+)`).FindAllStringSubmatch(string(files[name]), -1) {
+			lit := regexp.MustCompile(`^(['"])([A-Za-z]+)(['"])$`).FindStringSubmatch(m[1])
+			switch {
+			case lit != nil && lit[1] == lit[3]:
+				named++
+				if _, ok := ops[lit[2]]; !ok {
+					t.Errorf("%s sends the operation %q, which the handler does not take (ops)", name, lit[2])
+				}
+			case m[1] != "e.op":
+				t.Errorf("%s names an operation the test cannot read: %q", name, m[0])
 			}
-		case m[1] != "e.op":
-			t.Errorf("js/form.js names an operation the test cannot read: %q", m[0])
 		}
-	}
-	if named == 0 {
-		t.Fatal("js/form.js names no operation: the test reads it wrongly")
+		if named == 0 {
+			t.Fatalf("%s names no operation: the test reads it wrongly", name)
+		}
 	}
 
 	body := regexp.MustCompile(`(?s)\nfunction editBody\([^)]*\) \{\n(.*?)\n\}\n`).FindStringSubmatch(form)

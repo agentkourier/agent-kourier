@@ -175,12 +175,17 @@ function headState(page: Page, text: string) {
   return page.getByRole('banner').getByText(text, { exact: true });
 }
 
-// bindingView chooses the view of the open Binding: its form, the view a Binding opens in, or its YAML view. The page
-// keeps the choice for the rest of the run.
-async function bindingView(page: Page, view: 'Form' | 'YAML'): Promise<void> {
-  const button = page.getByRole('group', { name: 'View of this Binding' }).getByRole('button', { name: view, exact: true });
+// objectView chooses the view of the open object of kind, a Binding or a webhook ChatConnection: its form, the view each opens in,
+// or its YAML view. The page keeps the choice of each kind for the rest of the run.
+async function objectView(page: Page, kind: 'Binding' | 'ChatConnection', view: 'Form' | 'YAML'): Promise<void> {
+  const button = page.getByRole('group', { name: 'View of this ' + kind }).getByRole('button', { name: view, exact: true });
   await button.click();
   await expect(button).toHaveAttribute('aria-pressed', 'true');
+}
+
+// bindingView chooses the view of the open Binding (objectView).
+async function bindingView(page: Page, view: 'Form' | 'YAML'): Promise<void> {
+  await objectView(page, 'Binding', view);
 }
 
 // bindingForm is the form of the open Binding called name.
@@ -243,8 +248,10 @@ test("a save writes the files, and the files on disk are the page's text", async
   await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
   await expect(headState(page, 'Changed, not saved')).toBeVisible(); // the directory does not exist yet
   // The page's text of each file: open each object, and read its file's YAML view, named "YAML of <file>". The Binding,
-  // open now, shows it only once chosen; the choice holds for the run, so it is made once, here.
+  // open now, and the webhook connection show it only once chosen; the choice holds for the run, so it is made once, here.
   await bindingView(page, 'YAML');
+  await page.locator('[data-key="object:chatconnection.yaml#1"]').click();
+  await objectView(page, 'ChatConnection', 'YAML');
   const texts = new Map<string, string>();
   for (const object of await page.getByRole('navigation', { name: 'Objects' }).locator('[data-key^="object:"]').all()) {
     await object.click();
@@ -1042,6 +1049,119 @@ test('under its rules, the row that adds a rule says New rule and is dashed, not
   }
 });
 
+// connectionForm is the form of the fields of the open ChatConnection called name.
+function connectionForm(page: Page, name: string) {
+  return page.getByRole('region', { name: 'ChatConnection ' + name });
+}
+
+// fieldValue is what the connection's form says the field name read from the event shown.
+function fieldValue(form: Locator, name: string) {
+  return form.getByRole('row').filter({ has: form.page().getByRole('textbox', { name: 'Name of the field ' + name, exact: true }) })
+    .locator('.rule-value');
+}
+
+// A rule's field list ends with Add a field to the connection…: the connection's form opens with a new field's Name in focus. The
+// field added there is written after the others in their style, shows the value it reads from an event of the person's own, and is
+// offered first by the rule once the form leads back to the Binding.
+test("a rule's field list adds a field to the webhook connection, which the rule then offers", async ({ page }) => {
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  await bindingForm(page, 'github-reviews').getByRole('group', { name: 'Add a rule to match' }).first().getByLabel('Field', { exact: true })
+    .selectOption({ label: 'Add a field to the connection…' });
+  await expect(page.getByRole('heading', { level: 1, name: 'ChatConnection github' })).toBeVisible();
+  const form = connectionForm(page, 'github');
+  const add = form.getByRole('group', { name: 'Add a field' });
+  await expect(add.getByRole('textbox', { name: 'Name', exact: true })).toBeFocused();
+  await add.getByRole('textbox', { name: 'Name', exact: true }).fill('release');
+  await add.getByRole('textbox', { name: 'JSON Pointer', exact: true }).fill('/release/tag_name');
+  await add.getByRole('combobox', { name: 'Kind', exact: true }).selectOption('id');
+  await add.getByRole('button', { name: 'Add the field', exact: true }).click();
+  await expect(form.getByRole('textbox', { name: 'Name of the field release', exact: true })).toBeFocused();
+  await expect(form.getByRole('textbox', { name: 'Pointer 1 of the field release', exact: true })).toHaveValue('/release/tag_name');
+  await expect(fieldValue(form, 'release')).toHaveText('no event chosen');
+
+  const view = page.getByRole('group', { name: 'View of this ChatConnection' });
+  await view.getByRole('button', { name: 'YAML', exact: true }).click();
+  await expect(yamlOf(page, 'chatconnection.yaml')).toHaveValue(
+    /\n {6}- \{name: comment, from: \[\/comment\/body\]\}\n {6}- \{name: release, from: \[\/release\/tag_name\], kind: id\}\n/);
+  await view.getByRole('button', { name: 'Form', exact: true }).click();
+
+  await tryOwn(page, 'webhook', '{"action":"published","release":{"tag_name":"v1.2.0"},"repository":{"full_name":"acme/widgets"},' +
+    '"sender":{"login":"octocat"}}', 'X-GitHub-Event: release');
+  await expect(fieldValue(form, 'release')).toHaveText('v1.2.0');
+  await expect(fieldValue(form, 'number')).toHaveText('reads nothing from this event');
+
+  await form.getByRole('button', { name: 'Back to Binding github-reviews', exact: true }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Binding github-reviews' })).toBeVisible();
+  const field = bindingForm(page, 'github-reviews').getByRole('group', { name: 'Add a rule to match' }).first().getByLabel('Field', { exact: true });
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue('release');
+});
+
+// The form of a webhook connection's fields edits each in place: a pointer added and typed, a header field made to read pointers, a
+// kind chosen, a field removed. The YAML view then shows those lines changed, and no other.
+test("a webhook connection's form edits its fields in place, line by line", async ({ page }) => {
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  await page.locator('[data-key="object:chatconnection.yaml#1"]').click();
+  const form = connectionForm(page, 'github');
+  await expect(page.getByRole('group', { name: 'View of this ChatConnection' }).getByRole('button', { name: 'Form', exact: true }))
+    .toHaveAttribute('aria-pressed', 'true');
+  await expect(form.getByRole('heading', { name: /^Fields/ })).toContainText('13 fields of at most 32');
+
+  await form.getByRole('button', { name: 'Add a pointer to the field comment', exact: true }).click();
+  const second = form.getByRole('textbox', { name: 'Pointer 2 of the field comment', exact: true });
+  await expect(second).toBeFocused();
+  await second.fill('/review/body');
+  await expect(second).toHaveValue('/review/body');
+  const source = form.getByRole('combobox', { name: 'Where the field event is read from', exact: true });
+  await source.selectOption({ label: 'JSON Pointers into the body' });
+  const pointer = form.getByRole('textbox', { name: 'Pointer 1 of the field event', exact: true });
+  await expect(pointer).toBeFocused();
+  await expect(form.getByRole('textbox', { name: 'Header of the field event', exact: true })).toHaveCount(0);
+  await pointer.fill('/event');
+  const kind = form.getByRole('combobox', { name: 'Kind of the field title', exact: true });
+  await expect(kind).toHaveValue('1'); // text, the default
+  await kind.selectOption({ label: 'id' });
+  await expect(kind).toHaveValue('0');
+  await form.getByRole('button', { name: 'Remove the field headRef', exact: true }).click();
+  await expect(form.getByRole('textbox', { name: 'Name of the field headRef', exact: true })).toHaveCount(0);
+
+  await objectView(page, 'ChatConnection', 'YAML');
+  const want = (await recipeText('webhook-github', 'chatconnection.yaml'))
+    .replace('{name: comment, from: [/comment/body]}', "{name: comment, from: [/comment/body, '/review/body']}")
+    .replace('{name: event, header: X-GitHub-Event, kind: id}', "{name: event, kind: id, from: ['/event']}")
+    .replace('{name: title, from: [/pull_request/title, /issue/title]}', '{name: title, from: [/pull_request/title, /issue/title], kind: id}')
+    .replace('      - {name: headRef, from: [/pull_request/head/ref]}\n', '');
+  await expect(yamlOf(page, 'chatconnection.yaml')).toHaveValue(want);
+  await objectView(page, 'ChatConnection', 'Form');
+});
+
+// A problem of a field leads to its control in the connection's form, and one elsewhere in the connection to the YAML view at its line.
+test("a problem of a webhook connection's field opens the form at the field", async ({ page }) => {
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  await page.locator('[data-key="object:chatconnection.yaml#1"]').click();
+  const form = connectionForm(page, 'github');
+  await form.getByRole('textbox', { name: 'Pointer 1 of the field draft', exact: true }).fill('draft');
+  await expect(headState(page, 'No result: 1 problem stops the files loading')).toBeVisible();
+  const problem = page.locator('[data-key="problem:0"]');
+  await expect(problem).toContainText('spec.webhook.fields[4].from');
+  await form.getByRole('textbox', { name: 'Name of the field draft', exact: true }).focus();
+  await problem.click();
+  await expect(form.getByRole('textbox', { name: 'Pointer 1 of the field draft', exact: true })).toBeFocused();
+});
+
+// A Slack connection has no form: it opens in its YAML view, with no switch.
+test('a Slack connection has no form', async ({ page }) => {
+  await openRecipe(page, 'prompt-agent');
+  await page.locator('[data-key="object:chatconnection.yaml#1"]').click();
+  await expect(page.getByRole('heading', { level: 1, name: /^ChatConnection / })).toBeVisible();
+  await expect(yamlOf(page, 'chatconnection.yaml')).toBeVisible();
+  await expect(page.getByRole('group', { name: 'View of this ChatConnection' })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: /^ChatConnection / })).toHaveCount(0);
+});
+
 // objectKeys is the data-key of each object's button in the objects band, in the order drawn.
 function objectKeys(page: Page) {
   return page.getByRole('navigation', { name: 'Objects' }).locator('[data-key^="object:"]')
@@ -1205,12 +1325,13 @@ test('a rule that missed the event says which way, and is red only when the even
 // tryOwn tries an event of the person's own, of kind (the value of its choice), and returns the report of it.
 async function tryOwn(page: Page, kind: string, body: string, headers = '') {
   await page.getByRole('button', { name: 'Try an event of your own' }).click();
-  await page.getByLabel('Kind').selectOption(kind);
+  const form = page.locator('#own-form');
+  await form.getByLabel('Kind', { exact: true }).selectOption(kind);
   if (headers !== '') {
-    await page.getByLabel('Headers, one "Name: value" a line').fill(headers);
+    await form.getByLabel('Headers, one "Name: value" a line').fill(headers);
   }
-  await page.getByLabel('The body').fill(body);
-  await page.getByRole('button', { name: 'Try it', exact: true }).click();
+  await form.getByLabel('The body').fill(body);
+  await form.getByRole('button', { name: 'Try it', exact: true }).click();
   return page.getByRole('region', { name: 'Report of your event' });
 }
 
@@ -1383,6 +1504,7 @@ test('the own-event form lists what the webhook connection reads, on its Binding
   expect(await readsOf(reads), 'the connection\'s own').toEqual(got);
 
   // A half-written connection, with no verify and a field with no source, lists what it writes: no signature, and the field's none.
+  await objectView(page, 'ChatConnection', 'YAML');
   const yaml = yamlOf(page, 'chatconnection.yaml');
   await yaml.fill((await yaml.inputValue()).replace(/^ {4}verify: .*\n/m, '').replace('{name: comment, from: [/comment/body]}', '{name: comment}'));
   await expect.poll(() => readsOf(reads)).toContain('comment | text | none');
@@ -1787,6 +1909,7 @@ test('the discs keep their places whatever the event did, and the band its heigh
   await routeOf(page).locator('[data-key="object:chatconnection.yaml#1"]').click();
   await expect(page.getByRole('heading', { level: 1, name: /^ChatConnection github/ })).toBeVisible();
   await note('a connection open');
+  await objectView(page, 'ChatConnection', 'YAML');
   const yaml = yamlOf(page, 'chatconnection.yaml');
   await yaml.fill((await yaml.inputValue()) + 'spec: [\n');
   await expect(headState(page, 'No result: 1 problem stops the files loading')).toBeVisible();
@@ -2842,6 +2965,7 @@ test("a replacement behind two of this tab's changes, each answered 204, goes th
   await binding.fill((await binding.inputValue()) + '# typed first\n');
   await first;
   await page.locator('[data-key="object:chatconnection.yaml#1"]').click();
+  await objectView(page, 'ChatConnection', 'YAML');
   const connection = yamlOf(page, 'chatconnection.yaml');
   await connection.fill((await connection.inputValue()) + '# typed second\n');
   await goHome(page);
@@ -3002,6 +3126,9 @@ test('an event chosen on an object never shows on another that takes its name or
   await bindingView(page, 'YAML');
   const yaml = yamlOf(page, 'binding.yaml');
   const binding = await yaml.inputValue();
+  // The connections opened below are webhook connections, which open in their form: their YAML view is chosen once, here.
+  await openFrom(page, 'chatconnection.yaml#1', 'ChatConnection linear');
+  await objectView(page, 'ChatConnection', 'YAML');
   const nav = page.getByRole('navigation', { name: 'Objects' });
   // fill makes binding.yaml the Binding and the connections names, from the Binding's YAML, and waits for the objects of it.
   const fill = async (names: string[]) => {
@@ -3079,6 +3206,7 @@ test('an event kept for an object that no longer lists it when it is opened agai
   await ranAndDrawn(page, 'jira/issue_created');
   // While the files do not load the Binding's platform is not known, and it lists only the samples expected for it.
   await openFrom(page, 'chatconnection.yaml#1', 'ChatConnection linear');
+  await objectView(page, 'ChatConnection', 'YAML');
   const yaml = yamlOf(page, 'chatconnection.yaml');
   const text = await yaml.inputValue();
   await yaml.fill(text.replace('  platform: webhook\n', '  platform: webhook\n  unknown: 1\n'));

@@ -7,7 +7,7 @@
 
 // The plain properties el sets: none of them takes markup, a style or code.
 const plainProps = new Set(['className', 'id', 'type', 'value', 'disabled', 'hidden', 'htmlFor', 'title', 'placeholder', 'rows',
-  'spellcheck', 'selected', 'tabIndex', 'scope']);
+  'spellcheck', 'selected', 'tabIndex', 'scope', 'colSpan']);
 
 // The attributes el sets besides aria-* and data-*: none of them takes a URL, a style or code.
 const plainAttrs = new Set(['role', 'wrap', 'autocomplete', 'autocapitalize', 'autocorrect']);
