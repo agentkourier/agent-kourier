@@ -145,6 +145,9 @@ type OpenState struct {
 	Events []EventState `json:"events"`
 	// Notes say what the preview does not cover for the object, or what it needs.
 	Notes []string `json:"notes"`
+	// Reads are what the open webhook ChatConnection, or the open Binding's connection, reads from a request, for the form of an
+	// event of the person's own: null for another object, a connection on another platform, and one whose document does not decode.
+	Reads *Reads `json:"reads"`
 	// Agent is what the agent check of an open AgentBackend would do: null for another kind, when the check is not offered, and while
 	// the set does not load.
 	Agent *AgentPlan `json:"agent"`

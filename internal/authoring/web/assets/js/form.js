@@ -981,7 +981,7 @@ export function create(act) {
     parts.push(el('div', { className: 'form-row refs' },
       refField(ctx, 'connection', 'Connection', f.connection, f.choices.connections),
       refField(ctx, 'backend', 'Agent backend', f.backend, f.choices.backends),
-      scalarField(ctx, 'channel', 'Channel', f.channel, {})));
+      scalarField(ctx, 'channel', 'Channel', f.channel, { extra: (control) => channelSource(control, f.channelSource) })));
     parts.push(el('h2', { className: 'form-heading' }, 'Triggers', el('span', { className: 'form-heading-note', text: 'first match wins' })));
     if (f.triggers.items.length === 0) {
       parts.push(el('p', { className: 'muted', text: 'This Binding lists no trigger.' }));
@@ -990,6 +990,26 @@ export function create(act) {
     }
     parts.push(addTrigger(ctx));
     return parts;
+  }
+
+  // channelSource is the line under Channel that says where the Binding's connection takes the channel from (source, the server's
+  // channelSource), and describes control; null when the server does not know it.
+  function channelSource(control, source) {
+    let said = null;
+    if (source !== null && source.value !== '') {
+      said = ['The connection gives every event the channel ', code(source.value), '.'];
+    } else if (source !== null && source.from.length > 0) {
+      said = ['The connection reads it from the event\'s body: ', source.from.map((p, i) => [i > 0 ? ' then ' : '', code(p)]),
+        source.from.length > 1 ? ', the first it has.' : '.'];
+    } else if (source !== null && source.shape !== '') {
+      said = source.shape.charAt(0).toUpperCase() + source.shape.slice(1) + '.';
+    }
+    if (said === null) {
+      return null;
+    }
+    const id = control.id + '-source';
+    setAttr(control, 'aria-describedby', [control.getAttribute('aria-describedby'), id].filter((x) => x).join(' '));
+    return el('p', { id, className: 'hint', attrs: { 'data-key': 'channel-source' } }, said);
   }
 
   // controlOf is the control of the form for path, and the trigger it is in: {key, trigger}; null when the form has none for it.

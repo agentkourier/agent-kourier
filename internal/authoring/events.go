@@ -38,8 +38,10 @@ func (c *check) open(ctx context.Context, id, event string) (*OpenState, error) 
 	var err error
 	switch o.Kind {
 	case kindBinding:
+		out.Reads = readsOf(c.connectionOf(o, c.document(o)))
 		err = c.openBinding(ctx, out, o, spec, event)
 	case kindChatConnection:
+		out.Reads = readsOf(c.specOf(o))
 		out.Summary.UsedBy = c.usedBy(func(b tryout.BindingInfo) string { return b.Connection }, o)
 		err = c.openConnection(ctx, out, o, event)
 	case kindAgentBackend:

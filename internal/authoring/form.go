@@ -23,6 +23,9 @@ type Form struct {
 	Connection Ref `json:"connection"`
 	// Channel is spec.chat.channel.
 	Channel Scalar `json:"channel"`
+	// ChannelSource is where the Binding's connection takes the channel from, for the form to say under Channel: null when the set
+	// has no ChatConnection that the Binding names, or its platform is not known, as Choices.Types.
+	ChannelSource *ChannelSource `json:"channelSource"`
 	// Triggers is spec.chat.triggers, with each of its items in the file's order.
 	Triggers Triggers `json:"triggers"`
 	Choices  Choices  `json:"choices"`
@@ -164,8 +167,10 @@ func (c *check) form(o *ObjectState, chosen *tryout.Report) *Form {
 		Channel:    r.scalar("spec.chat.channel"),
 		Triggers:   Triggers{Section: r.section("spec.chat.triggers"), Items: []Trigger{}},
 	}
-	platform, known := c.platformOf(o, r.d)
+	conn := c.connectionOf(o, r.d)
+	platform, known := platformOf(conn)
 	f.Choices = c.choices(platform, known)
+	f.ChannelSource = channelSource(conn, platform, known)
 	f.ReadOnly = c.readOnly(o)
 	if seq := r.lookup(f.Triggers.Path); seq != nil && seq.Kind == yaml.SequenceNode {
 		for i := range seq.Content {

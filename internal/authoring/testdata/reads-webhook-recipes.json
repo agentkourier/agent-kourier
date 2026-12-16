@@ -1,0 +1,354 @@
+{
+  "webhook-bitbucket": {
+    "fields": [
+      {
+        "name": "event",
+        "header": "X-Event-Key",
+        "from": [],
+        "kind": "id"
+      },
+      {
+        "name": "pr",
+        "header": "",
+        "from": [
+          "/pullrequest/id"
+        ],
+        "kind": "id"
+      },
+      {
+        "name": "draft",
+        "header": "",
+        "from": [
+          "/pullrequest/draft"
+        ],
+        "kind": "id"
+      },
+      {
+        "name": "commit",
+        "header": "",
+        "from": [
+          "/pullrequest/source/commit/hash"
+        ],
+        "kind": "id"
+      },
+      {
+        "name": "title",
+        "header": "",
+        "from": [
+          "/pullrequest/title"
+        ],
+        "kind": "text"
+      },
+      {
+        "name": "description",
+        "header": "",
+        "from": [
+          "/pullrequest/description"
+        ],
+        "kind": "text"
+      },
+      {
+        "name": "comment",
+        "header": "",
+        "from": [
+          "/comment/content/raw"
+        ],
+        "kind": "text"
+      }
+    ],
+    "delivery": "X-Request-UUID",
+    "signature": "X-Hub-Signature",
+    "channel": {
+      "from": [
+        "/repository/full_name"
+      ],
+      "value": "",
+      "shape": ""
+    },
+    "actor": [
+      "/actor/account_id",
+      "/comment/user/account_id"
+    ],
+    "thread": {
+      "field": "pr",
+      "prefix": "pr-"
+    }
+  },
+  "webhook-github": {
+    "fields": [
+      {
+        "name": "event",
+        "header": "X-GitHub-Event",
+        "from": [],
+        "kind": "id"
+      },
+      {
+        "name": "action",
+        "header": "",
+        "from": [
+          "/action"
+        ],
+        "kind": "id"
+      },
+      {
+        "name": "number",
+        "header": "",
+        "from": [
+          "/pull_request/number",
+          "/issue/number"
+        ],
+        "kind": "id"
+      },
+      {
+        "name": "prNumber",
+        "header": "",
+        "from": [
+          "/pull_request/number"
+        ],
+        "kind": "id"
+      },
+      {
+        "name": "draft",
+        "header": "",
+        "from": [
+          "/pull_request/draft"
+        ],
+        "kind": "id"
+      },
+      {
+        "name": "repo",
+        "header": "",
+        "from": [
+          "/repository/full_name"
+        ],
+        "kind": "id"
+      },
+      {
+        "name": "headSHA",
+        "header": "",
+        "from": [
+          "/pull_request/head/sha"
+        ],
+        "kind": "id"
+      },
+      {
+        "name": "baseSHA",
+        "header": "",
+        "from": [
+          "/pull_request/base/sha"
+        ],
+        "kind": "id"
+      },
+      {
+        "name": "title",
+        "header": "",
+        "from": [
+          "/pull_request/title",
+          "/issue/title"
+        ],
+        "kind": "text"
+      },
+      {
+        "name": "body",
+        "header": "",
+        "from": [
+          "/pull_request/body"
+        ],
+        "kind": "text"
+      },
+      {
+        "name": "headRef",
+        "header": "",
+        "from": [
+          "/pull_request/head/ref"
+        ],
+        "kind": "text"
+      },
+      {
+        "name": "url",
+        "header": "",
+        "from": [
+          "/pull_request/html_url",
+          "/issue/pull_request/html_url"
+        ],
+        "kind": "text"
+      },
+      {
+        "name": "comment",
+        "header": "",
+        "from": [
+          "/comment/body"
+        ],
+        "kind": "text"
+      }
+    ],
+    "delivery": "X-GitHub-Delivery",
+    "signature": "X-Hub-Signature-256",
+    "channel": {
+      "from": [
+        "/repository/full_name"
+      ],
+      "value": "",
+      "shape": ""
+    },
+    "actor": [
+      "/sender/login",
+      "/comment/user/login",
+      "/review/user/login"
+    ],
+    "thread": {
+      "field": "number",
+      "prefix": "pr-"
+    }
+  },
+  "webhook-jira": {
+    "fields": [
+      {
+        "name": "event",
+        "header": "",
+        "from": [
+          "/webhookEvent"
+        ],
+        "kind": "id"
+      },
+      {
+        "name": "issue",
+        "header": "",
+        "from": [
+          "/issue/key"
+        ],
+        "kind": "id"
+      },
+      {
+        "name": "changed",
+        "header": "",
+        "from": [
+          "/changelog/items/0/field"
+        ],
+        "kind": "id"
+      },
+      {
+        "name": "type",
+        "header": "",
+        "from": [
+          "/issue/fields/issuetype/name"
+        ],
+        "kind": "text"
+      },
+      {
+        "name": "summary",
+        "header": "",
+        "from": [
+          "/issue/fields/summary"
+        ],
+        "kind": "text"
+      },
+      {
+        "name": "description",
+        "header": "",
+        "from": [
+          "/issue/fields/description"
+        ],
+        "kind": "text"
+      },
+      {
+        "name": "comment",
+        "header": "",
+        "from": [
+          "/comment/body"
+        ],
+        "kind": "text"
+      }
+    ],
+    "delivery": "X-Atlassian-Webhook-Identifier",
+    "signature": "X-Hub-Signature",
+    "channel": {
+      "from": [
+        "/issue/fields/project/key"
+      ],
+      "value": "",
+      "shape": ""
+    },
+    "actor": [
+      "/comment/author/accountId",
+      "/user/accountId"
+    ],
+    "thread": {
+      "field": "issue",
+      "prefix": ""
+    }
+  },
+  "webhook-linear": {
+    "fields": [
+      {
+        "name": "type",
+        "header": "",
+        "from": [
+          "/type"
+        ],
+        "kind": "id"
+      },
+      {
+        "name": "action",
+        "header": "",
+        "from": [
+          "/action"
+        ],
+        "kind": "id"
+      },
+      {
+        "name": "issue",
+        "header": "",
+        "from": [
+          "/data/identifier",
+          "/data/issue/identifier"
+        ],
+        "kind": "id"
+      },
+      {
+        "name": "title",
+        "header": "",
+        "from": [
+          "/data/title",
+          "/data/issue/title"
+        ],
+        "kind": "text"
+      },
+      {
+        "name": "prevDescription",
+        "header": "",
+        "from": [
+          "/updatedFrom/description"
+        ],
+        "kind": "text"
+      },
+      {
+        "name": "comment",
+        "header": "",
+        "from": [
+          "/data/body"
+        ],
+        "kind": "text"
+      }
+    ],
+    "delivery": "Linear-Delivery",
+    "signature": "Linear-Signature",
+    "channel": {
+      "from": [
+        "/data/team/key",
+        "/data/issue/team/key"
+      ],
+      "value": "",
+      "shape": ""
+    },
+    "actor": [
+      "/actor/id",
+      "/data/userId",
+      "/data/user/id"
+    ],
+    "thread": {
+      "field": "issue",
+      "prefix": ""
+    }
+  }
+}

@@ -2,7 +2,7 @@
 // the report of the one shown, in try's parts, and the event itself on request; an event of the person's own; and the notes on what
 // the preview does not cover. While the set does not load there is no verdict, and the pane says where the problem is.
 
-import { el, fill, setAttr, setText, soft, textKeepingTabs } from './dom.js';
+import { code, el, fill, setAttr, setText, soft, textKeepingTabs } from './dom.js';
 import { icon, platformIcon } from './icons.js';
 import { marked } from './motion.js';
 import { pill } from './objects.js';
@@ -61,7 +61,7 @@ export function parseHeaders(text) {
 // in it keeps its undo history and its scroll, and a standing error in it is announced once; the rest is drawn anew from each State.
 // act holds what to call on the person's acts:
 //   choose(name), toReport(), toggleFold(name, fold), toggleOthers(), showProblem(problem), showMiss(name, miss), toggleOwn(),
-//   ownKind(kind), sendOwn(kind, headers, body)
+//   ownKind(kind), ownStart(kind), sendOwn(kind, headers, body)
 // and draw(st, open, ui) draws the pane for open, the open object of st, or says the page is waiting when open is null. ui holds
 // the page's choices: chosen, closed, othersOpen, waiting, folds, own: {open, kind, error}. folds holds the folds of a report the
 // person opened, each by foldKey: the event itself ('event'), and what was read from it ('decode', 'message').
@@ -86,7 +86,7 @@ export function create(act) {
       }
       fill(head, body(st, open, ui, act));
       own.element.hidden = !(open.summary.kind === 'Binding' || open.events.length > 0);
-      own.update(open, ui.own);
+      own.update(open, ui.own, ui.closed ? null : shownEvent(open, ui.chosen));
     },
   };
 }
@@ -241,7 +241,10 @@ function shownPart(e, decodeOnly, ui, act) {
     : [e.ran ? null : el('p', { className: 'muted', text: ui.waiting ? 'Running it…' : 'Not run in this check.' }), event]);
 }
 
-// ownForm makes the form for an event of the person's own, once: update shows it for the open object and the page's choices.
+// ownForm makes the form for an event of the person's own, once: update shows it for the open object and the page's choices. While an
+// example event is shown, Start from this event fills the form with that event's kind, headers and body, which stay editable; when the
+// form holds something else, it asks first. Under the fields, the form lists what the open webhook connection, or the open Binding's,
+// reads from a request, as the server read it from the connection's spec.
 function ownForm(act) {
   const toggle = el('button', {
     type: 'button',
@@ -265,6 +268,45 @@ function ownForm(act) {
     showKind(select.value);
     act.ownKind(select.value);
   });
+
+  let source = null; // the example event shown, which Start from this event fills the form with
+  const fillWith = (e) => {
+    const kind = e.input.kind;
+    select.value = kind;
+    showKind(kind);
+    headers.value = headerLines(e.input.headers);
+    bodyText.value = e.input.body;
+    act.ownStart(kind);
+    (kind === 'webhook' ? headers : bodyText).focus();
+  };
+  const startName = el('span', { id: 'own-start-event', className: 'own-start-event' });
+  const start = el('button', {
+    type: 'button', className: 'button', text: 'Start from this event',
+    attrs: { 'aria-describedby': 'own-start-event', 'data-key': 'own-start' },
+    on: {
+      click: () => {
+        const e = source;
+        if (e === null) {
+          return;
+        }
+        const same = select.value === e.input.kind && headers.value === headerLines(e.input.headers) && bodyText.value === e.input.body;
+        if ((headers.value === '' && bodyText.value === '') || same) {
+          fillWith(e);
+          return;
+        }
+        replaceQuestion().ask(e.name, (yes) => {
+          if (yes) {
+            fillWith(e);
+          } else {
+            start.focus();
+          }
+        });
+      },
+    },
+  });
+  const startRow = el('div', { className: 'own-start', hidden: true }, start, startName);
+  const reads = el('section', { className: 'own-reads', hidden: true, attrs: { 'aria-labelledby': 'own-reads-title' } });
+
   const form = el('form', {
     id: 'own-form',
     className: 'own-form',
@@ -276,13 +318,14 @@ function ownForm(act) {
       },
     },
   },
-  el('label', { htmlFor: 'own-kind', text: 'Kind' }), select, headersLabel, headers, bodyLabel, bodyText, error,
+  startRow, el('label', { htmlFor: 'own-kind', text: 'Kind' }), select, headersLabel, headers, bodyLabel, bodyText, error, reads,
   el('p', { className: 'muted', text: 'It is tried as agent-kourier try tries its input, and kept in memory for this run only, never saved.' }),
   el('div', {}, el('button', { type: 'submit', className: 'button primary', text: 'Try it', attrs: { 'data-key': 'own-submit' } })));
   return {
     element: el('div', { className: 'own' }, toggle, form),
-    // update shows the form for open, the open object, and own, the page's choices: {open, kind, error}. Nothing typed is touched.
-    update(open, own) {
+    // update shows the form for open, the open object, own, the page's choices: {open, kind, error}, and shown, the event whose
+    // report the pane shows, or null. Nothing typed is touched.
+    update(open, own, shown) {
       setAttr(toggle, 'aria-expanded', own.open ? 'true' : 'false');
       setAttr(toggle, 'aria-controls', own.open ? 'own-form' : false);
       form.hidden = !own.open;
@@ -293,6 +336,99 @@ function ownForm(act) {
       showKind(kind);
       setText(error, own.error);
       error.hidden = own.error === '';
+      source = shown !== null && shown.source === 'sample' && shown.input !== null ? shown : null;
+      startRow.hidden = source === null;
+      fill(startName, source === null ? null : soft(source.name));
+      reads.hidden = !open.reads;
+      fill(reads, open.reads ? readsList(open.reads) : null);
     },
   };
+}
+
+// headerLines is headers as the form takes them: one "Name: value" a line.
+function headerLines(headers) {
+  return headers.map((h) => h.name + ': ' + h.value).join('\n');
+}
+
+// readsList is what a webhook connection reads, as the server gives it (State's open.reads): a heading; the fields in a table with the
+// columns of the report's table of what the connection read (Field, Kind, Read from); and where the channel, the actor and the thread
+// come from, and the headers of the delivery's ID and of the signature. Every name and pointer is text.
+function readsList(r) {
+  const pointers = (list, joint) => list.map((p, i) => [i > 0 ? joint : '', code(p)]);
+  const rows = r.fields.map((f) => el('tr', {},
+    el('td', { className: 'field-name', attrs: { 'data-label': 'Field' } }, code(f.name)),
+    el('td', { className: 'field-kind', attrs: { 'data-label': 'Kind' }, text: f.kind }),
+    el('td', { className: 'field-from', attrs: { 'data-label': 'Read from' } },
+      f.header !== '' ? ['header ', code(f.header)] : f.from.length > 0 ? pointers(f.from, ' then ') : 'none')));
+  const more = [
+    ['Channel', r.channel.value !== '' ? ['always ', code(r.channel.value)] : r.channel.from.length > 0 ? pointers(r.channel.from, ' then ') : 'none'],
+    ['Actor', r.actor.length === 0 ? 'none' : pointers(r.actor, ' or ')],
+    ['Thread', r.thread === null ? 'none: each event is a thread of its own'
+      : ['field ', code(r.thread.field), r.thread.prefix === '' ? '' : [' after ', code(r.thread.prefix)]]],
+    r.delivery === '' ? null : ['Delivery ID', ['header ', code(r.delivery)]],
+    r.signature === '' ? null : ['Signature', ['header ', code(r.signature)], ', not checked here'],
+  ].filter((x) => x !== null);
+  return [
+    el('h3', { id: 'own-reads-title', className: 'own-reads-title', text: 'What the connection reads' }),
+    el('p', { className: 'hint', text: 'As the connection\'s spec writes it. A field reads a header, or tries its JSON Pointers into the body in ' +
+      'order; the actor is who caused the event, by which the agent\'s own events are dropped.' }),
+    r.fields.length === 0 ? null : el('div', { className: 'table-wrap' }, el('table', { className: 'fields', attrs: { 'aria-label': 'Fields' } },
+      el('thead', {}, el('tr', {}, ['Field', 'Kind', 'Read from'].map((h) => el('th', { scope: 'col', text: h })))),
+      el('tbody', {}, rows))),
+    el('dl', { className: 'own-reads-more' }, more.map(([term, ...value]) => [el('dt', { text: term }), el('dd', {}, value)])),
+  ];
+}
+
+// replaceQuestion is the question asked before Start from this event replaces what the own-event form holds: a dialog of the page,
+// modal, made once at the end of the page's body, as the start screen's question is, and kept in replacing: the events pane is made
+// again after an empty set, and its form asks the same question. Keep what I typed has the focus, and Escape answers with it.
+let replacing = null;
+function replaceQuestion() {
+  if (replacing !== null) {
+    return replacing;
+  }
+  const text = el('p', { id: 'own-question-text' });
+  const keep = el('button', { type: 'button', className: 'button primary', text: 'Keep what I typed', attrs: { 'data-key': 'own-question-keep' } });
+  const replace = el('button', { type: 'button', className: 'button bad', text: 'Replace with this event', attrs: { 'data-key': 'own-question-replace' } });
+  const dialog = el('dialog', { className: 'question', attrs: { 'aria-labelledby': 'own-question-title', 'aria-describedby': 'own-question-text' } },
+    el('h2', { id: 'own-question-title', className: 'question-title', text: 'Replace what you typed?' }), text,
+    el('div', { className: 'question-actions' }, keep, replace));
+  document.body.append(dialog);
+  let answer = null;
+  keep.addEventListener('click', () => dialog.close('keep'));
+  replace.addEventListener('click', () => dialog.close('replace'));
+  // Escape cancels the dialog, which closes it with no value: what was typed is kept.
+  dialog.addEventListener('close', () => {
+    const done = answer;
+    answer = null;
+    if (done !== null) {
+      done(dialog.returnValue === 'replace');
+    }
+  });
+  replacing = {
+    // ask asks whether the example event called name may take the place of what the form holds, and calls done(true) when the
+    // person says so, done(false) when they keep it.
+    ask(name, done) {
+      answer = done;
+      setText(text, name + ' takes the place of the kind, headers and body in the form. What you typed is not kept.');
+      dialog.returnValue = '';
+      dialog.showModal();
+      keep.focus();
+    },
+    // dismiss closes the question as Keep what I typed does, when it is open.
+    dismiss() {
+      if (dialog.open) {
+        dialog.close('keep');
+      }
+    },
+  };
+  return replacing;
+}
+
+// dismissReplace closes the question asked before Start from this event replaces what the own-event form holds, as Keep what I typed
+// does, when it is open: for a set that another took the place of.
+export function dismissReplace() {
+  if (replacing !== null) {
+    replacing.dismiss();
+  }
 }

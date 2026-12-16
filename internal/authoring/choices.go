@@ -112,21 +112,35 @@ func templateNamesOf(platform v1alpha1.ChatPlatform, t v1alpha1.TriggerType, ext
 	return out
 }
 
-// platformOf returns the platform of the ChatConnection that the Binding o, whose document is d, names, and whether it is known: the
-// set has the connection, its document parses and decodes, and its spec names a platform (v1alpha1.ChatPlatformOf). The connection is
-// decoded as the loader's parser reads it, and not defaulted or validated.
-func (c *check) platformOf(o *ObjectState, d parsedDocument) (v1alpha1.ChatPlatform, bool) {
+// connectionOf returns the spec of the ChatConnection that the Binding o, whose document is d, names: nil when the set does not have
+// it, or its document does not parse or decode (specOf).
+func (c *check) connectionOf(o *ObjectState, d parsedDocument) *v1alpha1.ChatConnectionSpec {
 	ref := value(value(value(d.root, "spec"), "chat"), "connectionRef")
 	name := v1alpha1.ObjectRef{Namespace: text(ref, "namespace"), Name: text(ref, "name")}
 	ns := name.NamespaceOr(o.Namespace)
 	conn := c.object(kindChatConnection + "/" + ns + "/" + name.Name)
 	if ns == "" || name.Name == "" || conn == nil {
-		return v1alpha1.ChatPlatform{}, false
+		return nil
 	}
+	return c.specOf(conn)
+}
+
+// specOf returns the spec of the ChatConnection conn, decoded as the loader's parser reads it, and not defaulted or validated: nil
+// when its document does not parse or decode.
+func (c *check) specOf(conn *ObjectState) *v1alpha1.ChatConnectionSpec {
 	cd := c.document(conn)
 	var cc v1alpha1.ChatConnection
 	if cd.root == nil || sigsyaml.Unmarshal(cd.Data, &cc) != nil {
+		return nil
+	}
+	return &cc.Spec
+}
+
+// platformOf returns the platform of the ChatConnection whose spec is spec, and whether it is known: spec is not nil, and names a
+// platform (v1alpha1.ChatPlatformOf).
+func platformOf(spec *v1alpha1.ChatConnectionSpec) (v1alpha1.ChatPlatform, bool) {
+	if spec == nil {
 		return v1alpha1.ChatPlatform{}, false
 	}
-	return v1alpha1.ChatPlatformOf(cc.Spec)
+	return v1alpha1.ChatPlatformOf(*spec)
 }
