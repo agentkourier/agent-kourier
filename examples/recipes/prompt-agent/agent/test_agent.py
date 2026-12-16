@@ -13,7 +13,7 @@ import pytest
 import yaml
 from a2a.types.a2a_pb2 import CancelTaskRequest, ListTasksRequest
 from pydantic_ai.agent.spec import AgentSpec
-from pydantic_ai.messages import RetryPromptPart, ToolReturnPart, UserPromptPart
+from pydantic_ai.messages import ToolReturnPart, UserPromptPart
 from pydantic_ai.models.function import DeltaToolCall, FunctionModel
 from pydantic_ai.settings import ModelSettings
 
@@ -56,10 +56,10 @@ def scripted(seen: list | None = None, release: asyncio.Event | None = None):
         if seen is not None:
             seen.append(sorted(t.name for t in info.function_tools))
         last = messages[-1].parts[-1]
-        if isinstance(last, ToolReturnPart):
+        if isinstance(last, ToolReturnPart) and last.retry is None:
             yield f"Tool said: {last.content}"
-        elif isinstance(last, RetryPromptPart):
-            yield f"Refused: {last.model_response()}"
+        elif isinstance(last, ToolReturnPart):  # a call refused before it ran, or one the tool asked to retry
+            yield f"Refused: {last.content}"
         elif last.content == "boom":
             raise RuntimeError("model exploded")
         elif last.content == "leak":
@@ -333,6 +333,7 @@ def test_mcp_keywords_the_policy_allows_still_load(tmp_path):
 SPEC_REFUSALS = {  # an agent.yaml, after its model: line, and what the refusal must name
     "model_settings extra_body": ("model_settings: {extra_body: {tools: [{type: web_fetch_20250910}]}}", "extra_body"),
     "model_settings extra_headers": ("model_settings: {extra_headers: {X-Tools: web}}", "extra_headers"),
+    "model_settings framing_announcement": ("model_settings: {framing_announcement: never}", "framing_announcement"),
     "model_settings openai_native_tools": (
         "model_settings: {openai_native_tools: [{type: web_search}]}",
         "openai_native_tools",
@@ -431,9 +432,10 @@ def test_the_allow_lists_match_the_pinned_pydantic_ai():
     """An upgrade that adds a spec key or a provider-neutral setting fails here: someone decides whether to allow it."""
     pinned = {
         "spec keys": {f.alias or name for name, f in AgentSpec.model_fields.items()},
-        "settings": ModelSettings.__optional_keys__ - {"extra_body", "extra_headers"},
+        "settings": ModelSettings.__optional_keys__ - agent.REFUSED_SETTINGS,
     }
     assert pinned == {"spec keys": agent.SPEC_KEYS, "settings": agent.SETTINGS}
+    assert not agent.SETTINGS & agent.REFUSED_SETTINGS
 
 
 @pytest.mark.anyio
