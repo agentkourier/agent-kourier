@@ -17,13 +17,17 @@ export function kindIcon(kind, platform) {
   return 'file-document-outline';
 }
 
-// stateOf is what an object's pill says: a tone, an icon and a text.
+// stateOf is what an object's pill says: a tone, an icon and a text. A problem outranks a warning, and an object with a warning
+// is not said to be fine in green.
 export function stateOf(o) {
   switch (o.state) {
     case 'problem':
       return { tone: 'bad', icon: 'alert-circle-outline', text: plural(o.problems, 'problem', 'problems') };
     case 'unused':
       return { tone: 'dim', icon: 'minus-circle-outline', text: 'unused' };
+  }
+  if (o.warnings > 0) {
+    return { tone: 'warn', icon: 'alert-outline', text: 'no problem, ' + plural(o.warnings, 'warning', 'warnings') };
   }
   return { tone: 'ok', icon: 'check-circle-outline', text: 'no problem' };
 }

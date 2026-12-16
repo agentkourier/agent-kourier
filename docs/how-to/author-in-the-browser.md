@@ -161,8 +161,8 @@ for text. The answer is the broker's own:
   least 720px wide when no other object is listed. A button names the object's kind and name.
   When another object has the same kind and name, it adds the namespace, or, when the namespace does not tell them
   apart, the file too, and the document in a file of several. An object with problems shows their number, and a
-  ChatConnection or an AgentBackend that no Binding names says "unused". The open object is marked, and a screen reader
-  hears it as the current one. The editor's heading names the open object and its file, and its namespace and platform
+  ChatConnection or an AgentBackend that no Binding names says "unused". Any other object with warnings says so in
+  amber, such as "no problem, 1 warning". The open object is marked, and a screen reader hears it as the current one. The editor's heading names the open object and its file, and its namespace and platform
   when it has them.
 - **Problems.** Every problem the broker's loader finds or, once the files load, every reason its reference check gives
   for refusing a Binding, listed at the top of the editor; with none, there is no list. Each is marked at its line: the
@@ -229,8 +229,8 @@ known, and its events have a plain icon:
 - The samples that carry an expectation for this Binding, by its namespace and name, are listed first. They run on
   every change, and the header counts them.
 - The others run when you choose one, with no expectation. Until then, while the files load, each says "not run, runs
-  when chosen", and on a Binding "no expectation for this Binding". They are behind **Other example events**, in a box that scrolls when they
-  are more than it holds.
+  when chosen", and on a Binding "no expectation for this Binding". They are behind **Other example events**, in a box
+  that scrolls when they are more than it holds.
 
 When the events are not split in two, because every event, or none, has an expectation for this Binding or is your own,
 they are one list, which scrolls in a box of its own when it has more than six. A box keeps its scroll when you choose

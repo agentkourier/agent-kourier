@@ -355,11 +355,64 @@ test("a half-built set says No problem with its warnings, in the warning colour,
     await expect(gutterMark(page, n), at).toHaveAttribute('title', /^Warning: /);
   }
 
+  // The objects: each with warnings and no problem says so in the warning colour, and the one with none is fine.
+  const objects = page.getByRole('navigation', { name: 'Objects' });
+  const pillOf = (kind: string) => objects.locator('button.object').filter({ hasText: new RegExp('^' + kind + ' ') }).locator('.pill');
+  await expect(pillOf('Binding')).toHaveText('no problem, 2 warnings');
+  await expect(pillOf('Binding')).toHaveClass(/\bpill warn\b/);
+  await expect(pillOf('AgentBackend')).toHaveText('no problem, 1 warning');
+  await expect(pillOf('AgentBackend')).toHaveClass(/\bpill warn\b/);
+  await expect(pillOf('ChatConnection')).toHaveCount(0);
+  expect((await stopsOf(page)).slice(1)).toEqual([
+    expect.stringMatching(/^ChatConnection .*, no problem$/),
+    expect.stringMatching(/^Binding .* no problem, 2 warnings$/),
+    expect.stringMatching(/^AgentBackend .* no problem, 1 warning$/),
+  ]);
+
   // The list leads to the backend's url, at its line.
   await page.locator('[data-key="warning:0"]').click();
   await expect(page.getByRole('heading', { level: 1, name: 'AgentBackend agent' })).toBeVisible();
   const backend = await yamlOf(page, 'agentbackend-agent.yaml').inputValue();
   await expect(gutterMark(page, lineIn(backend, '  url: '))).toHaveClass(/\bmarked warn\b/);
+});
+
+// linearUnserved is a Binding the broker refuses, to add to the webhook-linear recipe's binding.yaml: its connection is missing.
+const linearUnserved = `---
+apiVersion: agentkourier.dev/v1alpha1
+kind: Binding
+metadata: {name: unserved, namespace: acme-webhooks}
+spec:
+  agent: {backendRef: {name: linear-agent}, name: planning-agent, namespace: agents}
+  identity: {userId: agent-kourier-linear}
+  chat:
+    connectionRef: {name: missing}
+    channel: ENG
+    triggers:
+      - type: webhookEvent
+        match: {type: '^Issue$'}
+        promptTemplate: An issue.
+        limits: {rateLimit: {maxRuns: 1, per: 1h, maxConcurrent: 1}, maxRunsPerDay: 1}
+`;
+
+test('a miss, and then a problem, outrank a warning in the header and in the list', async ({ page }) => {
+  await openRecipe(page, 'webhook-linear');
+  await expect(headState(page, 'No problem, 1 warning, 4 example events as expected')).toBeVisible();
+  // The first trigger made to take no new issue: its event misses, and the header names the miss, not the warning.
+  await page.locator('[data-key="form:binding.yaml#1|match|spec.chat.triggers[0].match.action"]').fill('^closed$');
+  const miss = headState(page, '1 of 4 example events not as expected');
+  await expect(miss).toBeVisible();
+  await expect(miss).toHaveClass(/\bpill bad\b/);
+  await expect(page.getByRole('heading', { level: 2, name: '1 warning', exact: true })).toHaveClass(/\bwarn-text\b/);
+  // A Binding the broker refuses: the problem leads the header and the list, whose heading turns to the problem's colour.
+  await bindingView(page, 'YAML');
+  const yaml = yamlOf(page, 'binding.yaml');
+  await yaml.fill((await yaml.inputValue()) + linearUnserved);
+  const both = headState(page, '1 problem, 1 of 4 example events not as expected');
+  await expect(both).toBeVisible();
+  await expect(both).toHaveClass(/\bpill bad\b/);
+  await expect(page.getByRole('heading', { level: 2, name: '1 problem, 1 warning', exact: true })).toHaveClass(/\bbad-text\b/);
+  await expect(page.locator('[data-key^="problem:"]')).toHaveCount(1);
+  await expect(page.locator('[data-key^="warning:"]')).toHaveText([/spec\.url holds the placeholder REPLACE-ME/]);
 });
 
 test("an example event that did not run says it runs when chosen, and that it carries no expectation for this Binding", async ({ page }) => {
@@ -1199,8 +1252,9 @@ test("a Slack set's route says the adapter handed the message on, and a bot no t
   expect(await stopsOf(page)).toEqual([
     'Example event ci/pipeline.failed',
     'ChatConnection slack handed the message on, no problem',
-    'Binding ci-failures trigger 0 takes it, no problem',
-    'AgentBackend ci-agents would get the first turn (it ended here, as expected), no problem',
+    // The recipe's placeholders: the sender's bot ID in the Binding, the URL in the backend.
+    'Binding ci-failures trigger 0 takes it no problem, 1 warning',
+    'AgentBackend ci-agents would get the first turn (it ended here, as expected) no problem, 1 warning',
   ]);
   await tryOwn(page, 'slackJSON', '{"type":"message","subtype":"bot_message","bot_id":"B0OTHER","text":"hello","ts":"1700000000.000200"}');
   await expect(routeOf(page)).toHaveAccessibleName('The way of your event');

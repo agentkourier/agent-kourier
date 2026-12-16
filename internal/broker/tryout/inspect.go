@@ -49,8 +49,8 @@ type BindingInfo struct {
 }
 
 // Inspect loads files as Run does and lists their Bindings, sorted by name, each with its connection and backend and, when the broker
-// would refuse it or withhold its report, why; and the config's warnings, which load it all the same. A config that does not load is an *InputError; any other error is a cancellation of
-// ctx. It is safe to call from several goroutines at once.
+// would refuse it or withhold its report, why; and the config's warnings, which do not stop it loading. A config that does not load
+// is an *InputError; any other error is a cancellation of ctx. It is safe to call from several goroutines at once.
 func Inspect(ctx context.Context, files []config.File) (*Inspection, error) {
 	set, problems, err := loadConfig(ctx, files)
 	if err != nil {
