@@ -69,8 +69,8 @@ not hold; 6 it held and the agent check is not OK. Every built-in sample has one
 start, and the agent check, if asked, is OK; 5 no turn would start; 6 a turn would start and the agent check is not
 OK. Either way: 2 a wrong command line, config, input or secrets file; 4 anything else. With --json a problem is a
 JSON report on standard output, except an error in a flag or argument before --json, which is text on standard error.
-With --examples: 0 every kept event held, or the set keeps none; 5 one did not hold; 2 the set or its kept events do
-not read or load, or one cannot be run on the set.
+With --examples: 0 every kept event held, or the set loads and keeps none; 5 one did not hold; 2 the set or its kept
+events do not read or load, or one cannot be run on the set.
 `
 
 // The exit codes of try that main's do not have: a run that did not come to what it should (its expect did not hold or, with no expect,

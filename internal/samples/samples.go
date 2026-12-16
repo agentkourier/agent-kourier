@@ -137,7 +137,8 @@ func All() ([]Sample, error) {
 // LoadKept reads and checks the kept example events of fsys, laid out as the built-in samples are: index.yaml, and the files under
 // cases/ it names. Their rules are the built-in samples' rules, but that an entry names no recipe, builder or summary, which is
 // Summary(Event, Expect); a webhook entry may carry no header; a message case needs no name; Event is one line of 1 to MaxKeptEvent
-// bytes; and the index lists at most MaxKept events, none at all among them. Every problem is reported, joined, each prefixed with
+// bytes, not only white space, with no control or format character; and the index lists at most MaxKept events, none at all among
+// them. As for the built-in samples, no two names may differ only in case. Every problem is reported, joined, each prefixed with
 // where it is ("index.yaml: samples[2]: ...", "cases/<name>.json: ...").
 func LoadKept(fsys fs.FS) ([]Sample, error) {
 	return loadFS(fsys, options{kept: true})
@@ -174,15 +175,21 @@ func loadFS(fsys fs.FS, o options) ([]Sample, error) {
 		return nil, fmt.Errorf("index.yaml: samples: at most %d kept example events, and it lists %d", MaxKept, len(idx.Samples))
 	}
 	var errs []error
-	seen := map[string]bool{}
+	// seen holds each name, in lower case, and as the index writes it: two that differ only in case would share one file on a file
+	// system that ignores case.
+	seen := map[string]string{}
 	out := make([]Sample, 0, len(idx.Samples))
 	for i, e := range idx.Samples {
 		where := fmt.Sprintf("index.yaml: samples[%d]", i)
-		if seen[e.Name] {
+		switch earlier, ok := seen[strings.ToLower(e.Name)]; {
+		case ok && earlier == e.Name:
 			errs = append(errs, fmt.Errorf("%s: name %q is used by an earlier sample", where, e.Name))
 			continue
+		case ok:
+			errs = append(errs, fmt.Errorf("%s: name %q differs only in case from %q, an earlier sample's", where, e.Name, earlier))
+			continue
 		}
-		seen[e.Name] = true
+		seen[strings.ToLower(e.Name)] = e.Name
 		s, err := load(fsys, e, o)
 		if err != nil {
 			errs = append(errs, prefixEach(where, err))
@@ -253,7 +260,7 @@ func entryProblems(e entry, o options) []error {
 		}
 		problems = append(problems, fmt.Errorf("name %q must be %s", e.Name, shape))
 	}
-	if e.Event == "" {
+	if strings.TrimSpace(e.Event) == "" {
 		problems = append(problems, errors.New("event is required"))
 	}
 	if o.kept {
@@ -269,8 +276,8 @@ func entryProblems(e entry, o options) []error {
 		switch {
 		case len(e.Event) > MaxKeptEvent:
 			problems = append(problems, fieldProblem("event", "at most %d bytes, and it has %d", MaxKeptEvent, len(e.Event)))
-		case strings.ContainsFunc(e.Event, unicode.IsControl):
-			problems = append(problems, fieldProblem("event", "one line, with no control character"))
+		case strings.ContainsFunc(e.Event, func(r rune) bool { return unicode.IsControl(r) || unicode.In(r, unicode.Zl, unicode.Zp, unicode.Cf) }):
+			problems = append(problems, fieldProblem("event", "one line, with no control or format character"))
 		}
 		return problems
 	}
@@ -280,7 +287,7 @@ func entryProblems(e entry, o options) []error {
 	switch {
 	case e.Summary == "":
 		problems = append(problems, errors.New("summary is required"))
-	case e.Event != "" && !strings.HasPrefix(e.Summary, e.Event):
+	case strings.TrimSpace(e.Event) != "" && !strings.HasPrefix(e.Summary, e.Event):
 		problems = append(problems, fmt.Errorf("summary %q must start with the event, %q", e.Summary, e.Event))
 	}
 	return problems

@@ -126,7 +126,16 @@ func TestLoadKeptRefusesABrokenSet(t *testing.T) {
 		{"an event of 121 bytes", strings.Replace(keptIndex, "event: a release published", "event: "+strings.Repeat("e", samples.MaxKeptEvent+1), 1), "",
 			"samples[0]: event: at most 120 bytes, and it has 121"},
 		{"an event of two lines", strings.Replace(keptIndex, "event: a release published", `event: "a release\npublished"`, 1), "",
-			"samples[0]: event: one line, with no control character"},
+			"samples[0]: event: one line, with no control or format character"},
+		{"an event of spaces", strings.Replace(keptIndex, "event: a release published", `event: "   "`, 1), "", "samples[0]: event is required"},
+		{"an event with a line separator", strings.Replace(keptIndex, "event: a release published", `event: "a release\u2028published"`, 1), "",
+			"samples[0]: event: one line, with no control or format character"},
+		{"an event with a paragraph separator", strings.Replace(keptIndex, "event: a release published", `event: "a release\u2029published"`, 1), "",
+			"samples[0]: event: one line, with no control or format character"},
+		{"an event with a format character", strings.Replace(keptIndex, "event: a release published", `event: "a release\u200bpublished"`, 1), "",
+			"samples[0]: event: one line, with no control or format character"},
+		{"a name that differs only in case", strings.Replace(keptIndex, "jira-triage/an-issue-moved", "github-reviews/A-Release-Published", 1), "",
+			`samples[1]: name "github-reviews/A-Release-Published" differs only in case from "github-reviews/a-release-published", an earlier sample's`},
 		{"a webhook event with no Binding", strings.Replace(keptIndex, webhookEntry, "", 1), "", `samples[0]: binding "" must be namespace/name`},
 		{"a webhook event with no expect", strings.Replace(keptIndex, "    expect: {outcome: matched, trigger: 2, fields: {event: release}}\n", "", 1), "",
 			"samples[0]: expect: is required"},
@@ -214,7 +223,8 @@ func TestSummaryIsTheBuiltInWords(t *testing.T) {
 var keptNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*/[A-Za-z0-9_-][A-Za-z0-9_.-]*$`)
 
 func TestKeptName(t *testing.T) {
-	taken := map[string]bool{"github-reviews/a-release-published": true, "github-reviews/a-release-published-2": true}
+	// Names compare in any case: two that differ only in case would share one file on a file system that ignores case.
+	taken := []string{"github-reviews/a-release-published", "github-reviews/A-Release-Published-2"}
 	tests := []struct{ binding, event, want string }{
 		{"acme-webhooks/github-reviews", "A release published", "github-reviews/a-release-published-3"},
 		{"acme-webhooks/github-reviews", "a release — published, again!", "github-reviews/a-release-published-again"},
@@ -226,7 +236,7 @@ func TestKeptName(t *testing.T) {
 		{"acme/-x", "a push", "x/a-push"},
 	}
 	for _, tt := range tests {
-		got := samples.KeptName(tt.binding, tt.event, func(n string) bool { return taken[n] })
+		got := samples.KeptName(tt.binding, tt.event, taken)
 		if got != tt.want || !keptNamePattern.MatchString(got) {
 			t.Errorf("KeptName(%q, %q) = %q; want %q, of the name pattern", tt.binding, tt.event, got, tt.want)
 		}

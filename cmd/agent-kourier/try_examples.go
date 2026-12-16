@@ -147,7 +147,8 @@ func (b *boundedFile) Read(p []byte) (int, error) {
 
 // runExamples is try --examples: it reads the set of o.configDir and its kept example events, runs each against its Binding, and writes
 // one line for each, or with --json the try-examples/v1 report. It returns the exit code: exitUsage when the set or its events do not
-// read or load, or an event cannot be run on the set; else exitNoTurn when an event's expect does not hold; else exitOK.
+// read or load, or an event cannot be run on the set; else exitNoTurn when an event's expect does not hold; else exitOK, which a set
+// that loads and keeps no event gets too.
 func (o tryOptions) runExamples(ctx context.Context, stdout, stderr io.Writer) int {
 	if f := o.only("examples", "config", "json"); f != nil {
 		return o.examplesFail(f, stdout, stderr)
@@ -166,17 +167,15 @@ func (o tryOptions) runExamples(ctx context.Context, stdout, stderr io.Writer) i
 	if err != nil {
 		return o.examplesFail(o.problemsFailure(err), stdout, stderr)
 	}
-	report := &tryout.ExamplesReport{Schema: tryout.ExamplesSchema, Problems: []tryout.Problem{}, Examples: []tryout.ExampleResult{}}
-	if len(kept) > 0 {
-		report, err = tryout.RunExamples(ctx, files, kept)
-		var ie *tryout.InputError
-		switch {
-		case errors.As(err, &ie):
-			return o.examplesFail(o.problemsFailure(ie), stdout, stderr)
-		case err != nil:
-			_, _ = fmt.Fprintf(stderr, "agent-kourier try: %v\n", err)
-			return exitFailure
-		}
+	// The set is loaded even when it keeps no event, so that one that does not load is never reported as checked.
+	report, err := tryout.RunExamples(ctx, files, kept)
+	var ie *tryout.InputError
+	switch {
+	case errors.As(err, &ie):
+		return o.examplesFail(o.problemsFailure(ie), stdout, stderr)
+	case err != nil:
+		_, _ = fmt.Fprintf(stderr, "agent-kourier try: %v\n", err)
+		return exitFailure
 	}
 	write := func(w io.Writer) error {
 		return writeExamplesText(w, report, filepath.Join(o.configDir, examplesDirName))

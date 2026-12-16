@@ -143,18 +143,25 @@ func mustDo(t *testing.T, err error) {
 	}
 }
 
-// A set that does not load stops the run as it stops try: its problems, exit 2.
+// A set that does not load stops the run as it stops try: its problems, exit 2. So it does when it keeps no event, or has no examples
+// directory: the set is checked all the same.
 func TestTryExamplesOfASetThatDoesNotLoad(t *testing.T) {
-	dir := keptSet(t)
-	mustDo(t, os.WriteFile(filepath.Join(dir, "jira.yaml"), []byte("kind: Nope\n"), 0o600))
-	got := tryRun(t, "--config", dir, "--examples")
-	if got.code != exitUsage || !strings.Contains(got.stderr, "agent-kourier try: config "+dir+": jira.yaml") || got.stdout != "" {
-		t.Errorf("try --examples of a broken set = %+v; want its problems and exit 2", got)
-	}
-	got = tryRun(t, "--config", dir, "--examples", "--json")
-	var r tryout.ExamplesReport
-	if err := json.Unmarshal([]byte(got.stdout), &r); err != nil || got.code != exitUsage || len(r.Problems) == 0 || r.Problems[0].Part != tryout.PartConfig {
-		t.Errorf("try --examples --json of a broken set = %+v (%v)", got, err)
+	kept := keptSet(t)
+	empty := keptSet(t)
+	mustDo(t, os.WriteFile(filepath.Join(empty, "examples", "index.yaml"), []byte("samples: []\n"), 0o600))
+	none := keptSet(t)
+	mustDo(t, os.RemoveAll(filepath.Join(none, "examples")))
+	for _, dir := range []string{kept, empty, none} {
+		mustDo(t, os.WriteFile(filepath.Join(dir, "jira.yaml"), []byte("kind: Nope\n"), 0o600))
+		got := tryRun(t, "--config", dir, "--examples")
+		if got.code != exitUsage || !strings.Contains(got.stderr, "agent-kourier try: config "+dir+": jira.yaml") || got.stdout != "" {
+			t.Errorf("try --examples of the broken set %s = %+v; want its problems and exit 2", dir, got)
+		}
+		got = tryRun(t, "--config", dir, "--examples", "--json")
+		var r tryout.ExamplesReport
+		if err := json.Unmarshal([]byte(got.stdout), &r); err != nil || got.code != exitUsage || len(r.Problems) == 0 || r.Problems[0].Part != tryout.PartConfig {
+			t.Errorf("try --examples --json of the broken set %s = %+v (%v)", dir, got, err)
+		}
 	}
 }
 

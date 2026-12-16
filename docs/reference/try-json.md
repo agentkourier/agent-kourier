@@ -318,7 +318,7 @@ prints one JSON object, schema `try-examples/v1`, which holds a `try/v1` report 
 |---|---|---|
 | `schema` | string | Always `try-examples/v1`. |
 | `problems` | array | What stopped the run before any event was tried (exit code `2`): a wrong command line, a config that does not load, or kept example events that do not read, each as in [`problems`](#problems-and-warnings), with `part` `examples` for a problem of `<dir>/examples`. `examples` is then `[]`. `[]` when there is none. |
-| `examples` | array | Each kept example event, in the order of `examples/index.yaml`. `[]` when the set keeps none, or `<dir>/examples` does not exist. |
+| `examples` | array | Each kept example event, in the order of `examples/index.yaml`. `[]` when the set loads and keeps none, or loads and `<dir>/examples` does not exist. |
 
 Each entry of `examples`:
 

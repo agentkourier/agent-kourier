@@ -299,6 +299,8 @@ kept/
     index.yaml
     cases/
       ci-failures/a-failed-pipeline.yaml
+      ci-failures/a-retry-notice.yaml
+      jira-triage/a-summary-change.json
       jira-triage/an-issue-created.json
 ```
 
@@ -309,8 +311,8 @@ kept/
 ```
 
 Each entry has a `name`, `<binding>/<event>`, which names its file under `cases/`: the Binding's name in lower-case
-letters, digits and `-`, a slash, then letters, digits, `_`, `.` and `-`. It also has a `kind`, `webhook` or `message`,
-and an `event`, what the event is, in one line. A webhook event's entry also has the `binding` it is tried
+letters, digits and `-`, a slash, then letters, digits, `_`, `.` and `-`. No two names may differ only in case. It also
+has a `kind`, `webhook` or `message`, and an `event`, what the event is, in one line. A webhook event's entry also has the `binding` it is tried
 against, as `namespace/name`, the `headers` it is tried with, if any, and its `expect`; its body is
 `cases/<name>.json`, the JSON as the service sends it, on one line with no space between tokens. A message event's
 `binding` and `expect` are in its case, `cases/<name>.yaml`, a message case as `--input` takes it:
@@ -337,7 +339,7 @@ An event whose expect does not hold says how, and the run exits `5`:
 
 | Exit code | Means |
 |---|---|
-| `0` | Every kept event's expect holds, or the set keeps none. |
+| `0` | Every kept event's expect holds, or the set loads and keeps none. |
 | `2` | A wrong command line, a config that does not load, kept events that do not read, or an event that cannot be run on the set, such as one whose Binding is not there. |
 | `4` | Anything else, such as an error writing the report. |
 | `5` | An event's expect does not hold. |

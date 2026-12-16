@@ -1,6 +1,7 @@
 package samples
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -33,16 +34,20 @@ func Summary(event string, e Expect) string {
 
 // KeptName is the name of a kept example event of the Binding binding ("namespace/name") that event describes: "<binding>/<event>",
 // of the shape of a sample's name. Each part is in lower case, with each run of characters a name may not hold, and each '.' of the
-// Binding's name, made one '-', and with the '-' and '.' at its ends cut off; an event left with nothing is "event". When taken
-// says the name is in use, the first of "-2", "-3", and so on that it does not is added.
-func KeptName(binding, event string, taken func(string) bool) string {
+// Binding's name, made one '-', and with the '-' and '.' at its ends cut off; an event left with nothing is "event". When the name is
+// one of taken, in any case (two names that differ only in case would share one file on a file system that ignores case), the first
+// of "-2", "-3", and so on that is not is added.
+func KeptName(binding, event string, taken []string) string {
 	_, name, found := strings.Cut(binding, "/")
 	if !found {
 		name = binding
 	}
 	base := slug(name, "abcdefghijklmnopqrstuvwxyz0123456789-", "binding") + "/" + slug(event, "abcdefghijklmnopqrstuvwxyz0123456789-_.", "event")
+	inUse := func(name string) bool {
+		return slices.ContainsFunc(taken, func(t string) bool { return strings.EqualFold(t, name) })
+	}
 	out := base
-	for n := 2; taken(out); n++ {
+	for n := 2; inUse(out); n++ {
 		out = base + "-" + strconv.Itoa(n)
 	}
 	return out
