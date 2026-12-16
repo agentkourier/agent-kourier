@@ -11,7 +11,7 @@ import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
-import { test as base, expect, type Page } from '@playwright/test';
+import { test as base, expect, type Locator, type Page } from '@playwright/test';
 
 const binary = path.resolve(__dirname, '..', '..', 'bin', 'agent-kourier');
 
@@ -770,6 +770,136 @@ test('a message the Slack adapter drops shows the message open', async ({ page }
   await expect(report.locator('.outcome')).toHaveText('Outcome: ignored');
   await expect(report.getByRole('heading', { name: 'Message, as the Slack adapter hands it on' })).toBeVisible();
   await expect(report.getByRole('button', { name: /^Message, as the Slack adapter hands it on/ })).toHaveCount(0);
+});
+
+// ownForm opens the form of an event of the person's own, and returns it.
+async function ownForm(page: Page) {
+  await page.getByRole('button', { name: 'Try an event of your own' }).click();
+  const form = page.locator('#own-form');
+  await expect(form).toBeVisible();
+  return form;
+}
+
+// replaceOwn is the question asked before Start from this event replaces what the own-event form holds.
+function replaceOwn(page: Page) {
+  return page.getByRole('dialog', { name: 'Replace what you typed?' });
+}
+
+test('Start from this event fills the own-event form with the example event shown, which runs to the same outcome', async ({ page }) => {
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  const example = page.getByRole('region', { name: 'Report of github/pull_request.opened' });
+  await expect(example.getByText(/^As the sample expects: matched, trigger 0,/)).toBeVisible();
+  await expect(example.getByText('trigger 0 (webhookEvent) takes it', { exact: true })).toBeVisible();
+  // The first turn's tags carry a random part of their own in each report.
+  const turn = async (report: Locator) => (await report.getByRole('region', { name: 'First turn' }).textContent())!.replace(/untrusted-data-[0-9a-f]+/g, 'tag');
+  const exampleTurn = await turn(example);
+  await example.getByRole('button', { name: 'Show the event' }).click();
+  const shown = await page.locator('[data-key="event-text:github/pull_request.opened"]').textContent();
+
+  const form = await ownForm(page);
+  const start = form.getByRole('button', { name: 'Start from this event' });
+  await expect(start).toHaveAccessibleDescription('github/pull_request.opened');
+  await start.click();
+  await expect(replaceOwn(page), 'a question over an empty form').toHaveCount(0);
+  await expect(form.getByLabel('Kind')).toHaveValue('webhook');
+  const headers = form.getByLabel('Headers, one "Name: value" a line');
+  await expect(headers).toBeFocused();
+  await expect(headers).toHaveValue(/^X-GitHub-Event: pull_request\n/);
+  expect((await headers.inputValue()) + '\n\n' + (await form.getByLabel('The body').inputValue()), 'the form against the event shown').toBe(shown);
+
+  await form.getByRole('button', { name: 'Try it', exact: true }).click();
+  const own = page.getByRole('region', { name: 'Report of your event' });
+  await expect(own.locator('.outcome')).toHaveText('Outcome: matched by trigger 0');
+  await expect(own.getByText('trigger 0 (webhookEvent) takes it', { exact: true })).toBeVisible();
+  expect(await turn(own), 'the first turn of the event started from the example').toBe(exampleTurn);
+  await expect(form.getByRole('button', { name: 'Start from this event' }), 'Start from your own event').toBeHidden();
+});
+
+test('Start from this event asks before it replaces what the form holds, and Escape and Keep what I typed keep it', async ({ page }) => {
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  const form = await ownForm(page);
+  const body = form.getByLabel('The body');
+  await body.fill('{"typed": true}');
+  const start = form.getByRole('button', { name: 'Start from this event' });
+  await start.click();
+  const q = replaceOwn(page);
+  await expect(q).toContainText('github/pull_request.opened takes the place of the kind, headers and body in the form. What you typed is not kept.');
+  await expect(q.getByRole('button', { name: 'Keep what I typed' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(q).toHaveCount(0);
+  await expect(start).toBeFocused();
+  await expect(body).toHaveValue('{"typed": true}');
+  await start.click();
+  await q.getByRole('button', { name: 'Keep what I typed' }).click();
+  await expect(body).toHaveValue('{"typed": true}');
+  await start.click();
+  await q.getByRole('button', { name: 'Replace with this event' }).click();
+  await expect(q).toHaveCount(0);
+  await expect(body).toHaveValue(/"action": ?"opened"/);
+  // Once the form holds the event, starting from it again asks nothing.
+  await start.click();
+  await expect(q).toHaveCount(0);
+});
+
+test('on a Slack set, Start from this event fills a message case, and the form lists nothing the connection reads', async ({ page }) => {
+  await openRecipe(page, 'custom-bot-trigger');
+  await expect(headState(page, 'No problem, 2 example events as expected')).toBeVisible();
+  const form = await ownForm(page);
+  await form.getByLabel('Kind').selectOption('webhook');
+  await form.getByRole('button', { name: 'Start from this event' }).click();
+  await expect(form.getByLabel('Kind')).toHaveValue('case');
+  await expect(form.getByLabel('Headers, one "Name: value" a line')).toBeHidden();
+  await expect(form.getByLabel('The case')).toBeFocused();
+  await expect(form.getByLabel('The case')).toHaveValue(/\S/);
+  await expect(form.getByRole('region', { name: 'What the connection reads' })).toHaveCount(0);
+  await form.getByRole('button', { name: 'Try it', exact: true }).click();
+  // The case carries the example's expectation, which holds.
+  await expect(page.getByRole('region', { name: 'Report of your event' }).getByText(/^As the case expects: matched, trigger 0,/)).toBeVisible();
+});
+
+// readsOf is what the own-event form says the connection reads: each row of its fields' table, its cells joined by " | ", and then each
+// of its other sources, "term: definition".
+async function readsOf(reads: Locator): Promise<string[]> {
+  return reads.evaluate((section) => [
+    ...[...section.querySelectorAll('tbody tr')].map((tr) => [...(tr as HTMLTableRowElement).cells].map((c) => c.textContent).join(' | ')),
+    ...[...section.querySelectorAll('dt')].map((dt) => dt.textContent + ': ' + dt.nextElementSibling!.textContent),
+  ]);
+}
+
+test('the own-event form lists what the webhook connection reads, on its Binding and on the connection', async ({ page }) => {
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  const reads = (await ownForm(page)).getByRole('region', { name: 'What the connection reads' });
+  await expect(reads.getByRole('table', { name: 'Fields' })).toBeVisible();
+  const want = [
+    'event | id | header X-GitHub-Event',
+    'number | id | /pull_request/number then /issue/number',
+    'title | text | /pull_request/title then /issue/title',
+    'Channel: /repository/full_name',
+    'Actor: /sender/login or /comment/user/login or /review/user/login',
+    'Thread: field number after pr-',
+    'Delivery ID: header X-GitHub-Delivery',
+    'Signature: header X-Hub-Signature-256, not checked here',
+  ];
+  const got = await readsOf(reads);
+  expect(got.filter((r) => want.includes(r)), `the reads, of ${JSON.stringify(got)}`).toEqual(want);
+  expect(got.length, 'a row for each of the connection\'s 13 fields, and five sources').toBe(13 + 5);
+  await page.locator('[data-key="object:chatconnection.yaml#1"]').click();
+  await expect(page.getByRole('heading', { level: 1, name: 'ChatConnection github' })).toBeVisible();
+  expect(await readsOf(reads), 'the connection\'s own').toEqual(got);
+});
+
+test("the form's Channel says where the connection takes the channel from", async ({ page }) => {
+  await openRecipe(page, 'webhook-linear');
+  await expect(page.getByRole('heading', { level: 1, name: 'Binding linear-plans' })).toBeVisible();
+  const channel = bindingForm(page, 'linear-plans').getByRole('textbox', { name: 'Channel', exact: true });
+  await expect(channel).toHaveAccessibleDescription('The connection reads it from the event\'s body: /data/team/key then /data/issue/team/key, the first it has.');
+  await goHome(page);
+  await openRecipe(page, 'custom-bot-trigger');
+  const slack = bindingForm(page, 'ci-failures').getByRole('textbox', { name: 'Channel', exact: true });
+  await expect(slack).toHaveAccessibleDescription(/^Use the channel's ID, such as C0123456789/);
 });
 
 test('a fold of the report that the person opened stays open, with the focus on it, over a check', async ({ page }) => {

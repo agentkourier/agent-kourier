@@ -270,6 +270,17 @@ case (YAML), as `try --input` takes one, or a Slack message's JSON, as Slack's A
 its input, with the same bounds, so an input past one shows as a problem of the input. While it is chosen it runs again
 on every change. The command keeps one such event, in memory, for the run, and never saves it.
 
+While an example event is shown, the form has **Start from this event**, with the event's name beside it. It fills the
+form with that event's kind, headers (one `Name: value` a line) and body, which you then edit and try. When the form
+already holds something else, the page asks first, and **Keep what I typed** (or Escape) leaves the form as it was.
+Starting from an event saves nothing, and only **Try it** runs the event.
+
+On a webhook ChatConnection, and on a Binding of one, the form lists under its fields **What the connection reads**,
+as the connection's spec writes it: each field, with the header it reads or the JSON Pointers into the body it tries
+in order; where the channel comes from; the actor pointers; the thread's field and prefix; and the headers of the
+delivery's ID and of the signature, which is not checked here. The list is left out for Slack and Teams, when the set
+does not have the Binding's connection, and while the connection's document cannot be decoded.
+
 The page does not cover what `try` does not:
 
 - A Binding or a ChatConnection on Microsoft Teams: the page says "the preview does not cover Teams: its files are
@@ -288,7 +299,8 @@ A Binding has two views, **Form** and **YAML**, switched at the end of the edito
   rules, its `extract` entries, its `promptTemplate`, and its `limits`.
 
 The form has the connection, the backend and the channel first, then the triggers under **Triggers**, first match
-wins. Each trigger opens and closes, the first open at the start. Its `match` and `exclude` rules are two tables,
+wins. Under **Channel**, the form says where the connection takes the channel from: a webhook connection's
+`channel.from` pointers or its fixed `channel.value`, or, on Slack and Teams, what a channel ID looks like there. Each trigger opens and closes, the first open at the start. Its `match` and `exclude` rules are two tables,
 "Match, every rule must hold" and "Exclude, any rule turns the event away", each with the columns Field, Pattern and In
 this event, and, while a field is left to add, a row under it that adds a rule.
 

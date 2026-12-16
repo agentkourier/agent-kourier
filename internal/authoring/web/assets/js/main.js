@@ -1103,6 +1103,12 @@ const eventActs = {
   ownKind(kind) {
     view.own.kind = kind;
   },
+  ownStart(kind) {
+    // The form holds an example event now: its kind is the person's choice, and an error of the headers it held is gone.
+    view.own.kind = kind;
+    view.own.error = '';
+    drawMain(view.st);
+  },
   sendOwn(kind, headerText, body) {
     const parsed = events.parseHeaders(headerText);
     if (parsed.error) {

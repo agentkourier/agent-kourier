@@ -1851,6 +1851,50 @@ button.problem {
   font-size: 12px;
   color: var(--muted);
 }
+/* Start from this event, with the name of the event it starts from, which wraps between its parts. */
+.own-start {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin-bottom: 4px;
+}
+.own-start-event {
+  min-width: 0;
+  font-family: var(--mono);
+  font-size: 12px;
+  overflow-wrap: break-word;
+}
+/* What the connection reads, under the fields: a heading, its fields as the report's table of them, and its other sources. */
+.own-reads {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 4px;
+  padding-top: 10px;
+  border-top: 1px solid var(--rule);
+}
+.own-reads-title {
+  font-size: 13px;
+  font-weight: 600;
+}
+.own-reads-more {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 2px 12px;
+  margin: 4px 0 0;
+  font-size: 12px;
+}
+.own-reads-more dt {
+  color: var(--muted);
+}
+.own-reads-more dd {
+  margin: 0;
+  min-width: 0;
+}
+.own-reads code {
+  font-size: 12px;
+}
 /* The report of the event shown, under the list: a sheet, its title the event's name. */
 .shown {
   display: flex;
