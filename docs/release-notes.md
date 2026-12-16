@@ -19,7 +19,9 @@ and its AgentBackend as files, with the broker's checks after each change. The G
 - **Where to start.** A directory that does not exist, or holds no resource file, opens on a start screen: the recipes
   carried in the binary, or an empty set. Objects can be added, each in a file of its own: a ChatConnection on Slack or
   Microsoft Teams, or from a webhook recipe, starts from that recipe's file; the others start from a short text whose
-  comments say what to replace.
+  comments say what to replace. The header's title, and the browser's Back, show the start screen again over a set,
+  which keeps everything; another recipe or an empty start replaces a set that no directory holds yet, after asking when
+  it was edited ([Go back to the start screen](how-to/author-in-the-browser.md#go-back-to-the-start-screen)).
 - **Example events.** A Binding's built-in samples run on every change when they carry an expectation for it; the others
   run when chosen. An event of your own, a webhook event, a message case or a Slack message's JSON, runs as `try` runs
   its input, and is kept in memory for the run. Microsoft Teams, and `mention` and `personMessage` triggers, are not

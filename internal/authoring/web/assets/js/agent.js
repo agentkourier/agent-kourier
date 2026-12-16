@@ -31,9 +31,11 @@ export function create() {
   const element = el('section', { className: 'agent-check', hidden: true, attrs: { 'aria-labelledby': 'agent-check-title' } },
     el('h2', { id: 'agent-check-title', className: 'eyebrow', text: 'Agent check' }), off, blocked, plan, button, status, stale, result);
 
-  // checks are, by backend, the check running or the last one's answer: {running, answer, error}.
+  // checks are, by backend, the check running or the last one's answer: {running, answer, error}. set counts the sets the checks were
+  // of (reset): an answer that comes for a set that another took the place of is dropped.
   const checks = new Map();
   let backend = '';
+  let set = 0;
 
   function run() {
     const shown = backend;
@@ -43,7 +45,11 @@ export function create() {
     }
     checks.set(shown, { running: true, answer: null, error: '' });
     draw();
+    const of = set;
     void api.post('/api/agent-check', { backend: shown }).then((a) => {
+      if (of !== set) {
+        return;
+      }
       checks.set(shown, { running: false, answer: a.status === 200 ? a.body : null, error: a.status === 200 ? '' : failure(a) });
       if (backend === shown) {
         draw();
@@ -105,7 +111,14 @@ export function create() {
     }
   }
 
-  return { element, draw };
+  // reset forgets every check and drops the answers on their way: another set has taken the place of the one they were of, whose
+  // backends may have the same names.
+  function reset() {
+    set++;
+    checks.clear();
+  }
+
+  return { element, draw, reset };
 }
 
 // headline is what the status line says of report r: the check's reason and message, as try --agent's first line says them.

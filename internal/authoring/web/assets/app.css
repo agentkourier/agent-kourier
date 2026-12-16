@@ -268,6 +268,48 @@ a {
     margin-top: 0;
   }
 }
+/*
+ * On a set the title is a button that shows the start screen: its hover and focus take the title's box, which stands where the title
+ * did. From 1300px wide it has the words Start screen after "ui", in a box with the border of the panel's buttons: the header's one
+ * row has room for them there, beside the longest verdict, and is no taller. From 1200px to 1300px that row would overflow, and under
+ * 1200px the words would take the verdict's room beside them, so there the title alone does it. On the start screen it is the title,
+ * and no control.
+ */
+.brand-button {
+  justify-self: start;
+  margin: 0 -8px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.brand-button:hover {
+  background: var(--stage-panel);
+}
+.brand-home {
+  display: none;
+  align-items: center;
+  gap: 5px;
+  min-height: 24px;
+  margin-left: 4px;
+  padding: 0 8px;
+  border: 1px solid var(--rule-strong);
+  border-radius: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.brand-button:hover .brand-home {
+  color: var(--text);
+}
+@media (min-width: 1300px) {
+  .brand-home {
+    display: inline-flex;
+  }
+}
 .mark {
   width: 48px;
   height: 48px;
@@ -568,6 +610,21 @@ a {
 .start-hero .button {
   background: transparent;
 }
+/* Back to your files leads the panel over a set: the filled button, with what the files are under it. */
+.start-hero .button.primary {
+  background: var(--primary);
+}
+.start-back {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+.start-command {
+  margin-top: 6px;
+  align-self: flex-start;
+  max-width: 100%;
+}
 .start h1 {
   font-size: 32px;
   font-weight: 600;
@@ -777,6 +834,9 @@ a {
   }
   .start-body {
     max-width: none;
+  }
+  .start-back {
+    grid-column: 1 / -1;
   }
 }
 @media (max-width: 759.98px) {
@@ -2037,6 +2097,7 @@ button.problem {
   background: var(--stage-panel);
 }
 .button.primary:not(:disabled):hover,
+.start-hero .button.primary:not(:disabled):hover,
 .button.save-open:not(:disabled):hover {
   border-color: var(--primary-hover);
   background: var(--primary-hover);
@@ -2061,6 +2122,38 @@ button.problem {
   .button:not(:disabled):active {
     transform: translateY(1px);
   }
+}
+
+/* The question asked before a set's files are replaced: a sheet over the page, which the navy dims. */
+.question {
+  width: min(32rem, calc(100vw - 40px));
+  padding: 20px 24px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--lift);
+}
+.question::backdrop {
+  background: color-mix(in srgb, var(--stage) 60%, transparent);
+}
+.question-title {
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.question p {
+  margin-top: 8px;
+}
+.question-actions {
+  margin-top: 20px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.question-actions .button.bad {
+  align-self: auto;
 }
 
 /* The save: its control in the header, and the panel that takes the content's place while it is open, on the pane, each file a sheet.
@@ -2769,6 +2862,7 @@ select.form-input,
     background: CanvasText;
   }
   .disc,
+  .question,
   .trigger,
   .event-list,
   .shown,

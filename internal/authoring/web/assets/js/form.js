@@ -187,6 +187,18 @@ export function create(act) {
 
   const layoutOf = (file) => layout.get(file) || 0;
 
+  // forget drops every edit not sent, in flight or held.
+  function forget() {
+    window.clearTimeout(timer);
+    queue.length = 0;
+    flight = null;
+    held.clear();
+    notice = null;
+    layout.clear();
+    typedLayout.clear();
+    resync.clear();
+  }
+
   // busy says whether an edit of file waits or is not answered.
   const busy = (file) => queue.some((e) => e.file === file) || (flight !== null && flight.edit.file === file);
 
@@ -1256,15 +1268,22 @@ export function create(act) {
     },
 
     // forget drops every edit not sent, in flight or held: the server's State after a 409 is drawn as it is.
-    forget() {
-      window.clearTimeout(timer);
-      queue.length = 0;
-      flight = null;
-      held.clear();
-      notice = null;
-      layout.clear();
-      typedLayout.clear();
-      resync.clear();
+    forget,
+
+    // reset drops everything the form keeps of the set, by file, object or control, as forget does and with what the person typed in
+    // an add row, the paths known of each form, the triggers open, and a problem or a miss to open: another set has taken its place,
+    // whose files and objects may have the same names. The view chosen, form or YAML, is the person's for the run, and stays.
+    reset() {
+      forget();
+      settledFocus = '';
+      drafts.clear();
+      known.clear();
+      knownFrom.clear();
+      expanded.clear();
+      goal = null;
+      target = null;
+      lastSt = null;
+      root = null;
     },
 
     // busy says whether an edit of file waits or is not answered: the YAML view of file takes no typing until it is.
