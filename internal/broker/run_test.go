@@ -182,8 +182,10 @@ func TestRunBuildsTheSlackConfigFromTheConnectionSecret(t *testing.T) {
 	var got slack.Config
 	c := startConfig(t)
 	c.newSlack = func(sc slack.Config) slackAPI { got = sc; return idleSlack{} }
+	started := leaderUp(t, &c)
 	r := start(t, c)
 	r.until("/readyz", http.StatusOK)
+	started() // readiness comes before the leader half, which builds the client: a signal before its start leaves got empty
 	r.cancel()
 	if err := r.wait(); err != nil {
 		t.Fatal(err)
