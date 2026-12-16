@@ -3,8 +3,6 @@ package authoring
 import (
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -354,27 +352,4 @@ func TestReplacementDropsEventsKeptSince(t *testing.T) {
 	if stateOf(t, s, "", "").Dirty != true { // the recipe itself is not saved
 		t.Error("the set is not dirty")
 	}
-}
-
-// The examples of a session saved into dir, read back as the command reads them.
-func readExamples(t *testing.T, dir string) map[string]string {
-	t.Helper()
-	out := map[string]string{}
-	root := filepath.Join(dir, ExamplesDir)
-	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
-		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		rel, _ := filepath.Rel(dir, path)
-		out[filepath.ToSlash(rel)] = string(data)
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return out
 }

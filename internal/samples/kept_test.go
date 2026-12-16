@@ -254,7 +254,7 @@ func TestKeptEventProblem(t *testing.T) {
 		{strings.Repeat("e", samples.MaxKeptEvent+1), "at most 120 bytes, and it has 121"},
 		{"a release\npublished", "one line, with no control or format character"},
 		{"a release published", "one line, with no control or format character"},
-		{"a​release", "one line, with no control or format character"},
+		{"a\u200brelease", "one line, with no control or format character"},
 	} {
 		err := samples.KeptEventProblem(tt.event)
 		if got := fmt.Sprint(err); (tt.want == "" && err != nil) || (tt.want != "" && got != tt.want) {

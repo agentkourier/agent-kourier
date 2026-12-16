@@ -437,9 +437,31 @@ func (s *Session) rekeep(ctx context.Context, name string) ([]keptFile, error) {
 	return out, nil
 }
 
-// readsBack is an error unless files read back as kept events (loadKept) among which the one called name has the event and the
-// expectation it was written with: a value the YAML writer would change on the way is refused, and nothing is kept.
+// keptBound is an error that wraps ErrRefused when a file of files is past the bound try --examples reads it to: the index past
+// tryout.MaxKeptIndex, a body past tryout.MaxBody, a message case past tryout.MaxCaseBytes.
+func keptBound(files []keptFile) error {
+	for _, f := range files {
+		bound, what := tryout.MaxCaseBytes, "a kept message case"
+		switch {
+		case f.Name == ExamplesIndex:
+			bound, what = tryout.MaxKeptIndex, "the index of kept example events"
+		case strings.HasSuffix(f.Name, ".json"):
+			bound, what = tryout.MaxBody, "a kept webhook body"
+		}
+		if len(f.Data) > bound {
+			return fmt.Errorf("%w: the event cannot be kept: %s would be larger than %d MiB, the most it may be", ErrRefused, what, bound>>20)
+		}
+	}
+	return nil
+}
+
+// readsBack is an error unless files are within the bounds try --examples reads them to (keptBound), and read back as kept events
+// (loadKept) among which the one called name has the event and the expectation it was written with: a value the YAML writer would
+// change on the way is refused, and nothing is kept.
 func readsBack(files []keptFile, name, event string, expect *keptExpect) error {
+	if err := keptBound(files); err != nil {
+		return err
+	}
 	kept, err := loadKept(files)
 	if err != nil {
 		return fmt.Errorf("%w: the event cannot be kept: %s", ErrRefused, problemsText(problemsOf(err)))
