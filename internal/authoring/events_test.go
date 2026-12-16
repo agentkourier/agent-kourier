@@ -748,3 +748,37 @@ func TestOfConnectionReadsEveryHeaderOfTheConnection(t *testing.T) {
 		})
 	}
 }
+
+// In a set of two webhook connections, a Binding lists first the samples of its own connection only: those of a Binding on the other
+// connection, though that Binding is in the set, are with the others.
+func TestABindingListsOnlyItsOwnConnectionsSamplesFirst(t *testing.T) {
+	all, err := tryout.Samples()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var files []config.File
+	for _, r := range []string{"webhook-github", "webhook-bitbucket"} {
+		for _, f := range recipeFiles(t, r) {
+			files = append(files, config.File{Name: r + "-" + f.Name, Data: f.Data})
+		}
+	}
+	i := slices.IndexFunc(files, func(f config.File) bool { return f.Name == "webhook-bitbucket-binding.yaml" })
+	files[i].Data = []byte(replace(t, files, files[i].Name, "name: bitbucket-reviews,", "name: reviews,"))
+	var wantFirst, wantOthers []string
+	for _, s := range all {
+		switch {
+		case s.Platform != "webhook":
+		case s.Integration == "bitbucket":
+			wantFirst = append(wantFirst, s.Name)
+		default:
+			wantOthers = append(wantOthers, s.Name)
+		}
+	}
+	st := stateOf(t, newSession(t, files), "Binding/acme-webhooks/reviews", "")
+	if len(st.Problems) != 0 || st.Open.Summary.Binding == nil {
+		t.Fatalf("problems %+v; want the renamed Binding served", st.Problems)
+	}
+	if first, others := listed(st.Open.Events); !slices.Equal(first, wantFirst) || !slices.Equal(others, wantOthers) {
+		t.Errorf("lists first %q, then %q; want %q, then %q", first, others, wantFirst, wantOthers)
+	}
+}

@@ -280,9 +280,9 @@ it was read from and its value. Its example events are the webhook samples, each
 carries an expectation there, and none runs until you choose it. Listed first, with your own event, are the samples of
 the connection's integration, as on a Binding; the others are behind **Other example events**. While the files do not
 load, no Binding is known to use the connection, and only the recipe it was added from and the headers count. When no
-sample is listed first, only your own event is, and with none of your own the samples are one list. The event is tried on a Binding that
-uses the connection: the first, by name, that the broker accepts, else the first by name, whichever Binding the sample
-is for. With no such Binding, the page says it needs one.
+sample is listed first, only your own event is, and with none of your own the samples are one list. The event is tried
+on a Binding that uses the connection: the first, by name, that the broker accepts, else the first by name, whichever
+Binding the sample is for. With no such Binding, the page says it needs one.
 
 Each Binding and each ChatConnection keeps the event chosen on it while you open other objects, with its report closed
 if you closed it, **Other example events** open if you opened it, and the list that scrolls where you scrolled it: when
