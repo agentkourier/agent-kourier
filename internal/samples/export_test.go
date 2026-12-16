@@ -1,4 +1,6 @@
 package samples
 
-// LoadFS is loadFS, for the tests of a broken sample set.
-var LoadFS = loadFS
+import "io/fs"
+
+// LoadFS is loadFS of the built-in samples, for the tests of a broken sample set.
+func LoadFS(fsys fs.FS) ([]Sample, error) { return loadFS(fsys, options{}) }

@@ -133,6 +133,8 @@ type BuiltinSample struct {
 
 	// data is the sample's own bytes: the case, or the body.
 	data []byte
+	// example says the sample is a kept example event of a set (Kept), not a built-in one.
+	example bool
 }
 
 // Input is the sample as the input of a RunRequest, with its Binding and expect. It shares no memory with s or with another input:
@@ -143,7 +145,7 @@ func (s BuiltinSample) Input() Input {
 	if want.Trigger != nil {
 		want.Trigger = new(*want.Trigger)
 	}
-	in := Input{Source: s.Name, Binding: s.Binding, Expect: &want}
+	in := Input{Source: s.Name, Binding: s.Binding, Expect: &want, example: s.example}
 	if s.Case != nil {
 		in.Case = slices.Clone(s.data)
 	} else {

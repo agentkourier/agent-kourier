@@ -533,6 +533,67 @@ func writeAgent(w io.Writer, a *tryout.AgentReport) {
 	indented("after apply, the Binding's BackendReachable condition is that check")
 }
 
+// writeExamplesText writes a run of kept example events for a person: one line for each, in the index's order, that says whether its
+// expect held and its summary, how it did not, or why it could not be run; then how many did each. A set with none says so, naming dir,
+// the directory it has none in. Every value is cleaned of control and format characters, and a value of the input is cut as the report
+// cuts it.
+func writeExamplesText(w io.Writer, r *tryout.ExamplesReport, dir string) error {
+	b := bufio.NewWriter(w)
+	if len(r.Examples) == 0 {
+		_, _ = fmt.Fprintf(b, "No kept example events in %s.\n", cleanText(dir))
+		return b.Flush()
+	}
+	tw := tabwriter.NewWriter(b, 0, 0, 2, ' ', 0)
+	var held, missed, notRun int
+	for _, e := range r.Examples {
+		word, text := "held", e.Summary
+		switch {
+		case len(e.Report.Problems) > 0:
+			word, text, notRun = "not run", examplesProblemText(e.Report.Problems), notRun+1
+		case !e.Held:
+			word, text, missed = "missed", strings.Join(e.Report.Mismatches(quoted), "; "), missed+1
+		default:
+			held++
+		}
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\n", word, cleanText(e.Name), cleanText(text))
+	}
+	_ = tw.Flush()
+	counts := []string{fmt.Sprintf("%d held", held)}
+	if missed > 0 {
+		counts = append(counts, fmt.Sprintf("%d missed", missed))
+	}
+	if notRun > 0 {
+		counts = append(counts, fmt.Sprintf("%d not run", notRun))
+	}
+	noun := "kept example events"
+	if len(r.Examples) == 1 {
+		noun = "kept example event"
+	}
+	_, _ = fmt.Fprintf(b, "%d %s: %s\n", len(r.Examples), noun, strings.Join(counts, ", "))
+	return b.Flush()
+}
+
+// examplesProblemText is why a kept example event could not be run: each problem of its report, where it is and what it says, one
+// after the other.
+func examplesProblemText(problems []tryout.Problem) string {
+	texts := make([]string, len(problems))
+	for i, p := range problems {
+		where := ""
+		if p.File != "" {
+			where = p.File
+			if p.Document > 0 {
+				where += fmt.Sprintf("#%d", p.Document)
+			}
+			where += ": "
+		}
+		if p.Path != "" {
+			where += p.Path + ": "
+		}
+		texts[i] = where + p.Message
+	}
+	return strings.Join(texts, "; ")
+}
+
 // listSamples writes the built-in samples: a table for a person, or their metadata as a JSON array.
 func listSamples(w io.Writer, asJSON bool) error {
 	all, err := tryout.Samples()
