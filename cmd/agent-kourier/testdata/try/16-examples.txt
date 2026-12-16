@@ -1,0 +1,10 @@
+$ agent-kourier try --config kept --examples
+held  jira-triage/an-issue-created   an issue created, which trigger 0 matches
+held  jira-triage/a-summary-change   a summary change, which no trigger matches
+held  ci-failures/a-failed-pipeline  a failed pipeline, which trigger 0 matches
+held  ci-failures/a-retry-notice     a retry notice, which an exclude rule turns away
+4 kept example events: 4 held
+$ echo $?
+0
+$ agent-kourier try --config examples/recipes/webhook-github/kourier/ --examples
+No kept example events in examples/recipes/webhook-github/kourier/examples.

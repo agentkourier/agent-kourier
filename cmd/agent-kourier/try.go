@@ -24,6 +24,7 @@ import (
 
 // tryUsage is what `agent-kourier try --help` prints.
 const tryUsage = `usage: agent-kourier try --config <dir> [--binding <namespace/name>] <input> [options]
+       agent-kourier try --config <dir> --examples [--json]
        agent-kourier try --samples [--json]
        agent-kourier try --print-sample <name>
 
@@ -59,12 +60,17 @@ Options:
   --samples             list the built-in samples (as a JSON array with --json)
   --print-sample <name> write a built-in sample to standard output: a message case, or a webhook body, whose
                         run-it-with line goes to standard error
+  --examples            run every kept example event of the set, in <dir>/examples, against its own Binding and
+                        print one line for each: held, missed and how, or not run and why (with --json, one report,
+                        schema try-examples/v1). It goes with no other option but --config and --json
 
 Exit codes. With an expect (the input's own or --expect): 0 it held, and the agent check, if asked, is OK; 5 it did
 not hold; 6 it held and the agent check is not OK. Every built-in sample has one. With no expect: 0 a turn would
 start, and the agent check, if asked, is OK; 5 no turn would start; 6 a turn would start and the agent check is not
 OK. Either way: 2 a wrong command line, config, input or secrets file; 4 anything else. With --json a problem is a
 JSON report on standard output, except an error in a flag or argument before --json, which is text on standard error.
+With --examples: 0 every kept event held, or the set loads and keeps none; 5 one did not hold; 2 the set or its kept
+events do not read or load, or one cannot be run on the set.
 `
 
 // The exit codes of try that main's do not have: a run that did not come to what it should (its expect did not hold or, with no expect,
@@ -81,7 +87,7 @@ type tryOptions struct {
 	headers                                 headerFlags
 	expect, workspaceURL, secrets, agentURL string
 	printSample                             string
-	agent, listSamples, json                bool
+	agent, listSamples, examples, json      bool
 	set                                     map[string]bool // the flags the command line gives
 }
 
@@ -113,6 +119,7 @@ func parseTry(args []string, getenv func(string) string) (tryOptions, error) {
 	fs.StringVar(&o.printSample, "print-sample", "", "")
 	fs.BoolVar(&o.agent, "agent", false, "")
 	fs.BoolVar(&o.listSamples, "samples", false, "")
+	fs.BoolVar(&o.examples, "examples", false, "")
 	fs.BoolVar(&o.json, "json", false, "")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -178,6 +185,8 @@ func execTry(ctx context.Context, o tryOptions, stdin io.Reader, stdout, stderr 
 			return o.fail(f, stdout, stderr)
 		}
 		return o.printSampleTo(stdout, stderr)
+	case o.examples:
+		return o.runExamples(ctx, stdout, stderr)
 	}
 	run, f := o.request(ctx, stdin)
 	if f != nil {
@@ -240,8 +249,8 @@ func (o tryOptions) only(flag string, with ...string) *tryFailure {
 			continue
 		}
 		msg := "--" + flag + " goes with no other option"
-		for _, w := range with {
-			msg += " but --" + w
+		if len(with) > 0 {
+			msg += " but --" + strings.Join(with, " and --")
 		}
 		f := &tryFailure{}
 		f.add(tryout.PartInput, msg)
@@ -497,6 +506,8 @@ func (o tryOptions) problemText(p tryout.Problem, binding string) string {
 		return "--agent-url " + shownURL(o.agentURL) + ": " + where + p.Message
 	case tryout.PartSecrets:
 		return "--secrets: " + where + p.Message
+	case tryout.PartExamples:
+		return "examples " + filepath.Join(o.configDir, examplesDirName) + ": " + where + p.Message
 	}
 	return where + p.Message
 }

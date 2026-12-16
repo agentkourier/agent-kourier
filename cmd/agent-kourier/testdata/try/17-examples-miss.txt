@@ -1,0 +1,6 @@
+$ agent-kourier try --config kept-miss --examples
+held    jira-triage/an-issue-created  an issue created, which trigger 0 matches
+missed  jira-triage/a-summary-change  outcome: want matched, got unmatched
+2 kept example events: 1 held, 1 missed
+$ echo $?
+5

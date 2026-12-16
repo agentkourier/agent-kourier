@@ -1,0 +1,7 @@
+binding: agent-kourier/ci-failures
+message:
+  bot: B0123456789
+  title: 'Pipeline FAILED - web-build'
+  body: 'Stage test failed after 4m12s. Retry 1 of 3 scheduled.'
+expect:
+  outcome: excluded
