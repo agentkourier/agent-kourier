@@ -229,13 +229,24 @@ known, and its events have a plain icon:
 
 - The samples that carry an expectation for this Binding, by its namespace and name, are listed first. They run on
   every change, and the header counts them.
+- Next come the samples of the connection's integration: those that mark at least one header as read (the header of the
+  event's type, such as `X-GitHub-Event`), when the connection reads every header they mark, as a field's `header`,
+  `delivery.header` or `verify.header`, the names compared in any case. A Binding you add on a connection from the
+  `webhook-github` recipe lists the GitHub samples here. The Jira and Linear samples mark no header, since their
+  connections read the event's type from the body, so on a Binding they come first only on their own recipe's; and on
+  a connection you wrote with other header names, no sample comes here. They carry no expectation either, and say so
+  as the others do.
 - The others run when you choose one, with no expectation. Until then, while the files load, each says "not run, runs
   when chosen", and on a Binding "no expectation for this Binding". They are behind **Other example events**, in a box
   that scrolls when they are more than it holds.
 
-When the events are not split in two, because every event, or none, has an expectation for this Binding or is your own,
-they are one list, which scrolls in a box of its own when it has more than six. A box keeps its scroll when you choose
-an event in it, and the page does not move.
+Each sample says what its event is, such as "a draft pull request". On the Binding it carries an expectation for, it
+also says what that Binding does with it, such as "which the exclude turns away"; elsewhere that part is left out,
+since it is true of that Binding only. `try --samples` shows both parts.
+
+When the events are not split in two, because every event, or none, is listed first, they are one list, which scrolls
+in a box of its own when it has more than six. A box keeps its scroll when you choose an event in it, and the page does
+not move.
 
 The list stays as it is when you choose an event: the report of the event shown comes under it. With the keyboard, the
 next control after the event shown is **Go to its report**, which is seen only while it has the focus, and moves the
@@ -260,12 +271,14 @@ you open another object. The focus stays where it was, on a fold, on the event's
 the first turn's box keeps its scroll.
 
 Open a webhook ChatConnection, and choose an event, to see each field the connection decodes from it: its kind, where
-it was read from and its value. Its example events are the webhook samples. None carries an expectation there, and none
-runs until you choose it. The samples for a Binding that uses the connection, by the namespace and name each sample is
-for, are listed first, with your own event; the others are behind **Other example events**. When no sample is for a
-Binding that uses it, or while the files do not load, only your own event is listed first, and with none of your own
-the samples are one list. The event is tried on a Binding that uses the connection: the first, by name, that the broker
-accepts, else the first by name, whichever Binding the sample is for. With no such Binding, the page says it needs one.
+it was read from and its value. Its example events are the webhook samples, each saying only what its event is. None
+carries an expectation there, and none runs until you choose it. Listed first, with your own event, are the samples for
+a Binding that uses the connection, by the namespace and name each sample is for, and the samples of the connection's
+integration, by the headers they mark as read, as on a Binding; the others are behind **Other example events**. While
+the files do not load, no Binding is known to use the connection, and only the headers count. When no sample is listed
+first, only your own event is, and with none of your own the samples are one list. The event is tried on a Binding that
+uses the connection: the first, by name, that the broker accepts, else the first by name, whichever Binding the sample
+is for. With no such Binding, the page says it needs one.
 
 Each Binding and each ChatConnection keeps the event chosen on it while you open other objects, with its report closed
 if you closed it, **Other example events** open if you opened it, and the list that scrolls where you scrolled it: when

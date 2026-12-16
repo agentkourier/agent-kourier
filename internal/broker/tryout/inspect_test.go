@@ -146,7 +146,8 @@ func TestSamples(t *testing.T) {
 	}
 	for i, s := range all {
 		ix := index[i]
-		if s.Name != ix.Name || s.Integration != ix.Integration || s.Recipe != ix.Recipe || s.Summary != ix.Summary || !reflect.DeepEqual(s.Expect, ix.Expect) {
+		if s.Name != ix.Name || s.Integration != ix.Integration || s.Recipe != ix.Recipe || s.Summary != ix.Summary || s.Event != ix.Event || s.Event == "" ||
+			!reflect.DeepEqual(s.Expect, ix.Expect) {
 			t.Errorf("sample %d = %+v; the index has %+v", i, s, ix)
 		}
 		in := s.Input()

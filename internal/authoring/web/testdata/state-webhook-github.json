@@ -1384,7 +1384,7 @@
       },
       {
         "name": "bitbucket/pullrequest.created",
-        "summary": "a pull request created, which starts a review",
+        "summary": "a pull request created",
         "source": "sample",
         "expected": false,
         "forConnection": false,
@@ -1395,7 +1395,7 @@
       },
       {
         "name": "bitbucket/pullrequest.draft",
-        "summary": "a draft pull request, which the exclude turns away",
+        "summary": "a draft pull request",
         "source": "sample",
         "expected": false,
         "forConnection": false,
@@ -1406,7 +1406,7 @@
       },
       {
         "name": "bitbucket/pullrequest.comment_created",
-        "summary": "a comment that mentions the agent, which trigger 1 takes",
+        "summary": "a comment that mentions the agent",
         "source": "sample",
         "expected": false,
         "forConnection": false,
@@ -1417,7 +1417,7 @@
       },
       {
         "name": "jira/issue_created",
-        "summary": "an issue created, which trigger 0 takes",
+        "summary": "an issue created",
         "source": "sample",
         "expected": false,
         "forConnection": false,
@@ -1428,7 +1428,7 @@
       },
       {
         "name": "jira/issue_updated.summary",
-        "summary": "a summary change, which trigger 1 takes",
+        "summary": "a summary change",
         "source": "sample",
         "expected": false,
         "forConnection": false,
@@ -1439,7 +1439,7 @@
       },
       {
         "name": "jira/issue_updated.other",
-        "summary": "a change to another field, which no trigger takes",
+        "summary": "a change to another field",
         "source": "sample",
         "expected": false,
         "forConnection": false,
@@ -1450,7 +1450,7 @@
       },
       {
         "name": "linear/issue.create",
-        "summary": "an issue created, which trigger 0 takes",
+        "summary": "an issue created",
         "source": "sample",
         "expected": false,
         "forConnection": false,
@@ -1461,7 +1461,7 @@
       },
       {
         "name": "linear/issue.update.description",
-        "summary": "a description change, which trigger 1 takes",
+        "summary": "a description change",
         "source": "sample",
         "expected": false,
         "forConnection": false,
@@ -1472,7 +1472,7 @@
       },
       {
         "name": "linear/issue.update.title",
-        "summary": "a title change, which no trigger takes",
+        "summary": "a title change",
         "source": "sample",
         "expected": false,
         "forConnection": false,
@@ -1483,7 +1483,7 @@
       },
       {
         "name": "linear/comment.create",
-        "summary": "a comment that mentions the agent, which trigger 2 takes",
+        "summary": "a comment that mentions the agent",
         "source": "sample",
         "expected": false,
         "forConnection": false,

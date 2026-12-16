@@ -1,6 +1,10 @@
 package authoring
 
-import "github.com/agentkourier/agent-kourier/api/v1alpha1"
+import (
+	"strings"
+
+	"github.com/agentkourier/agent-kourier/api/v1alpha1"
+)
 
 // Reads are what a webhook connection reads from a request, as its spec.webhook writes them, for the page to say what an event of
 // the person's own must carry: each field and its source, the headers of the delivery's ID and of the signature, and where the
@@ -67,6 +71,20 @@ func readsOf(spec *v1alpha1.ChatConnectionSpec) *Reads {
 		out.Thread = &ThreadRead{Field: w.Thread.Field, Prefix: w.Thread.Prefix}
 	}
 	return out
+}
+
+// readsHeader says whether the connection reads the header name from a request, as a field's header, the delivery's or the
+// signature's: header names are compared in any case, as HTTP compares them.
+func (r *Reads) readsHeader(name string) bool {
+	if strings.EqualFold(r.Delivery, name) || strings.EqualFold(r.Signature, name) {
+		return true
+	}
+	for _, f := range r.Fields {
+		if f.Header != "" && strings.EqualFold(f.Header, name) {
+			return true
+		}
+	}
+	return false
 }
 
 // channelSource returns where the connection whose spec is spec, with the platform platform, takes the channel from: nil when the

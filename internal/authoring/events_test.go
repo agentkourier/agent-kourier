@@ -335,9 +335,10 @@ func TestAConnectionThroughAMergeKey(t *testing.T) {
 	}
 }
 
-// A webhook ChatConnection lists first, in the index's order, the samples whose Binding is on it, each marked ForConnection, then
-// the other webhook samples, and the person's own event last. None is expected, and only the one chosen runs. Where no sample names a
-// Binding on the connection, or the set does not load, the samples are one list in the index's order, none marked.
+// A webhook ChatConnection lists first, in the index's order, the samples whose Binding is on it and those whose read headers it
+// reads, each marked ForConnection, then the other webhook samples, and the person's own event last. None is expected, and only the
+// one chosen runs. Where no sample is of the connection either way, the samples are one list in the index's order, none marked; while
+// the set does not load, only its headers count.
 func TestAConnectionListsItsOwnEventsFirst(t *testing.T) {
 	all, err := tryout.Samples()
 	if err != nil {
@@ -357,19 +358,24 @@ func TestAConnectionListsItsOwnEventsFirst(t *testing.T) {
 	broken := slices.Clone(linear)
 	i = slices.IndexFunc(broken, func(f config.File) bool { return f.Name == "binding.yaml" })
 	broken[i] = config.File{Name: "binding.yaml", Data: []byte("kind: Binding\nspec: [\n")}
+	brokenGitHub := slices.Clone(github)
+	i = slices.IndexFunc(brokenGitHub, func(f config.File) bool { return f.Name == "binding.yaml" })
+	brokenGitHub[i] = config.File{Name: "binding.yaml", Data: []byte("kind: Binding\nspec: [\n")}
 
 	for _, tc := range []struct {
 		name  string
 		files []config.File
 		open  string
-		// first are the Bindings whose samples come first; loads says the set loads, so that the event chosen runs.
-		first []string
-		loads bool
+		// first are the Bindings whose samples come first, and integrations the integrations whose samples come first by the headers
+		// they read; loads says the set loads, so that the event chosen runs.
+		first, integrations []string
+		loads               bool
 	}{
-		{"a recipe's connection", linear, "ChatConnection/acme-webhooks/linear", []string{"acme-webhooks/linear-plans"}, true},
-		{"a connection with two Bindings", two, githubConnection, []string{githubBinding, "acme-webhooks/bitbucket-reviews"}, true},
-		{"a connection whose Binding no sample names", renamed, githubConnection, nil, true},
-		{"a set that does not load", broken, "ChatConnection/acme-webhooks/linear", nil, false},
+		{"a recipe's connection", linear, "ChatConnection/acme-webhooks/linear", []string{"acme-webhooks/linear-plans"}, nil, true},
+		{"a connection with two Bindings", two, githubConnection, []string{githubBinding, "acme-webhooks/bitbucket-reviews"}, []string{"github"}, true},
+		{"a connection whose Binding no sample names", renamed, githubConnection, nil, []string{"github"}, true},
+		{"a set that does not load", broken, "ChatConnection/acme-webhooks/linear", nil, nil, false},
+		{"a set that does not load, of a connection that reads headers", brokenGitHub, githubConnection, nil, []string{"github"}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var want, wantFirst []string
@@ -377,7 +383,7 @@ func TestAConnectionListsItsOwnEventsFirst(t *testing.T) {
 			for _, s := range all {
 				switch {
 				case s.Platform != "webhook":
-				case slices.Contains(tc.first, s.Binding):
+				case slices.Contains(tc.first, s.Binding) || slices.Contains(tc.integrations, s.Integration):
 					wantFirst = append(wantFirst, s.Name)
 				default:
 					rest = append(rest, s.Name)
@@ -414,6 +420,149 @@ func TestAConnectionListsItsOwnEventsFirst(t *testing.T) {
 				}
 				if st.Counts.EventsExpected != 0 {
 					t.Errorf("event %q chosen: counts %+v", event, st.Counts)
+				}
+			}
+		})
+	}
+}
+
+// listed splits the names of events as the page lists them: first, those it lists first (expected, of the connection, or the person's
+// own), then the others, each in the State's order.
+func listed(events []EventState) (first, others []string) {
+	for _, e := range events {
+		if e.Expected || e.ForConnection || e.Source == SourceOwn {
+			first = append(first, e.Name)
+		} else {
+			others = append(others, e.Name)
+		}
+	}
+	return first, others
+}
+
+// Each webhook recipe's Binding and connection list first that integration's samples and no other's, then the other webhook samples:
+// the Binding its own, which carry an expect for it, and the connection those of its Binding and those whose read headers it reads.
+// A sample's summary says what its recipe's Binding does with the event on that Binding only; elsewhere it says what the event is.
+func TestEachWebhookRecipeListsItsIntegrationFirst(t *testing.T) {
+	all, err := tryout.Samples()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ recipe, integration string }{
+		{"webhook-github", "github"},
+		{"webhook-bitbucket", "bitbucket"},
+		{"webhook-jira", "jira"},
+		{"webhook-linear", "linear"},
+	} {
+		t.Run(tc.recipe, func(t *testing.T) {
+			var wantFirst, wantOthers []string
+			binding := ""
+			for _, s := range all {
+				switch {
+				case s.Platform != "webhook":
+				case s.Integration == tc.integration:
+					wantFirst, binding = append(wantFirst, s.Name), s.Binding
+				default:
+					wantOthers = append(wantOthers, s.Name)
+				}
+			}
+			s := newSession(t, recipeFiles(t, tc.recipe))
+			st := stateOf(t, s, "Binding/"+binding, "")
+			if st.Open.Summary.Binding == nil {
+				t.Fatalf("the recipe's Binding %s is not served", binding)
+			}
+			connection := "ChatConnection/" + st.Open.Summary.Binding.Connection
+			for _, open := range []string{"Binding/" + binding, connection} {
+				st := stateOf(t, s, open, "")
+				first, others := listed(st.Open.Events)
+				if !slices.Equal(first, wantFirst) || !slices.Equal(others, wantOthers) {
+					t.Errorf("%s lists first %q, then %q; want %q, then %q", open, first, others, wantFirst, wantOthers)
+				}
+				for _, e := range st.Open.Events {
+					sample := all[slices.IndexFunc(all, func(s tryout.BuiltinSample) bool { return s.Name == e.Name })]
+					want := sample.Event
+					if open == "Binding/"+sample.Binding {
+						want = sample.Summary
+					}
+					if e.Summary != want {
+						t.Errorf("%s: %s says %q; want %q", open, e.Name, e.Summary, want)
+					}
+					if e.Expected && e.ForConnection {
+						t.Errorf("%s: %s is both expected and for the connection", open, e.Name)
+					}
+				}
+			}
+		})
+	}
+}
+
+// A Binding that no sample names, on a connection of its own, as one added to an empty set: the samples whose read headers the
+// connection reads, every one and at least one, by name in any case, are listed first, marked ForConnection, and say only what the
+// event is; the other webhook samples are the others. A connection that reads none of a sample's read headers lists it with the others,
+// and a sample that marks no header read is of no connection by its headers.
+func TestABindingListsItsConnectionsIntegrationFirst(t *testing.T) {
+	all, err := tryout.Samples()
+	if err != nil {
+		t.Fatal(err)
+	}
+	of := func(integration ...string) (first, others []string) {
+		for _, s := range all {
+			switch {
+			case s.Platform != "webhook":
+			case slices.Contains(integration, s.Integration):
+				first = append(first, s.Name)
+			default:
+				others = append(others, s.Name)
+			}
+		}
+		return first, others
+	}
+	// renamed is the recipe's files with its Binding called reviews, which no sample names.
+	renamed := func(recipe, from string, edits ...string) []config.File {
+		files := recipeFiles(t, recipe)
+		binding := replace(t, files, "binding.yaml", "name: "+from+",", "name: reviews,")
+		files[slices.IndexFunc(files, func(f config.File) bool { return f.Name == "binding.yaml" })].Data = []byte(binding)
+		for i := 0; i < len(edits); i += 2 {
+			text := replace(t, files, "chatconnection.yaml", edits[i], edits[i+1])
+			files[slices.IndexFunc(files, func(f config.File) bool { return f.Name == "chatconnection.yaml" })].Data = []byte(text)
+		}
+		return files
+	}
+	for _, tc := range []struct {
+		name       string
+		files      []config.File
+		binding    string
+		connection string
+		// integration is the integration whose samples are listed first; none for none.
+		integration []string
+	}{
+		{"a connection that reads the samples' headers", renamed("webhook-github", "github-reviews"),
+			"Binding/acme-webhooks/reviews", githubConnection, []string{"github"}},
+		{"a connection that names them in another case", renamed("webhook-github", "github-reviews",
+			"header: X-GitHub-Event", "header: x-github-event", "header: X-GitHub-Delivery", "header: X-GITHUB-DELIVERY"),
+			"Binding/acme-webhooks/reviews", githubConnection, []string{"github"}},
+		{"a connection that reads another event header", renamed("webhook-github", "github-reviews", "header: X-GitHub-Event", "header: X-Other-Event"),
+			"Binding/acme-webhooks/reviews", githubConnection, nil},
+		{"a connection whose samples mark no header read", renamed("webhook-jira", "jira-plans"),
+			"Binding/acme-webhooks/reviews", "ChatConnection/acme-webhooks/jira", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			wantFirst, wantOthers := of(tc.integration...)
+			s := newSession(t, tc.files)
+			for _, open := range []string{tc.binding, tc.connection} {
+				st := stateOf(t, s, open, "")
+				if len(st.Problems) != 0 {
+					t.Fatalf("problems %+v", st.Problems)
+				}
+				first, others := listed(st.Open.Events)
+				if !slices.Equal(first, wantFirst) || !slices.Equal(others, wantOthers) {
+					t.Errorf("%s lists first %q, then %q; want %q, then %q", open, first, others, wantFirst, wantOthers)
+				}
+				for _, e := range st.Open.Events {
+					sample := all[slices.IndexFunc(all, func(s tryout.BuiltinSample) bool { return s.Name == e.Name })]
+					if e.Expected || e.ForConnection != slices.Contains(wantFirst, e.Name) || e.Summary != sample.Event {
+						t.Errorf("%s: %s is expected %v, for the connection %v, says %q; want %v, %q", open, e.Name, e.Expected, e.ForConnection,
+							e.Summary, slices.Contains(wantFirst, e.Name), sample.Event)
+					}
 				}
 			}
 		})

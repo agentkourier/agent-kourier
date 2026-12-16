@@ -17,26 +17,27 @@ import (
 	"github.com/agentkourier/agent-kourier/internal/samples"
 )
 
-// listing is the sample set, in its order, as try --samples lists it: name, recipe, kind and what it shows.
-var listing = []struct{ name, recipe, kind, summary string }{
-	{"alertmanager/firing", "sre-triage", "message", "a FIRING alert that trigger 0 takes"},
-	{"alertmanager/resolved", "sre-triage", "message", "the RESOLVED post that closes the alert's thread"},
-	{"alertmanager/watchdog", "sre-triage", "message", "the Watchdog alert, which the exclude turns away"},
-	{"ci/pipeline.failed", "custom-bot-trigger", "message", "a failed pipeline that trigger 0 takes"},
-	{"ci/retry.scheduled", "custom-bot-trigger", "message", "a retry notice, which the exclude turns away"},
-	{"github/pull_request.opened", "webhook-github", "webhook", "a pull request opened, which starts a review"},
-	{"github/pull_request.draft", "webhook-github", "webhook", "a draft pull request, which the exclude turns away"},
-	{"github/issue_comment.mention", "webhook-github", "webhook", "a comment that mentions the agent, which trigger 1 takes"},
-	{"bitbucket/pullrequest.created", "webhook-bitbucket", "webhook", "a pull request created, which starts a review"},
-	{"bitbucket/pullrequest.draft", "webhook-bitbucket", "webhook", "a draft pull request, which the exclude turns away"},
-	{"bitbucket/pullrequest.comment_created", "webhook-bitbucket", "webhook", "a comment that mentions the agent, which trigger 1 takes"},
-	{"jira/issue_created", "webhook-jira", "webhook", "an issue created, which trigger 0 takes"},
-	{"jira/issue_updated.summary", "webhook-jira", "webhook", "a summary change, which trigger 1 takes"},
-	{"jira/issue_updated.other", "webhook-jira", "webhook", "a change to another field, which no trigger takes"},
-	{"linear/issue.create", "webhook-linear", "webhook", "an issue created, which trigger 0 takes"},
-	{"linear/issue.update.description", "webhook-linear", "webhook", "a description change, which trigger 1 takes"},
-	{"linear/issue.update.title", "webhook-linear", "webhook", "a title change, which no trigger takes"},
-	{"linear/comment.create", "webhook-linear", "webhook", "a comment that mentions the agent, which trigger 2 takes"},
+// listing is the sample set, in its order, as try --samples lists it: name, recipe, kind and what it shows; and what the event is,
+// alone, the start of what it shows.
+var listing = []struct{ name, recipe, kind, summary, event string }{
+	{"alertmanager/firing", "sre-triage", "message", "a FIRING alert that trigger 0 takes", "a FIRING alert"},
+	{"alertmanager/resolved", "sre-triage", "message", "the RESOLVED post that closes the alert's thread", "the RESOLVED post"},
+	{"alertmanager/watchdog", "sre-triage", "message", "the Watchdog alert, which the exclude turns away", "the Watchdog alert"},
+	{"ci/pipeline.failed", "custom-bot-trigger", "message", "a failed pipeline that trigger 0 takes", "a failed pipeline"},
+	{"ci/retry.scheduled", "custom-bot-trigger", "message", "a retry notice, which the exclude turns away", "a retry notice"},
+	{"github/pull_request.opened", "webhook-github", "webhook", "a pull request opened, which starts a review", "a pull request opened"},
+	{"github/pull_request.draft", "webhook-github", "webhook", "a draft pull request, which the exclude turns away", "a draft pull request"},
+	{"github/issue_comment.mention", "webhook-github", "webhook", "a comment that mentions the agent, which trigger 1 takes", "a comment that mentions the agent"},
+	{"bitbucket/pullrequest.created", "webhook-bitbucket", "webhook", "a pull request created, which starts a review", "a pull request created"},
+	{"bitbucket/pullrequest.draft", "webhook-bitbucket", "webhook", "a draft pull request, which the exclude turns away", "a draft pull request"},
+	{"bitbucket/pullrequest.comment_created", "webhook-bitbucket", "webhook", "a comment that mentions the agent, which trigger 1 takes", "a comment that mentions the agent"},
+	{"jira/issue_created", "webhook-jira", "webhook", "an issue created, which trigger 0 takes", "an issue created"},
+	{"jira/issue_updated.summary", "webhook-jira", "webhook", "a summary change, which trigger 1 takes", "a summary change"},
+	{"jira/issue_updated.other", "webhook-jira", "webhook", "a change to another field, which no trigger takes", "a change to another field"},
+	{"linear/issue.create", "webhook-linear", "webhook", "an issue created, which trigger 0 takes", "an issue created"},
+	{"linear/issue.update.description", "webhook-linear", "webhook", "a description change, which trigger 1 takes", "a description change"},
+	{"linear/issue.update.title", "webhook-linear", "webhook", "a title change, which no trigger takes", "a title change"},
+	{"linear/comment.create", "webhook-linear", "webhook", "a comment that mentions the agent, which trigger 2 takes", "a comment that mentions the agent"},
 }
 
 func all(t *testing.T) []samples.Sample {
@@ -55,12 +56,22 @@ func TestAllIsTheListedSet(t *testing.T) {
 	}
 	for i, want := range listing {
 		s := got[i]
-		if s.Name != want.name || s.Recipe != want.recipe || string(s.Kind) != want.kind || s.Summary != want.summary {
-			t.Errorf("sample %d = %s %s %s %q; want %s %s %s %q", i, s.Name, s.Recipe, s.Kind, s.Summary,
-				want.name, want.recipe, want.kind, want.summary)
+		if s.Name != want.name || s.Recipe != want.recipe || string(s.Kind) != want.kind || s.Summary != want.summary || s.Event != want.event {
+			t.Errorf("sample %d = %s %s %s %q %q; want %s %s %s %q %q", i, s.Name, s.Recipe, s.Kind, s.Summary, s.Event,
+				want.name, want.recipe, want.kind, want.summary, want.event)
 		}
 		if integration, _, _ := strings.Cut(want.name, "/"); s.Integration != integration {
 			t.Errorf("%s: integration %q; want %q", s.Name, s.Integration, integration)
+		}
+	}
+}
+
+// Every sample says what its event is, alone, and what it shows starts with that: the rest is what its recipe's Binding does with it,
+// which is true of that Binding only.
+func TestEverySampleSaysWhatItsEventIs(t *testing.T) {
+	for _, s := range all(t) {
+		if s.Event == "" || !strings.HasPrefix(s.Summary, s.Event) {
+			t.Errorf("%s: event %q, summary %q; want an event that the summary starts with", s.Name, s.Event, s.Summary)
 		}
 	}
 }
@@ -248,10 +259,12 @@ func TestImportsNeitherTestingNorSlack(t *testing.T) {
 const index = `samples:
   - name: am/firing
     kind: message
+    event: s
     recipe: r
     summary: s
   - name: gh/opened
     kind: webhook
+    event: s
     recipe: r
     summary: s
     binding: ns/b
@@ -291,6 +304,9 @@ func TestLoadRefusesABrokenSet(t *testing.T) {
 		{"an unknown kind", strings.Replace(index, "kind: message", "kind: email", 1), msgCase, `{}`, `kind "email" must be message or webhook`},
 		{"no recipe", strings.Replace(index, "recipe: r\n    summary: s\n  - name: gh", "recipe: ''\n    summary: s\n  - name: gh", 1), msgCase, `{}`, "samples[0]: recipe is required"},
 		{"no summary", strings.Replace(index, "summary: s\n    binding", "summary: ''\n    binding", 1), msgCase, `{}`, "samples[1]: summary is required"},
+		{"no event", strings.Replace(index, "kind: webhook\n    event: s\n", "kind: webhook\n", 1), msgCase, `{}`, "samples[1]: event is required"},
+		{"a summary that does not start with the event", strings.Replace(index, "kind: message\n    event: s\n", "kind: message\n    event: t\n", 1), msgCase, `{}`,
+			`samples[0]: summary "s" must start with the event, "t"`},
 		{"no message file", index, "", `{}`, "cases/am/firing.yaml"},
 		{"no body file", index, msgCase, "", "cases/gh/opened.json"},
 		{"a broken case", index, "message: {user: U1, text: hi}\n", `{}`, "cases/am/firing.yaml: message.user"},
