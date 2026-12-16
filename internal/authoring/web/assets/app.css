@@ -2524,6 +2524,11 @@ html:has(.save-panel:not([hidden])) {
 .add-form input {
   font-family: var(--mono);
 }
+/* A placeholder, such as the empty pattern box's "a pattern", is in the muted colour, in either theme. */
+.form-input::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
 .code-input {
   padding: 8px 10px;
   resize: vertical;
@@ -2599,6 +2604,21 @@ select.form-input,
   font-size: 12px;
   font-weight: 400;
   color: var(--muted);
+}
+/* The row that adds a trigger is on the heading's line, at its end, above the first trigger; in a narrow form it goes under it. Its
+   type takes the width its longest type needs, and no more. */
+.triggers-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+.triggers-head .form-heading {
+  padding-bottom: 8px;
+}
+.triggers-head .add-row .form-field {
+  flex: 0 1 auto;
 }
 /* A caption is a sentence, and may name a field as the template reads it (.Fields.<name>): it keeps its case. */
 .form-caption {

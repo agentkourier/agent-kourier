@@ -127,7 +127,8 @@ func (c *check) openBinding(ctx context.Context, out *OpenState, o *ObjectState,
 			others = append(others, ev)
 		}
 	}
-	out.Events = slices.Concat(out.Events, expected, first, others)
+	// Appended to out.Events, which is never nil, so that a Binding that lists none sends a list: slices.Concat of empty slices is nil.
+	out.Events = append(out.Events, slices.Concat(expected, first, others)...)
 	return c.ownEvent(ctx, out, name, info != nil, event)
 }
 

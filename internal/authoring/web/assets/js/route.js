@@ -1,6 +1,7 @@
 // The route under the header, headed "Where the event goes": the stops a message of the open Binding passes, the event shown, its
 // ChatConnection, the Binding and its AgentBackend, with the way the event went drawn through them; and after it the objects that are
 // not on it, with "Add an object".
+// With no route, every object is listed in the route's order (inRouteOrder).
 // Each object's stop is the button that opens it. The route and the way are the server's (a Binding's route in State.objects,
 // EventState.way): the page words their codes and draws them, and decides nothing. The line is solid as far as the event went and
 // dashed after; only the stop where it ended is marked, with a tick or a warning by the report's expectation, and with none it is
@@ -110,7 +111,7 @@ function stateMark(state) {
 //   choose(o) opens o; beside(o) is what is drawn beside the button of o, or null; add is the control that adds an object.
 export function render(st, opts) {
   const on = opts.route === null ? [] : [opts.route.connection, opts.route.binding, opts.route.backend];
-  const rest = st.objects.filter((o) => !on.includes(o));
+  const rest = opts.route === null ? inRouteOrder(st.objects) : st.objects.filter((o) => !on.includes(o));
   const way = opts.event === null ? null : opts.event.way;
   const tone = way === null ? '' : toneOf(opts.event.report);
   const button = (o, says, stop) => {
@@ -173,6 +174,24 @@ export function render(st, opts) {
     el('ul', { className: 'object-list' },
       rest.map((o) => el('li', { className: 'object-item' }, button(o, null, false), opts.beside(o))),
       el('li', { className: 'object-add' }, opts.add)));
+}
+
+// The kinds of the objects in the order a route meets them; an object of none of them comes after.
+const routeKinds = ['ChatConnection', 'Binding', 'AgentBackend'];
+
+// inRouteOrder is objects in the route's order, for a band with no route: the ChatConnections, the Bindings and the AgentBackends,
+// each kind by name, then the other documents in the set's order.
+function inRouteOrder(objects) {
+  const rank = (o) => {
+    const i = routeKinds.indexOf(o.kind);
+    return i < 0 ? routeKinds.length : i;
+  };
+  return [...objects].sort((a, b) => rank(a) - rank(b) || (rank(a) === routeKinds.length ? 0 : byName(a.name, b.name)));
+}
+
+// byName orders two names as text, character code by character code.
+function byName(a, b) {
+  return a < b ? -1 : a > b ? 1 : 0;
 }
 
 // eventKind is the first words of the event's stop: what the event is, else that none is shown on the open Binding, else, with another

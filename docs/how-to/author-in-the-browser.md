@@ -221,7 +221,9 @@ in; until then the event's stop says "No event shown". While a ChatConnection, a
 route of the last Binding opened stays, with no event on it, and the event's stop says "Open the Binding to see an
 event on it"; before you open a Binding, the page says to open one. There is no route, and the page says why in its
 place, while the files do not load, while the set has no Binding, and while the open Binding's connection or backend is
-not in the set. Every object is still a button then.
+not in the set. Every object is still a button then. Whenever there is no route, before you open a Binding too, the
+objects are listed in the route's order: the ChatConnections, then the Bindings, then the AgentBackends, each kind by
+name, and any other document after them in the order of the files.
 
 ## Try the example events
 
@@ -331,11 +333,13 @@ A Binding has two views, **Form** and **YAML**, switched at the end of the edito
   rules, its `extract` entries, its `promptTemplate`, and its `limits`.
 
 The form has the connection, the backend and the channel first, then the triggers under **Triggers**, first match wins.
+Beside that heading, above the first trigger, are the type of a new trigger and **Add a trigger**, which adds one of
+that type after the last, open, with the focus on its heading; in a narrow window they go under the heading.
 Under **Channel**, the form says where the connection takes the channel from: a webhook connection's `channel.from`
 pointers or its fixed `channel.value`, or, on Slack and Teams, what a channel ID looks like there. Each trigger opens
 and closes, the first open at the start. Its `match` and `exclude` rules are two tables, "Match, every rule must hold"
 and "Exclude, any rule turns the event away", each with the columns Field, Pattern and In this event, and, while a field
-is left to add, a row under it that adds a rule. A Match with no rule says "No rule, so every event matches." Under the
+is left to add, a row under it that adds a rule, whose empty pattern box says "a pattern". A Match with no rule says "No rule, so every event matches." Under the
 first table of a trigger, the form says that each pattern is a regular expression, which matches anywhere in the value:
 `^` anchors it to the start, and `$` to the end.
 
@@ -382,9 +386,14 @@ A ChatConnection on Slack or Microsoft Teams, or from a webhook recipe, starts f
 included. When you give it another name or namespace than the recipe's, its first line says that the comments are
 written for the recipe's. The other objects start from a short text whose comments say what to replace. Each added
 object goes in a new file of its own, `<kind>-<name>.yaml` in lower case. A ChatConnection or an AgentBackend is offered
-the namespace the set already uses, else `default`. A Binding takes its connection's namespace. A Binding added with no
-channel gets a placeholder in the platform's shape, such as `CREPLACEME` on Slack, one that no Binding on the connection
-holds yet: replace it. An add is refused, and nothing changes, when the set has an object of that kind, namespace and
+the name of the text it starts from, such as `github` or `agent`, and the namespace the set already uses, else `default`.
+A Binding is offered its connection's name, so that its file is `binding-<connection>.yaml`; until you type a name, the
+name follows the connection you choose. A name already taken, by a file of that name in any case or by an object of
+that kind and name (in the namespace offered; for a Binding, in any), is offered with `-2` after it, else `-3`, and on.
+When the connection's name cannot name a Binding, as when the file's name would pass
+[the bound on a file's name](../reference/limits.md#author-in-the-browser), the Binding is offered `binding` instead. A
+Binding takes its connection's namespace. A Binding added with no channel gets a placeholder in the platform's shape,
+such as `CREPLACEME` on Slack, one that no Binding on the connection holds yet: replace it. An add is refused, and nothing changes, when the set has an object of that kind, namespace and
 name, or a file of that name in any case.
 
 ## Save

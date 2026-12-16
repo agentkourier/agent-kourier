@@ -950,6 +950,12 @@ func TestStyleContrast(t *testing.T) {
 	if len(navy) > 0 {
 		t.Fatalf("app.css: %q do not set color-scheme: dark and the background --stage, which this test takes them to draw", navy)
 	}
+	// A field's placeholder is drawn in --muted, as this test takes it, at full opacity: some browsers fade a placeholder by default.
+	if !slices.ContainsFunc(cssRules(css), func(r [2]string) bool {
+		return r[0] == ".form-input::placeholder" && strings.Contains(r[1], "color: var(--muted);") && strings.Contains(r[1], "opacity: 1;")
+	}) {
+		t.Error("app.css: .form-input::placeholder does not set color: var(--muted) and opacity: 1, which this test takes it to draw")
+	}
 	for i, theme := range []string{"light", "dark"} {
 		pick := func(name string, scheme int) colour {
 			pair, ok := tokens[name]
@@ -971,7 +977,7 @@ func TestStyleContrast(t *testing.T) {
 			// The question before a replacement is a sheet on the surface: its title and words are text there, Keep my files the
 			// filled button, and the replace button's words and border bad, as on its hover.
 			{"text", []string{"ground", "pane", "surface", "code", "hover", "dim-bg", "selected"}, "text"},
-			{"muted", []string{"ground", "pane", "surface", "code", "hover", "dim-bg", "selected"}, "a label, a note, a fact of the header, a rule's Remove, the summary of the event shown"},
+			{"muted", []string{"ground", "pane", "surface", "code", "hover", "dim-bg", "selected"}, "a label, a note, a fact of the header, a rule's Remove, the summary of the event shown, a field's placeholder"},
 			// No link or outline button's words are on the pane: the save step's Cancel, on its bar on the pane, has a surface fill.
 			{"primary", []string{"ground", "surface", "hover"}, "a link or an outline button, and one hovered"},
 			{"on-primary", []string{"primary", "primary-hover"}, "the filled button, and it hovered"},

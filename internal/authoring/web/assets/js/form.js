@@ -654,9 +654,10 @@ export function create(act) {
       id: fieldId, className: 'form-input', disabled: ctx.lock !== null, attrs: { 'data-key': dk + ':field' },
       on: { change: () => { draft.field = select.value; } },
     }, fields.map((f) => el('option', { value: f, text: f, selected: f === draft.field })));
+    // The empty pattern box reads as a box to fill, not as a rule whose pattern is empty.
     const pattern = el('input', {
       id: patternId, type: 'text', className: 'form-input', value: draft.pattern, spellcheck: false, disabled: ctx.lock !== null,
-      attrs: { 'data-key': dk + ':pattern', autocomplete: 'off' },
+      placeholder: 'a pattern', attrs: { 'data-key': dk + ':pattern', autocomplete: 'off' },
       on: { input: () => { draft.pattern = pattern.value; } },
     });
     const add = () => {
@@ -1029,13 +1030,15 @@ export function create(act) {
       refField(ctx, 'connection', 'Connection', f.connection, f.choices.connections),
       refField(ctx, 'backend', 'Agent backend', f.backend, f.choices.backends),
       scalarField(ctx, 'channel', 'Channel', f.channel, { extra: (control) => channelSource(control, f.channelSource) })));
-    parts.push(el('h2', { className: 'form-heading' }, 'Triggers', el('span', { className: 'form-heading-note', text: 'first match wins' })));
+    // The row that adds a trigger is beside the heading, in view above the first trigger however long the triggers are.
+    parts.push(el('div', { className: 'triggers-head' },
+      el('h2', { className: 'form-heading' }, 'Triggers', el('span', { className: 'form-heading-note', text: 'first match wins' })),
+      addTrigger(ctx)));
     if (f.triggers.items.length === 0) {
       parts.push(el('p', { className: 'muted', text: 'This Binding lists no trigger.' }));
     } else {
       parts.push(el('ol', { className: 'trigger-list', attrs: { 'aria-label': 'Triggers' } }, f.triggers.items.map((t, i) => trigger(ctx, t, i))));
     }
-    parts.push(addTrigger(ctx));
     return parts;
   }
 
