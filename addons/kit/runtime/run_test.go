@@ -361,6 +361,12 @@ func TestAStopCutsTheRunningTurnsShortBeforeTheStoreCloses(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("backend did not start the turn")
 	}
+	// The turn starts before it yields the working status, and the stream reports the submitted task: a stop before
+	// a2a-go stores the working status refuses that write and leaves the task submitted.
+	waitUntil(t, "the task working in the store", func() bool {
+		task, err := st.Get(asCaller(t.Context(), auth.Caller), id)
+		return err == nil && task.Task.Status.State == a2a.TaskStateWorking
+	})
 	hangUp() // the turn runs on: a2a-go runs it detached from its request
 	if err := r.stop(t); err != nil {
 		t.Fatalf("Run = %v", err)
