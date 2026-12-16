@@ -2488,7 +2488,7 @@ async function openFrom(page: Page, place: string, heading: string): Promise<voi
 
 test("a webhook connection lists its own Binding's events first, and the others only on request", async ({ page }) => {
   await openRecipe(page, 'webhook-linear');
-  await expect(headState(page, 'No problem, 4 example events as expected')).toBeVisible();
+  await expect(headState(page, 'No problem, 1 warning, 4 example events as expected')).toBeVisible();
   await openFrom(page, 'chatconnection.yaml#1', 'ChatConnection linear');
   expect(await eventLists(page)).toEqual({ first: linearEvents, others: [], othersOpen: 'false', shown: '', expectedWords: false });
   const toggle = page.locator('[data-key="toggle-others"]');
@@ -2520,7 +2520,7 @@ test("a webhook connection lists its own Binding's events first, and the others 
 
 test('a Binding and a connection each keep the event chosen on them, its report closed if it was, with one check for each object opened', async ({ page }) => {
   await openRecipe(page, 'webhook-linear');
-  await expect(headState(page, 'No problem, 4 example events as expected')).toBeVisible();
+  await expect(headState(page, 'No problem, 1 warning, 4 example events as expected')).toBeVisible();
   await ranAndDrawn(page, 'linear/issue.create');
   await page.locator('[data-key="toggle-others"]').click();
   await page.locator('[data-key="event:jira/issue_created"]').click();
@@ -2562,7 +2562,7 @@ test('a Binding and a connection each keep the event chosen on them, its report 
 
 test('a set that takes the place of another keeps none of the events chosen on it', async ({ page }) => {
   await openRecipe(page, 'webhook-linear');
-  await expect(headState(page, 'No problem, 4 example events as expected')).toBeVisible();
+  await expect(headState(page, 'No problem, 1 warning, 4 example events as expected')).toBeVisible();
   await page.locator('[data-key="toggle-others"]').click();
   await page.locator('[data-key="event:jira/issue_created"]').click();
   await ranAndDrawn(page, 'jira/issue_created');
@@ -2583,7 +2583,7 @@ test('a set that takes the place of another keeps none of the events chosen on i
 
 test('an event chosen on an object never shows on another that takes its name or its place', async ({ page }) => {
   await openRecipe(page, 'webhook-linear');
-  await expect(headState(page, 'No problem, 4 example events as expected')).toBeVisible();
+  await expect(headState(page, 'No problem, 1 warning, 4 example events as expected')).toBeVisible();
   // binding.yaml holds the Binding, then connections that no Binding uses, named as each step needs.
   const text = await recipeText('webhook-linear', 'chatconnection.yaml');
   const connection = (name: string) => text.replace('name: linear,', `name: ${name},`);
@@ -2657,7 +2657,7 @@ test('an event chosen on an object never shows on another that takes its name or
 
 test('an event kept for an object that no longer lists it when it is opened again is dropped, as on a first visit', async ({ page }) => {
   await openRecipe(page, 'webhook-linear');
-  await expect(headState(page, 'No problem, 4 example events as expected')).toBeVisible();
+  await expect(headState(page, 'No problem, 1 warning, 4 example events as expected')).toBeVisible();
   await page.locator('[data-key="toggle-others"]').click();
   await page.locator('[data-key="event:jira/issue_created"]').click();
   await ranAndDrawn(page, 'jira/issue_created');
@@ -2731,7 +2731,7 @@ test('the list that scrolls keeps its scroll when its object is opened again, an
   await page.setViewportSize({ width: 1440, height: 900 });
   // The other examples' box of the Linear connection.
   await openRecipe(page, 'webhook-linear');
-  await expect(headState(page, 'No problem, 4 example events as expected')).toBeVisible();
+  await expect(headState(page, 'No problem, 1 warning, 4 example events as expected')).toBeVisible();
   await openFrom(page, 'chatconnection.yaml#1', 'ChatConnection linear');
   await page.locator('[data-key="toggle-others"]').click();
   const others = await chooseLast(page, page.locator('#other-events'));
@@ -2757,7 +2757,7 @@ test('the list that scrolls keeps its scroll when its object is opened again, an
 test('a scroll of the list made after its object is opened again stays over a check', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await openRecipe(page, 'webhook-linear');
-  await expect(headState(page, 'No problem, 4 example events as expected')).toBeVisible();
+  await expect(headState(page, 'No problem, 1 warning, 4 example events as expected')).toBeVisible();
   await openFrom(page, 'chatconnection.yaml#1', 'ChatConnection linear');
   await page.locator('[data-key="toggle-others"]').click();
   const others = await chooseLast(page, page.locator('#other-events'));
