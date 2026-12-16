@@ -129,12 +129,16 @@ func Run(ctx context.Context, req RunRequest) (*Report, error) {
 	if req.Expect != nil {
 		expect, from = req.Expect, ExpectFromFlag
 	}
+	warned, err := warnings(set, req.Config) // before the resolution, which may change set
+	if err != nil {
+		return nil, err
+	}
 	rb, _, notes, err := resolveBinding(set, named)
 	if err != nil {
 		return nil, err
 	}
 	r := &Report{Schema: Schema, Binding: nameOf(rb.Binding.Namespace, rb.Binding.Name), Connection: nameOf(rb.Connection.Namespace, rb.Connection.Name),
-		Platform: rb.Connection.Spec.Platform, Problems: []Problem{}, Notes: append([]string{}, notes...)}
+		Platform: rb.Connection.Spec.Platform, Problems: []Problem{}, Warnings: warned, Notes: append([]string{}, notes...)}
 	replay, err := trigger.NewReplay(rb.Binding)
 	if err != nil { // the loader compiles every trigger, so a config that loaded never gets here
 		return nil, fmt.Errorf("compile the triggers of Binding %s: %w", r.Binding, err)

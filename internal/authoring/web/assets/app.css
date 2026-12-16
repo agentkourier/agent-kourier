@@ -74,6 +74,12 @@
   --bad-bg: light-dark(#fdecec, #3a1518);
   --bad: light-dark(#8f1c22, #ffa9ad);
   --bad-band: light-dark(#fdecec, #3a1518);
+  /* A warning: what the broker accepts and is not finished, apart from the problem's red and the green of no problem. The site's
+     palette has no warning colour of its own: these are tones of the brand's one warm accent, #F59E0B (hue 38, saturation 92%),
+     from docs/brand/logo-brief.md. Dark text is the accent itself; the light text and both grounds keep its hue and saturation
+     at a lightness of 24% (text) and 93% and 10% (grounds). */
+  --warn-bg: light-dark(#fef1dd, #312002);
+  --warn: light-dark(#764c05, #f59e0b);
   --signal: #e5484d;
   --dim-bg: light-dark(#eef1f8, #1b2335);
   /* The navy, a disc on it, and the mark's body: drawn under color-scheme: dark, so one colour each. */
@@ -475,6 +481,14 @@ a {
 .pill.bad {
   background: var(--bad-bg);
   color: var(--bad);
+}
+.pill.warn {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+/* A state with no words beside an object's name: the icon alone. */
+.pill.mark-only {
+  padding: 2px 4px;
 }
 .pill.dim,
 .pill.plain {
@@ -984,8 +998,10 @@ a {
   background: var(--stage-panel);
   box-shadow: 0 0 0 1.5px var(--primary);
 }
+/* An object's words are never narrower than the longest word that cannot break, its kind's (a name breaks at its hyphens, dots and
+   slashes). */
 .object-text {
-  min-width: 0;
+  min-width: min-content;
   display: flex;
   flex-direction: column;
   line-height: 1.3;
@@ -1105,8 +1121,9 @@ a {
 }
 /* Two lines of words: 72px for the route, and 40px for the line that says why there is none. */
 @media (max-width: 1439.98px) {
+  /* The backend's column holds its kind, AgentBackend, beside its disc and a warning's mark. */
   .route-stops {
-    grid-template-columns: minmax(0, 11.5fr) minmax(0, 10fr) minmax(0, 12.5fr) 11rem;
+    grid-template-columns: minmax(0, 11.5fr) minmax(0, 10fr) minmax(0, 12.5fr) 12rem;
     min-height: 72px;
   }
   .route-stop .object {
@@ -1351,8 +1368,10 @@ a {
   color: var(--muted);
   overflow-wrap: break-word;
 }
+/* A kind is one word, never broken inside it: its text, which a namespace or a file may follow, wraps only between words. */
 .object-kind {
   min-width: 0;
+  overflow-wrap: normal;
 }
 .object-name,
 .event-name {
@@ -1617,6 +1636,11 @@ button.problem {
 .problem .muted {
   color: var(--bad);
 }
+.problem.warning,
+.problem.warning .muted {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
 .pairs {
   margin: 0;
   display: grid;
@@ -1719,6 +1743,10 @@ button.problem {
   background: var(--bad-band);
   font-weight: 600;
 }
+.gutter-row.marked.warn {
+  color: var(--warn);
+  background: var(--warn-bg);
+}
 .yaml-body {
   position: relative;
   min-width: 0;
@@ -1737,6 +1765,10 @@ button.problem {
   height: var(--code-row);
   background: var(--bad-band);
   border-left: 3px solid var(--signal);
+}
+.band.warn {
+  background: var(--warn-bg);
+  border-left-color: var(--warn);
 }
 @media (max-width: 899.98px) {
   .yaml {
@@ -2516,6 +2548,16 @@ select.form-input,
 .field-note {
   font-size: 12px;
 }
+/* A warning of the engine under the field it is about: its icon beside the words. */
+.warn-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 4px 0 0;
+}
+.warn-note .icon {
+  flex: 0 0 auto;
+}
 /* The form's heading of its triggers, with how they are tried beside it. */
 .form-heading {
   display: flex;
@@ -2949,4 +2991,7 @@ select.form-input,
 }
 .bad-text {
   color: var(--bad);
+}
+.warn-text {
+  color: var(--warn);
 }

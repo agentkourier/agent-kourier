@@ -161,22 +161,32 @@ for text. The answer is the broker's own:
   least 720px wide when no other object is listed. A button names the object's kind and name.
   When another object has the same kind and name, it adds the namespace, or, when the namespace does not tell them
   apart, the file too, and the document in a file of several. An object with problems shows their number, and a
-  ChatConnection or an AgentBackend that no Binding names says "unused". The open object is marked, and a screen reader
-  hears it as the current one. The editor's heading names the open object and its file, and its namespace and platform
+  ChatConnection or an AgentBackend that no Binding names says "unused". Any other object with warnings has an amber
+  warning mark, whose tooltip, and a screen reader, say how many. The open object is marked, and a screen reader hears
+  it as the current one. The editor's heading names the open object and its file, and its namespace and platform
   when it has them.
 - **Problems.** Every problem the broker's loader finds or, once the files load, every reason its reference check gives
   for refusing a Binding, listed at the top of the editor; with none, there is no list. Each is marked at its line: the
   line of its path in the file, or of the nearest part of the path that the file has, as for a required field that is
   missing. A YAML error is marked at the line it names. Choose a problem to open its object there.
+- **Warnings.** Once the files load, what the broker accepts as written and that is not finished, the same warnings
+  `agent-kourier try` prints: a value that holds `REPLACE-ME` or `REPLACEME`, the placeholders of the recipes and of the
+  starting texts of the add form, and a `webhookEvent` trigger with no match rule, which takes every event on its
+  Binding's channel. They follow the problems in the list, in amber. Each is marked at its line as a problem is, and in
+  the Binding form under the field it is about, such as the channel, or under the trigger's empty **Match**; a
+  trigger's heading counts its own. Choose a warning to open its object there. A warning stops no event and no save.
 - **The header.** What the check came to: no problem, the number of problems and of example events not as expected, or
-  "No verdict" when the files do not load. While the set differs from the directory it says "Changed, not saved". After
-  a save it says how many files the save wrote, such as "Saved 3 files", which opens on their names. A screen reader
-  hears the result whenever a check changes it, from a line that is hidden from the eye. The header is as tall
-  whatever a check says, so that a check does not move the page under it: in a window at least 720px wide it has one
-  height for a set, and from 900px the start screen's too. The start screen shown over a set has the set's header.
+  "No verdict" when the files do not load. With no problem and warnings, it says so in amber, such as "No problem, 3
+  warnings", with the example events as expected after it when the Binding has some; a problem, or an example event not
+  as expected, outranks a warning, and the header then names no warning. While the set differs from the directory it
+  says "Changed, not saved". After a save it says how many files the save wrote, such as "Saved 3 files", which opens
+  on their names. A screen reader hears the result whenever a check changes it, from a line that is hidden from the
+  eye. The header is as tall whatever a check says, so that a check does not move the page under it: in a window at
+  least 720px wide it has one height for a set, and from 900px the start screen's too. The start screen shown over a
+  set has the set's header.
 
-The YAML view is the file's text with its line numbers, and a mark on each problem's line. Tab moves the focus out of
-it: indent with spaces.
+The YAML view is the file's text with its line numbers, and a mark on each problem's line and, in amber, on each line
+that has only warnings. Tab moves the focus out of it: indent with spaces.
 
 A problem that stops the loader stops every example event, as it stops `try`. Its message is said once, in the list
 at the top of the editor. The events pane says "No verdict" and that no event runs until it is fixed. For a problem in
@@ -219,8 +229,9 @@ known, and its events have a plain icon:
 
 - The samples that carry an expectation for this Binding, by its namespace and name, are listed first. They run on
   every change, and the header counts them.
-- The others run when you choose one, with no expectation. They are behind **Other example events**, in a box that
-  scrolls when they are more than it holds.
+- The others run when you choose one, with no expectation. Until then, while the files load, each says "not run, runs
+  when chosen", and on a Binding "no expectation for this Binding". They are behind **Other example events**, in a box
+  that scrolls when they are more than it holds.
 
 When the events are not split in two, because every event, or none, has an expectation for this Binding or is your own,
 they are one list, which scrolls in a box of its own when it has more than six. A box keeps its scroll when you choose

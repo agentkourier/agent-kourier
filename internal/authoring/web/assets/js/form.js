@@ -396,6 +396,28 @@ export function create(act) {
       el('div', { className: 'form-note-body' }, el('p', { text }), line > 0 ? yamlButton(ctx, line, role) : null));
   }
 
+  // warningsAt are the messages of the engine's warnings of the object ctx draws whose path is path, or, with within, at path or
+  // under it.
+  function warningsAt(ctx, path, within) {
+    if (path === '') {
+      return [];
+    }
+    return ctx.st.warnings
+      .filter((w) => w.file + '#' + w.document === ctx.objectKey && (w.path === path || (within && w.path.startsWith(path + '.'))))
+      .map((w) => w.message);
+  }
+
+  // warnNote says the warnings of the engine at path, under the field they are about, in the warning colour; null for none. id, when
+  // given, is the note's, for the field's aria-describedby.
+  function warnNote(ctx, path, id) {
+    const said = warningsAt(ctx, path, false);
+    if (said.length === 0) {
+      return null;
+    }
+    return el('p', { id, className: 'field-note warn-note warn-text' }, icon('alert-outline', 16),
+      el('span', {}, el('span', { className: 'sr-only', text: 'Warning: ' }), said.join(' ')));
+  }
+
   // blocked says why the scalar s cannot be edited in the form ctx draws, as {text, line}; null when it can.
   function blocked(ctx, s, value) {
     if (s.path === '') {
@@ -420,16 +442,18 @@ export function create(act) {
     const id = nextId(ctx);
     const noteId = id + '-note';
     const said = el('p', { id: noteId, className: 'field-note bad-text', hidden: h === undefined, text: h ? h.text : '' });
+    const warned = warnNote(ctx, s.path, id + '-warn');
+    const described = [h || why ? noteId : '', warned === null ? '' : warned.id].filter((x) => x !== '').join(' ');
     const control = el(opts.area ? 'textarea' : 'input', {
       id, type: opts.area ? undefined : 'text', className: opts.area ? 'form-input code-input' : 'form-input', value: clean(value),
       rows: opts.area ? opts.rows : undefined, spellcheck: false, disabled: ctx.lock !== null || why !== null,
       attrs: {
         'data-key': k, autocomplete: 'off', 'aria-label': opts.ariaLabel, 'aria-invalid': h ? 'true' : false,
-        'aria-describedby': h || why ? noteId : false,
+        'aria-describedby': described === '' ? false : described,
       },
       on: { input: () => typedValue(ctx, s, k, control.value, opts, said) },
     });
-    const parts = [opts.ariaLabel ? null : el('label', { htmlFor: id, className: 'form-label', text: label }), control, said];
+    const parts = [opts.ariaLabel ? null : el('label', { htmlFor: id, className: 'form-label', text: label }), control, said, warned];
     if (opts.extra) {
       parts.push(opts.extra(control));
     }
@@ -599,7 +623,8 @@ export function create(act) {
         el('tbody', {}, rows)));
     const addable = fields.filter((f) => !rules.rules.some((r) => r.field === f));
     const title = rows.length === 0 ? el('h4', { className: 'form-caption', text: caption }) : null;
-    return el('div', { className: 'form-group' }, title, table, addable.length > 0 ? addRule(ctx, t, which, rules, addable) : null);
+    return el('div', { className: 'form-group' }, title, table, warnNote(ctx, rules.path),
+      addable.length > 0 ? addRule(ctx, t, which, rules, addable) : null);
   }
 
   // addRule is the row that adds a rule to a trigger's match or exclude: one of the fields offered that the rules do not have yet.
@@ -814,6 +839,11 @@ export function create(act) {
     return ctx.chosen !== '' && marked;
   }
 
+  // warnedPill is the pill of a trigger's head that says how many of the engine's warnings are about the trigger; null for none.
+  function warnedPill(n) {
+    return n === 0 ? null : el('span', { className: 'pill warn' }, icon('alert-outline', 14), plural(n, 'warning', 'warnings'));
+  }
+
   // isOpen says whether the trigger at path is open: as the person left it, else the first trigger alone.
   function isOpen(ctx, path, index) {
     const open = expanded.get(ctx.objectKey);
@@ -849,6 +879,7 @@ export function create(act) {
     },
     el('span', { className: 'trigger-title', text: 'Trigger ' + i }),
     el('span', { className: 'trigger-summary', text: summaryOf(t) }),
+    warnedPill(warningsAt(ctx, t.path, true).length),
     missed ? el('span', { className: unexpected(ctx) ? 'pill bad' : 'pill plain' }, icon('alert-circle-outline', 14), 'turned the event away') : null);
     // The head holds the pill when the event shown was turned away here: the pill comes in when it comes or changes.
     marked(head, 'holds', ctx.objectKey + '\n' + t.path, missed ? (unexpected(ctx) ? 'bad' : 'plain') : '');

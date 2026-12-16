@@ -785,3 +785,35 @@ func TestTryAgentHeaderSecretUnreadable(t *testing.T) {
 		t.Errorf("the output names the secrets directory or a token:\n%s", stdout.String())
 	}
 }
+
+// Warnings change no exit code: a recipe that holds a placeholder exits as its run says, 0 when its sample is as expected and 5 when
+// --expect asks for another outcome, and its JSON report carries the warning in warnings, as the text does after the rest.
+func TestTryWarningsKeepTheExitCode(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		code int
+	}{
+		{"as expected", []string{"--config", sreConfig, "--sample", "alertmanager/firing"}, exitOK},
+		{"not as expected", []string{"--config", sreConfig, "--sample", "alertmanager/firing", "--expect", "unmatched"}, exitNoTurn},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			if code := tryCommand(append(slices.Clone(tc.args), "--json"), nil, &stdout, &stderr, env{}.get); code != tc.code {
+				t.Fatalf("try --json = %d, stderr %q; want %d", code, stderr.String(), tc.code)
+			}
+			var r tryout.Report
+			if err := json.Unmarshal(stdout.Bytes(), &r); err != nil {
+				t.Fatal(err)
+			}
+			if len(r.Warnings) != 1 || r.Warnings[0].Path != "spec.chat.triggers[0].from.id" || r.Warnings[0].File != "binding.yaml" {
+				t.Errorf("warnings = %+v; want the placeholder of the Binding's from.id", r.Warnings)
+			}
+			stdout.Reset()
+			if code := tryCommand(tc.args, nil, &stdout, &stderr, env{}.get); code != tc.code ||
+				!strings.Contains(stdout.String(), "\nwarnings (1), which the broker accepts as written\n  binding.yaml#1: spec.chat.triggers[0].from.id: ") {
+				t.Errorf("try = %d, stdout %q; want %d and the warning after the rest", code, stdout.String(), tc.code)
+			}
+		})
+	}
+}

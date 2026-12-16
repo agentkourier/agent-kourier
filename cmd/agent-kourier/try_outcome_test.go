@@ -256,6 +256,7 @@ func TestTryExpectMismatchValuesAreCut(t *testing.T) {
 	file := tryFile(t, messageCase(t, "alertmanager/firing", "- KubePodCrashLooping'", "- "+long+"'", "outcome: matched", "outcome: refused", "alertname: KubePodCrashLooping,", `alertname: "b\x1b[31m`+strings.Repeat("b", 200)+`",`))
 	got := tryRun(t, "--config", sreConfig, "--input", file)
 	_, after, _ := strings.Cut(got.stdout, "\nexpect ")
+	after, _, _ = strings.Cut(after, "\n\nwarnings ") // the recipe's placeholder, after the rest
 	text := strings.Join(strings.Fields(after), " ")
 	if want := `from the case: mismatch: field alertname: want "b [31m` + strings.Repeat("b", tryValueWidth-7) + `…", got "` + shown + `"`; text != want || got.code != exitNoTurn {
 		t.Errorf("exit code %d, expect\n%s\nwant %d,\n%s", got.code, text, exitNoTurn, want)

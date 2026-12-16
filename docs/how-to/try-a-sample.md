@@ -94,6 +94,10 @@ The report is in the order the broker works:
   the value it has.
 - **agent**: the [agent check](#check-the-agent), with `--agent`, after a line that says no turn was sent. Without it, a
   report whose input would start a turn ends `not sent: add --agent to check the agent`.
+- **warnings**: last, when the config holds what the broker accepts as written and is not finished: a value that holds
+  the placeholder `REPLACE-ME` or `REPLACEME`, or a `webhookEvent` trigger with no `match`, which takes every event on
+  its Binding's channel. Each names its file, document and field. They change neither the outcome nor the exit code;
+  the [Alertmanager post](#try-an-alertmanager-post) below shows one, the recipe's sender ID.
 
 The text cuts each value of the input at 80 characters, and prints the first turn whole.
 [`--json`](#read-it-as-json) has every value whole.

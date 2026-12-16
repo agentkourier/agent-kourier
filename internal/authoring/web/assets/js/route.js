@@ -83,6 +83,20 @@ const endWords = { ok: 'it ended here, as expected', bad: 'it ended here, not as
 
 const keyOf = (o) => o.file + '#' + o.document;
 
+// stateMark is what an object's button shows of its state. No problem is said only to a screen reader. A warning is an amber
+// mark with no words, since a stop of the route has no room for a pill beside its name: the mark's title and a screen reader say
+// how many. A problem, or being unused, is a pill.
+function stateMark(state) {
+  switch (state.tone) {
+    case 'ok':
+      return el('span', { className: 'sr-only', text: ', ' + state.text });
+    case 'warn':
+      return el('span', { className: 'pill warn mark-only', title: state.text },
+        icon(state.icon, 14), el('span', { className: 'sr-only', text: ', ' + state.text }));
+  }
+  return [' ', pill(state)];
+}
+
 // render draws the route and the objects that are not on it. opts holds:
 //   route     the route's objects, {connection, binding, backend}, or null for none;
 //   event     the event whose way is drawn along it, or null: none is shown, or the route is of a Binding that is not open;
@@ -112,7 +126,7 @@ export function render(st, opts) {
       el('span', { className: 'object-kind' }, o.kind || 'Document', apart === '' ? null : [' · ', soft(apart)]), ' ',
       el('span', { className: 'object-name' }, soft(o.name || '(no name)')),
       says === null ? null : [' ', says]),
-    state.tone === 'ok' ? el('span', { className: 'sr-only', text: ', ' + state.text }) : [' ', pill(state)]);
+    stateMark(state));
   };
   const items = [];
   if (opts.route !== null) {

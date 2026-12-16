@@ -13,5 +13,9 @@ triggers (1), first match wins
 
 no turn: the agent is not called
 outcome  unmatched
+
+warnings (1), which the broker accepts as written
+  binding.yaml#1: spec.chat.triggers[0].from.id: holds the placeholder REPLACEME; the broker takes it as written, so put
+         your own value in its place
 $ echo $?
 5

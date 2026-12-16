@@ -10,6 +10,7 @@
   },
   "signatureChecked": false,
   "problems": [],
+  "warnings": [],
   "message": null,
   "decode": {
     "outcome": "accepted",
