@@ -60,7 +60,9 @@ function orDash(s) {
 //   event       the nodes that show the event itself, drawn after what was read from it;
 //   fold        the page's state of the report's folds, which every draw makes anew: isOpen(name), toggle(name), and key(name), the
 //               data-key of the fold's button;
-//   key         key(part) is the data-key of a part that takes the focus, the first turn's box, by which the page finds it again.
+//   key         key(part) is the data-key of a part that takes the focus, the first turn's box, by which the page finds it again;
+//   rekeep      with it, an expectation of a kept example event that does not hold has a button, Keep what it comes to now, that calls
+//               rekeep(): the server writes what the event comes to now in its place, as its report says it.
 // The parts come in this order: the problems with the input, the result, the cause, the turn, what was read from the input (folded
 // unless it is the answer), the event, and what was not checked or evaluated.
 export function render(r, opts) {
@@ -97,7 +99,7 @@ function result(r, opts) {
   }
   const e = r.expect;
   const saysOutcome = e !== null && (e.held || e.want.outcome !== r.outcome.word);
-  return [e === null ? null : expect(e),
+  return [e === null ? null : expect(e, opts.rekeep || null),
     saysOutcome ? null : el('p', { className: 'outcome' }, 'Outcome: ', mono(outcomeText(r.outcome)))];
 }
 
@@ -424,9 +426,11 @@ function refusedText(f) {
   return 'The first turn is refused: the template reads .' + f.ref + ', which ' + what + '. No turn starts.';
 }
 
-function expect(e) {
+// expect is the expectation e and how it came out; one that does not hold has a Keep what it comes to now button when rekeep is given.
+function expect(e, rekeep) {
   const from = {
     sample: 'the example event',
+    example: 'your kept event',
     case: 'the case',
     flag: 'the --expect flag',
   }[e.from] || e.from;
@@ -444,5 +448,9 @@ function expect(e) {
   }
   return el('div', { className: 'expect bad-text' }, icon('alert-circle-outline', 16),
     el('div', {}, el('p', { text: 'Not as ' + from + ' expects:' }),
-      el('ul', { className: 'plain-list' }, e.mismatches.map((m) => el('li', { text: m })))));
+      el('ul', { className: 'plain-list' }, e.mismatches.map((m) => el('li', { text: m }))),
+      rekeep === null ? null : el('button', {
+        type: 'button', className: 'button', text: 'Keep what it comes to now',
+        attrs: { 'data-key': 'rekeep' }, on: { click: rekeep },
+      })));
 }

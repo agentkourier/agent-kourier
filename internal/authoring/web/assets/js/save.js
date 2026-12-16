@@ -60,7 +60,7 @@ function tagText(f) {
     case 'appeared':
       return 'appeared on disk';
   }
-  return f.new ? 'new file' : 'changed';
+  return f.removed ? 'removed' : f.new ? 'new file' : 'changed';
 }
 
 // reasonText says how a file changed on disk, by its conflict's reason.
@@ -85,6 +85,9 @@ function fileDiff(f) {
       el('span', { className: f.conflict ? 'tag bad-text' : 'tag', text: tagText(f) })),
     f.conflict
       ? el('p', { className: 'bad-text', text: 'The directory\'s copy is not the one the page read, so a save writes nothing while it differs. This diff is from what the directory has now.' })
+      : null,
+    f.removed && !f.conflict
+      ? el('p', { text: 'The event this file holds is no longer kept: the save removes the file.' })
       : null,
     f.tooLarge
       ? el('p', { text: 'This file differs from the directory, and is too large to compare line by line: ' + plural(f.oldLines, 'line', 'lines') +

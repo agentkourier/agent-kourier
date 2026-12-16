@@ -1437,8 +1437,8 @@ test('Start from this event fills the own-event form with the example event show
 
   const form = await ownForm(page);
   // The form names no command: it says how the event runs in the page's words.
-  await expect(form.getByText('It runs against the files as they are now, as an example event does, and is kept in memory for this run only, never saved.',
-    { exact: true })).toBeVisible();
+  await expect(form.getByText('It runs against the files as they are now, as an example event does. It is held in memory while the page runs, ' +
+    'and saved only when you keep it.', { exact: true })).toBeVisible();
   await expect(form.getByLabel('Kind').locator('option')).toHaveText(['A webhook event: its headers and body', "A Slack bot's message (YAML)",
     'A Slack message\'s JSON, as Slack\'s API returns it']);
   await expect(form.getByText(/agent-kourier/)).toHaveCount(0);
@@ -1458,6 +1458,75 @@ test('Start from this event fills the own-event form with the example event show
   await expect(own.getByText('trigger 0 (webhookEvent) takes it', { exact: true })).toBeVisible();
   expect(await turn(own), 'the first turn of the event started from the example').toBe(exampleTurn);
   await expect(form.getByRole('button', { name: 'Start from this event' }), 'Start from your own event').toBeHidden();
+});
+
+test('an event of your own kept on the page is saved, read again at the next start, and kept again once it misses', async ({ page, ui }) => {
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  const form = await ownForm(page);
+  await form.getByRole('button', { name: 'Start from this event' }).click();
+  await form.getByRole('button', { name: 'Try it', exact: true }).click();
+  const own = page.getByRole('region', { name: 'Report of your event' });
+  await expect(own.locator('.outcome')).toHaveText('Outcome: matched by trigger 0');
+
+  // Keep this event: what it is, and where it goes.
+  const keep = page.getByRole('form', { name: 'Keep it as an example event' });
+  await expect(keep.getByText("Kept events are saved in the set's directory, under examples/, which may be committed.", { exact: false })).toBeVisible();
+  const description = keep.getByLabel('What is this event?');
+  await expect(description).toHaveAttribute('placeholder', 'e.g. a release published');
+  await keep.getByRole('button', { name: 'Keep this event' }).click();
+  await expect(keep.getByRole('alert')).toHaveText('Not kept: what the event is: it is required.');
+  await allowRefusal(ui.problems, 422, '/api/change');
+  await description.fill('a pull request opened by hand');
+  await keep.getByRole('button', { name: 'Keep this event' }).click();
+  const name = 'github-reviews/a-pull-request-opened-by-hand';
+  const entry = page.locator(`[data-key="event:${name}"]`);
+  await expect(entry).toContainText('a pull request opened by hand, which trigger 0 matches · kept in examples/');
+  await expect(page.getByRole('heading', { name: 'Your example events' })).toBeVisible();
+  await expect(description).toHaveValue('');
+  await expect(headState(page, 'No problem, 4 example events as expected')).toBeVisible();
+
+  await page.locator('[data-key="save-open"]').click();
+  const panel = page.getByRole('region', { name: 'Save to the directory' });
+  await expect(panel.getByRole('heading', { name: `examples/cases/${name}.json new file` })).toBeVisible();
+  await expect(panel.getByRole('heading', { name: 'examples/index.yaml new file' })).toBeVisible();
+  await page.locator('[data-key="save-confirm"]').click();
+  await expect(headState(page, 'Saved 5 files')).toBeVisible();
+  const index = await readFile(path.join(ui.dir, 'examples', 'index.yaml'), 'utf8');
+  expect(index).toContain('event: a pull request opened by hand');
+  expect(index).not.toMatch(/signature/i);
+
+  // A second run of the page on the directory reads the kept event, and it holds there.
+  const again = await startServer(ui.dir);
+  try {
+    await page.evaluate((to) => window.location.assign(to), again.address);
+    await expect(headState(page, 'No problem, 4 example events as expected')).toBeVisible();
+    await expect(entry).toContainText('kept in examples/');
+    // The opened trigger no longer takes an opened pull request: the kept event misses, as the built-in ones of an opened one do.
+    await bindingView(page, 'YAML');
+    const yaml = yamlOf(page, 'binding.yaml');
+    const text = await yaml.inputValue();
+    await yaml.fill(text.replace('(opened|reopened|', () => '(reopened|'));
+    await expect(headState(page, '3 of 4 example events not as expected')).toBeVisible();
+    await expect(entry, 'the kept event, listed first, is the one shown').toHaveAttribute('aria-expanded', 'true');
+    const report = page.getByRole('region', { name: 'Report of ' + name });
+    await expect(report.getByText('Not as your kept event expects:', { exact: true })).toBeVisible();
+    await report.getByRole('button', { name: 'Keep what it comes to now' }).click();
+    await expect(headState(page, '2 of 4 example events not as expected')).toBeVisible();
+    await expect(report.getByText(/^As your kept event expects: unmatched/)).toBeVisible();
+
+    // Removed, its file is gone at the next save, which says so.
+    await page.getByRole('button', { name: 'Remove the kept event ' + name }).click();
+    await expect(entry).toHaveCount(0);
+    await page.locator('[data-key="save-open"]').click();
+    await expect(panel.getByRole('heading', { name: `examples/cases/${name}.json removed` })).toBeVisible();
+    await expect(panel.getByText('The event this file holds is no longer kept: the save removes the file.', { exact: true })).toBeVisible();
+    await page.locator('[data-key="save-confirm"]').click();
+    await expect(headState(page, 'Saved 3 files')).toBeVisible();
+    expect(await readdir(path.join(ui.dir, 'examples', 'cases', 'github-reviews'))).toEqual([]);
+  } finally {
+    expect(await again.stop()).toBe('exit 0');
+  }
 });
 
 test('Start from this event asks before it replaces what the form holds, and Escape and Keep what I typed keep it', async ({ page }) => {

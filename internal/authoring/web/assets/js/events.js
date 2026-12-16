@@ -1,6 +1,7 @@
-// The events pane: the example events for the open object, those the server runs on every change first, with what each came to;
-// the report of the one shown, in try's parts, and the event itself on request; an event of the person's own; and the notes on what
-// the preview does not cover. While the set does not load there is no result, and the pane says where the problem is.
+// The events pane: the example events for the open object, those the server runs on every change first, with what each came to, and
+// the person's kept example events before them; the report of the one shown, in try's parts, and the event itself on request; an
+// event of the person's own, which can be kept; and the notes on what the preview does not cover. While the set does not load there
+// is no result, and the pane says where the problem is.
 
 import { code, el, fill, setAttr, setText, soft, textKeepingTabs } from './dom.js';
 import { icon, platformIcon } from './icons.js';
@@ -33,12 +34,15 @@ export function shownEvent(open, chosen) {
   return open.events.find((e) => e.name === chosen) || open.events.find((e) => e.ran) || null;
 }
 
-// listedFirst says whether the event e is listed before the other examples: it carries an expectation for the open Binding, it is a
-// sample of the open object's connection (forConnection: of its integration, or for a Binding that uses the open connection; it
-// carries none there), or it is the person's own.
+// listedFirst says whether the event e is listed before the other examples: it carries an expectation for the open Binding (a kept
+// example event among them), it is a sample of the open object's connection (forConnection: of its integration, or for a Binding
+// that uses the open connection; it carries none there), or it is the person's own.
 export function listedFirst(e) {
-  return e.expected || e.forConnection || e.source === 'own';
+  return e.expected || e.forConnection || e.source === 'own' || e.source === 'kept';
 }
+
+// keptNote is the note beside Keep this event: where a kept event goes.
+const keptNote = 'Kept events are saved in the set\'s directory, under examples/, which may be committed.';
 
 // parseHeaders reads "Name: value" lines into headers; a blank line is skipped. A line with no colon is an error, named by number.
 export function parseHeaders(text) {
@@ -62,10 +66,10 @@ export function parseHeaders(text) {
 // in it keeps its undo history and its scroll, and a standing error in it is announced once; the rest is drawn anew from each State.
 // act holds what to call on the person's acts:
 //   choose(name), toReport(), toggleFold(name, fold), toggleOthers(), showProblem(problem), showMiss(name, miss), toggleOwn(),
-//   ownKind(kind), ownStart(kind), sendOwn(kind, headers, body)
+//   ownKind(kind), ownStart(kind), sendOwn(kind, headers, body), keep(object, description), unkeep(name), rekeep(name)
 // and draw(st, open, ui) draws the pane for open, the open object of st, or says the page is waiting when open is null. ui holds
-// the page's choices: chosen, closed, othersOpen, waiting, folds, own: {open, kind, error}. folds holds the folds of a report the
-// person opened, each by foldKey: the event itself ('event'), and what was read from it ('decode', 'message').
+// the page's choices: chosen, closed, othersOpen, waiting, folds, own: {open, kind, error}, kept: {sending, error}. folds holds the
+// folds of a report the person opened, each by foldKey: the event itself ('event'), and what was read from it ('decode', 'message').
 //
 // The events are a list that stays as it is when one is chosen, and the report of the one shown comes under it. Each event is a
 // disclosure of that report; the one shown has, next in the keyboard's order, a control that takes the focus to the report. The events
@@ -78,6 +82,8 @@ export function create(act) {
   const element = el('aside', { className: 'events', attrs: { 'aria-labelledby': 'events-title' } }, head, own.element);
   return {
     element,
+    // clearKept empties what the event is in Keep this event, once the event was kept.
+    clearKept: own.clearKept,
     draw(st, open, ui) {
       if (open === null) {
         fill(head, el('h2', { id: 'events-title', className: 'pane-title' }, icon('play-circle-outline', 22), 'Example events'),
@@ -87,7 +93,7 @@ export function create(act) {
       }
       fill(head, body(st, open, ui, act));
       own.element.hidden = !(open.summary.kind === 'Binding' || open.events.length > 0);
-      own.update(open, ui.own, ui.closed ? null : shownEvent(open, ui.chosen));
+      own.update(open, ui.own, ui.closed ? null : shownEvent(open, ui.chosen), ui.kept, st.blocked);
     },
   };
 }
@@ -125,17 +131,32 @@ function body(st, open, ui, act) {
   // Every event of the pane comes in on the open object's platform, as the State gives it; while it is not known, the disc says only
   // that this is an event to try.
   const from = platformIcon(open.summary.platform) || 'play-circle-outline';
-  const entry = (e) => eventEntry(e, open.object, from, shown !== null && e.name === shown.name, act, { binding: kind === 'Binding', blocked: st.blocked });
-  const first = open.events.filter(listedFirst);
-  const others = open.events.filter((e) => !listedFirst(e));
+  const on = { binding: kind === 'Binding', blocked: st.blocked, busy: ui.kept.sending !== null };
+  const entry = (e) => eventEntry(e, open.object, from, shown !== null && e.name === shown.name, act, on);
+  // The person's kept example events come first, under a heading of their own, each with a control that removes it.
+  const kept = open.events.filter((e) => e.source === 'kept');
+  if (kept.length > 0) {
+    out.push(el('h3', { className: 'events-group', text: 'Your example events' }),
+      el('ul', { className: 'event-list', attrs: { 'data-key': 'kept-events' } }, kept.map(entry)));
+  }
+  const listed = open.events.filter((e) => e.source !== 'kept');
+  const first = listed.filter(listedFirst);
+  const others = listed.filter((e) => !listedFirst(e));
   const report = shown === null ? null : shownPart(shown, isConnection, ui, act);
   if (first.length === 0 || others.length === 0) {
-    if (open.events.length > 0) {
+    if (listed.length > 0) {
       // A long list (a connection's) scrolls in a box of its own, so that the report under it stays near the event chosen.
-      const long = open.events.length > longList;
-      out.push(el('ul', { className: long ? 'event-list scrolls' : 'event-list', attrs: { 'data-key': 'events' } }, open.events.map(entry)), report);
+      const long = listed.length > longList;
+      if (kept.length > 0) {
+        out.push(el('h3', { className: 'events-group', text: 'Example events' }));
+      }
+      out.push(el('ul', { className: long ? 'event-list scrolls' : 'event-list', attrs: { 'data-key': 'events' } }, listed.map(entry)));
     }
+    out.push(report);
     return out;
+  }
+  if (kept.length > 0) {
+    out.push(el('h3', { className: 'events-group', text: 'Example events' }));
   }
   out.push(el('ul', { className: 'event-list' }, first.map(entry)));
   const othersOpen = ui.othersOpen || others.some((e) => shown !== null && e.name === shown.name);
@@ -179,8 +200,9 @@ function lead(kind, open) {
 // eventEntry is one event of the list of the object called object: a button that shows or hides its report, with the disc of from,
 // the icon of the platform it comes in on; and, for the event shown, the control that takes the focus to its report, seen only when it
 // has the focus. Its state comes in when it changes for that object, not when another object is opened. on says what the list is of:
-// {binding, blocked}, a Binding's events, and a set that does not load. An example event with no expectation that did not run, in a
-// set that loads, says why: it runs only when chosen, and on a Binding it carries no expectation for it.
+// {binding, blocked, busy}, a Binding's events, a set that does not load, and a change of the kept events on its way. An example event
+// with no expectation that did not run, in a set that loads, says why: it runs only when chosen, and on a Binding it carries no
+// expectation for it. A kept example event is named by what it is, and has a Remove control after it, named for it.
 function eventEntry(e, object, from, isShown, act, on) {
   const status = eventStatus(e);
   const onChoice = !e.ran && !e.expected && e.source !== 'own' && !on.blocked;
@@ -200,9 +222,17 @@ function eventEntry(e, object, from, isShown, act, on) {
     marked(pill(status), 'arrive', object + '\n' + e.name, status.text)),
   el('span', {
     className: 'event-summary',
-    text: e.summary + (e.expected ? ' · expected for this Binding' : onChoice && on.binding ? ' · no expectation for this Binding' : ''),
+    text: e.summary + (e.source === 'kept' ? ' · kept in examples/' : e.expected ? ' · expected for this Binding'
+      : onChoice && on.binding ? ' · no expectation for this Binding' : ''),
   }));
-  return el('li', { className: 'event-item' }, button, isShown ? el('button', {
+  const remove = e.source !== 'kept' ? null : el('button', {
+    type: 'button',
+    className: 'link-button remove-kept',
+    disabled: on.busy,
+    attrs: { 'aria-label': 'Remove the kept event ' + e.name, 'data-key': 'unkeep:' + e.name },
+    on: { click: () => act.unkeep(e.name) },
+  }, icon('minus-circle-outline', 18), 'Remove');
+  return el('li', { className: 'event-item' }, button, remove, isShown ? el('button', {
     type: 'button',
     className: 'link-button to-report',
     text: 'Go to its report',
@@ -248,14 +278,17 @@ function shownPart(e, decodeOnly, ui, act) {
   e.report !== null
     ? renderReport(e.report, {
       decodeOnly, showMiss: decodeOnly ? null : (m) => act.showMiss(e.name, m), event, fold, key: (part) => 'report:' + part + ':' + e.name,
+      rekeep: e.source === 'kept' && ui.kept.sending === null ? () => act.rekeep(e.name) : null,
     })
     : [e.ran ? null : el('p', { className: 'muted', text: ui.waiting ? 'Running it…' : 'Not run in this check.' }), event]);
 }
 
 // ownForm makes the form for an event of the person's own, once: update shows it for the open object and the page's choices. While an
-// example event is shown, Start from this event fills the form with that event's kind, headers and body, which stay editable; when the
-// form holds something else, it asks first. Under the fields, the form lists what the open webhook connection, or the open Binding's,
-// reads from a request, as the server read it from the connection's spec.
+// example event is shown, Start from this event fills the form with that event's kind, headers and body, which stay editable, and,
+// for a kept one, what it is; when the form holds something else, it asks first. Under the fields, the form lists what the open
+// webhook connection, or the open Binding's, reads from a request, as the server read it from the connection's spec. Once the
+// person's event has run on the open Binding, Keep this event, after what the event is, keeps it as an example event of the set with
+// what it came to, which the server reads from its report.
 function ownForm(act) {
   const toggle = el('button', {
     type: 'button',
@@ -281,12 +314,19 @@ function ownForm(act) {
   });
 
   let source = null; // the example event shown, which Start from this event fills the form with
+  const description = el('input', {
+    id: 'keep-description', type: 'text', className: 'form-input', placeholder: 'e.g. a release published',
+    attrs: { autocomplete: 'off', 'data-key': 'keep-description' },
+  });
   const fillWith = (e) => {
     const kind = e.input.kind;
     select.value = kind;
     showKind(kind);
     headers.value = headerLines(e.input.headers);
     bodyText.value = e.input.body;
+    if (e.source === 'kept') {
+      description.value = e.event;
+    }
     act.ownStart(kind);
     (kind === 'webhook' ? headers : bodyText).focus();
   };
@@ -330,13 +370,41 @@ function ownForm(act) {
     },
   },
   startRow, el('label', { htmlFor: 'own-kind', text: 'Kind' }), select, headersLabel, headers, bodyLabel, bodyText, error, reads,
-  el('p', { className: 'muted', text: 'It runs against the files as they are now, as an example event does, and is kept in memory for this run only, never saved.' }),
+  el('p', { className: 'muted', text: 'It runs against the files as they are now, as an example event does. It is held in memory while ' +
+    'the page runs, and saved only when you keep it.' }),
   el('div', {}, el('button', { type: 'submit', className: 'button primary', text: 'Try it', attrs: { 'data-key': 'own-submit' } })));
+
+  // Keep this event: a form of its own, after the event's form, so that Enter in what the event is keeps it rather than tries it.
+  let keepObject = '';
+  const keepButton = el('button', { type: 'submit', className: 'button', text: 'Keep this event', attrs: { 'data-key': 'keep' } });
+  const keepError = el('p', { className: 'bad-text', hidden: true, attrs: { role: 'alert' } });
+  const keepForm = el('form', {
+    className: 'own-form keep-form',
+    hidden: true,
+    attrs: { 'aria-labelledby': 'keep-title' },
+    on: {
+      submit: (ev) => {
+        ev.preventDefault();
+        if (keepObject !== '') {
+          act.keep(keepObject, description.value);
+        }
+      },
+    },
+  },
+  el('h3', { id: 'keep-title', className: 'own-reads-title', text: 'Keep it as an example event' }),
+  el('label', { htmlFor: 'keep-description', text: 'What is this event?' }), description, keepError,
+  el('p', { className: 'muted', text: keptNote + ' It is kept with what it comes to now, and runs on every change.' }),
+  el('div', {}, keepButton));
   return {
-    element: el('div', { className: 'own' }, toggle, form),
-    // update shows the form for open, the open object, own, the page's choices: {open, kind, error}, and shown, the event whose
-    // report the pane shows, or null. Nothing typed is touched.
-    update(open, own, shown) {
+    element: el('div', { className: 'own' }, toggle, form, keepForm),
+    // clearKept empties what the event is, once it was kept.
+    clearKept() {
+      description.value = '';
+    },
+    // update shows the form for open, the open object, own, the page's choices: {open, kind, error}, shown, the event whose report
+    // the pane shows, or null, kept, the page's choices of the kept events: {sending, error}, and blocked, that the set does not
+    // load. Nothing typed is touched.
+    update(open, own, shown, kept, blocked) {
       setAttr(toggle, 'aria-expanded', own.open ? 'true' : 'false');
       setAttr(toggle, 'aria-controls', own.open ? 'own-form' : false);
       form.hidden = !own.open;
@@ -347,7 +415,13 @@ function ownForm(act) {
       showKind(kind);
       setText(error, own.error);
       error.hidden = own.error === '';
-      source = shown !== null && shown.source === 'sample' && shown.input !== null ? shown : null;
+      source = shown !== null && (shown.source === 'sample' || shown.source === 'kept') && shown.input !== null ? shown : null;
+      const keepable = own.open && !blocked && open.summary.kind === 'Binding' && shown !== null && shown.source === 'own' && shown.ran;
+      keepObject = keepable ? open.object : '';
+      keepForm.hidden = !keepable;
+      keepButton.disabled = kept.sending !== null;
+      setText(keepError, kept.error);
+      keepError.hidden = kept.error === '';
       startRow.hidden = source === null;
       fill(startName, source === null ? null : soft(source.name));
       reads.hidden = !open.reads;
