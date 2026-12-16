@@ -170,7 +170,7 @@ for text. The answer is the broker's own:
   for refusing a Binding, listed at the top of the editor; with none, there is no list. Each is marked at its line: the
   line of its path in the file, or of the nearest part of the path that the file has, as for a required field that is
   missing. A YAML error is marked at the line it names. Choose a problem to open its object there.
-- **Warnings.** Once the files load, what the broker accepts as written and that is not finished, the same warnings
+- **Warnings.** Once the files load, what Agent Kourier accepts as written and that is not finished, the same warnings
   `agent-kourier try` prints: a value that holds `REPLACE-ME` or `REPLACEME`, the placeholders of the recipes and of the
   starting texts of the add form, and a `webhookEvent` trigger with no match rule, which takes every event on its
   Binding's channel. They follow the problems in the list, in amber. Each is marked at its line as a problem is, and in

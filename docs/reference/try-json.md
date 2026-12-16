@@ -23,7 +23,7 @@ flag given before `--json` is text on standard error instead, since `--json` was
 | `input` | object | What was tried ([below](#input)). `null` on a report of problems. |
 | `signatureChecked` | bool | Always `false`: `try` reads a file, which carries no signature to verify. |
 | `problems` | array | Why the run could not be made ([below](#problems-and-warnings)). `[]` on a report of a run. |
-| `warnings` | array | What the config holds that the broker accepts as written and that is not finished ([below](#problems-and-warnings)): a value that holds a placeholder, and a `webhookEvent` trigger with no `match`. They change no other section, the outcome or the exit code. `[]` when there is none, and on a report of problems. |
+| `warnings` | array | What the config holds that Agent Kourier accepts as written and that is not finished ([below](#problems-and-warnings)): a value that holds a placeholder, and a `webhookEvent` trigger with no `match`. They change no other section, the outcome or the exit code. `[]` when there is none, and on a report of problems. |
 | `message` | object | The message, for a message input ([below](#message)). `null` for a webhook input. |
 | `decode` | object | What the webhook connection made of a webhook input ([below](#decode)). `null` for a message input. |
 | `verdict` | object | What the Binding's triggers made of the input ([below](#verdict)). `null` when no trigger saw it: a webhook event the connection dropped, or one of another channel. |

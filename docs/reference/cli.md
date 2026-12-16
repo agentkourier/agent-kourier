@@ -119,10 +119,10 @@ Give exactly one input: `--input`, `--body` or `--sample`. `-` as the file of `-
 | 5 | The expect does not hold or, with none, no turn would start: the connection dropped the event, it is of another channel, no trigger matched, an exclude took it, the message is a close, or the first turn was refused. `5` wins over `6`. |
 | 6 | The expect holds or, with none, a turn would start; and the agent check is not `OK`. |
 
-A run also reports warnings: what the config holds that the broker accepts as written and that is not finished. There
+A run also reports warnings: what the config holds that Agent Kourier accepts as written and that is not finished. There
 are two: a string value that holds `REPLACE-ME` or `REPLACEME`, the placeholders of the recipes and of the starting
 texts of `agent-kourier ui`, and a trigger of type `webhookEvent` with no `match`, which takes every event on its
-Binding's channel. The text lists them last, under `warnings (<n>), which the broker accepts as written`, one a line as
+Binding's channel. The text lists them last, under `warnings (<n>), which Agent Kourier accepts as written`, one a line as
 `<file>#<document>: <path>: <message>`; with `--json` they are the report's `warnings`
 ([The try report](try-json.md#problems-and-warnings)). They change no exit code. A run that stops on a problem
 (exit code `2`) reports no warning.

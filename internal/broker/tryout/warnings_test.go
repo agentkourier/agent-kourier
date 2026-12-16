@@ -30,7 +30,7 @@ func starterFiles(t *testing.T) []config.File {
 
 // placeholderMessage is the message of a warning of a string that holds the placeholder ph.
 func placeholderMessage(ph string) string {
-	return "holds the placeholder " + ph + "; the broker takes it as written, so put your own value in its place"
+	return "holds the placeholder " + ph + "; Agent Kourier takes it as written, so put your own value in its place"
 }
 
 // noMatchMessage is the message of a warning of a webhookEvent trigger with no match.

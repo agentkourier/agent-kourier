@@ -105,7 +105,7 @@ func writeWarnings(w io.Writer, warnings []tryout.Problem) {
 	if len(warnings) == 0 {
 		return
 	}
-	_, _ = fmt.Fprintf(w, "\nwarnings (%d), which the broker accepts as written\n", len(warnings))
+	_, _ = fmt.Fprintf(w, "\nwarnings (%d), which Agent Kourier accepts as written\n", len(warnings))
 	for _, p := range warnings {
 		where := cleanText(p.File)
 		if p.Document > 0 {
