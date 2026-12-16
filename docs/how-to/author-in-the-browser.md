@@ -221,8 +221,9 @@ in; until then the event's stop says "No event shown". While a ChatConnection, a
 route of the last Binding opened stays, with no event on it, and the event's stop says "Open the Binding to see an
 event on it"; before you open a Binding, the page says to open one. There is no route, and the page says why in its
 place, while the files do not load, while the set has no Binding, and while the open Binding's connection or backend is
-not in the set. Every object is still a button then, and they are listed in the route's order: the ChatConnections, then
-the Bindings, then the AgentBackends, each kind by name, and any other document after them in the order of the files.
+not in the set. Every object is still a button then. Whenever there is no route, before you open a Binding too, the
+objects are listed in the route's order: the ChatConnections, then the Bindings, then the AgentBackends, each kind by
+name, and any other document after them in the order of the files.
 
 ## Try the example events
 
@@ -388,10 +389,11 @@ object goes in a new file of its own, `<kind>-<name>.yaml` in lower case. A Chat
 the name of the text it starts from, such as `github` or `agent`, and the namespace the set already uses, else `default`.
 A Binding is offered its connection's name, so that its file is `binding-<connection>.yaml`; until you type a name, the
 name follows the connection you choose. A name already taken, by a file of that name in any case or by an object of
-that kind and name (in the namespace offered; for a Binding, in any), is offered with `-2` after it, else `-3`, and on. When the connection's name cannot name a Binding, as
-when the file's name would be longer than 255 bytes, the Binding is offered `binding` instead. A Binding takes its connection's namespace. A Binding added with no
-channel gets a placeholder in the platform's shape, such as `CREPLACEME` on Slack, one that no Binding on the connection
-holds yet: replace it. An add is refused, and nothing changes, when the set has an object of that kind, namespace and
+that kind and name (in the namespace offered; for a Binding, in any), is offered with `-2` after it, else `-3`, and on.
+When the connection's name cannot name a Binding, as when the file's name would pass
+[the bound on a file's name](../reference/limits.md#author-in-the-browser), the Binding is offered `binding` instead. A
+Binding takes its connection's namespace. A Binding added with no channel gets a placeholder in the platform's shape,
+such as `CREPLACEME` on Slack, one that no Binding on the connection holds yet: replace it. An add is refused, and nothing changes, when the set has an object of that kind, namespace and
 name, or a file of that name in any case.
 
 ## Save
