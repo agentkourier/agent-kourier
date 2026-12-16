@@ -120,7 +120,7 @@ func warningsOf(obj any) ([]Problem, error) {
 			}
 			msg := "has no rule, so this webhookEvent trigger takes every event on the Binding's channel"
 			if len(tr.Exclude) > 0 {
-				msg += " but those its exclude turns away"
+				msg += " but those an exclude rule turns away"
 			}
 			out = append(out, Problem{Path: fmt.Sprintf("spec.chat.triggers[%d].match", i), Message: msg})
 		}

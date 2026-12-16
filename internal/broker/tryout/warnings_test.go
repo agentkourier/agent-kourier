@@ -97,7 +97,7 @@ spec:
 	want := []tryout.Problem{
 		{Part: tryout.PartConfig, File: "agentbackend-a2a.yaml", Document: 2, Path: "spec.headers[0].value", Message: placeholderMessage("REPLACEME")},
 		{Part: tryout.PartConfig, File: "binding-webhook.yaml", Document: 1, Path: "spec.chat.triggers[1].match",
-			Message: noMatchMessage + " but those its exclude turns away"},
+			Message: noMatchMessage + " but those an exclude rule turns away"},
 	}
 	if !reflect.DeepEqual(got.Warnings, want) {
 		t.Errorf("warnings = %+v;\nwant %+v", got.Warnings, want)

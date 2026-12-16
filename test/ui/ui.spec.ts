@@ -216,7 +216,7 @@ test('the start screen says what each object is, and what a trigger and an examp
   await expect(kinds.locator('dt')).toHaveText(['ChatConnection', 'Binding', 'AgentBackend']);
   await expect(kinds.locator('dd')).toHaveText([/^Brings events in from Slack, Teams or one service's webhooks, such as GitHub's, and on Slack and Teams posts the agent's replies\.$/,
     /^Joins one channel of a connection to one agent: its triggers pick the events the agent is sent\.$/,
-    /^Names the server your agents run on, by its URL, and how Agent Kourier talks to it: plain A2A, the agent-to-agent protocol, or kagent's flavour of it\.$/]);
+    /^Names the server your agents run on, by its URL, and how Agent Kourier talks to it: plain A2A \(the agent-to-agent protocol\) or kagent's flavour of it\.$/]);
   const words = page.getByText(/A trigger is a rule of a Binding .* An example event is an event built into the binary/);
   await expect(words).toBeVisible();
   expect(await words.evaluate((n) => Boolean(n.compareDocumentPosition(document.querySelector('[data-key^="recipe:"]')!) & Node.DOCUMENT_POSITION_FOLLOWING)),
