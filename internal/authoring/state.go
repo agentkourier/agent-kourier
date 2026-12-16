@@ -192,10 +192,12 @@ type EventState struct {
 	Source string `json:"source"`
 	// Expected says the sample carries an expect for the open Binding: it runs on every check, and its report compares its outcome.
 	Expected bool `json:"expected"`
-	// ForConnection says the sample is of the open object's connection, a webhook connection: the connection reads every header the
-	// sample marks read, and it marks one; or, on an open ChatConnection, the sample is for a Binding that uses it, by the Binding it
-	// names. Such samples are listed first, after a Binding's expected ones. Unlike Expected, it says nothing of the outcome: the
-	// sample carries no expect for the object, and runs only when it is chosen. False for the person's own event.
+	// ForConnection says the sample is of the open object's connection, a webhook connection: the open ChatConnection, or the open
+	// Binding's. It is, when the Binding the sample is for uses that connection, by the Binding it names; when the add form added
+	// the connection in this run from the sample's recipe; or when the connection reads every header the sample marks read, and it
+	// marks one. Such samples are listed first, after a Binding's expected ones. Unlike Expected, it says nothing of the outcome: the
+	// sample carries no expect for the object, and runs only when it is chosen. On a Binding, false for its expected samples; false
+	// for the person's own event.
 	ForConnection bool `json:"forConnection"`
 	// Report is the engine's report of the run, as agent-kourier try --json gives it: tryout.ProblemReport for a request the engine
 	// does not run. Null when the event did not run.

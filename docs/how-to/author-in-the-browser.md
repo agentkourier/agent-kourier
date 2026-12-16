@@ -229,16 +229,18 @@ known, and its events have a plain icon:
 
 - The samples that carry an expectation for this Binding, by its namespace and name, are listed first. They run on
   every change, and the header counts them.
-- Next come the samples of the connection's integration. When you added the connection in this run with **Add an
-  object**, from a recipe's connection, they are that recipe's samples. They are also the samples that mark at least
-  one header as read (the header of the event's type, such as `X-GitHub-Event`) when the connection reads every header
-  they mark, as a field's `header`, `delivery.header` or `verify.header`, the names compared in any case. The page knows
-  which recipe a connection was added from by the file the add wrote, and only while the command runs: it is in no
-  file, so a new run of `agent-kourier ui` that reads the saved files again has lost it, and it is lost too when a
-  recipe or an empty start takes the set's place. The Jira and Linear samples mark no header, since their connections read
-  the event's type from the body: once that is lost, they come first only on their own recipe's Binding. On a
-  connection with other header names that the add did not write, no sample comes here. These carry no expectation
-  either, and say so as the others do.
+- Next come the samples of the connection's integration. They are the samples for a Binding that uses the same
+  connection, by the namespace and name each sample is for, such as the recipe's own Binding beside a second one you
+  added. When you added the connection in this run with **Add an object**, from a recipe's connection, they are that
+  recipe's samples. They are also the samples that mark at least one header as read (the header of the event's type,
+  such as `X-GitHub-Event`) when the connection reads every header they mark, as a field's `header`,
+  `delivery.header` or `verify.header`, the names compared in any case. The page knows which recipe a connection was
+  added from by the file the add wrote, and only while the command runs: it is in no file, so a new run of
+  `agent-kourier ui` that reads the saved files again has lost it, and it is lost too when a recipe or an empty start
+  takes the set's place. The Jira and Linear samples mark no header, since their connections read the event's type
+  from the body: once that is lost, they come first only on a Binding of a connection that their recipe's Binding
+  uses. On a connection with other header names that the add did not write, and that no sample's Binding uses, no
+  sample comes here. These carry no expectation either, and say so as the others do.
 - The others run when you choose one, with no expectation. Until then, while the files load, each says "not run, runs
   when chosen", and on a Binding "no expectation for this Binding". They are behind **Other example events**, in a box
   that scrolls when they are more than it holds.
@@ -275,11 +277,10 @@ the first turn's box keeps its scroll.
 
 Open a webhook ChatConnection, and choose an event, to see each field the connection decodes from it: its kind, where
 it was read from and its value. Its example events are the webhook samples, each saying only what its event is. None
-carries an expectation there, and none runs until you choose it. Listed first, with your own event, are the samples for
-a Binding that uses the connection, by the namespace and name each sample is for, and the samples of the connection's
-integration, as on a Binding; the others are behind **Other example events**. While the files do not load, no
-Binding is known to use the connection, and only the integration counts. When no sample is listed
-first, only your own event is, and with none of your own the samples are one list. The event is tried on a Binding that
+carries an expectation there, and none runs until you choose it. Listed first, with your own event, are the samples of
+the connection's integration, as on a Binding; the others are behind **Other example events**. While the files do not
+load, no Binding is known to use the connection, and only the recipe it was added from and the headers count. When no
+sample is listed first, only your own event is, and with none of your own the samples are one list. The event is tried on a Binding that
 uses the connection: the first, by name, that the broker accepts, else the first by name, whichever Binding the sample
 is for. With no such Binding, the page says it needs one.
 

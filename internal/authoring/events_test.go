@@ -664,3 +664,87 @@ func TestAConnectionAddedFromARecipeListsItsSamplesFirst(t *testing.T) {
 		})
 	}
 }
+
+// A second Binding on a recipe's connection lists the recipe's samples first, as the connection does, since the recipe's Binding
+// uses that connection: marked ForConnection, with no expect, and saying only what the event is. Jira's and Linear's mark no header,
+// so only that rule puts them first.
+func TestASecondBindingOnARecipesConnectionListsItsSamplesFirst(t *testing.T) {
+	all, err := tryout.Samples()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ recipe, integration, binding, channel string }{
+		{"webhook-jira", "jira", "jira-plans", "OPS"},
+		{"webhook-linear", "linear", "linear-plans", "ENG"},
+	} {
+		t.Run(tc.recipe, func(t *testing.T) {
+			files := recipeFiles(t, tc.recipe)
+			other := strings.Replace(replace(t, files, "binding.yaml", "name: "+tc.binding+",", "name: other,"), "channel: "+tc.channel, "channel: DEV", 1)
+			files = append(files, config.File{Name: "other.yaml", Data: []byte(other)})
+			var wantFirst, wantOthers []string
+			for _, s := range all {
+				switch {
+				case s.Platform != "webhook":
+				case s.Integration == tc.integration:
+					wantFirst = append(wantFirst, s.Name)
+				default:
+					wantOthers = append(wantOthers, s.Name)
+				}
+			}
+			st := stateOf(t, newSession(t, files), "Binding/acme-webhooks/other", "")
+			if len(st.Problems) != 0 || st.Open.Summary.Binding == nil {
+				t.Fatalf("problems %+v; want the second Binding served", st.Problems)
+			}
+			first, others := listed(st.Open.Events)
+			if !slices.Equal(first, wantFirst) || !slices.Equal(others, wantOthers) {
+				t.Errorf("lists first %q, then %q; want %q, then %q", first, others, wantFirst, wantOthers)
+			}
+			for _, e := range st.Open.Events {
+				s := all[slices.IndexFunc(all, func(s tryout.BuiltinSample) bool { return s.Name == e.Name })]
+				if e.Expected || e.ForConnection != slices.Contains(wantFirst, e.Name) || e.Summary != s.Event {
+					t.Errorf("%s is expected %v, for the connection %v, says %q", e.Name, e.Expected, e.ForConnection, e.Summary)
+				}
+			}
+		})
+	}
+}
+
+// ofConnection counts every header a connection reads from a request: a field's header, the delivery's and the signature's, by name in
+// any case; a sample is of the connection when it marks at least one header read and the connection reads them all.
+func TestOfConnectionReadsEveryHeaderOfTheConnection(t *testing.T) {
+	reads := &Reads{
+		Fields:    []FieldRead{{Name: "event", Header: "X-Event"}, {Name: "repo", From: []string{"/repo"}}},
+		Delivery:  "X-Delivery",
+		Signature: "X-Signature",
+	}
+	sample := func(headers ...samples.Header) tryout.BuiltinSample {
+		return tryout.BuiltinSample{Name: "x/y", Recipe: "r", Binding: "a/b", Headers: headers}
+	}
+	read := func(name string) samples.Header { return samples.Header{Name: name, Value: "v", Read: true} }
+	for _, tc := range []struct {
+		name   string
+		s      tryout.BuiltinSample
+		reads  *Reads
+		uses   []string
+		from   string
+		belong bool
+	}{
+		{"a field's header", sample(read("X-Event")), reads, nil, "", true},
+		{"the delivery header, in another case", sample(read("x-delivery")), reads, nil, "", true},
+		{"the signature header, in another case", sample(read("X-SIGNATURE")), reads, nil, "", true},
+		{"all three", sample(read("x-event"), read("X-Delivery"), read("x-signature")), reads, nil, "", true},
+		{"one header the connection does not read", sample(read("X-Event"), read("X-Other")), reads, nil, "", false},
+		{"a header not marked read", sample(samples.Header{Name: "X-Other", Value: "v"}, read("X-Event")), reads, nil, "", true},
+		{"no header marked read", sample(samples.Header{Name: "X-Event", Value: "v"}), reads, nil, "", false},
+		{"the recipe the connection was added from", sample(), reads, nil, "r", true},
+		{"another recipe", sample(), reads, nil, "q", false},
+		{"a Binding that uses the connection", sample(), reads, []string{"a/b"}, "", true},
+		{"not a webhook connection", sample(read("X-Event")), nil, []string{"a/b"}, "r", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := ofConnection(tc.s, tc.reads, tc.from, tc.uses); got != tc.belong {
+				t.Errorf("ofConnection = %v; want %v", got, tc.belong)
+			}
+		})
+	}
+}

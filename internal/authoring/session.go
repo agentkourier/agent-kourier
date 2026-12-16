@@ -373,7 +373,8 @@ func (s *Session) State(ctx context.Context, open, event string) (*State, error)
 		return nil, fmt.Errorf("check the set: %w", context.Cause(ctx))
 	}
 	s.mu.Lock()
-	c := &check{opts: s.opts, samples: s.samples, files: s.files, revision: s.revision, disk: s.disk, start: s.start, own: s.own, added: s.added}
+	c := &check{opts: s.opts, samples: s.samples, files: s.files, revision: s.revision, disk: s.disk, start: s.start, own: s.own,
+		added: s.added}
 	s.mu.Unlock()
 	st, err := c.state(ctx, open, event)
 	return answer(ctx, st, err)
