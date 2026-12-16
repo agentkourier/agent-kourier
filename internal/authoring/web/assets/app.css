@@ -2524,6 +2524,11 @@ html:has(.save-panel:not([hidden])) {
 .add-form input {
   font-family: var(--mono);
 }
+/* A placeholder, such as the empty pattern box's "a pattern", is in the muted colour, in either theme. */
+.form-input::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
 .code-input {
   padding: 8px 10px;
   resize: vertical;
