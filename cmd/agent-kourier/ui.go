@@ -12,6 +12,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"path"
 	"strconv"
 	"syscall"
 
@@ -134,15 +135,17 @@ func uiCommand(args []string, stdout, stderr io.Writer, getenv func(string) stri
 	return serveUI(ctx, o, stdout, stderr, open)
 }
 
-// uiSet is the set of files the command starts with: those of its directory. create says the directory does not exist, so that a
-// save makes it (authoring.Options.Create).
+// uiSet is the set of files the command starts with: those of its directory, and its kept example events. create says the directory
+// does not exist, so that a save makes it (authoring.Options.Create).
 type uiSet struct {
-	files  []config.File
-	create bool
+	files    []config.File
+	examples authoring.Examples
+	create   bool
 }
 
 // readUISet reads the directory of the set, as try reads its config: a directory that does not exist is an empty set, to be created;
-// one that cannot be read, or is past the engine's bounds, is an error.
+// one that cannot be read, or is past the engine's bounds, is an error. Its kept example events are read as try --examples reads
+// them (readUIExamples).
 func readUISet(ctx context.Context, dir string) (uiSet, error) {
 	var set uiSet
 	if _, err := os.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
@@ -154,7 +157,56 @@ func readUISet(ctx context.Context, dir string) (uiSet, error) {
 		return set, err
 	}
 	set.files = files
+	set.examples = readUIExamples(dir)
 	return set, nil
+}
+
+// readUIExamples reads the kept example events of the set in dir with try --examples' reader and its file rules, and returns the
+// files it read, by their names in dir ("examples/index.yaml"), for the page to keep and save; none when there is no examples
+// directory. Events that do not read are no error: they are the problems of the Examples, which the page shows, and the page then
+// keeps no event and saves nothing under examples/ until it is started again.
+func readUIExamples(dir string) authoring.Examples {
+	problems := func(err error) authoring.Examples {
+		var ie *tryout.InputError
+		if errors.As(err, &ie) {
+			return authoring.Examples{Problems: ie.Problems}
+		}
+		return authoring.Examples{Problems: []tryout.Problem{{Part: tryout.PartExamples, Message: err.Error()}}}
+	}
+	d, found, err := openExamples(dir)
+	switch {
+	case err != nil:
+		return problems(err)
+	case !found:
+		return authoring.Examples{}
+	}
+	defer func() { _ = d.Close() }()
+	read := &readFiles{fsys: d}
+	if _, err := tryout.Kept(read); err != nil {
+		return problems(err)
+	}
+	return authoring.Examples{Files: read.files}
+}
+
+// readFiles is an fs.FS that reads the files of fsys whole, and keeps each as a config.File named under the examples directory.
+type readFiles struct {
+	fsys  fs.FS
+	files []config.File
+}
+
+// Open is not offered: every read goes through ReadFile, which keeps what it reads.
+func (r *readFiles) Open(name string) (fs.File, error) {
+	return nil, &fs.PathError{Op: "open", Path: name, Err: errors.ErrUnsupported}
+}
+
+// ReadFile reads the file name of fsys, and keeps it.
+func (r *readFiles) ReadFile(name string) ([]byte, error) {
+	data, err := fs.ReadFile(r.fsys, name)
+	if err != nil {
+		return nil, err
+	}
+	r.files = append(r.files, config.File{Name: path.Join(examplesDirName, name), Data: data})
+	return data, nil
 }
 
 // listenUI listens on port of 127.0.0.1, over IPv4 only, whatever the port: no flag changes the address.
@@ -175,7 +227,7 @@ func serveUI(ctx context.Context, o uiOptions, stdout, stderr io.Writer, open op
 	set, err := readUISet(ctx, o.configDir)
 	var session *authoring.Session
 	if err == nil {
-		session, err = authoring.New(set.files, uiSessionOptions(o, set.create))
+		session, err = authoring.New(set.files, uiSessionOptions(o, set))
 	}
 	if err != nil {
 		// As try says it: the directory as the command line gave it, with anything shaped like a token taken out.
@@ -245,10 +297,11 @@ func serveUI(ctx context.Context, o uiOptions, stdout, stderr io.Writer, open op
 	}
 }
 
-// uiSessionOptions are the options of the session of o: the directory it saves into, --config, which create says did not exist; and the
-// agent check, reading --secrets as try reads it and calling --agent-url, when both were given, and none otherwise.
-func uiSessionOptions(o uiOptions, create bool) authoring.Options {
-	opts := authoring.Options{Dir: o.configDir, Create: create}
+// uiSessionOptions are the options of the session of o and set: the directory it saves into, --config, which set says did not exist,
+// with its kept example events; and the agent check, reading --secrets as try reads it and calling --agent-url, when both were given,
+// and none otherwise.
+func uiSessionOptions(o uiOptions, set uiSet) authoring.Options {
+	opts := authoring.Options{Dir: o.configDir, Create: set.create, Examples: set.examples}
 	if o.secrets != "" && o.agentURL != "" {
 		opts.Agent = &authoring.AgentOptions{URL: o.agentURL, Secrets: secretsDir{dir: o.secrets}}
 	}

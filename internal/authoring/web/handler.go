@@ -7,13 +7,15 @@
 //	GET  /api/state?open=<object>&event=<name>   the session's State
 //	POST /api/change {revision, open, event, change}   the State after the change; 409 with the current State for an old revision,
 //	                 or with {revision, start, superseded: true} when its check was replaced
-//	                 change is {replaceFile: {name, text}}, {useRecipe: name}, {emptySet: true}, {add: {...}} or
-//	                 {edit: {object, op, path, key, value, quoted}}
+//	                 change is {replaceFile: {name, text}}, {useRecipe: name}, {emptySet: true}, {add: {...}},
+//	                 {edit: {object, op, path, key, value, quoted}}, {keep: {object, description}}, {unkeep: {name}} or
+//	                 {rekeep: {name}}
 //	POST /api/event  {kind, body, headers}   the person's own event, for the run: {"name": "own"}
 //	POST /api/agent-check {backend}   the agent check of an AgentBackend: {revision, binding, report}; only when the session offers it
 //	POST /api/save/preview {revision}   what a save would write:
-//	                 {directory, files: [{name, new, conflict, diff, more, tooLarge, oldLines, newLines}], warnings}
-//	POST /api/save   {revision}   {written: [names]}; 412 with {conflicts: [{name, reason}]} when files changed on disk
+//	                 {directory, files: [{name, new, removed, conflict, diff, more, tooLarge, oldLines, newLines}], warnings}
+//	POST /api/save   {revision}   {written: [names]}, those written or removed; 412 with {conflicts: [{name, reason}]} when files
+//	                 changed on disk
 //
 // A preview or a save of an old revision is answered 409 with the current State, as a change is, and one the session refuses 422
 // with its reason. A 409 whose check a newer one replaced, another tab's for one, carries in place of the State only where the set is,
