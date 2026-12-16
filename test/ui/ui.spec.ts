@@ -1053,20 +1053,25 @@ test('while the files do not load, the band lists the objects in the route\'s or
   await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
   const nav = page.getByRole('navigation', { name: 'Objects' });
   // With a route, the objects not on it follow it.
+  // The files' order is bitbucket, slack, then github's chatconnection.yaml ('-' sorts before '.'); the names' order puts github
+  // before slack.
   await addOffer(page, 'ChatConnection/webhook-bitbucket');
   await expect(page.getByRole('heading', { level: 1, name: /^ChatConnection bitbucket/ })).toBeVisible();
+  await addOffer(page, 'ChatConnection/slack');
+  await expect(page.getByRole('heading', { level: 1, name: /^ChatConnection slack/ })).toBeVisible();
   await nav.locator('[data-key="object:binding.yaml#1"]').click();
   await expect(routeOf(page)).toHaveCount(1);
   await expect.poll(() => objectKeys(page)).toEqual(['object:chatconnection.yaml#1', 'object:binding.yaml#1', 'object:agentbackend.yaml#1',
-    'object:chatconnection-bitbucket.yaml#1']);
-  // With none, every object is in the route's order, the connections by name: not the files' order, which puts the backend first.
+    'object:chatconnection-bitbucket.yaml#1', 'object:chatconnection-slack.yaml#1']);
+  // With none, every object is in the route's order, the connections by name: not the files' order, which puts the backend first
+  // and slack before github.
   await bindingView(page, 'YAML');
   const yaml = yamlOf(page, 'binding.yaml');
   await yaml.fill((await yaml.inputValue()) + 'spec: [\n');
   await expect(nav.getByText('No route: the files do not load.', { exact: true })).toBeVisible();
   await expect(routeOf(page)).toHaveCount(0);
   await expect.poll(() => objectKeys(page)).toEqual(['object:chatconnection-bitbucket.yaml#1', 'object:chatconnection.yaml#1',
-    'object:binding.yaml#1', 'object:agentbackend.yaml#1']);
+    'object:chatconnection-slack.yaml#1', 'object:binding.yaml#1', 'object:agentbackend.yaml#1']);
 });
 
 test("a Binding added from an empty start, with a typo in its YAML, shows the problem and its YAML, and the page throws nothing", async ({ page }) => {
@@ -1107,12 +1112,24 @@ test("a Binding added from the start screen takes its connection's name, and the
   await expect(name).toHaveValue('slack');
   await connection.selectOption('ChatConnection/default/github');
   await expect(name).toHaveValue('github-2');
+  // A name typed is kept over the connection chosen, and over the form drawn again: another offer chosen, and this one again.
+  const offer = form.locator('[data-key="add-offer"]');
+  const binding = await offer.inputValue();
+  const redraw = async () => {
+    await offer.selectOption('AgentBackend/a2a');
+    await expect(form.locator('[data-key="add-input:connection"]')).toHaveCount(0);
+    await offer.selectOption(binding);
+  };
   await name.fill('reviews');
   await connection.selectOption('ChatConnection/default/slack');
   await expect(name).toHaveValue('reviews');
+  await redraw();
+  await expect(name, 'a name typed, after the form is drawn again').toHaveValue('reviews');
   await name.fill('');
   await connection.selectOption('ChatConnection/default/github');
   await expect(name, 'a name typed and emptied is still the person\'s').toHaveValue('');
+  await redraw();
+  await expect(name, 'a name emptied, after the form is drawn again').toHaveValue('');
 });
 
 // signal is the colour of the border of a rule that missed an event that did not come out as expected.
