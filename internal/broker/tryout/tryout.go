@@ -100,6 +100,16 @@ const (
 // one) is an *InputError that holds every problem found. Any other error is a cancellation of ctx. It is safe to call from several
 // goroutines at once.
 func Run(ctx context.Context, req RunRequest) (*Report, error) {
+	rs, loadProblems, err := resolveSet(ctx, req.Config)
+	if err != nil {
+		return nil, err
+	}
+	return run(ctx, rs, loadProblems, req)
+}
+
+// run is Run on the config rs, which resolveSet loaded and resolved from req.Config, or on none when it did not load: loadProblems
+// are then its problems, which join those of the input. req.Config is not read again.
+func run(ctx context.Context, rs *resolvedSet, loadProblems []Problem, req RunRequest) (*Report, error) {
 	in := req.Input
 	problems := inputShapeProblems(in)
 	if req.WorkspaceURL != "" && !workspaceURL(req.WorkspaceURL) {
@@ -111,10 +121,6 @@ func Run(ctx context.Context, req RunRequest) (*Report, error) {
 		if c, err = samples.ParseCase(in.Case); err != nil {
 			problems = append(problems, problemsOf(PartInput, err)...)
 		}
-	}
-	set, loadProblems, err := loadConfig(ctx, req.Config)
-	if err != nil {
-		return nil, err
 	}
 	problems = append(problems, loadProblems...)
 	if err := inputError(problems); err != nil {
@@ -136,16 +142,12 @@ func Run(ctx context.Context, req RunRequest) (*Report, error) {
 	if req.Expect != nil {
 		expect, from = req.Expect, ExpectFromFlag
 	}
-	warned, err := warnings(set, req.Config) // before the resolution, which may change set
-	if err != nil {
-		return nil, err
-	}
-	rb, _, notes, err := resolveBinding(set, named)
+	rb, _, notes, err := rs.binding(named)
 	if err != nil {
 		return nil, err
 	}
 	r := &Report{Schema: Schema, Binding: nameOf(rb.Binding.Namespace, rb.Binding.Name), Connection: nameOf(rb.Connection.Namespace, rb.Connection.Name),
-		Platform: rb.Connection.Spec.Platform, Problems: []Problem{}, Warnings: warned, Notes: append([]string{}, notes...)}
+		Platform: rb.Connection.Spec.Platform, Problems: []Problem{}, Warnings: slices.Clone(rs.warnings), Notes: append([]string{}, notes...)}
 	replay, err := trigger.NewReplay(rb.Binding)
 	if err != nil { // the loader compiles every trigger, so a config that loaded never gets here
 		return nil, fmt.Errorf("compile the triggers of Binding %s: %w", r.Binding, err)
@@ -261,10 +263,42 @@ func loadConfig(ctx context.Context, files []config.File) (*config.Set, []Proble
 	return nil, nil, err
 }
 
-// resolveBinding picks the Binding named "namespace/name", or the set's only one when named is empty, and resolves the set as the
-// broker does. A config with no resource, a Binding that is not there, a choice that cannot be made, and the broker's refusal of the
-// Binding are an InputError. The strings are the notes of a Binding that is served without its report. set is the caller's no more.
+// resolvedSet is a config that loaded, resolved as the broker resolves it, with its warnings: several inputs can be tried on it, each
+// against a Binding of its own. It is read only once made.
+type resolvedSet struct {
+	set        *config.Set
+	warnings   []Problem
+	snap       *config.Snapshot
+	rejections []config.Rejection
+}
+
+// resolveSet loads files as loadConfig does and resolves them, with their warnings taken before the resolution, which may change the
+// set. A config that does not load gives its problems and no set; the error is a cancellation, or a failure to find the warnings.
+func resolveSet(ctx context.Context, files []config.File) (*resolvedSet, []Problem, error) {
+	set, problems, err := loadConfig(ctx, files)
+	if err != nil || len(problems) > 0 {
+		return nil, problems, err
+	}
+	warned, err := warnings(set, files)
+	if err != nil {
+		return nil, nil, err
+	}
+	snap, rejections := config.ResolvePartial(set)
+	return &resolvedSet{set: set, warnings: warned, snap: snap, rejections: rejections}, nil, nil
+}
+
+// resolveBinding resolves set as the broker does and picks the Binding named "namespace/name" of it, as resolvedSet.binding does.
+// set is the caller's no more.
 func resolveBinding(set *config.Set, named string) (config.ResolvedBinding, *config.Snapshot, []string, error) {
+	snap, rejections := config.ResolvePartial(set)
+	return (&resolvedSet{set: set, snap: snap, rejections: rejections}).binding(named)
+}
+
+// binding picks the Binding named "namespace/name", or the set's only one when named is empty. A config with no resource, a Binding
+// that is not there, a choice that cannot be made, and the broker's refusal of the Binding are an InputError. The strings are the notes
+// of a Binding that is served without its report.
+func (rs *resolvedSet) binding(named string) (config.ResolvedBinding, *config.Snapshot, []string, error) {
+	set := rs.set
 	fail := func(format string, args ...any) (config.ResolvedBinding, *config.Snapshot, []string, error) {
 		return config.ResolvedBinding{}, nil, nil, &InputError{Problems: []Problem{{Part: PartBinding, Message: fmt.Sprintf(format, args...)}}}
 	}
@@ -291,11 +325,11 @@ func resolveBinding(set *config.Set, named string) (config.ResolvedBinding, *con
 		return fail("Binding %s is not in the config; it holds %s", named, strings.Join(names, ", "))
 	}
 	ns, name, _ := strings.Cut(named, "/")
-	snap, rejections := config.ResolvePartial(set)
+	snap := rs.snap
 	rb, served := snap.Binding(ns, name)
 	var problems []Problem
 	var notes []string
-	for _, rej := range rejections {
+	for _, rej := range rs.rejections {
 		switch {
 		case rej.Namespace != ns || rej.Name != name:
 		case served: // a Binding that is served has a Rejection of its report alone

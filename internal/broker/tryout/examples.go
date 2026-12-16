@@ -88,12 +88,12 @@ func leaves(err error) []error {
 	return out
 }
 
-// RunExamples runs each kept example event of kept (Kept) against its own Binding of the set files, as Run runs one input, and
-// compares it with its expect. A set that does not load is an *InputError, and no event is tried. An event that cannot be run on
-// the set (an *InputError of Run) has the report of its problems, and does not hold; the others still run. Any other error is a
-// cancellation of ctx. It is safe to call from several goroutines at once.
+// RunExamples loads the set files once and runs each kept example event of kept (Kept) on it, against the event's own Binding, as Run
+// runs one input, and compares it with its expect. A set that does not load is an *InputError, and no event is tried; with no event,
+// the report is of none. An event that cannot be run on the set (an *InputError of Run) has the report of its problems, and does not
+// hold; the others still run. Any other error is a cancellation of ctx. It is safe to call from several goroutines at once.
 func RunExamples(ctx context.Context, files []config.File, kept []BuiltinSample) (*ExamplesReport, error) {
-	_, problems, err := loadConfig(ctx, files)
+	rs, problems, err := resolveSet(ctx, files)
 	if err != nil {
 		return nil, err
 	}
@@ -102,7 +102,7 @@ func RunExamples(ctx context.Context, files []config.File, kept []BuiltinSample)
 	}
 	out := &ExamplesReport{Schema: ExamplesSchema, Problems: []Problem{}, Examples: make([]ExampleResult, 0, len(kept))}
 	for _, s := range kept {
-		r, err := Run(ctx, RunRequest{Config: files, Input: s.Input()})
+		r, err := run(ctx, rs, nil, RunRequest{Config: files, Input: s.Input()})
 		var ie *InputError
 		switch {
 		case errors.As(err, &ie):
