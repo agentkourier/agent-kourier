@@ -77,6 +77,10 @@ func (f *fakeSession) Apply(_ context.Context, _ int64, _ authoring.Change) (int
 	return 2, f.applyErr
 }
 
+func (f *fakeSession) Current() (revision, start int64) {
+	return 2, 0
+}
+
 func (f *fakeSession) SetEvent(e authoring.Event) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -536,6 +540,80 @@ func TestCheckAnswers(t *testing.T) {
 	}
 	if strings.Contains(log.String(), testToken) {
 		t.Error("the log holds the token")
+	}
+}
+
+// supersededSession is a session whose every check a newer one replaces, as another tab's check does: State answers ErrSuperseded.
+// Its changes, previews and saves are the session's own.
+type supersededSession struct {
+	*authoring.Session
+}
+
+func (supersededSession) State(context.Context, string, string) (*authoring.State, error) {
+	return nil, fmt.Errorf("check the set: %w", authoring.ErrSuperseded)
+}
+
+// A change, a preview or a save of an old revision whose check a newer one replaced is still answered 409, with where the set is in
+// place of the State: its revision and start, and nothing a check gives. A change applied whose check was replaced is answered 204.
+func TestAStaleRequestWhoseCheckIsReplaced(t *testing.T) {
+	_, s := githubDirSession(t)
+	h := newHandler(t, supersededSession{s})
+	applied := `{"revision": 1, "open": "", "event": "", "change": {"replaceFile": {"name": "binding.yaml", "text": "# one\n"}}}`
+	if w := post(h, "/api/change", applied); w.Code != http.StatusNoContent || w.Body.Len() != 0 {
+		t.Fatalf("a change applied whose check was replaced: %d %q; want 204 and nothing", w.Code, w.Body.String())
+	}
+	if rev, _ := s.Current(); rev != 2 {
+		t.Fatalf("after the change answered 204: revision %d; want 2, the change applied", rev)
+	}
+	for _, c := range []struct{ path, body string }{
+		{"/api/change", `{"revision": 1, "open": "", "event": "", "change": {"replaceFile": {"name": "binding.yaml", "text": "# two\n"}}}`},
+		{"/api/save/preview", `{"revision": 1}`},
+		{"/api/save", `{"revision": 1}`},
+	} {
+		w := post(h, c.path, c.body)
+		if w.Code != http.StatusConflict || w.Body.String() != `{"revision":2,"start":0,"superseded":true}`+"\n" ||
+			w.Header().Get("Content-Type") != "application/json; charset=utf-8" {
+			t.Errorf("%s of an old revision whose check was replaced: %d %s %q; want 409 and where the set is", c.path, w.Code,
+				w.Header().Get("Content-Type"), w.Body.String())
+		}
+	}
+	st, err := s.State(t.Context(), "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := ""
+	for _, f := range st.Files {
+		if f.Name == "binding.yaml" {
+			text = f.Text
+		}
+	}
+	if st.Revision != 2 || text != "# one\n" {
+		t.Errorf("after the stale requests: revision %d, binding.yaml %q; want the first change only", st.Revision, text)
+	}
+
+	// The start of a set that another took the place of, as the page needs it to know the set it drew is gone.
+	e, err := authoring.New(nil, authoring.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h = newHandler(t, supersededSession{e})
+	recipe := `{"revision": 1, "open": "", "event": "", "change": {"useRecipe": "webhook-github"}}`
+	if w := post(h, "/api/change", recipe); w.Code != http.StatusNoContent {
+		t.Fatalf("a recipe whose check was replaced: %d; want 204", w.Code)
+	}
+	if w := post(h, "/api/change", `{"revision": 1, "open": "", "event": "", "change": {"emptySet": true}}`); w.Code != http.StatusConflict ||
+		w.Body.String() != `{"revision":2,"start":1,"superseded":true}`+"\n" {
+		t.Errorf("an empty start of an old revision whose check was replaced: %d %q; want 409 at revision 2, start 1", w.Code, w.Body.String())
+	}
+
+	// No State has the field that marks the answer, so that the page never takes one for the other.
+	data, err := json.Marshal(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil || fields["superseded"] != nil || fields["files"] == nil {
+		t.Errorf("a State as JSON has the field superseded, or no files (%v): %s", err, data)
 	}
 }
 

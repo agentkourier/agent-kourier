@@ -5,8 +5,15 @@
 // Requests go one at a time, and the next is built only when it is sent (build), so that it carries the revision of the set the
 // last answer gave. ask() says the page wants a fresh answer: when one is in flight, the request after it is the newest wanted, and
 // the answer in flight is dropped (not drawn), but for the revision it carries. The server answers a check that a newer one replaced,
-// another tab's for one, with 204: that answer is dropped too, never read and never asked again, since checks run one at a time
-// across tabs and two tabs that asked again would replace each other for ever.
+// another tab's for one, with 204, which has nothing to draw: a change it carried was applied. When the page wants nothing newer, it
+// asks again after a pause (recheck), so that a tab whose check another tab's replaced is drawn all the same. A change, a preview or a
+// save of an old revision is answered 409 whether its check was replaced or not: nothing was applied.
+
+// The pauses before a check is asked again after a 204: the first is the pause before a check (State.pauseMs), and each 204 in a row
+// doubles it, up to recheckMaxMs, so that two tabs whose checks take longer than the pause do not replace each other's for ever. The
+// first State starts them again.
+const recheckFirstMs = 300;
+const recheckMaxMs = 5000;
 
 const tokenKey = 'agent-kourier-ui-token';
 const tokenHeader = 'X-Kourier-Token';
@@ -15,6 +22,8 @@ let token = null;
 let handlers = null;
 let inFlight = false;
 let wanted = false;
+let recheckMs = 0; // the last pause before a check asked again, 0 since the last State
+let recheck = 0; // the timer of that check: set only while no request is wanted or on its way
 
 // readToken takes the token from the address or the tab's storage. It returns false when there is none.
 export function readToken() {
@@ -54,8 +63,10 @@ export function readToken() {
 //                        not move the view, such as whether the set is saved, until the newer answer is drawn
 //   conflict(st, req)    a State after req, a change, a preview or a save, was made against an old revision (409): never dropped, req
 //                        was not applied
-//   superseded(req)      a newer check replaced the check of req (204): a change it carried was applied, at a revision not given,
-//                        and a preview or a save was of an old revision, its State the one that came with the 409
+//   stale(at, req)       as conflict, when a newer check replaced the one that would have given the State: at is where the set is,
+//                        {revision, start}, and no State; req was not applied
+//   superseded(req)      a newer check replaced the check of req, a check or a change (204): a change was applied, at a revision not
+//                        given
 //   previewed(p, req)    the server's preview of a save (200)
 //   saved(written)       the names of the files a save wrote (200)
 //   saveConflicts(list)  the files that changed on disk, so the save wrote nothing (412)
@@ -78,6 +89,7 @@ export function ask() {
 }
 
 async function send() {
+  window.clearTimeout(recheck);
   wanted = false;
   inFlight = true;
   try {
@@ -107,11 +119,15 @@ async function exchange(req) {
     return;
   }
   const status = response.status;
-  if (status === 204) {
-    // A newer check replaced this one: its answer has no body, and the newer one's is drawn. A change it carried was applied, at a
-    // revision the page has not learnt; for a preview or a save of an old revision, the 204 is the State that came with the 409, and
-    // the page must still learn that nothing was done.
+  if (status === 204 && req.kind === 'state') {
+    // A newer check replaced this one: its answer has no body. A change it carried was applied, at a revision the page has not learnt.
+    // The newer check may be another tab's, whose answer this tab never has: unless a newer request of this tab's is wanted, the
+    // check is asked again after a pause.
     handlers.superseded(req);
+    if (!wanted) {
+      recheckMs = recheckMs === 0 ? recheckFirstMs : Math.min(recheckMs * 2, recheckMaxMs);
+      recheck = window.setTimeout(ask, recheckMs);
+    }
     return;
   }
   if (status === 403) {
@@ -147,6 +163,7 @@ async function exchange(req) {
     case status === 412:
       break; // not the answer the request takes: a failure, below
     case status === 200:
+      recheckMs = 0;
       handlers.revision(body.revision);
       if (!wanted || req.add) {
         handlers.state(body, req); // an add's State is drawn even when another answer is wanted: it alone opens the added object
@@ -154,7 +171,16 @@ async function exchange(req) {
         handlers.passed(body, req);
       }
       return;
+    case status === 409 && body.superseded !== undefined:
+      // Not a State, which never has the field: where the set is, since a newer check replaced the one of the 409.
+      if (body.superseded !== true || !Number.isInteger(body.revision) || !Number.isInteger(body.start)) {
+        break; // a failure, below
+      }
+      handlers.revision(body.revision);
+      handlers.stale({ revision: body.revision, start: body.start }, req);
+      return;
     case status === 409:
+      recheckMs = 0;
       handlers.revision(body.revision);
       handlers.conflict(body, req);
       return;

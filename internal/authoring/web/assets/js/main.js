@@ -62,6 +62,8 @@ const view = {
   edited: false, // the person changed the set drawn in this page: typed, edited in the form, or added
   sticky: '', // an alert that stays over the checks the page asks for itself, until the person changes something: another tab replaced
   // the set, or a replacement was dropped since the set changed
+  recheck: null, // a request answered 409 with no State (stale), {req, dropped}: nothing is sent until the State asked for is drawn, and
+  // what the 409 drops then is dropped with what was typed meanwhile, over text the server no longer has
   own: { open: false, kind: '', error: '', pending: null }, // the own-event form's text is the form's
   saveStep: '', // 'preview' or 'save': the save's request to send once no typed text waits
   saveRevision: 0, // the revision of the set the preview shown is of: the save is of it, or of nothing
@@ -225,6 +227,9 @@ function build() {
     const body = view.own.pending;
     view.own.pending = null;
     return { kind: 'event', method: 'POST', path: '/api/event', body };
+  }
+  if (view.recheck !== null) {
+    return stateRequest(); // a 409 came with no State: no change goes until the State asked for is drawn, and the 409 told there
   }
   if (view.revisionUnknown) {
     // A change was applied at a revision the page has not learnt (a 204): a change sent now would meet a 409, so a check goes
@@ -711,7 +716,7 @@ function newSet(st) {
     open: '', key: '', fileOnly: false, file: '', shownFile: null, line: 0, focusLine: false, chosen: '', closed: false, othersOpen: false,
     waiting: false, anchor: '', folds: new Set(), saveStep: '', saveRevision: 0, saveNote: '', saved: null, savedNote: false, binding: null,
     add: { open: false, offer: '', values: {}, error: '', input: '', pending: null, sending: false }, back: null, lastFocus: null,
-    edited: false, sticky: '', replace: null,
+    edited: false, sticky: '', replace: null, recheck: null,
   });
   if (yaml !== null) {
     const fresh = yamlview.create(typed); // a new text area: the old one's undo would bring back the old set's text
@@ -1171,6 +1176,41 @@ function sentence(text) {
   return /[.!?]$/.test(text) ? text : text + '.';
 }
 
+// notApplied draws st, the set as it is, after req, a change, a preview or a save, was refused as of an old revision (409), and says
+// so: a save's preview is asked for again, and a change's text typed and not taken, its form edits and its add are dropped, as they
+// were of the old revision; dropped says a replacement waiting was dropped too.
+function notApplied(st, req, dropped) {
+  if (req.kind === 'preview' || req.kind === 'save') {
+    draw(st);
+    staleSave(req);
+    return;
+  }
+  const lost = req.typed !== undefined ? [req.typed.file] : [];
+  for (const f of typedText.files()) {
+    if (!lost.includes(f)) {
+      lost.push(f);
+    }
+  }
+  window.clearTimeout(pause);
+  typedText.forget();
+  heldWhy.clear();
+  view.add.sending = false;
+  bindingForm.forget();
+  draw(st);
+  if (req.replace !== undefined && lost.length === 0) {
+    stick(NOT_REPLACED);
+    return;
+  }
+  const what = lost.length === 0 ? 'Your change was not applied' :
+    'Your ' + (lost.length === 1 ? 'change to ' : 'changes to ') + save.names(lost) + (lost.length === 1 ? ' was' : ' were') + ' not applied';
+  const said = what + ': the files changed since the page last had them, in another tab perhaps. The page now shows them as they are.';
+  if (dropped) {
+    stick(NOT_REPLACED + ' ' + said);
+  } else {
+    showAlert(said);
+  }
+}
+
 api.connect({
   build,
   revision(n) {
@@ -1192,6 +1232,16 @@ api.connect({
     if (replaced) {
       view.waiting = false;
       drawNewSet(st, replaced);
+      return;
+    }
+    if (view.recheck !== null) {
+      const { req: refused, dropped } = view.recheck;
+      view.recheck = null;
+      view.waiting = false;
+      notApplied(st, refused, dropped);
+      if (changesWait()) {
+        api.ask(); // what build held back, an add or a save, goes now
+      }
       return;
     }
     // An alert about text the server did not take stays while that text is held, naming only the files still held, after a sticky
@@ -1217,50 +1267,35 @@ api.connect({
     if (req.replace !== undefined) {
       view.replaced = null; // not applied: the set changed since the page last had it
     }
-    const lost = req.typed !== undefined ? [req.typed.file] : [];
-    for (const f of typedText.files()) {
-      if (!lost.includes(f)) {
-        lost.push(f);
-      }
-    }
     const replaced = newSet(st);
     if (replaced) {
       drawNewSet(st, replaced); // newSet says what happened: the set was replaced in another tab, and nothing of the old one is kept
       return;
     }
     if (req.kind === 'preview' || req.kind === 'save') {
-      draw(st);
       api.ask(); // st has no object open: ask for the one the page has
-      staleSave(req);
-      return;
+    }
+    notApplied(st, req, dropped);
+  },
+  stale(at, req) {
+    // As conflict, with no State to draw: req was not applied, and at says where the set is. The State asked for draws it, and says
+    // what was lost (notApplied); until then nothing is sent, so that no text typed over the old files reaches the set as it now is,
+    // or a set that took its place.
+    const dropped = followReplace(at, req, false) || req.replace !== undefined;
+    if (req.replace !== undefined) {
+      view.replaced = null;
     }
     window.clearTimeout(pause);
-    typedText.forget();
-    heldWhy.clear();
-    view.add.sending = false;
-    bindingForm.forget();
-    draw(st);
-    if (req.replace !== undefined && lost.length === 0) {
-      stick(NOT_REPLACED);
-      return;
-    }
-    const what = lost.length === 0 ? 'Your change was not applied' :
-      'Your ' + (lost.length === 1 ? 'change to ' : 'changes to ') + save.names(lost) + (lost.length === 1 ? ' was' : ' were') + ' not applied';
-    const said = what + ': the files changed since the page last had them, in another tab perhaps. The page now shows them as they are.';
-    if (dropped) {
-      stick(NOT_REPLACED + ' ' + said);
-    } else {
-      showAlert(said);
-    }
+    view.recheck = { req, dropped };
+    api.ask();
   },
   superseded(req) {
-    if (req.kind === 'preview' || req.kind === 'save') {
-      staleSave(req);
-    } else if (req.kind === 'state' && req.method === 'POST') {
+    if (req.kind === 'state' && req.method === 'POST') {
       // A change (typed text, a form edit, an add, a replacement) was applied, and the revision it made is not known until a check
-      // answers: build sends one before the next change. A change of this page's made its request's revision plus one, as every
-      // change advances it by one: a replacement waiting behind it moves on to that, or starts from it while the check is to come, so
-      // that the check's answer is the replacement's revision unless another tab changed the set too.
+      // answers: build sends one before the next change. A 204 is never a change refused, which is a 409 whatever became of its check.
+      // A change of this page's made its request's revision plus one, as every change advances it by one: a replacement waiting
+      // behind it moves on to that, or starts from it while the check is to come, so that the check's answer is the replacement's
+      // revision unless another tab changed the set too.
       if (ownChange(req)) {
         view.applied = req.body.revision + 1;
         if (view.replace !== null && req.body.revision === view.replace.revision) {

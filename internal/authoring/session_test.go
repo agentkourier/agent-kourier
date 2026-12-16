@@ -126,6 +126,26 @@ func TestStartCountsOnlyReplacements(t *testing.T) {
 	}
 }
 
+// Current gives where the set is with no check: the revision each change advances, and the start each replacement counts, as the
+// next State gives them.
+func TestCurrent(t *testing.T) {
+	s := newSession(t, nil)
+	if rev, start := s.Current(); rev != 1 || start != 0 {
+		t.Fatalf("a new session: revision %d, start %d; want 1, 0", rev, start)
+	}
+	if _, err := s.Apply(t.Context(), 1, Change{UseRecipe: "webhook-github"}); err != nil {
+		t.Fatal(err)
+	}
+	change(t, s, "binding.yaml", "# one\n")
+	if _, err := s.Apply(t.Context(), 1, Change{EmptySet: true}); !errors.Is(err, ErrStale) {
+		t.Fatalf("a stale empty start = %v; want ErrStale", err)
+	}
+	rev, start := s.Current()
+	if st := stateOf(t, s, "", ""); rev != 3 || start != 1 || st.Revision != rev || st.Start != start {
+		t.Errorf("after a recipe and an edit: revision %d, start %d; want 3, 1, as the State's %d, %d", rev, start, st.Revision, st.Start)
+	}
+}
+
 // A change that is not exactly one change, or replaces a file the set does not have, is refused.
 func TestApplyRefusesAChangeItCannotMake(t *testing.T) {
 	s := newSession(t, recipeFiles(t, "webhook-github"))

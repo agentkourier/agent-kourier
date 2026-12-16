@@ -21,7 +21,9 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
+	"github.com/agentkourier/agent-kourier/internal/authoring"
 	"github.com/agentkourier/agent-kourier/internal/broker/tryout"
 	chatwebhook "github.com/agentkourier/agent-kourier/internal/chat/webhook"
 	"github.com/agentkourier/agent-kourier/internal/limitsdoc"
@@ -689,6 +691,27 @@ func TestFormSentenceCapIsOnTheLimitsPage(t *testing.T) {
 	limitsdoc.Count(t, "uiFormSentence", n)
 }
 
+// After a 204 the page asks again from the pause before a check, which the limits page states, doubling up to the bound it states.
+func TestRecheckPausesAreOnTheLimitsPage(t *testing.T) {
+	api := string(embedded(t)["js/api.js"])
+	ms := func(name string) time.Duration {
+		m := regexp.MustCompile(`(?m)^const ` + name + ` = ([0-9]+);$`).FindStringSubmatch(api)
+		if m == nil {
+			t.Fatalf("js/api.js has no const %s", name)
+		}
+		n, err := strconv.Atoi(m[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return time.Duration(n) * time.Millisecond
+	}
+	if first := ms("recheckFirstMs"); first != authoring.CheckPause {
+		t.Errorf("js/api.js asks again first after %s, the pause before a check is %s", first, authoring.CheckPause)
+	}
+	longest := ms("recheckMaxMs")
+	limitsdoc.Duration(t, "uiRecheckMax", longest)
+}
+
 // What the server says of a form edit reaches the form: api.js reads a 422's reason, and main.js gives it to the form, so that a
 // notLocal refusal is told as one. A 204 to any change is handed on, and the page learns the revision it made before the next change.
 func TestFormHearsWhatTheServerSaidOfItsEdit(t *testing.T) {
@@ -698,8 +721,8 @@ func TestFormHearsWhatTheServerSaidOfItsEdit(t *testing.T) {
 	if !regexp.MustCompile(`(?s)handlers\.refused\([^;]*\breason: typeof body\.reason === 'string' \? body\.reason : ''`).MatchString(api) {
 		t.Error("js/api.js does not hand a 422's reason to handlers.refused")
 	}
-	if !regexp.MustCompile(`status === 204\) \{\n(?:\s*//[^\n]*\n)*\s*handlers\.superseded\(req\);`).MatchString(api) {
-		t.Error("js/api.js does not hand every 204 to handlers.superseded")
+	if !regexp.MustCompile(`status === 204 && req\.kind === 'state'\) \{\n(?:\s*//[^\n]*\n)*\s*handlers\.superseded\(req\);`).MatchString(api) {
+		t.Error("js/api.js does not hand every 204 to a check or a change to handlers.superseded")
 	}
 
 	m := regexp.MustCompile(`\n  refused\((\w+), (\w+), (\w+)\) \{\n    if \((\w+)\.form !== undefined\) \{\n      bindingForm\.refused\((\w+)\.form, (\w+), (\w+)\.reason\);`).FindStringSubmatch(main)
@@ -714,6 +737,10 @@ func TestFormHearsWhatTheServerSaidOfItsEdit(t *testing.T) {
 		t.Error("js/main.js superseded does not mark the revision unknown after a 204 to a change and ask again")
 	}
 	build := buildOf(t, main)
+	recheck := strings.Index(build, "if (view.recheck !== null) {\n    return stateRequest();")
+	if recheck < 0 || recheck > strings.Index(build, "if (view.revisionUnknown) {") {
+		t.Error("js/main.js build sends something other than a check while a 409 that came with no State waits for one")
+	}
 	unknown := strings.Index(build, "if (view.revisionUnknown) {")
 	if unknown < 0 || unknown > strings.Index(build, "typedText.take()") || unknown > strings.Index(build, "bindingForm.take(") ||
 		unknown > strings.Index(build, "view.add.pending !== null) {") {

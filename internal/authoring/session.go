@@ -23,7 +23,8 @@ var (
 	// ErrRefused is wrapped by the error of a change, or of a set given to New, that the session does not take: the error says why,
 	// and the set is as it was.
 	ErrRefused = errors.New("refused")
-	// ErrSuperseded is the cause of a check that a newer one replaced (Session.State): its answer is not given.
+	// ErrSuperseded is the cause of a check that a newer one replaced (Session.State): its answer is not given. A change, a preview
+	// or a save that was refused as stale, and whose check was replaced, is still refused: Session.Current says where the set is.
 	ErrSuperseded = errors.New("a newer check replaced this one")
 )
 
@@ -165,6 +166,15 @@ func (s *Session) Apply(ctx context.Context, revision int64, c Change) (int64, e
 	s.files = files
 	s.revision++
 	return s.revision, nil
+}
+
+// Current returns where the set is now, read under the session's lock with no check of it: its revision, and its start (State.Start).
+// It is what the page is told of a change, a preview or a save of an old revision whose check a newer one replaced (ErrSuperseded),
+// in place of the State that check did not give.
+func (s *Session) Current() (revision, start int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.revision, s.start
 }
 
 // replaceable says whether a recipe or an empty start may take the place of files, the set, whose files on disk are disk: while the
