@@ -74,6 +74,9 @@
   --bad-bg: light-dark(#fdecec, #3a1518);
   --bad: light-dark(#8f1c22, #ffa9ad);
   --bad-band: light-dark(#fdecec, #3a1518);
+  /* A warning: what the broker accepts and is not finished. Amber, apart from the problem's red and the green of no problem. */
+  --warn-bg: light-dark(#fdf1dc, #332409);
+  --warn: light-dark(#7a4200, #f5c069);
   --signal: #e5484d;
   --dim-bg: light-dark(#eef1f8, #1b2335);
   /* The navy, a disc on it, and the mark's body: drawn under color-scheme: dark, so one colour each. */
@@ -475,6 +478,10 @@ a {
 .pill.bad {
   background: var(--bad-bg);
   color: var(--bad);
+}
+.pill.warn {
+  background: var(--warn-bg);
+  color: var(--warn);
 }
 .pill.dim,
 .pill.plain {
@@ -1617,6 +1624,11 @@ button.problem {
 .problem .muted {
   color: var(--bad);
 }
+.problem.warning,
+.problem.warning .muted {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
 .pairs {
   margin: 0;
   display: grid;
@@ -1719,6 +1731,10 @@ button.problem {
   background: var(--bad-band);
   font-weight: 600;
 }
+.gutter-row.marked.warn {
+  color: var(--warn);
+  background: var(--warn-bg);
+}
 .yaml-body {
   position: relative;
   min-width: 0;
@@ -1737,6 +1753,10 @@ button.problem {
   height: var(--code-row);
   background: var(--bad-band);
   border-left: 3px solid var(--signal);
+}
+.band.warn {
+  background: var(--warn-bg);
+  border-left-color: var(--warn);
 }
 @media (max-width: 899.98px) {
   .yaml {
@@ -2516,6 +2536,16 @@ select.form-input,
 .field-note {
   font-size: 12px;
 }
+/* A warning of the engine under the field it is about: its icon beside the words. */
+.warn-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 4px 0 0;
+}
+.warn-note .icon {
+  flex: 0 0 auto;
+}
 /* The form's heading of its triggers, with how they are tried beside it. */
 .form-heading {
   display: flex;
@@ -2949,4 +2979,7 @@ select.form-input,
 }
 .bad-text {
   color: var(--bad);
+}
+.warn-text {
+  color: var(--warn);
 }

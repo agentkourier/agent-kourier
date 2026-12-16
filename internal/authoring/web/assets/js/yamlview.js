@@ -1,5 +1,5 @@
-// The YAML view: a plain text area with a line gutter, and a mark on each problem's line, in the gutter and as a band behind the
-// line. Lines do not wrap, so that line n is the n-th row.
+// The YAML view: a plain text area with a line gutter, and a mark on each problem's or warning's line, in the gutter and as a band
+// behind the line. Lines do not wrap, so that line n is the n-th row.
 //
 // Its cost does not grow with the file while typing: the gutter draws only the rows in sight (as many as the view is tall, about
 // forty), on a scroll or a resize, once a frame. A key typed costs one count of the text's line breaks (lineCount), which is linear
@@ -53,12 +53,12 @@ export function create(onInput) {
     attrs: { wrap: 'off', autocomplete: 'off', autocapitalize: 'off', autocorrect: 'off', 'aria-describedby': 'yaml-help' },
   });
   const help = el('p', { id: 'yaml-help', className: 'hint' },
-    'Tab moves to the next control: YAML indents with spaces. Lines with a problem are marked in the gutter; the problems list says what each is.');
+    'Tab moves to the next control: YAML indents with spaces. Lines with a problem or a warning are marked in the gutter; the list above says what each is.');
   const busyText = el('span', {});
   const busy = el('p', { id: 'yaml-busy', className: 'yaml-busy', hidden: true }, icon('information-outline', 16), busyText);
   const root = el('div', { className: 'yaml' }, gutter, el('div', { className: 'yaml-body' }, bands, area));
 
-  let marks = new Map(); // line -> messages
+  let marks = new Map(); // line -> {messages, problem}: problem says one of them is a problem, not only warnings
   let total = 1;
   let frame = 0;
   let metrics = null;
@@ -79,19 +79,20 @@ export function create(onInput) {
     const rows = [];
     const bandRows = [];
     for (let n = first; n <= last; n++) {
-      const messages = marks.get(n);
-      const r = el('div', { className: messages ? 'gutter-row marked' : 'gutter-row', title: messages ? messages.join('\n') : undefined });
-      if (messages) {
-        r.appendChild(icon('alert-circle-outline', 14));
-        bandRows.push(n);
+      const m = marks.get(n);
+      const tone = m === undefined ? '' : m.problem ? ' marked' : ' marked warn';
+      const r = el('div', { className: 'gutter-row' + tone, title: m ? m.messages.join('\n') : undefined });
+      if (m) {
+        r.appendChild(icon(m.problem ? 'alert-circle-outline' : 'alert-outline', 14));
+        bandRows.push([n, m.problem]);
       }
       r.appendChild(document.createTextNode(String(n)));
       rows.push(r);
     }
     fill(gutterRows, rows);
     gutterRows.style.transform = 'translateY(' + (pad + (first - 1) * row - top) + 'px)';
-    fill(bands, bandRows.map((n) => {
-      const b = el('div', { className: 'band' });
+    fill(bands, bandRows.map(([n, problem]) => {
+      const b = el('div', { className: problem ? 'band' : 'band warn' });
       b.style.transform = 'translateY(' + (pad + (n - 1) * row - top) + 'px)';
       return b;
     }));
@@ -155,14 +156,18 @@ export function create(onInput) {
       }
       redraw();
     },
-    // setMarks marks lines: problems is a list of {line, message}.
-    setMarks(problems) {
+    // setMarks marks lines: problems and warnings are lists of {line, message}. A line with a problem is marked as one, whatever
+    // warnings it has too; a line with only warnings, in the warning colour.
+    setMarks(problems, warnings) {
       marks = new Map();
-      for (const p of problems) {
+      const add = (p, problem) => {
         if (p.line > 0) {
-          marks.set(p.line, (marks.get(p.line) || []).concat(p.message));
+          const m = marks.get(p.line) || { messages: [], problem: false };
+          marks.set(p.line, { messages: m.messages.concat(problem ? p.message : 'Warning: ' + p.message), problem: m.problem || problem });
         }
-      }
+      };
+      problems.forEach((p) => add(p, true));
+      warnings.forEach((w) => add(w, false));
       redraw();
     },
     // moveTo scrolls line into sight and puts the caret at its start; with focus, it gives the view the focus too.

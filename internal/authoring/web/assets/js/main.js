@@ -487,12 +487,16 @@ function headline(st) {
     parts.push(c.eventsMissed + ' of ' + plural(c.eventsExpected, 'example event', 'example events') + ' not as expected');
   }
   if (parts.length > 0) {
-    return { tone: 'bad', icon: 'alert-circle-outline', text: parts.join(', ') };
+    return { tone: 'bad', icon: 'alert-circle-outline', text: parts.join(', ') }; // a problem or a miss outranks a warning
   }
+  // A warning is what the broker accepts and is not finished: the header names them, in the warning colour, never in green.
+  const said = c.warnings > 0
+    ? { tone: 'warn', icon: 'alert-outline', text: 'No problem, ' + plural(c.warnings, 'warning', 'warnings') }
+    : { tone: 'ok', icon: 'check-circle-outline', text: 'No problem' };
   if (c.eventsExpected > 0) {
-    return { tone: 'ok', icon: 'check-circle-outline', text: 'No problem, ' + plural(c.eventsExpected, 'example event', 'example events') + ' as expected' };
+    said.text += ', ' + plural(c.eventsExpected, 'example event', 'example events') + ' as expected';
   }
-  return { tone: 'ok', icon: 'check-circle-outline', text: 'No problem' };
+  return said;
 }
 
 function drawHeader(st) {
@@ -1010,30 +1014,45 @@ function drawYAML(st, file, formShown) {
   yaml.setReadOnly(bindingForm.busy(file.name)
     ? 'The form\'s change to ' + file.name + ' is not answered by the server yet: this view takes typing once it is.'
     : '');
-  yaml.setMarks(st.problems.filter((p) => p.file === file.name));
+  yaml.setMarks(st.problems.filter((p) => p.file === file.name), st.warnings.filter((w) => w.file === file.name));
   if (view.line > 0) {
     yaml.moveTo(view.line, view.focusLine);
     view.line = 0;
   }
 }
 
-// problemList is the problems of st, in a box of its own that scrolls; null for none, which the header says.
+// problemList is the problems of st and then its warnings, in a box of its own that scrolls; null for none, which the header says. A
+// warning is drawn as a problem is, in the warning colour, and leads to its line or its field as a problem does.
 function problemList(st) {
-  if (st.problems.length === 0) {
+  if (st.problems.length === 0 && st.warnings.length === 0) {
     return null;
   }
-  const items = st.problems.map((p, i) => {
+  const item = (p, i, kind) => {
     const text = [code(events.place(p)), ' ', p.message, p.reason ? el('span', { className: 'muted', text: ' (' + p.reason + ')' }) : null];
+    const isProblem = kind === 'problem';
+    const className = isProblem ? 'problem' : 'problem warning';
+    const mark = icon(isProblem ? 'alert-circle-outline' : 'alert-outline', 16);
+    const said = el('span', {}, isProblem ? null : el('span', { className: 'sr-only', text: 'Warning: ' }), text);
     return el('li', {}, p.file === ''
-      ? el('span', { className: 'problem' }, icon('alert-circle-outline', 16), el('span', {}, text))
-      : el('button', { type: 'button', className: 'problem', attrs: { 'data-key': 'problem:' + i }, on: { click: () => showProblem(p) } },
-        icon('alert-circle-outline', 16), el('span', {}, text)));
-  });
+      ? el('span', { className }, mark, said)
+      : el('button', { type: 'button', className, attrs: { 'data-key': kind + ':' + i }, on: { click: () => showProblem(p) } }, mark, said));
+  };
+  const items = st.problems.map((p, i) => item(p, i, 'problem')).concat(st.warnings.map((w, i) => item(w, i, 'warning')));
   const box = el('div', {
     className: 'problem-scroll', tabIndex: 0, attrs: { role: 'region', 'aria-labelledby': 'problems-title', 'data-key': 'problems' },
   }, el('ul', { className: 'problem-list' }, items));
+  const counts = [];
+  if (st.problems.length > 0) {
+    counts.push(plural(st.problems.length, 'problem', 'problems'));
+  }
+  if (st.warnings.length > 0) {
+    counts.push(plural(st.warnings.length, 'warning', 'warnings'));
+  }
   return el('section', { className: 'problems' },
-    el('h2', { id: 'problems-title', className: 'eyebrow bad-text', text: plural(st.problems.length, 'problem', 'problems') + (st.blocked ? ': the files do not load' : '') }),
+    el('h2', {
+      id: 'problems-title', className: st.problems.length > 0 ? 'eyebrow bad-text' : 'eyebrow warn-text',
+      text: counts.join(', ') + (st.blocked ? ': the files do not load' : ''),
+    }),
     box);
 }
 

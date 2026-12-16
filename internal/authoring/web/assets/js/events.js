@@ -124,7 +124,7 @@ function body(st, open, ui, act) {
   // Every event of the pane comes in on the open object's platform, as the State gives it; while it is not known, the disc says only
   // that this is an event to try.
   const from = platformIcon(open.summary.platform) || 'play-circle-outline';
-  const entry = (e) => eventEntry(e, open.object, from, shown !== null && e.name === shown.name, act);
+  const entry = (e) => eventEntry(e, open.object, from, shown !== null && e.name === shown.name, act, { binding: kind === 'Binding', blocked: st.blocked });
   const first = open.events.filter(listedFirst);
   const others = open.events.filter((e) => !listedFirst(e));
   const report = shown === null ? null : shownPart(shown, isConnection, ui, act);
@@ -177,8 +177,15 @@ function lead(kind, open) {
 
 // eventEntry is one event of the list of the object called object: a button that shows or hides its report, with the disc of from,
 // the icon of the platform it comes in on; and, for the event shown, the control that takes the focus to its report, seen only when it
-// has the focus. Its state comes in when it changes for that object, not when another object is opened.
-function eventEntry(e, object, from, isShown, act) {
+// has the focus. Its state comes in when it changes for that object, not when another object is opened. on says what the list is of:
+// {binding, blocked}, a Binding's events, and a set that does not load. An example event with no expectation that did not run, in a
+// set that loads, says why: it runs only when chosen, and on a Binding it carries no expectation for it.
+function eventEntry(e, object, from, isShown, act, on) {
+  const status = eventStatus(e);
+  const onChoice = !e.ran && !e.expected && e.source !== 'own' && !on.blocked;
+  if (onChoice) {
+    status.text += ', runs when chosen';
+  }
   const key = 'event:' + e.name;
   const button = el('button', {
     type: 'button',
@@ -189,8 +196,11 @@ function eventEntry(e, object, from, isShown, act) {
   el('span', { className: 'disc' }, icon(from, 18)),
   el('span', { className: 'event-head' },
     el('span', { className: 'event-name' }, e.source === 'own' ? 'Your event' : soft(e.name)),
-    marked(pill(eventStatus(e)), 'arrive', object + '\n' + e.name, eventStatus(e).text)),
-  el('span', { className: 'event-summary', text: e.summary + (e.expected ? ' · expected for this Binding' : '') }));
+    marked(pill(status), 'arrive', object + '\n' + e.name, status.text)),
+  el('span', {
+    className: 'event-summary',
+    text: e.summary + (e.expected ? ' · expected for this Binding' : onChoice && on.binding ? ' · no expectation for this Binding' : ''),
+  }));
   return el('li', { className: 'event-item' }, button, isShown ? el('button', {
     type: 'button',
     className: 'link-button to-report',

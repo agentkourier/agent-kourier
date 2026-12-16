@@ -39,8 +39,9 @@ func writeTryJSON(w io.Writer, r any) error {
 }
 
 // writeTryText writes r for a person: what the input is, what the connection and the triggers make of it, the first turn whole or why
-// there is none, the outcome, the expect and the agent check when there are any, and last the config's warnings. It is a function of r alone. Every value from the input is cleaned of
-// control and format characters and cut to tryValueWidth; the first turn is cleaned and not cut.
+// there is none, the outcome, the expect and the agent check when there are any, and last the config's warnings. It is a function of r
+// alone. Every value from the input is cleaned of control and format characters and cut to tryValueWidth; the first turn is cleaned and
+// not cut.
 func writeTryText(w io.Writer, r *tryout.Report) error {
 	b := bufio.NewWriter(w)
 	p := func(format string, args ...any) { _, _ = fmt.Fprintf(b, format+"\n", args...) }

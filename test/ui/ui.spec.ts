@@ -285,7 +285,91 @@ test('from an empty start, the add form adds a connection, a backend and a Bindi
   }
   await expect(page.getByRole('heading', { level: 1, name: /^Binding / })).toBeVisible();
   await expect(page.getByRole('navigation', { name: 'Objects' }).locator('[data-key^="object:"]')).toHaveCount(3);
-  await expect(headState(page, 'No problem')).toBeVisible();
+  await expect(headState(page, 'No problem, 3 warnings')).toBeVisible();
+});
+
+// addThree starts empty and adds a webhook-github connection, an a2a backend and a Binding, as the add form starts them: the
+// Binding is open, in its form.
+async function addThree(page: Page): Promise<void> {
+  await page.locator('[data-key="start-empty"]').click();
+  const form = page.getByRole('form', { name: 'Add an object' });
+  for (const offer of ['ChatConnection/webhook-github', 'AgentBackend/a2a', 'Binding/a2a']) {
+    if (!(await form.isVisible())) {
+      await page.locator('[data-key="add-toggle"]').click();
+    }
+    await form.locator('[data-key="add-offer"]').selectOption(offer);
+    await form.locator('[data-key="add-submit"]').click();
+    await expect(form).toBeHidden();
+  }
+  await expect(page.getByRole('heading', { level: 1, name: /^Binding / })).toBeVisible();
+}
+
+// gutterMark is the gutter's row of line n of the YAML view shown.
+function gutterMark(page: Page, n: number) {
+  return page.locator('.gutter-row').filter({ hasText: new RegExp(`^${n}$`) });
+}
+
+// lineIn is the number of the first line of text that holds s, from 1.
+function lineIn(text: string, s: string): number {
+  const i = text.split('\n').findIndex((line) => line.includes(s));
+  expect(i, `a line that holds ${s}`).toBeGreaterThanOrEqual(0);
+  return i + 1;
+}
+
+test("a half-built set says No problem with its warnings, in the warning colour, and shows each at its field and its line", async ({ page }) => {
+  await addThree(page);
+  const head = headState(page, 'No problem, 3 warnings');
+  await expect(head).toBeVisible();
+  await expect(head).toHaveClass(/\bpill warn\b/);
+  expect(await head.evaluate((n) => getComputedStyle(n).color), 'the warning colour, not the green of no problem')
+    .not.toBe(await page.evaluate(() => {
+      const ok = document.createElement('span');
+      ok.className = 'pill ok';
+      document.getElementById('head-state')!.append(ok);
+      const colour = getComputedStyle(ok).color;
+      ok.remove();
+      return colour;
+    }));
+  await expect(page.getByRole('heading', { level: 2, name: '3 warnings', exact: true })).toBeVisible();
+  const list = page.locator('[data-key^="warning:"]');
+  await expect(list).toHaveText([/spec\.url holds the placeholder REPLACE-ME/, /spec\.chat\.channel holds the placeholder REPLACE-ME/,
+    /spec\.chat\.triggers\[0\]\.match has no rule, so this webhookEvent trigger takes every event on the Binding's channel/]);
+  await expect(page.locator('[data-key^="problem:"]')).toHaveCount(0);
+
+  // In the form: under the channel, under the trigger's empty Match, and on the trigger's head.
+  const form = bindingForm(page, 'binding');
+  await expect(form.locator('.warn-note').filter({ hasText: 'holds the placeholder REPLACE-ME' })).toHaveCount(1);
+  await expect(form.getByRole('textbox', { name: 'Channel' })).toHaveAccessibleDescription(/Warning: holds the placeholder REPLACE-ME/);
+  await expect(form.locator('.warn-note').filter({ hasText: 'takes every event on the Binding' })).toBeVisible();
+  await expect(form.locator('.trigger-head .pill.warn')).toHaveText('1 warning');
+
+  // In the YAML view: the channel's line and the trigger's, in the warning colour.
+  await bindingView(page, 'YAML');
+  const yaml = yamlOf(page, 'binding-binding.yaml');
+  const text = await yaml.inputValue();
+  for (const at of ['    channel: REPLACE-ME', '- type: webhookEvent']) {
+    const n = lineIn(text, at);
+    // The gutter draws the rows in sight: the line is scrolled to the top of the view.
+    await yaml.evaluate((node, top) => { node.scrollTop = top; }, (n - 1) * 20);
+    await expect(gutterMark(page, n), at).toHaveClass(/\bmarked warn\b/);
+    await expect(gutterMark(page, n), at).toHaveAttribute('title', /^Warning: /);
+  }
+
+  // The list leads to the backend's url, at its line.
+  await page.locator('[data-key="warning:0"]').click();
+  await expect(page.getByRole('heading', { level: 1, name: 'AgentBackend agent' })).toBeVisible();
+  const backend = await yamlOf(page, 'agentbackend-agent.yaml').inputValue();
+  await expect(gutterMark(page, lineIn(backend, '  url: '))).toHaveClass(/\bmarked warn\b/);
+});
+
+test("an example event that did not run says it runs when chosen, and that it carries no expectation for this Binding", async ({ page }) => {
+  await addThree(page);
+  await expect(headState(page, 'No problem, 3 warnings')).toBeVisible();
+  const event = page.locator('[data-key="event:github/pull_request.opened"]');
+  await expect(event.locator('.pill')).toHaveText('not run, runs when chosen');
+  await expect(event.locator('.event-summary')).toHaveText(/ · no expectation for this Binding$/);
+  await event.click();
+  await expect(event.locator('.pill')).not.toHaveText(/not run/);
 });
 
 test('an edit in the form makes two events miss, a miss leads to its rule, and undoing it clears it', async ({ page }) => {
@@ -419,6 +503,9 @@ test("the header is as tall in every state at a given width from 720px up, so th
   await actionOf(page).fill('^closed$');
   await expect(headState(page, '2 of 3 example events not as expected')).toBeVisible();
   await note('2 of 3 not as expected, changed');
+  await actionOf(page).fill(was + '|REPLACE-ME');
+  await expect(headState(page, 'No problem, 1 warning, 3 example events as expected')).toBeVisible();
+  await note('no problem and a warning, changed');
   await actionOf(page).fill(was);
   await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
   await page.locator('[data-key="save-open"]').click();
@@ -538,7 +625,7 @@ for (const [recipe, other] of [['webhook-github', 'custom-bot-trigger'], ['custo
     const card = await discIcon(page.locator(`[data-key="recipe:${recipe}"] .disc`));
     expect(card, 'the icon of a webhook set and of a Slack set').not.toBe(await discIcon(page.locator(`[data-key="recipe:${other}"] .disc`)));
     await openRecipe(page, recipe);
-    await expect(page.getByRole('banner').getByText(/^No problem, \d example events as expected$/)).toBeVisible();
+    await expect(page.getByRole('banner').getByText(/^No problem(, \d warnings?)?, \d example events as expected$/)).toBeVisible();
     const stop = page.getByRole('navigation', { name: 'Objects' }).locator('[data-key^="object:"]').filter({ hasText: 'ChatConnection' });
     expect(await discIcon(stop.locator('.object-icon')), "the connection's stop").toBe(card);
     const events = page.locator('[data-key^="event:"]');
@@ -765,7 +852,7 @@ test('a ChatConnection shows what the connection read open, with no fold', async
 
 test('a message the Slack adapter drops shows the message open', async ({ page }) => {
   await openRecipe(page, 'custom-bot-trigger');
-  await expect(headState(page, 'No problem, 2 example events as expected')).toBeVisible();
+  await expect(headState(page, 'No problem, 2 warnings, 2 example events as expected')).toBeVisible();
   const report = await tryOwn(page, 'slackJSON', '{"type":"message","subtype":"channel_join","user":"U1","text":"joined","ts":"1700000000.000200"}');
   await expect(report.locator('.outcome')).toHaveText('Outcome: ignored');
   await expect(report.getByRole('heading', { name: 'Message, as the Slack adapter hands it on' })).toBeVisible();
@@ -1108,7 +1195,7 @@ test('the route says what each stop did with the event shown, and marks only whe
 
 test("a Slack set's route says the adapter handed the message on, and a bot no trigger names sends the person to the triggers", async ({ page }) => {
   await openRecipe(page, 'custom-bot-trigger');
-  await expect(headState(page, 'No problem, 2 example events as expected')).toBeVisible();
+  await expect(headState(page, 'No problem, 2 warnings, 2 example events as expected')).toBeVisible();
   expect(await stopsOf(page)).toEqual([
     'Example event ci/pipeline.failed',
     'ChatConnection slack handed the message on, no problem',
