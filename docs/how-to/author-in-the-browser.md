@@ -97,12 +97,13 @@ subdirectory named `old.yaml`, stops the start (exit code `2`). The command does
 runs, except to compare them when you save.
 
 A directory that does not exist, or that holds no such file, opens as an empty set, on a start screen. A panel says
-what a set is, with a picture of one, and how to start without a recipe. The recipes are beside it, or under it in a
-window narrower than 1100px:
+what a set is, with a picture of one and a sentence under it on each of a ChatConnection, a Binding and an AgentBackend,
+and how to start without a recipe. The recipes are beside it, or under it in a window narrower than 1100px:
 
 - **From a recipe.** The recipes carried in the binary, which are the `kourier/` files of the
-  [shipped recipes](recipes.md). Those with example events come first, each with its events; the others follow as short
-  cards under **Without example events**. Choosing one makes its files the set.
+  [shipped recipes](recipes.md), after a line that says what a trigger and an example event are. Those with example
+  events come first, each with its events; the others follow as short cards under **Without example events**. Choosing
+  one makes its files the set.
 - **From nothing.** **Start empty** opens the set with no file, and you
   [add each object](#add-a-connection-a-backend-or-a-binding): first a ChatConnection and an AgentBackend, since the
   form offers a Binding once the set has both. Until the first add, the panel stays and says so, and the add form takes
@@ -155,11 +156,11 @@ command with another directory: `agent-kourier ui --config <another directory>`.
 After each change the page asks its server for a check: at once for a choice or a button, and once typing has paused
 for text. The answer is the broker's own:
 
-- **Objects.** Under the header, [the route](#follow-an-event-along-the-route) of the open Binding: the event shown, its
-  ChatConnection, the Binding and its AgentBackend, each object a button that opens it. The objects that are not on
-  the route follow, one button each, with **Add an object** at the end, which shares the route's line in a window at
-  least 720px wide when no other object is listed. A button names the object's kind and name.
-  When another object has the same kind and name, it adds the namespace, or, when the namespace does not tell them
+- **Objects.** Under the header, headed **Where the event goes**, [the route](#follow-an-event-along-the-route) of the
+  open Binding: the event shown, its ChatConnection, the Binding and its AgentBackend, each object a button that opens
+  it. The objects that are not on the route follow, one button each, with **Add an object** at the end, which shares
+  the route's line in a window at least 720px wide when no other object is listed. A button names the object's kind and
+  name. When another object has the same kind and name, it adds the namespace, or, when the namespace does not tell them
   apart, the file too, and the document in a file of several. An object with problems shows their number, and a
   ChatConnection or an AgentBackend that no Binding names says "unused". Any other object with warnings has an amber
   warning mark, whose tooltip, and a screen reader, say how many. The open object is marked, and a screen reader hears
@@ -176,7 +177,7 @@ for text. The answer is the broker's own:
   the Binding form under the field it is about, such as the channel, or under the trigger's empty **Match**; a
   trigger's heading counts its own. Choose a warning to open its object there. A warning stops no event and no save.
 - **The header.** What the check came to: no problem, the number of problems and of example events not as expected, or
-  "No verdict" when the files do not load. With no problem and warnings, it says so in amber, such as "No problem, 3
+  "No result" when the files do not load. With no problem and warnings, it says so in amber, such as "No problem, 3
   warnings", with the example events as expected after it when the Binding has some; a problem, or an example event not
   as expected, outranks a warning, and the header then names no warning. While the set differs from the directory it
   says "Changed, not saved". After a save it says how many files the save wrote, such as "Saved 3 files", which opens
@@ -189,19 +190,20 @@ The YAML view is the file's text with its line numbers, and a mark on each probl
 that has only warnings. Tab moves the focus out of it: indent with spaces.
 
 A problem that stops the loader stops every example event, as it stops `try`. Its message is said once, in the list
-at the top of the editor. The events pane says "No verdict" and that no event runs until it is fixed. For a problem in
+at the top of the editor. The events pane says "No result" and that no event runs until it is fixed. For a problem in
 a file, it has **Show the problem**, which opens the first problem as choosing it in the list does.
 
 ### Follow an event along the route
 
-The route is drawn for the open Binding, and is a list of four stops: the event whose report is shown, the Binding's
-ChatConnection, the Binding, and its AgentBackend. The line between them is solid as far as the event went and dashed
-after it. Each object's stop says what it did with the event, in the words of the event's report:
+The route, under the heading **Where the event goes**, is drawn for the open Binding, and is a list of four stops: the
+event whose report is shown, the Binding's ChatConnection, the Binding, and its AgentBackend. The line between them is
+solid as far as the event went and dashed after it. Each object's stop says what it did with the event, in the words of
+the event's report:
 
 | Stop | What it says |
 |---|---|
 | ChatConnection | how many fields it read from a webhook event; that the Slack adapter handed the message on; or that it dropped the event, and why, such as "dropped: no channel in it". A Slack message of a bot that no `botMessage` trigger names says "dropped: no trigger names this bot": look at the Binding's triggers. |
-| Binding | which trigger takes the event, closes its thread, or takes it with its turn refused; which triggers turned it away, or excluded it; or that the event is of another channel, or a bot's reply in a thread, which no trigger is tried on. |
+| Binding | which trigger takes the event, closes its thread, or takes it with its turn refused; that the triggers did not match it ("trigger 0 did not match", "2 triggers did not match"); that it was excluded ("trigger 0 excluded it", or, when several triggers missed it and one at least excluded it, "excluded: 2 triggers did not take it"); or that the event is of another channel, or a bot's reply in a thread, which no trigger is tried on. |
 | AgentBackend | "would get the first turn", or "not called". The preview calls no agent. |
 
 Only the stop where the event ended is marked: with a tick when the event came out as its expectation says, with a
@@ -261,9 +263,11 @@ A report has the parts and the words of `try`'s report ([Read the report](try-a-
 order of its own, which puts the result and its cause first:
 
 1. Whether the event came to what is expected of it, and the outcome, unless the expectation already says it.
-2. What each trigger did, and the fields and the thread of a match. Each place where a trigger turned the event away is
-   a button, **Show in the form**, that opens the Binding's form at that rule.
-3. The first turn, drawn as the message the agent would get, in a bubble that scrolls, or why there is none.
+2. What each trigger did, and the fields and the thread of a match: a match rule that "did not match" the event's
+   value, or an exclude rule that "matched" it. Each place where a trigger missed the event is a button, **Show in the
+   form**, that opens the Binding's form at that rule.
+3. The first turn, drawn as the message the agent would get, in a bubble that scrolls, or why there is none. The part
+   starts with what a turn is: the message the agent is sent.
 4. **What the connection read** for a webhook event, or **Message, as the Slack adapter hands it on** for a message,
    each with its number of fields, folded: open it to see the decode, or the message. When no trigger saw the event, because
    the connection dropped it or it is of another channel, what the connection read is the answer, and is shown open in
@@ -331,7 +335,9 @@ Under **Channel**, the form says where the connection takes the channel from: a 
 pointers or its fixed `channel.value`, or, on Slack and Teams, what a channel ID looks like there. Each trigger opens
 and closes, the first open at the start. Its `match` and `exclude` rules are two tables, "Match, every rule must hold"
 and "Exclude, any rule turns the event away", each with the columns Field, Pattern and In this event, and, while a field
-is left to add, a row under it that adds a rule.
+is left to add, a row under it that adds a rule. A Match with no rule says "No rule, so every event matches." Under the
+first table of a trigger, the form says that each pattern is a regular expression, which matches anywhere in the value:
+`^` anchors it to the start, and `$` to the end.
 
 A trigger's `thread` is shown, and is edited in the YAML view. What the form offers comes from the broker's own lists:
 the trigger types of the connection's platform, the fields a rule may read, and the names a template may read.
@@ -343,8 +349,10 @@ made. While a form edit of a file is not answered, the YAML view of that file is
 view is sent before the form makes an edit of that file.
 
 Beside each rule the form shows the chosen event's value for the rule's field, and marks the rule that the event's
-report names as the one that turned the event away. It marks no other rule: the report does not say whether the others
-held, and the page does not run a regular expression itself. The mark, and the one on the trigger's heading, are red,
+report names as where the trigger missed the event: "Did not match" on a match rule or an extract entry, "Turned it
+away" on an exclude rule. The trigger's heading says "did not match the event" or "turned the event away" in the same
+way. It marks no other rule: the report does not say whether the others held, and the page does not run a regular
+expression itself. The mark, and the one on the trigger's heading, are red,
 with a red border on the rule, only when the event did not come out as its expectation says; for an event that did, or
 that has no expectation, they are the same words and icon in no red.
 
@@ -381,11 +389,13 @@ name, or a file of that name in any case.
 
 ## Save
 
-**Save** shows what a save would write before it writes anything. The page reads the directory again and shows, for each
-file that differs from it, a diff with up to three lines around each change, and a new file whole. A `␍` marks a
-carriage return. Under **Before you save** it warns of each problem, each example event that does not come to what its
-Binding expects, each file that changed on disk, and each file to replace that is a symbolic link. You can save with
-problems. Nothing is written until you confirm.
+**Save** shows what a save would write before it writes anything. It names the directory it writes to, from the root
+(`--config` joined to the command's working directory when it is relative). The page reads the directory again and
+shows, for each file that differs from it, a diff with up to three lines around each change, and a new file whole. A `␍`
+marks a carriage return. Under **Before you save** it warns of each problem, each example event that does not come to
+what its Binding expects, each file that changed on disk, and each file to replace that is a symbolic link, and says
+that these do not stop the save, except one that says a save writes nothing: a file that changed on disk or is a
+symbolic link. You can save with problems. Nothing is written until you confirm.
 
 A save:
 

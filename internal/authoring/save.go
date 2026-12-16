@@ -67,6 +67,9 @@ const (
 // and what the person should know before saving. It is offered whatever its warnings say: a set with problems, or with example events
 // that miss their expectation, can be saved.
 type Preview struct {
+	// Directory is the directory a save writes to, the session's Options.Dir, from the root: a relative one is joined to the
+	// command's working directory.
+	Directory string `json:"directory"`
 	// Files are the files that differ from the directory, by name.
 	Files []FileDiff `json:"files"`
 	// Warnings say, one sentence each: which files changed on disk since they were read, which the save would refuse, the set's
@@ -135,7 +138,11 @@ func (s *Session) Preview(ctx context.Context, revision int64) (*Preview, error)
 	if err := plainNames(files); err != nil {
 		return nil, fmt.Errorf("preview the save: %w", err)
 	}
-	p := &Preview{Files: []FileDiff{}, Warnings: []string{}}
+	dir, err := filepath.Abs(s.opts.Dir)
+	if err != nil {
+		return nil, fmt.Errorf("preview the save: name the directory: %w", err)
+	}
+	p := &Preview{Directory: dir, Files: []FileDiff{}, Warnings: []string{}}
 	for _, f := range files {
 		if err := ctx.Err(); err != nil {
 			return nil, fmt.Errorf("preview the save: %w", err)
@@ -153,7 +160,7 @@ func (s *Session) Preview(ctx context.Context, revision int64) (*Preview, error)
 			continue
 		}
 		if d.link {
-			p.Warnings = append(p.Warnings, f.Name+" is a symbolic link: a save does not replace one, and refuses to save while it differs.")
+			p.Warnings = append(p.Warnings, f.Name+" is a symbolic link: a save does not replace one, and writes nothing while it differs.")
 		}
 		p.Files = append(p.Files, fileDiff(f.Name, d, reason, f.Data))
 	}

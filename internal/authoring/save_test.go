@@ -247,6 +247,29 @@ func TestPreview(t *testing.T) {
 	}
 }
 
+// The preview names the directory a save writes to, whole, so that the person knows where the files go: a directory given relative to
+// the command's working directory is named from the root.
+func TestPreviewNamesTheDirectory(t *testing.T) {
+	dir, s := githubDir(t)
+	p, err := s.Preview(t.Context(), revisionOf(t, s))
+	if err != nil || p.Directory != dir {
+		t.Errorf("the directory of the preview: %q, %v; want %q", p.Directory, err, dir)
+	}
+
+	parent := filepath.Dir(dir)
+	t.Chdir(parent)
+	rel, err := New(nil, Options{Dir: "kourier"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err = rel.Preview(t.Context(), revisionOf(t, rel))
+	// The temporary directory may sit under a link (/var on macOS): the working directory is named as the system gives it.
+	wd, wdErr := os.Getwd()
+	if err != nil || wdErr != nil || p.Directory != filepath.Join(wd, "kourier") {
+		t.Errorf("the directory of a preview of --config kourier: %q, %v, %v; want %q", p.Directory, err, wdErr, filepath.Join(wd, "kourier"))
+	}
+}
+
 // previewNames are the names of the files of p.
 func previewNames(p *Preview) []string {
 	var out []string

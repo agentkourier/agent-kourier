@@ -193,6 +193,6 @@
   },
   "expect": null,
   "notes": [
-    "signature not checked: try reads a file, not a signed request"
+    "signature not checked: the event did not arrive as a webhook request"
   ]
 }

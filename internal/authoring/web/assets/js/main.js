@@ -477,7 +477,7 @@ function keepFocus(draw) {
 function headline(st) {
   const c = st.counts;
   if (st.blocked) {
-    return { tone: 'bad', icon: 'alert-circle-outline', text: 'No verdict: ' + plural(c.problems, 'problem stops', 'problems stop') + ' the files loading' };
+    return { tone: 'bad', icon: 'alert-circle-outline', text: 'No result: ' + plural(c.problems, 'problem stops', 'problems stop') + ' the files loading' };
   }
   const parts = [];
   if (c.problems > 0) {
@@ -1433,7 +1433,7 @@ api.connect({
     view.saveRevision = req.body.revision;
     const note = view.saveNote;
     view.saveNote = '';
-    saveUI.preview({ files: p.files, warnings: note === '' ? p.warnings : [note].concat(p.warnings) }, new Map(typedText.heldFiles().map((f) => [f, heldOf(f)])));
+    saveUI.preview({ directory: p.directory, files: p.files, warnings: note === '' ? p.warnings : [note].concat(p.warnings) }, new Map(typedText.heldFiles().map((f) => [f, heldOf(f)])));
   },
   saved(written) {
     view.saved = written;

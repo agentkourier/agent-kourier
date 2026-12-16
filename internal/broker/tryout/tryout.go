@@ -84,7 +84,7 @@ const (
 
 // The notes of a report.
 const (
-	noteSignature = "signature not checked: try reads a file, not a signed request"
+	noteSignature = "signature not checked: the event did not arrive as a webhook request"
 	noteEdited    = "the message was edited: the Slack adapter drops an edit (message_changed), so the broker never saw this text"
 	// noteWithheld starts the note of a Binding that is served without its report; the broker's reason follows it.
 	noteWithheld = "the Binding's reports would not be posted: "

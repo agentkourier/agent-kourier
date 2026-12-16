@@ -1,6 +1,6 @@
 // The events pane: the example events for the open object, those the server runs on every change first, with what each came to;
 // the report of the one shown, in try's parts, and the event itself on request; an event of the person's own; and the notes on what
-// the preview does not cover. While the set does not load there is no verdict, and the pane says where the problem is.
+// the preview does not cover. While the set does not load there is no result, and the pane says where the problem is.
 
 import { code, el, fill, setAttr, setText, soft, textKeepingTabs } from './dom.js';
 import { icon, platformIcon } from './icons.js';
@@ -11,7 +11,7 @@ import { eventStatus, render as renderReport } from './report.js';
 // The kinds of an event of the person's own, as the server takes them, with their names on the page.
 const ownKinds = [
   { kind: 'webhook', label: 'A webhook event: its headers and body', platform: 'webhook' },
-  { kind: 'case', label: 'A message case (YAML), as agent-kourier try --input takes one', platform: 'slack' },
+  { kind: 'case', label: 'A message case (YAML)', platform: 'slack' },
   { kind: 'slackJSON', label: 'A Slack message\'s JSON, as Slack\'s API returns it', platform: 'slack' },
 ];
 
@@ -92,7 +92,7 @@ export function create(act) {
   };
 }
 
-// body is the drawn part of the pane: its title, how its events are tried, the notes, the No verdict box and the events.
+// body is the drawn part of the pane: its title, how its events are tried, the notes, the No result box and the events.
 function body(st, open, ui, act) {
   const kind = open.summary.kind;
   const out = [];
@@ -109,11 +109,11 @@ function body(st, open, ui, act) {
   }
 
   if (st.blocked) {
-    // The problem itself is said once, in full, at the editor, where its line is marked: here, only that there is no verdict, and the
+    // The problem itself is said once, in full, at the editor, where its line is marked: here, only that there is no result, and the
     // way to the problem.
     const first = st.problems[0];
-    out.push(el('div', { className: 'no-verdict', attrs: { role: 'group', 'aria-label': 'No verdict' } },
-      el('p', { className: 'no-verdict-head' }, icon('alert-circle-outline', 18), 'No verdict'),
+    out.push(el('div', { className: 'no-result', attrs: { role: 'group', 'aria-label': 'No result' } },
+      el('p', { className: 'no-result-head' }, icon('alert-circle-outline', 18), 'No result'),
       el('p', { text: 'The files do not load, so no event runs until ' + (st.problems.length === 1 ? 'the problem is' : 'the problems are') + ' fixed.' }),
       first && first.file ? el('button', {
         type: 'button', className: 'button bad', text: 'Show the problem',
@@ -154,7 +154,7 @@ function body(st, open, ui, act) {
 
 // lead is the line under the pane's title: how the events are tried, or, for a connection with none, why (an AgentBackend has no
 // pane: main.js hides it). The server's notes say the rest (a connection that no Binding uses, what the preview does not cover); a
-// document of no kind gets no line, and while the set does not load the No verdict box says why.
+// document of no kind gets no line, and while the set does not load the No result box says why.
 function lead(kind, open) {
   if (kind === 'ChatConnection' && open.summary.usedBy !== null && open.summary.usedBy.length === 0) {
     return ''; // the server's note says what the connection needs
@@ -330,7 +330,7 @@ function ownForm(act) {
     },
   },
   startRow, el('label', { htmlFor: 'own-kind', text: 'Kind' }), select, headersLabel, headers, bodyLabel, bodyText, error, reads,
-  el('p', { className: 'muted', text: 'It is tried as agent-kourier try tries its input, and kept in memory for this run only, never saved.' }),
+  el('p', { className: 'muted', text: 'It runs against the files as they are now, as an example event does, and is kept in memory for this run only, never saved.' }),
   el('div', {}, el('button', { type: 'submit', className: 'button primary', text: 'Try it', attrs: { 'data-key': 'own-submit' } })));
   return {
     element: el('div', { className: 'own' }, toggle, form),

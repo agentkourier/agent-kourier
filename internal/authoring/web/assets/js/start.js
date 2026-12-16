@@ -1,6 +1,7 @@
 // The start screen, shown while the set has no file, and whenever the person asks for it from a set. On a navy panel, what a set is,
-// drawn as well as said, and the ways to start with no recipe: with no file, or from files you already have. Beside it, the recipes
-// carried in the binary: those with example events first, each with them, and the rest as short cards under a heading of their own.
+// drawn as well as said, with a sentence on each kind of object under the drawing, and the ways to start with no recipe: with no
+// file, or from files you already have. Beside it, what a trigger and an example event are, and the recipes carried in the binary:
+// those with example events first, each with them, and the rest as short cards under a heading of their own.
 // Choosing a recipe makes its files the set. Started with no file, the screen keeps its panel, which says what to add first and leads
 // back to the recipes, and has the add form beside it.
 //
@@ -29,7 +30,7 @@ export function render(st, acts, back) {
       el('div', { className: 'start-idea' },
         el('h1', { id: 'start-title', tabIndex: -1, text: st.replaceable ? 'Start a set of files' : 'Your set of files' }),
         el('p', { className: 'lead', text: 'A set is a ChatConnection, an AgentBackend and the Bindings that join them. The page edits files on this computer, and applies nothing to a cluster.' }),
-        picture()),
+        picture(), kinds()),
       st.replaceable ? el('div', { className: 'start-ways' },
         el('div', { className: 'start-way' },
           el('h2', { className: 'eyebrow', text: 'From nothing' }),
@@ -40,7 +41,8 @@ export function render(st, acts, back) {
           el('p', { className: 'muted' }, 'Start the command with their directory: ', el('code', { text: 'agent-kourier ui --config <directory>' }), '.'))) : null),
     st.replaceable ? el('div', { className: 'start-body' },
       el('h2', { className: 'eyebrow', text: 'From a recipe' }),
-      el('p', { className: 'muted', text: 'A recipe is a working set. Most carry example events, built into the binary: what an event looks like and what the recipe does with it.' }),
+      el('p', { className: 'muted', text: 'A recipe is a working set. A trigger is a rule of a Binding that picks the events the agent is sent, and what it is sent.' +
+        ' An example event is an event built into the binary, which the page runs against the files to show what the triggers do with it.' }),
       withEvents.length === 0 ? null : el('ul', { className: 'recipes' }, withEvents.map((r) => el('li', {}, recipeButton(r, acts.choose,
         el('span', { className: 'recipe-events' }, r.events.map((e) => el('span', { className: 'recipe-event' }, code(e.name), el('span', { text: e.summary })))))))),
       without.length === 0 ? null : [
@@ -63,7 +65,7 @@ export function empty(startFromRecipe, toggle, form) {
       el('div', { className: 'start-idea' },
         el('h1', { id: 'start-title', tabIndex: -1, text: 'No file yet' }),
         el('p', { className: 'lead', text: 'Add a ChatConnection and an AgentBackend first: the form offers a Binding once the set has both.' }),
-        picture()),
+        picture(), kinds()),
       el('div', { className: 'start-ways' },
         el('div', {}, el('button', {
           type: 'button', className: 'button', text: 'Start from a recipe', attrs: { 'data-key': 'start-from-recipe' }, on: { click: startFromRecipe },
@@ -89,7 +91,7 @@ function recipeButton(r, choose, ...more) {
 }
 
 // picture is a set, drawn: the three kinds in the order a message meets them, the Binding with the mark's wings, each the mark's three
-// bars. The words beside it say the same, so it is for the eye only.
+// bars. The words beside it and under it (kinds) say the same, so it is for the eye only.
 function picture() {
   const wing = (side) => el('span', { className: 'wing ' + side }, el('span'), el('span'), el('span'));
   const stop = (name, kind, winged) => el('span', { className: winged ? 'stop winged' : 'stop' },
@@ -98,4 +100,13 @@ function picture() {
   const way = () => el('span', { className: 'way' });
   return el('div', { className: 'picture', attrs: { 'aria-hidden': 'true' } },
     stop('chat-outline', 'ChatConnection', false), way(), stop('transit-connection-variant', 'Binding', true), way(), stop('robot-outline', 'AgentBackend', false));
+}
+
+// kinds says, under the picture, in a sentence each, what each kind of object of a set is, in the picture's order.
+function kinds() {
+  const kind = (name, text) => [el('dt', { text: name }), el('dd', { text })];
+  return el('dl', { className: 'kinds' },
+    kind('ChatConnection', 'Connects to one chat platform, such as Slack, or to one service\'s webhooks, such as GitHub\'s, and reads the events that come in.'),
+    kind('Binding', 'Joins one channel of a connection to one agent: its triggers pick the events the agent is sent.'),
+    kind('AgentBackend', 'Names the A2A address the agent is reached at, and the dialect to speak to it.'));
 }

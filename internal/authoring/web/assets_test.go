@@ -1297,3 +1297,42 @@ func TestReportLeadsWithTheResult(t *testing.T) {
 		at = i
 	}
 }
+
+// jsString is a string literal of a script of the page, in single quotes as the page writes every text it shows.
+var jsString = regexp.MustCompile(`'(?:[^'\\\n]|\\.)*'`)
+
+// The page says one thing in one word, and names no command in its explanations: none of its texts holds the words it no longer
+// uses. A failed match rule "did not match", and only an exclude turned an event away, so the route, which words the triggers that
+// missed together, says turned of none; the engine's result is a result, not a verdict; an example event is not a sample. A text is
+// a string literal with a space in it: a lone word, such as the source 'sample', is a code the page compares, not words it shows.
+func TestPageSaysOneWordForEachThing(t *testing.T) {
+	gone := []string{
+		"agent-kourier try tries",
+		"try --input takes",
+		"No verdict",
+		"this turned the event away",
+	}
+	sample := regexp.MustCompile(`\bsamples?\b`)
+	for name, data := range embedded(t) {
+		if path.Ext(name) != ".js" && path.Ext(name) != ".html" {
+			continue
+		}
+		for _, lit := range jsString.FindAllString(string(data), -1) {
+			text := lit[1 : len(lit)-1]
+			if !strings.Contains(text, " ") {
+				continue
+			}
+			for _, g := range gone {
+				if strings.Contains(text, g) {
+					t.Errorf("%s says %q, which holds %q", name, text, g)
+				}
+			}
+			if sample.MatchString(text) {
+				t.Errorf("%s says %q: the page says example event, not sample", name, text)
+			}
+			if name == "js/route.js" && strings.Contains(text, "turned") {
+				t.Errorf("%s says %q: the route says which triggers did not match, or excluded the event", name, text)
+			}
+		}
+	}
+}

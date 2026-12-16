@@ -368,7 +368,10 @@ function thread(t) {
   return el('span', {}, 'by message ', mono(t.value), ' (the message opens a thread of its own)');
 }
 
-// turn is the first turn, as the agent would get it, or why there is none.
+// turnMeans is what a turn is, said where the report first shows one: in the part of the first turn, or of none.
+const turnMeans = 'A turn is the message the agent is sent.';
+
+// turn is the first turn, as the agent would get it, or why there is none, each after what a turn is.
 function turn(r, opts) {
   if (!ran(r, opts)) {
     return null;
@@ -377,6 +380,7 @@ function turn(r, opts) {
   if (r.outcome.word === 'matched' && r.firstTurn !== null) {
     const t = r.firstTurn;
     return part('First turn, as the agent would get it',
+      el('p', { className: 'muted', text: turnMeans }),
       t.truncated ? el('p', { className: 'muted', text: 'The template\'s output was cut at 4000 UTF-16 units, as it is live.' }) : null,
       el('pre', { className: 'block turn', tabIndex: 0, attrs: { role: 'region', 'aria-label': 'First turn', 'data-key': opts.key('turn') } }, t.text));
   }
@@ -386,7 +390,7 @@ function turn(r, opts) {
   } else if (r.firstTurn !== null && r.firstTurn.refused !== null) {
     why = refusedText(r.firstTurn.refused);
   }
-  return part('No turn', el('p', { text: why }));
+  return part('No turn', el('p', { className: 'muted', text: turnMeans }), el('p', { text: why }));
 }
 
 // closeWhenText is the fields and values of a thread's closeWhen, in the order of the fields' names.
@@ -422,7 +426,7 @@ function refusedText(f) {
 
 function expect(e) {
   const from = {
-    sample: 'the sample',
+    sample: 'the example event',
     case: 'the case',
     flag: 'the --expect flag',
   }[e.from] || e.from;
