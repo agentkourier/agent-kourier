@@ -572,14 +572,26 @@ test("the mark that a trigger turned the event away moves no rule under the trig
   const widths = [1440, 1200, 1100, 900];
   await openRecipe(page, 'webhook-github');
   await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
-  const head = page.locator('[data-key="form:binding.yaml#1|trigger|spec.chat.triggers[0]"]');
-  const firstRule = page.locator('tr', { has: page.locator('[data-key="form:binding.yaml#1|match|spec.chat.triggers[0].match.event"]') });
-  // Where the first rule is under the heading, at each width.
+  const headKey = 'form:binding.yaml#1|trigger|spec.chat.triggers[0]';
+  const head = page.locator(`[data-key="${headKey}"]`);
+  // Where the first rule is under the heading, at each width. The heading and the rule are found and measured in one step, so that
+  // both are of the same drawing: a node held from an earlier one is out of the page, and its top reads 0.
   const places = async () => {
     const out: number[] = [];
     for (const width of widths) {
       await page.setViewportSize({ width, height: 900 });
-      out.push(await firstRule.evaluate((row, h) => row.getBoundingClientRect().top - h!.getBoundingClientRect().top, await head.elementHandle()));
+      const place = await page.evaluate(([h, r]) => {
+        const heading = document.querySelector(`[data-key="${h}"]`);
+        const row = document.querySelector(`[data-key="${r}"]`)?.closest('tr') ?? null;
+        if (heading === null || row === null) {
+          return `missing: ${heading === null ? 'the trigger\'s heading' : ''}${heading === null && row === null ? ' and ' : ''}${row === null ? 'the row of its first rule' : ''}`;
+        }
+        return row.getBoundingClientRect().top - heading.getBoundingClientRect().top;
+      }, [headKey, 'form:binding.yaml#1|match|spec.chat.triggers[0].match.event']);
+      if (typeof place === 'string') {
+        throw new Error(`at ${width}px, ${place}`);
+      }
+      out.push(place);
     }
     return out;
   };
@@ -1640,16 +1652,22 @@ async function holdTyped(page: Page, answer: 'as is' | 204 = 'as is'): Promise<(
   const held = new Promise<void>((resolve) => (release = resolve));
   let gone = () => {};
   const passed = new Promise<void>((resolve) => (gone = resolve));
+  let failure: unknown = null;
   await page.route('**/api/change', async (route) => {
     if ((route.request().postData() ?? '').includes('"replaceFile"')) {
       await held;
-      if (answer === 204) {
-        await route.fetch(); // applied on the server, and answered as a change whose check a newer one replaced
-        await route.fulfill({ status: 204, body: '' });
-      } else {
-        await route.continue();
+      try {
+        if (answer === 204) {
+          await route.fetch(); // applied on the server, and answered as a change whose check a newer one replaced
+          await route.fulfill({ status: 204, body: '' });
+        } else {
+          await route.continue();
+        }
+      } catch (e) {
+        failure = e;
+      } finally {
+        gone();
       }
-      gone();
       return;
     }
     await route.continue();
@@ -1658,6 +1676,9 @@ async function holdTyped(page: Page, answer: 'as is' | 204 = 'as is'): Promise<(
     release();
     await passed; // the route is removed once the change it held has gone on
     await page.unroute('**/api/change');
+    if (failure !== null) {
+      throw new Error(`the held change did not go on: ${String(failure)}`);
+    }
   };
 }
 
@@ -1676,15 +1697,24 @@ async function typeHeldThenReplace(page: Page, answer: 'as is' | 204 = 'as is'):
   return release;
 }
 
-// serverSet is the set the server holds, as a new tab shows it: the open Binding's heading, and its channel in the form.
+// serverSet is the set the server holds, as its API gives it to page: the first Binding's heading, and the channel in binding.yaml.
+// It asks the API itself rather than open another tab: a check of one tab cancels another tab's (204), and a tab whose first check
+// is cancelled so draws nothing. A 204 here is asked again.
 async function serverSet(page: Page): Promise<{ heading: string; channel: string }> {
-  const [fresh] = await Promise.all([page.context().waitForEvent('page'), page.evaluate(() => void window.open(window.location.href))]);
-  const heading = fresh.getByRole('heading', { level: 1, name: /^Binding / });
-  await expect(heading).toBeVisible();
-  await expect(fresh.getByRole('banner').getByText(/example events|No verdict/).first()).toBeVisible();
-  const out = { heading: await heading.innerText(), channel: await fresh.getByRole('textbox', { name: 'Channel', exact: true }).inputValue() };
-  await fresh.close();
-  return out;
+  return page.evaluate(async () => {
+    const token = window.sessionStorage.getItem('agent-kourier-ui-token') ?? '';
+    for (let i = 0; i < 50; i++) {
+      const r = await fetch('/api/state', { headers: { 'X-Kourier-Token': token }, cache: 'no-store', credentials: 'omit' });
+      if (r.status === 204) {
+        continue;
+      }
+      const st = await r.json();
+      const binding = st.objects.find((o: { kind: string }) => o.kind === 'Binding');
+      const text = st.files.find((f: { name: string }) => f.name === 'binding.yaml')?.text ?? '';
+      return { heading: 'Binding ' + (binding?.name ?? ''), channel: (/^\s*channel: *(\S+)/m.exec(text) ?? ['', ''])[1] };
+    }
+    throw new Error('the server answered 204 fifty times in a row');
+  });
 }
 
 const notReplaced = 'The set was not replaced: it changed since you were asked.';
@@ -1718,13 +1748,18 @@ test('a replacement answered while another tab replaces the set is dropped, and 
   await goHome(other);
   await openRecipe(other, 'webhook-linear'); // the other tab edited nothing: no question
   await expect(other.getByRole('heading', { level: 1, name: 'Binding linear-plans' })).toBeVisible();
-  const refused = page.waitForResponse((r) => r.url().endsWith('/api/change') && r.status() === 409);
+  // The text is of the set before: 409, or 204 when a check of the other tab's replaces the one that came with the 409. The page drops
+  // the replacement either way, since the set's start is another.
+  const answered = page.waitForResponse((r) => r.url().endsWith('/api/change') && (r.request().postData() ?? '').includes('"replaceFile"'));
   await release();
-  await refused;
+  const status = (await answered).status();
+  expect([409, 204], 'the answer to the text of the set before').toContain(status);
   await expect(page.getByRole('alert')).toContainText(notReplaced);
   await expect(page.getByRole('alert')).toContainText('The set was replaced in another tab');
   expect((await serverSet(page)).heading, 'the Binding of the set the server holds').toBe('Binding linear-plans');
-  await allowRefusal(ui.problems, 409, '/api/change');
+  if (status === 409) {
+    await allowRefusal(ui.problems, 409, '/api/change');
+  }
 });
 
 test('a replacement with no question is dropped when a check brings another tab\'s edit before it is sent', async ({ page }) => {
