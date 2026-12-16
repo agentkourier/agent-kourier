@@ -1000,8 +1000,11 @@ test('on a phone, Add a trigger is under the Triggers heading, above the first t
   await openRecipe(page, 'webhook-github');
   await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
   const c = triggerControls(page, 'github-reviews');
-  await c.heading.scrollIntoViewIfNeeded();
-  await expect(c.button).toBeInViewport({ ratio: 1 });
+  // The form is drawn again when the check of the event shown comes in: scroll until the heading drawn last is in view.
+  await expect(async () => {
+    await c.heading.scrollIntoViewIfNeeded({ timeout: 1000 });
+    await expect(c.button).toBeInViewport({ ratio: 1, timeout: 1000 });
+  }).toPass();
   const heading = await box(c.heading);
   const button = await box(c.button);
   const form = await box(bindingForm(page, 'github-reviews'));
@@ -1024,34 +1027,46 @@ function objectKeys(page: Page) {
     .evaluateAll((nodes) => nodes.map((n) => (n as HTMLElement).dataset.key));
 }
 
-test('with no route the band lists the objects in the route\'s order, each kind by name: with no Binding, and while the files do not load', async ({ page }) => {
-  await page.locator('[data-key="start-empty"]').click();
+// addOffer opens the add form if it is closed, and adds the offer, as the form starts it.
+async function addOffer(page: Page, offer: string): Promise<void> {
   const form = page.getByRole('form', { name: 'Add an object' });
-  const add = async (offer: string) => {
-    if (!(await form.isVisible())) {
-      await page.locator('[data-key="add-toggle"]').click();
-    }
-    await form.locator('[data-key="add-offer"]').selectOption(offer);
-    await form.locator('[data-key="add-submit"]').click();
-    await expect(form).toBeHidden();
-  };
+  if (!(await form.isVisible())) {
+    await page.locator('[data-key="add-toggle"]').click();
+  }
+  await form.locator('[data-key="add-offer"]').selectOption(offer);
+  await form.locator('[data-key="add-submit"]').click();
+  await expect(form).toBeHidden();
+}
+
+test('with no Binding yet, the band lists the connection before the backend, in the route\'s order', async ({ page }) => {
+  await page.locator('[data-key="start-empty"]').click();
   // The files are in the order of their names, the backend's first.
-  await add('AgentBackend/a2a');
-  await add('ChatConnection/webhook-github');
+  await addOffer(page, 'AgentBackend/a2a');
+  await addOffer(page, 'ChatConnection/webhook-github');
   const nav = page.getByRole('navigation', { name: 'Objects' });
   await expect(nav.getByText('No route: the set has no Binding yet.', { exact: true })).toBeVisible();
   await expect.poll(() => objectKeys(page)).toEqual(['object:chatconnection-github.yaml#1', 'object:agentbackend-agent.yaml#1']);
+});
 
-  // The Binding is on the first connection the add offers, the first of the set: bitbucket.
-  await add('ChatConnection/webhook-bitbucket');
-  await add('Binding/a2a');
-  await expect(page.getByRole('heading', { level: 1, name: /^Binding bitbucket/ })).toBeVisible();
+test('while the files do not load, the band lists the objects in the route\'s order, each kind by name', async ({ page }) => {
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  const nav = page.getByRole('navigation', { name: 'Objects' });
+  // With a route, the objects not on it follow it.
+  await addOffer(page, 'ChatConnection/webhook-bitbucket');
+  await expect(page.getByRole('heading', { level: 1, name: /^ChatConnection bitbucket/ })).toBeVisible();
+  await nav.locator('[data-key="object:binding.yaml#1"]').click();
+  await expect(routeOf(page)).toHaveCount(1);
+  await expect.poll(() => objectKeys(page)).toEqual(['object:chatconnection.yaml#1', 'object:binding.yaml#1', 'object:agentbackend.yaml#1',
+    'object:chatconnection-bitbucket.yaml#1']);
+  // With none, every object is in the route's order, the connections by name: not the files' order, which puts the backend first.
   await bindingView(page, 'YAML');
-  const yaml = yamlOf(page, 'binding-bitbucket.yaml');
+  const yaml = yamlOf(page, 'binding.yaml');
   await yaml.fill((await yaml.inputValue()) + 'spec: [\n');
   await expect(nav.getByText('No route: the files do not load.', { exact: true })).toBeVisible();
-  await expect.poll(() => objectKeys(page)).toEqual(['object:chatconnection-bitbucket.yaml#1', 'object:chatconnection-github.yaml#1',
-    'object:binding-bitbucket.yaml#1', 'object:agentbackend-agent.yaml#1']);
+  await expect(routeOf(page)).toHaveCount(0);
+  await expect.poll(() => objectKeys(page)).toEqual(['object:chatconnection-bitbucket.yaml#1', 'object:chatconnection.yaml#1',
+    'object:binding.yaml#1', 'object:agentbackend.yaml#1']);
 });
 
 test("a Binding added from the start screen takes its connection's name, and the name follows the connection chosen until one is typed", async ({ page }) => {
@@ -2934,7 +2949,11 @@ test('an event chosen on an object never shows on another that takes its name or
   const fill = async (names: string[]) => {
     await openFrom(page, 'binding.yaml#1', 'Binding linear-plans');
     await yaml.fill([binding, ...names.map(connection)].join('\n---\n'));
-    await expect(nav.locator('[data-key^="object:binding.yaml#"]')).toHaveText(['linear-plans', ...names].map((n) => new RegExp('\\b' + n + '\\b')));
+    // Each document by its place: with no route (two connections of one name do not load) the band lists the connections first.
+    await expect(nav.locator('[data-key^="object:binding.yaml#"]')).toHaveCount(1 + names.length);
+    for (const [i, n] of ['linear-plans', ...names].entries()) {
+      await expect(nav.locator(`[data-key="object:binding.yaml#${i + 1}"]`)).toHaveText(new RegExp('\\b' + n + '\\b'));
+    }
   };
   // choose chooses event on the connection open, which runs on no Binding.
   const choose = async (event: string) => {
