@@ -23,7 +23,7 @@ from pathlib import Path
 import httpx
 import pytest
 import yaml
-from pydantic_ai.messages import RetryPromptPart, ToolReturnPart
+from pydantic_ai.messages import ToolReturnPart
 from pydantic_ai.models.function import DeltaToolCall, FunctionModel
 
 import agent
@@ -294,11 +294,11 @@ def spec(tmp_path, github, monkeypatch):
 
 def scripted(calls: list[tuple[str, dict]], results: list):
     """A model that makes `calls` in turn, one per response, then says it is done. `results` gets each tool's result:
-    a ToolReturnPart, or a RetryPromptPart for a call that failed."""
+    a ToolReturnPart, whose `retry` is set for a call that failed."""
 
     async def stream(messages, info):
         last = messages[-1].parts[-1]
-        if isinstance(last, ToolReturnPart | RetryPromptPart):
+        if isinstance(last, ToolReturnPart):
             results.append(last)
         if len(results) < len(calls):
             name, args = calls[len(results)]
@@ -332,7 +332,7 @@ async def test_a_review_reads_the_pull_request_and_posts_one_review_with_the_tok
     async with serve(spec, scripted(calls, results), ask_user="0") as client:
         _, task = await say(client, prompt(0))
     assert task.status.state == DONE and artifact_text(task) == "Posted."
-    assert all(isinstance(r, ToolReturnPart) for r in results), results
+    assert all(isinstance(r, ToolReturnPart) and r.retry is None for r in results), results
     assert results[2].content and "package widget" in json.dumps(results[2].content), "the file's text"
     assert fake.where()[:3] == [
         ("GET", "/api/v3/repos/acme/widgets/pulls/42"),
@@ -361,7 +361,8 @@ async def test_a_reply_reads_the_comments_and_posts_one_issue_comment(github, sp
     ]
     async with serve(spec, scripted(calls, results), ask_user="0") as client:
         _, task = await say(client, prompt(1))
-    assert task.status.state == DONE and all(isinstance(r, ToolReturnPart) for r in results), results
+    assert task.status.state == DONE, task
+    assert all(isinstance(r, ToolReturnPart) and r.retry is None for r in results), results
     assert fake.where() == [
         ("GET", "/api/v3/repos/acme/widgets/pulls/42"),
         ("GET", "/api/v3/repos/acme/widgets/issues/42/comments"),

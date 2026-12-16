@@ -130,14 +130,20 @@ SPEC_KEYS = {
     "$schema", "model", "name", "description", "instructions", "deps_schema", "output_schema", "model_settings",
     "retries", "end_strategy", "tool_timeout", "metadata", "capabilities",
 }  # fmt: skip
-# The provider-neutral model_settings (ModelSettings in the pinned version), less extra_body and extra_headers: the
-# provider gets those as written, and extra_body can replace the request's tool list. A provider's own settings
-# (openai_native_tools, bedrock_additional_model_requests_fields, ...) can add its web search or fetch, so none is
-# allowed.
+# The provider-neutral model_settings (ModelSettings in the pinned version), less extra_body, extra_headers and
+# framing_announcement. The provider gets extra_body and extra_headers as written, and extra_body can replace the
+# request's tool list. framing_announcement is refused whatever its value: never drops the text that tells the model
+# what Pydantic AI's notes beside a <system> lookalike in chat text, a tool's result or a file mean, so it would weaken
+# the guard against text that poses as the agent's own. A
+# provider's own settings (openai_native_tools, bedrock_additional_model_requests_fields, ...) can add its web search
+# or fetch, so none is allowed.
 SETTINGS = {
-    "max_tokens", "temperature", "top_p", "top_k", "timeout", "parallel_tool_calls", "tool_choice", "seed",
-    "presence_penalty", "frequency_penalty", "logit_bias", "stop_sequences", "thinking", "cache", "service_tier",
+    "max_tokens", "temperature", "top_p", "top_k", "timeout", "request_timeout", "first_event_timeout", "max_retries",
+    "parallel_tool_calls", "tool_choice", "seed", "presence_penalty", "frequency_penalty", "logit_bias",
+    "stop_sequences", "thinking", "thinking_summary", "cache", "service_tier", "citations",
 }  # fmt: skip
+# The provider-neutral settings refused, each for the reason above.
+REFUSED_SETTINGS = {"extra_body", "extra_headers", "framing_announcement"}
 # The providers the image has a client for (requirements.in). openai-responses: is openai: by another name.
 PROVIDERS = {"anthropic", "openai", "openai-responses", "openai-chat", "openrouter", "ollama", "bedrock"}
 # Models that search the web on the provider's side: OpenRouter's :online, OpenAI's search and deep research models,

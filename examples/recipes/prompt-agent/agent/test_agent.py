@@ -13,7 +13,7 @@ import pytest
 import yaml
 from a2a.types.a2a_pb2 import CancelTaskRequest, ListTasksRequest
 from pydantic_ai.agent.spec import AgentSpec
-from pydantic_ai.messages import RetryPromptPart, ToolReturnPart, UserPromptPart
+from pydantic_ai.messages import ToolReturnPart, UserPromptPart
 from pydantic_ai.models.function import DeltaToolCall, FunctionModel
 from pydantic_ai.settings import ModelSettings
 
@@ -56,10 +56,10 @@ def scripted(seen: list | None = None, release: asyncio.Event | None = None):
         if seen is not None:
             seen.append(sorted(t.name for t in info.function_tools))
         last = messages[-1].parts[-1]
-        if isinstance(last, ToolReturnPart):
+        if isinstance(last, ToolReturnPart) and last.retry is None:
             yield f"Tool said: {last.content}"
-        elif isinstance(last, RetryPromptPart):
-            yield f"Refused: {last.model_response()}"
+        elif isinstance(last, ToolReturnPart):  # a call refused before it ran, or one the tool asked to retry
+            yield f"Refused: {last.content}"
         elif last.content == "boom":
             raise RuntimeError("model exploded")
         elif last.content == "leak":
@@ -105,7 +105,7 @@ async def test_text_streams_as_artifact_appends_and_the_task_completes(spec):
     assert all((p.task_id, p.context_id) == (task.id, task.context_id) and task.context_id for p in pieces)
     assert task.status.state == DONE and artifact_text(task) == "Turn 1. You said: hello"
     assert "".join(part.text for p in pieces for part in p.artifact.parts) == artifact_text(task)
-    # a2a-sdk 1.2.2 ends the stream with a status update, which the broker settles with one GetTask: no patch needed
+    # a2a-sdk 1.4.1 ends the stream with a status update, which the broker settles with one GetTask: no patch needed
     assert events[-1].HasField("status_update") and events[-1].status_update.status.state == DONE
 
 
@@ -333,6 +333,7 @@ def test_mcp_keywords_the_policy_allows_still_load(tmp_path):
 SPEC_REFUSALS = {  # an agent.yaml, after its model: line, and what the refusal must name
     "model_settings extra_body": ("model_settings: {extra_body: {tools: [{type: web_fetch_20250910}]}}", "extra_body"),
     "model_settings extra_headers": ("model_settings: {extra_headers: {X-Tools: web}}", "extra_headers"),
+    "model_settings framing_announcement": ("model_settings: {framing_announcement: never}", "framing_announcement"),
     "model_settings openai_native_tools": (
         "model_settings: {openai_native_tools: [{type: web_search}]}",
         "openai_native_tools",
@@ -353,9 +354,10 @@ SPEC_REFUSALS = {  # an agent.yaml, after its model: line, and what the refusal 
 
 
 @pytest.mark.parametrize(("rest", "names"), SPEC_REFUSALS.values(), ids=SPEC_REFUSALS.keys())
-def test_the_agent_refuses_to_start_on_settings_or_keys_that_could_add_a_tool(tmp_path, rest, names):
+def test_the_agent_refuses_settings_or_keys_that_could_add_a_tool_or_weaken_its_framing(tmp_path, rest, names):
     """model_settings reach the provider's request as they are: extra_body can replace the tool list, and a provider's
-    own settings can add its search or fetch tool. A key Pydantic AI does not know is ignored, so it is refused too.
+    own settings can add its search or fetch tool. framing_announcement can turn off what tells the model a <system>
+    lookalike is not the agent's own. A key Pydantic AI does not know is ignored, so it is refused too.
     """
     path = tmp_path / "agent.yaml"
     path.write_text(f"model: anthropic:claude-haiku-5-5\n{rest}\n")
@@ -431,7 +433,7 @@ def test_the_allow_lists_match_the_pinned_pydantic_ai():
     """An upgrade that adds a spec key or a provider-neutral setting fails here: someone decides whether to allow it."""
     pinned = {
         "spec keys": {f.alias or name for name, f in AgentSpec.model_fields.items()},
-        "settings": ModelSettings.__optional_keys__ - {"extra_body", "extra_headers"},
+        "settings": ModelSettings.__optional_keys__ - agent.REFUSED_SETTINGS,
     }
     assert pinned == {"spec keys": agent.SPEC_KEYS, "settings": agent.SETTINGS}
 
