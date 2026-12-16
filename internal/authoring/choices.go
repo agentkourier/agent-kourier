@@ -112,12 +112,6 @@ func templateNamesOf(platform v1alpha1.ChatPlatform, t v1alpha1.TriggerType, ext
 	return out
 }
 
-// connectionOf returns the spec of the ChatConnection that the Binding o, whose document is d, names: nil when the set does not have
-// it, or its document does not parse or decode (specOf).
-func (c *check) connectionOf(o *ObjectState, d parsedDocument) *v1alpha1.ChatConnectionSpec {
-	return c.specOf(c.connectionObject(o, d))
-}
-
 // connectionObject returns the ChatConnection that the Binding o, whose document is d, names: nil when the set does not have it.
 func (c *check) connectionObject(o *ObjectState, d parsedDocument) *ObjectState {
 	ref := value(value(value(d.root, "spec"), "chat"), "connectionRef")
