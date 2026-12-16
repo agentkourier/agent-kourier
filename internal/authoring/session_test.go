@@ -47,11 +47,13 @@ func TestApplyRefusesAStaleRevision(t *testing.T) {
 	}
 }
 
-// A recipe starts only an empty set; its files become the set, none of them on disk.
+// A recipe makes its files the set, none of them on disk. While the directory holds no file the session read or saved, another recipe,
+// or an empty start, takes the set's place whole, in one revision, and the start of the set is counted.
 func TestUseRecipe(t *testing.T) {
 	s := newSession(t, nil)
 	st := stateOf(t, s, "", "")
-	if !st.Empty || st.Dirty || len(st.Objects) != 0 || len(st.Problems) != 0 || st.Blocked || len(st.Recipes) != len(recipes.All()) {
+	if !st.Empty || st.Dirty || len(st.Objects) != 0 || len(st.Problems) != 0 || st.Blocked || len(st.Recipes) != len(recipes.All()) ||
+		!st.Replaceable || st.Recipe != "" || st.Start != 0 {
 		t.Fatalf("an empty set: %+v", st)
 	}
 	if _, err := s.Apply(t.Context(), 1, Change{UseRecipe: "nope"}); !errors.Is(err, ErrRefused) {
@@ -61,19 +63,66 @@ func TestUseRecipe(t *testing.T) {
 		t.Fatal(err)
 	}
 	st = stateOf(t, s, githubBindingID, "")
-	if st.Empty || !st.Dirty || st.Recipes != nil || len(st.Files) != 3 || st.Counts.EventsExpected != 3 || st.Counts.EventsMissed != 0 {
+	if st.Empty || !st.Dirty || len(st.Files) != 3 || st.Counts.EventsExpected != 3 || st.Counts.EventsMissed != 0 {
 		t.Errorf("after UseRecipe: %+v", st)
+	}
+	if !st.Replaceable || len(st.Recipes) != len(recipes.All()) || st.Recipe != "webhook-github" || st.Start != 1 {
+		t.Errorf("a recipe nobody edited: replaceable %v, %d recipes, recipe %q, start %d; want true, %d, webhook-github, 1",
+			st.Replaceable, len(st.Recipes), st.Recipe, st.Start, len(recipes.All()))
 	}
 	for _, f := range st.Files {
 		if !f.Changed {
 			t.Errorf("file %s of a recipe is not changed: the directory does not have it", f.Name)
 		}
 	}
-	if _, err := s.Apply(t.Context(), 2, Change{UseRecipe: "sre-triage"}); !errors.Is(err, ErrRefused) {
-		t.Errorf("UseRecipe on a set that is not empty = %v; want ErrRefused", err)
+
+	rev := change(t, s, "binding.yaml", textOf(t, st, "binding.yaml")+"# edited\n")
+	if st := stateOf(t, s, "", ""); st.Recipe != "" || !st.Replaceable || st.Start != 1 {
+		t.Errorf("an edited recipe: recipe %q, replaceable %v, start %d; want none, true, 1", st.Recipe, st.Replaceable, st.Start)
 	}
-	if st := stateOf(t, s, "", ""); st.Revision != 2 || len(st.Files) != 3 || !strings.Contains(textOf(t, st, "binding.yaml"), "github-reviews") {
-		t.Errorf("a refused recipe changed the set: %+v", st.Files)
+	rev, err := s.Apply(t.Context(), rev, Change{UseRecipe: "sre-triage"})
+	if err != nil {
+		t.Fatalf("UseRecipe on a set the directory does not hold: %v", err)
+	}
+	st = stateOf(t, s, "", "")
+	if st.Revision != rev || rev != 4 || st.Recipe != "sre-triage" || st.Start != 2 || !slices.EqualFunc(st.Files, recipeFiles(t, "sre-triage"),
+		func(a FileState, b config.File) bool { return a.Name == b.Name && a.Text == string(b.Data) }) {
+		t.Errorf("after a second recipe, revision %d (want 4), recipe %q, start %d: %+v", st.Revision, st.Recipe, st.Start, st.Files)
+	}
+}
+
+// An empty start takes the set's place as a recipe does: the set has no file after it, in one revision.
+func TestEmptySet(t *testing.T) {
+	s := newSession(t, nil)
+	if _, err := s.Apply(t.Context(), 1, Change{UseRecipe: "webhook-github"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Apply(t.Context(), 2, Change{EmptySet: true, UseRecipe: "sre-triage"}); !errors.Is(err, ErrRefused) {
+		t.Errorf("an empty start beside a recipe = %v; want ErrRefused", err)
+	}
+	rev, err := s.Apply(t.Context(), 2, Change{EmptySet: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := stateOf(t, s, "", "")
+	if rev != 3 || st.Revision != 3 || !st.Empty || len(st.Files) != 0 || len(st.Objects) != 0 || st.Dirty || st.Start != 2 ||
+		!st.Replaceable || len(st.Recipes) != len(recipes.All()) || st.Recipe != "" {
+		t.Errorf("after an empty start, revision %d: %+v", rev, st)
+	}
+}
+
+// The start of a set counts only the changes that take its place: an edit, an add and a refused change leave it as it was.
+func TestStartCountsOnlyReplacements(t *testing.T) {
+	s := newSession(t, recipeFiles(t, "webhook-github"))
+	rev := change(t, s, "binding.yaml", "# one\n")
+	if _, err := s.Apply(t.Context(), rev, Change{Add: &Add{Kind: kindAgentBackend, Variant: "a2a", Name: "other", Namespace: "acme-webhooks"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Apply(t.Context(), rev+1, Change{UseRecipe: "sre-triage"}); !errors.Is(err, ErrRefused) {
+		t.Errorf("a recipe over a set read from the directory = %v; want ErrRefused", err)
+	}
+	if st := stateOf(t, s, "", ""); st.Start != 0 || st.Revision != rev+1 {
+		t.Errorf("start %d at revision %d; want 0 at %d", st.Start, st.Revision, rev+1)
 	}
 }
 

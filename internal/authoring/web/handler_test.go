@@ -319,6 +319,8 @@ func TestStrictJSON(t *testing.T) {
 		{`{"Revision": 1}`, false},
 		{`{"revision": 1, "revision": 2}`, false},
 		{`{"revision": 1, "change": {"useRecipe": "x", "edit": {}}}`, false},
+		{`{"revision": 1, "open": "", "event": "", "change": {"emptySet": true}}`, true},
+		{`{"revision": 1, "change": {"emptySet": "yes"}}`, false},
 		{`{"revision": 1, "change": {"replaceFile": {"name": "a.yaml", "text": "", "mode": 1}}}`, false},
 		{`{"revision": 1, "change": {"add": {"kind": "AgentBackend", "variant": "a2a", "name": "x", "namespace": "y"}}}`, true},
 		{`{"revision": 1, "change": {"add": {"kind": "AgentBackend", "file": "x.yaml"}}}`, false},
@@ -914,5 +916,61 @@ func TestSaveEndToEnd(t *testing.T) {
 	}
 	if !reflect.DeepEqual(fromDir, fromSession) {
 		t.Error("the directory loads otherwise than the session's files")
+	}
+}
+
+// Through the page's API, a recipe takes the place of another, and an empty start of a recipe, while the set is in no directory. Once a
+// save has put it in one, each is refused with 422 and the session's reason, and the directory is byte for byte as the save left it.
+func TestReplaceTheSet(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "kourier")
+	s, err := authoring.New(nil, authoring.Options{Dir: dir, Create: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := newHandler(t, s)
+	st := stateOf(t, post(h, "/api/change", `{"revision": 1, "open": "", "event": "", "change": {"useRecipe": "webhook-github"}}`), http.StatusOK)
+	if !st.Replaceable || st.Recipe != "webhook-github" || st.Start != 1 || len(st.Recipes) == 0 {
+		t.Fatalf("after a recipe: replaceable %v, recipe %q, start %d, %d recipes", st.Replaceable, st.Recipe, st.Start, len(st.Recipes))
+	}
+	st = stateOf(t, post(h, "/api/change", `{"revision": 2, "open": "", "event": "", "change": {"emptySet": true}}`), http.StatusOK)
+	if !st.Empty || st.Revision != 3 || st.Start != 2 {
+		t.Fatalf("after an empty start: empty %v, revision %d, start %d", st.Empty, st.Revision, st.Start)
+	}
+	st = stateOf(t, post(h, "/api/change", `{"revision": 3, "open": "", "event": "", "change": {"useRecipe": "webhook-github"}}`), http.StatusOK)
+	var written struct {
+		Written []string `json:"written"`
+	}
+	jsonOf(t, post(h, "/api/save", fmt.Sprintf(`{"revision": %d}`, st.Revision)), http.StatusOK, &written)
+	before, err := os.ReadDir(dir)
+	if err != nil || len(before) != 3 {
+		t.Fatalf("the directory after the save: %d entries, %v", len(before), err)
+	}
+	texts := map[string][]byte{}
+	for _, e := range before {
+		if texts[e.Name()], err = os.ReadFile(filepath.Join(dir, e.Name())); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if st := stateOf(t, serve(h, request(http.MethodGet, "/api/state", nil)), http.StatusOK); st.Replaceable || st.Recipes != nil {
+		t.Errorf("after the save: replaceable %v, %d recipes; want false, none", st.Replaceable, len(st.Recipes))
+	}
+	for _, change := range []string{`{"useRecipe": "sre-triage"}`, `{"emptySet": true}`} {
+		var refused struct {
+			Error string `json:"error"`
+		}
+		jsonOf(t, post(h, "/api/change", fmt.Sprintf(`{"revision": %d, "open": "", "event": "", "change": %s}`, st.Revision, change)),
+			http.StatusUnprocessableEntity, &refused)
+		if !strings.Contains(refused.Error, "refused: ") || !strings.Contains(refused.Error, "--config") {
+			t.Errorf("%s after a save: %q; want the session's refusal, naming --config", change, refused.Error)
+		}
+	}
+	after, err := os.ReadDir(dir)
+	if err != nil || len(after) != len(before) {
+		t.Fatalf("the directory after the refusals: %d entries, %v", len(after), err)
+	}
+	for _, e := range after {
+		if data, err := os.ReadFile(filepath.Join(dir, e.Name())); err != nil || !bytes.Equal(data, texts[e.Name()]) {
+			t.Errorf("%s changed after the refusals (%v)", e.Name(), err)
+		}
 	}
 }
