@@ -11,7 +11,7 @@ spec:
     spec:
       containers:
         - name: scenariollm
-          image: python:3.15-alpine@sha256:79defbca72fb1a8063ec7d9e3da7d071d90ffffcb6b4672d3f86f49c3bafd161
+          image: python:3.15-alpine@sha256:93eab76ffab2e66f6de1d23462282416ab6f0d99938f18d5f2d2ba4fc3845b23
           command: ["python", "/app/scenariollm.py", "8080"]
           ports: [{containerPort: 8080}]
           volumeMounts: [{name: app, mountPath: /app}]
@@ -32,7 +32,7 @@ spec:
     spec:
       containers:
         - name: scenariomcp
-          image: python:3.15-alpine@sha256:79defbca72fb1a8063ec7d9e3da7d071d90ffffcb6b4672d3f86f49c3bafd161
+          image: python:3.15-alpine@sha256:93eab76ffab2e66f6de1d23462282416ab6f0d99938f18d5f2d2ba4fc3845b23
           command: ["python", "/app/scenariomcp.py", "8082"]
           ports: [{containerPort: 8082}]
           volumeMounts: [{name: app, mountPath: /app}]
