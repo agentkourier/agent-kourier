@@ -1379,7 +1379,21 @@ async function goHome(page: Page): Promise<void> {
 test('the title shows the start screen over a set, and Back to your files returns to the text typed, with the focus in it', async ({ page }) => {
   await openRecipe(page, 'webhook-github');
   await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
-  await expect(brand(page)).toHaveAttribute('title', 'Show the start screen');
+  // The title alone is the way back: the mark, the name and "ui", with a tooltip, and the name underlined while it is hovered or
+  // has the keyboard's focus.
+  await expect(brand(page)).toHaveAttribute('title', 'Back to the start screen');
+  await expect(brand(page)).toHaveText('Agent Kourier ui');
+  await expect(brand(page).locator('svg')).toHaveCount(0);
+  const name = brand(page).locator('.brand-name');
+  await expect(name).toHaveCSS('text-decoration-line', 'none');
+  await brand(page).hover();
+  await expect(name).toHaveCSS('text-decoration-line', 'underline');
+  await page.mouse.move(0, 800);
+  await expect(name).toHaveCSS('text-decoration-line', 'none');
+  await page.locator('.skip').focus();
+  await page.keyboard.press('Tab');
+  await expect(brand(page)).toBeFocused();
+  await expect(name).toHaveCSS('text-decoration-line', 'underline');
   await bindingView(page, 'YAML');
   const yaml = yamlOf(page, 'binding.yaml');
   const text = (await yaml.inputValue()) + '# typed before the start screen\n';
@@ -1605,10 +1619,10 @@ test('a rule typed in an add row and not added, or a value typed in the add form
   await expect(question(page)).toHaveCount(0);
 });
 
-// The header with the longest verdict the page gives, at the widths where the way back changes: the control is in view and at least
-// 24px, nothing goes past the header's right padding, and the header is as tall as before the way back was added (measured on the
-// build without it, with the same verdict).
-test('the way back to the start screen is in view at every width, under the longest verdict, and the header keeps its height', async ({ page }) => {
+// The header with the longest verdict the page gives, at the widths where its layout changes: the title, which is the way back, is in
+// view and at least 24px, nothing goes past the header's right padding, and the header is as tall as when the title was not a control
+// (measured on the build before it was one, with the same verdict).
+test('the title, the way back to the start screen, is in view at every width, under the longest verdict, and the header keeps its height', async ({ page }) => {
   await openRecipe(page, 'webhook-github');
   await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
   const heights: Record<number, number> = { 1440: 60, 1280: 60, 1200: 60, 1100: 81, 1024: 81, 900: 81, 760: 121, 420: 156, 360: 174 };
@@ -1624,7 +1638,7 @@ test('the way back to the start screen is in view at every width, under the long
       const edge = document.documentElement.clientWidth - parseFloat(getComputedStyle(top).paddingRight);
       const shown = [...top.querySelectorAll('*')].filter((n) => n.getClientRects().length > 0);
       const right = Math.max(...shown.map((n) => n.getBoundingClientRect().right));
-      const box = document.querySelector('[data-key="brand"] .brand-home')!.getBoundingClientRect();
+      const box = document.querySelector('[data-key="brand"]')!.getBoundingClientRect();
       const out = {
         height: Math.round(top.getBoundingClientRect().height), past: right - edge, scroll: document.documentElement.scrollWidth - document.documentElement.clientWidth,
         box: { width: box.width, height: box.height, left: box.left, right: box.right, top: box.top, bottom: box.bottom },

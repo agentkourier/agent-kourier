@@ -1,34 +1,31 @@
 // The way back to the start screen from a set, and the question asked before a set's files are replaced.
 //
-// On a set, the header's title (the mark, the name and "ui") is one button that shows the start screen, with the words "Start screen"
-// beside the name where the header has room for them. On the start screen it is the title again, and no control: a control there
-// would lead where the person already is.
+// On a set, the header's title (the mark, the name and "ui") is one button that shows the start screen, with nothing added to it: its
+// tooltip and its name say what it does. On the start screen it is the title again, and no control: a control there would lead where
+// the person already is.
 //
 // The question is a dialog of the page, modal, that the page draws: what replaces the files, how many they are, and that they are not
 // saved, with two buttons that say what each does. The one that keeps the files has the focus, and Escape answers with it.
 
 import { el, plural, setText } from './dom.js';
-import { icon } from './icons.js';
 
 // brand makes the header's title a control while show(true) says the page is on a set: go() is what it does.
 export function brand(go) {
   const plain = document.getElementById('brand');
-  const words = el('span', { className: 'brand-home' }, icon('home-outline', 16), el('span', { text: 'Start screen' }));
   const button = el('button', {
-    type: 'button', className: 'brand brand-button', hidden: true, title: 'Show the start screen',
+    type: 'button', className: 'brand brand-button', hidden: true, title: 'Back to the start screen',
     attrs: { 'aria-label': 'Agent Kourier ui: show the start screen', 'data-key': 'brand' }, on: { click: go },
   });
   plain.after(button);
   return {
-    // show makes the title the button (control true) or the plain title, moving the mark and the words between them.
+    // show makes the title the button (control true) or the plain title, moving the mark, the name and "ui" between them.
     show(control) {
       if (control === !button.hidden) {
         return;
       }
       if (control) {
-        button.replaceChildren(...plain.childNodes, words);
+        button.replaceChildren(...plain.childNodes);
       } else {
-        words.remove();
         plain.replaceChildren(...button.childNodes);
       }
       button.hidden = !control;
