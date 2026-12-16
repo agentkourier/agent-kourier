@@ -593,7 +593,8 @@ function drawMain(st) {
 // routeOf is the route to draw, its objects in st: that of the Binding open last, as st gives it, so that the route stays on that
 // Binding while a connection, a backend or a file is open, and is drawn as soon as a Binding opens; null when st gives it none (as
 // while the files do not load), and when that Binding is gone. o is the object open, or undefined. The Binding is found again by its
-// place and its ID, else by its ID (its document moved), else by its place (its name changed).
+// place and its ID, else by its ID (its document moved), else not: another Binding in its place is not it. A Binding renamed while it
+// is open keeps its route, since the page notes the open Binding at each draw.
 function routeOf(st, o) {
   if (o !== undefined && !view.fileOnly && o.kind === 'Binding') {
     view.binding = { key: keyOf(o), id: o.id };
@@ -603,8 +604,7 @@ function routeOf(st, o) {
     return null;
   }
   const bindings = st.objects.filter((x) => x.kind === 'Binding');
-  const binding = bindings.find((x) => keyOf(x) === was.key && x.id === was.id) || bindings.find((x) => x.id === was.id)
-    || bindings.find((x) => keyOf(x) === was.key);
+  const binding = bindings.find((x) => keyOf(x) === was.key && x.id === was.id) || bindings.find((x) => x.id === was.id);
   if (binding === undefined) {
     return null;
   }

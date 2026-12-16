@@ -353,8 +353,10 @@ test('as expected and after a miss, the result and every expected event are in o
   const events = page.locator('[data-key^="event:"]'); // the three that carry an expectation; the others are behind a disclosure
   await expect(events).toHaveCount(3);
   // The patterns have the room of the rule table: their column is at least twice as wide as the event's value.
-  const [pattern, value] = await page.locator('.trigger .rules').first().evaluate((table) =>
-    ['th:nth-child(2)', 'th:nth-child(3)'].map((q) => table.querySelector(q)!.getBoundingClientRect().width));
+  const [pattern, value] = await page.evaluate(() => {
+    const table = document.querySelector('.trigger .rules')!;
+    return ['th:nth-child(2)', 'th:nth-child(3)'].map((q) => table.querySelector(q)!.getBoundingClientRect().width);
+  });
   expect(pattern, `the pattern column, against the value column of ${value}px`).toBeGreaterThanOrEqual(2 * value);
   const all = (first: [string, ReturnType<Page['locator']>][]) =>
     first.concat([['event 1', events.nth(0)], ['event 2', events.nth(1)], ['event 3', events.nth(2)]]);
@@ -1043,7 +1045,39 @@ test('a Binding opened draws its own route at once, with no event on it until it
   release();
   await expect(page.getByRole('heading', { level: 1, name: /^Binding github-reviews/ })).toBeVisible();
   await expect(page.locator('[data-key^="event:"]').first()).toBeVisible();
-  expect(await stopKeysOf(page)).toEqual(['binding.yaml#2', 'binding.yaml#4', 'binding.yaml#3']);
+  await expect.poll(() => stopKeysOf(page)).toEqual(['binding.yaml#2', 'binding.yaml#4', 'binding.yaml#3']);
+});
+
+test('the route stays on a Binding renamed while it is open, and never moves to another Binding that takes its place', async ({ page }) => {
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  // binding.yaml: a backend no Binding names, github-reviews, and a second Binding of the same connection and backend.
+  const recipe = path.resolve(__dirname, '..', '..', 'examples', 'recipes', 'webhook-github', 'kourier');
+  const backend = (await readFile(path.join(recipe, 'agentbackend.yaml'), 'utf8')).replace('name: github-agent', 'name: other-agent');
+  await bindingView(page, 'YAML');
+  const yaml = yamlOf(page, 'binding.yaml');
+  const text = await yaml.inputValue();
+  const second = text.replace('name: github-reviews,', 'name: second,').replace(/channel: [^\n]*/, 'channel: acme/other');
+  await yaml.fill([backend, text, second].join('\n---\n'));
+  const nav = page.getByRole('navigation', { name: 'Objects' });
+  await nav.locator('[data-key="object:binding.yaml#2"]').click();
+  await expect(page.getByRole('heading', { level: 1, name: /^Binding github-reviews/ })).toBeVisible();
+  await expect.poll(() => stopKeysOf(page)).toEqual(['chatconnection.yaml#1', 'binding.yaml#2', 'agentbackend.yaml#1']);
+  // Renamed while it is open: the same Binding, by its place, with its route.
+  await yaml.fill((await yaml.inputValue()).replace('name: github-reviews,', 'name: renamed-reviews,'));
+  await expect(page.getByRole('heading', { level: 1, name: /^Binding renamed-reviews/ })).toBeVisible();
+  await expect.poll(() => stopKeysOf(page)).toEqual(['chatconnection.yaml#1', 'binding.yaml#2', 'agentbackend.yaml#1']);
+  expect((await stopsOf(page))[2]).toMatch(/^Binding renamed-reviews\b/);
+  // With the backend of the first document open, the Binding's document goes: the second Binding takes its place in the file,
+  // and the route is not its.
+  await nav.locator('[data-key="object:binding.yaml#1"]').click();
+  await expect(page.getByRole('heading', { level: 1, name: /^AgentBackend other-agent/ })).toBeVisible();
+  await expect(routeOf(page)).toHaveAccessibleName('The route of Binding renamed-reviews');
+  const docs = (await yaml.inputValue()).split('\n---\n');
+  await yaml.fill([docs[0], docs[2]].join('\n---\n'));
+  await expect(nav.locator('[data-key="object:binding.yaml#2"]')).toContainText('second');
+  await expect(routeOf(page)).toHaveCount(0);
+  await expect(nav.getByText('Open a Binding to see the way of an event along it.', { exact: true })).toBeVisible();
 });
 
 // discsAndBand are, at each of widths, the centres of the route's discs, from the band's left and top, and the height of the band that
@@ -1120,11 +1154,12 @@ test('a long list of events keeps its scroll, and the page its place, when one i
   const last = others.locator('[data-key^="event:"]').last();
   await last.scrollIntoViewIfNeeded();
   const name = (await last.getAttribute('data-key'))!.replace(/^event:/, '');
-  const where = () => others.evaluate((list) => ({ list: list.scrollTop, page: window.scrollY }));
+  // Read in one go from the page as it is: each draw replaces the list, and a node held from an earlier one reads as unscrolled.
+  const where = () => page.evaluate(() => ({ list: document.getElementById('other-events')!.scrollTop, page: window.scrollY }));
   const before = await where();
   expect(before.list, 'the box scrolled').toBeGreaterThan(0);
   await last.click();
-  await expect(page.getByRole('region', { name: 'Report of ' + name })).toHaveCount(1);
+  await ranAndDrawn(page, name);
   expect(await where(), 'the box and the page, the event chosen').toEqual(before);
   // A connection's events are one list, which scrolls when it is long, so that the report of the fourth is in the window.
   await routeOf(page).locator('[data-key="object:chatconnection.yaml#1"]').click();
@@ -1132,12 +1167,25 @@ test('a long list of events keeps its scroll, and the page its place, when one i
   const list = page.locator('.event-list[data-key="events"]');
   await expect(list.locator('[data-key^="event:"]').first()).toBeVisible();
   expect(await list.locator('[data-key^="event:"]').count(), 'the events of the connection').toBeGreaterThan(6);
-  expect(await list.evaluate((n) => n.scrollHeight > n.clientHeight), 'the list scrolls').toBe(true);
+  expect(await page.evaluate(() => {
+    const n = document.querySelector('.event-list[data-key="events"]')!;
+    return n.scrollHeight > n.clientHeight;
+  }), 'the list scrolls').toBe(true);
   const fourth = list.locator('[data-key^="event:"]').nth(3);
   const fourthName = (await fourth.getAttribute('data-key'))!.replace(/^event:/, '');
   await fourth.click();
+  await ranAndDrawn(page, fourthName);
   await expect(page.getByRole('heading', { name: 'Report of ' + fourthName })).toBeInViewport();
 });
+
+// ranAndDrawn waits until the report of the event called name shows its result: the page draws it "Running it…" first, then again
+// when the check of it comes in, which replaces the pane's nodes.
+async function ranAndDrawn(page: Page, name: string): Promise<void> {
+  const report = page.getByRole('region', { name: 'Report of ' + name });
+  await expect(report).toHaveCount(1);
+  await expect(report.getByText('Running it…', { exact: true })).toHaveCount(0);
+  await expect(report.getByText('Not run in this check.', { exact: true })).toHaveCount(0);
+}
 
 // twelveObjects fills binding.yaml with webhook-github's three objects and three more sets of them, each in a namespace of its own.
 async function twelveObjects(page: Page): Promise<void> {

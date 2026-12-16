@@ -164,12 +164,14 @@ The stops keep their places, and the route its height, whatever the event did: a
 not the stops. In a window at least 1100px wide each stop's words are beside it, and from 720px under it; in a narrower
 window the route goes down the page.
 
-The route is the Binding's as its file is now, even when you edit the Binding in another object's YAML. When you open a
-Binding, its route is drawn at once, and its event once the check of it comes in; until then the event's stop says "No
-event shown". While a ChatConnection, an AgentBackend or a file is open, the route of the last Binding opened stays, with
-no event on it, and the event's stop says "Open the Binding to see an event on it"; before you open a Binding, the page
-says to open one. There is no route, and the page says why in its place, while the files do not load, while the set has
-no Binding, and while the open Binding's connection or backend is not in the set. Every object is still a button then.
+The route is the Binding's as its file is now, even when you edit the Binding in another object's YAML; renamed or
+removed there, it is no longer the Binding the route was of, and the page says to open one. A Binding renamed while it
+is open keeps its route. When you open a Binding, its route is drawn at once, and its event once the check of it comes
+in; until then the event's stop says "No event shown". While a ChatConnection, an AgentBackend or a file is open, the
+route of the last Binding opened stays, with no event on it, and the event's stop says "Open the Binding to see an
+event on it"; before you open a Binding, the page says to open one. There is no route, and the page says why in its
+place, while the files do not load, while the set has no Binding, and while the open Binding's connection or backend is
+not in the set. Every object is still a button then.
 
 ## Try the example events
 
@@ -182,9 +184,9 @@ known, and its events have a plain icon:
 - The others run when you choose one, with no expectation. They are behind **Other example events**, in a box that
   scrolls when they are more than it holds.
 
-When no event has an expectation and none is your own, as on a webhook ChatConnection, the events are one list, which
-scrolls in a box of its own when it has more than six. A box keeps its scroll when you choose an event in it, and the
-page does not move.
+When the events are not split in two, because every event, or none, has an expectation for this Binding or is your own,
+as on a webhook ChatConnection, they are one list, which scrolls in a box of its own when it has more than six. A box
+keeps its scroll when you choose an event in it, and the page does not move.
 
 The list stays as it is when you choose an event: the report of the event shown comes under it. With the keyboard, the
 next control after the event shown is **Go to its report**, which is seen only while it has the focus, and moves the

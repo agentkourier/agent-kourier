@@ -1737,6 +1737,12 @@ button.problem {
   gap: 10px;
   padding: 16px clamp(12px, 4cqi, 20px);
 }
+/* Stacked under the editor, the pane lines up with it: 20px at the sides. */
+@media (max-width: 899.98px) {
+  .events {
+    padding-inline: 20px;
+  }
+}
 .events-body {
   gap: 12px;
 }
