@@ -217,13 +217,20 @@ func (e Edit) check() error {
 	return fmt.Errorf("%w: unknown operation %d", ErrBadEdit, int(e.Op))
 }
 
-// itemIndex returns v, the Value of a MoveItem, as an index, and whether it is one: an int or an int64 from 0 that an int holds.
+// itemIndex returns v, the Value of a MoveItem, as an index, and whether it is one: an int or an int64 from 0 to math.MaxInt32, past
+// which no list has an item. It returns 0 and false for any other value.
 func itemIndex(v any) (int, bool) {
 	switch v := v.(type) {
 	case int:
-		return v, v >= 0
+		if v < 0 || v > math.MaxInt32 {
+			return 0, false
+		}
+		return v, true
 	case int64:
-		return int(v), v >= 0 && v <= math.MaxInt
+		if v < 0 || v > math.MaxInt32 {
+			return 0, false
+		}
+		return int(v), true
 	}
 	return 0, false
 }

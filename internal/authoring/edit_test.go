@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"math/rand/v2"
 	"reflect"
 	"slices"
@@ -1543,5 +1544,32 @@ func TestAtFindsColumnsInAnyOrder(t *testing.T) {
 	}
 	if _, err := d.at(1, 11); !errors.Is(err, ErrNotLocal) {
 		t.Errorf("a column past an ASCII line's end: %v", err)
+	}
+}
+
+// The Value of a MoveItem is an index when it is an int or an int64 from 0 to math.MaxInt32, which no list reaches.
+func TestItemIndex(t *testing.T) {
+	for _, tc := range []struct {
+		v    any
+		want int
+		ok   bool
+	}{
+		{0, 0, true},
+		{3, 3, true},
+		{int64(0), 0, true},
+		{int64(7), 7, true},
+		{int64(math.MaxInt32), math.MaxInt32, true},
+		{-1, 0, false},
+		{int64(-1), 0, false},
+		{int64(math.MaxInt32) + 1, 0, false},
+		{int64(math.MaxInt64), 0, false},
+		{int64(math.MinInt64), 0, false},
+		{1.0, 0, false},
+		{"1", 0, false},
+		{nil, 0, false},
+	} {
+		if got, ok := itemIndex(tc.v); got != tc.want || ok != tc.ok {
+			t.Errorf("itemIndex(%#v) = %d, %v; want %d, %v", tc.v, got, ok, tc.want, tc.ok)
+		}
 	}
 }
