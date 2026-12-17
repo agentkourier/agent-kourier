@@ -290,7 +290,7 @@ function shownPart(e, decodeOnly, ui, act) {
 // ownForm makes the form for an event of the person's own, once: update shows it for the open object and the page's choices. While an
 // example event is shown, Copy this event to edit fills the form with that event's kind, headers and body, which stay editable, and,
 // for a kept one, what it is; when the form holds something else, it asks first. Beside it, the event's name and a line that says
-// what it does, which describe it. While the files do not load, Try it is disabled, and a line under the form, which describes it,
+// what it fills, by the event's kind, and that nothing runs until Try it, which describe it. While the files do not load, Try it is disabled, and a line under the form, which describes it,
 // says why. Under the fields, the form lists what the open
 // webhook connection, or the open Binding's, reads from a request, as the server read it from the connection's spec. Once the
 // person's event has run on the open Binding, Keep this event, after what the event is, keeps it as an example event of the set with
@@ -361,8 +361,8 @@ function ownForm(act) {
       },
     },
   });
-  const startRow = el('div', { className: 'own-start', hidden: true }, el('div', { className: 'own-start-row' }, start, startName),
-    el('p', { id: 'own-start-hint', className: 'hint', text: 'Fills Headers and Body below. Nothing runs until you press Try it.' }));
+  const startHint = el('p', { id: 'own-start-hint', className: 'hint' });
+  const startRow = el('div', { className: 'own-start', hidden: true }, el('div', { className: 'own-start-row' }, start, startName), startHint);
   const reads = el('section', { className: 'own-reads', hidden: true, attrs: { 'aria-labelledby': 'own-reads-title' } });
 
   const submit = el('button', { type: 'submit', className: 'button primary', text: 'Try it', attrs: { 'data-key': 'own-submit' } });
@@ -437,10 +437,22 @@ function ownForm(act) {
       keepError.hidden = kept.error === '';
       startRow.hidden = source === null;
       fill(startName, source === null ? null : soft(source.name));
+      setText(startHint, source === null ? '' : fillsWords(source.input.kind) + ' Nothing runs until you press Try it.');
       reads.hidden = !open.reads;
       fill(reads, open.reads ? readsList(open.reads) : null);
     },
   };
+}
+
+// fillsWords is what Copy this event to edit fills for an event of kind, by the names of the form's fields.
+function fillsWords(kind) {
+  switch (kind) {
+    case 'webhook':
+      return 'Fills Headers and Body below.';
+    case 'case':
+      return 'Fills the case below.';
+  }
+  return 'Fills the body below.';
 }
 
 // headerLines is headers as the form takes them: one "Name: value" a line.

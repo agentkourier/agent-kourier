@@ -1313,7 +1313,8 @@ var jsString = regexp.MustCompile(`'(?:[^'\\\n]|\\.)*'`)
 // The page says one thing in one word, and names no command in its explanations: none of its texts holds the words it no longer
 // uses. A failed match rule "did not match", and only an exclude turned an event away, so the route, which words the triggers that
 // missed together, says turned of none; the engine's result is a result, not a verdict; an example event is not a sample; a trigger
-// matches an event, as try's text says, and takes it nowhere ("takes it as written", of a value, is another sense). A text is a string
+// matches an event, as try's text says, and takes or took it nowhere ("takes it as written", of a value, and a server that "took"
+// a change are other senses). A text is a string
 // literal with a space in it: a lone word, such as the source 'sample', is a code the page compares, not words it shows.
 func TestPageSaysOneWordForEachThing(t *testing.T) {
 	gone := []string{
@@ -1339,7 +1340,8 @@ func TestPageSaysOneWordForEachThing(t *testing.T) {
 					t.Errorf("%s says %q, which holds %q", name, text, g)
 				}
 			}
-			if strings.Contains(strings.ReplaceAll(text, "takes it as written", ""), "takes it") {
+			rest := strings.NewReplacer("takes it as written", "", "while it took it", "").Replace(text)
+			if strings.Contains(rest, "takes it") || strings.Contains(rest, "took it") {
 				t.Errorf("%s says %q: a trigger matches an event", name, text)
 			}
 			if sample.MatchString(text) {

@@ -56,7 +56,7 @@ export function bindingSays(b) {
     case 'thread_reply':
       return 'a bot\'s reply in a thread';
     case 'unmatched':
-      return t.length === 0 ? 'no trigger took it' : which + ' did not match';
+      return t.length === 0 ? 'no trigger matches it' : which + ' did not match';
     case 'excluded':
       return t.length === 1 ? which + ' excluded it' : 'excluded: ' + which + ' did not take it';
     case 'matched':

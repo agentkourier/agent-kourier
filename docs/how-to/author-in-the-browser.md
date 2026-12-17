@@ -183,8 +183,8 @@ for text. The answer is the broker's own:
   document: "The YAML of document 2 does not parse near line N". The parser names the line of the mistake or the line
   before it, so look at line N and the line after it. A key repeated more than once in a document says each further
   repeat with its own line ("; line 13: key "url" already set in map"). A mistake the parser gives no line for, such as
-  a control character, an alias whose anchor is not there or a separator line with text after `---`, says "The YAML does not parse:" and
-  the parser's words, and is marked at its document's first line. `agent-kourier try` prints the loader's own text for
+  a control character, an alias whose anchor is not there or a separator line with text after `---`, says "The YAML
+  does not parse:" and the parser's words, and is marked at its document's first line. `agent-kourier try` prints the loader's own text for
   the same problem, which counts its lines from the document's start.
 - **Warnings.** Once the files load, what Agent Kourier accepts as written and that is not finished, the same warnings
   `agent-kourier try` prints: a value that holds `REPLACE-ME` or `REPLACEME`, the placeholders of the recipes and of the
@@ -326,7 +326,8 @@ keep it and save. While the files do not load, **Try it** is disabled, and the f
 the problem first"; nothing is sent until they load.
 
 While an example event is shown, the form has **Copy this event to edit**, with the event's name beside it and, under
-them, "Fills Headers and Body below. Nothing runs until you press Try it." It fills the form with that event's kind,
+them, what it fills: "Fills Headers and Body below." for a webhook event, or "Fills the case below." for a Slack
+message's case, then "Nothing runs until you press Try it." It fills the form with that event's kind,
 headers (one `Name: value` a line) and body, which you then edit and try. When the form already holds something else,
 the page asks first, and **Keep what I typed** (or Escape) leaves the form as it was. On one of your kept events it also
 fills in what the event is, under **Keep this event**. Copying an event saves nothing, and only **Try it** runs the

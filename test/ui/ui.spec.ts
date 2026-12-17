@@ -1672,6 +1672,9 @@ test('on a Slack set, Copy this event to edit fills a message case, and the form
   await form.getByLabel('Kind').selectOption('webhook');
   await form.getByRole('button', { name: 'Copy this event to edit' }).click();
   await expect(form.getByLabel('Kind')).toHaveValue('case');
+  // Beside it, what it fills for a message: the case, as the field under it is called.
+  await expect(form.getByRole('button', { name: 'Copy this event to edit' }))
+    .toHaveAccessibleDescription('ci/pipeline.failed Fills the case below. Nothing runs until you press Try it.');
   await expect(form.getByLabel('Headers, one "Name: value" a line')).toBeHidden();
   await expect(form.getByLabel('The case')).toBeFocused();
   await expect(form.getByLabel('The case')).toHaveValue(/\S/);
@@ -1880,7 +1883,8 @@ test('a problem or a warning names its object, then its place and its message, a
 });
 
 // The objects in the route band, and in the band with no route, are buttons named "Open <kind> <name>" and what the stop says, with a
-// hover a person can see at every width: at 1100px and wider the button's ground changes, and under it the box of its words.
+// hover a person can see at every width: at 1100px and wider the button's ground changes, and under it the box of its words takes
+// the ring.
 test('each object of the band is a button that says it opens the object, with a hover seen at every width', async ({ page }) => {
   await openRecipe(page, 'webhook-github');
   await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
@@ -1898,6 +1902,11 @@ test('each object of the band is a button that says it opens the object, with a 
       const before = await look();
       await button.hover();
       await expect.poll(look, `${key} hovered at ${width}px`).not.toEqual(before);
+      if (width < 1100) {
+        const ring = (l: Locator) => l.evaluate((n) => getComputedStyle(n).boxShadow);
+        expect(await ring(words), `the ring round ${key}'s words at ${width}px`).not.toBe(before[1].split(' | ')[1]);
+        expect(await ring(button), `no ring round ${key}'s button at ${width}px`).toBe('none');
+      }
       expect(await button.locator('.object-name').evaluate((n) => getComputedStyle(n).textDecorationLine), `${key}'s name hovered at ${width}px`)
         .toBe('underline');
     }
@@ -1911,6 +1920,22 @@ test('each object of the band is a button that says it opens the object, with a 
   await expect(nav.getByText('No route: the files do not load.', { exact: true })).toBeVisible();
   await expect(nav.getByRole('button', { name: /^Open / })).toHaveText([/ChatConnection/, /Binding/, /AgentBackend/]);
   await expect(nav.getByRole('button', { name: 'Open AgentBackend github-agent, no problem', exact: true })).toBeVisible();
+});
+
+// An object with a twin of its kind and name says, in its button's name, what tells it apart: here its namespace, on the route and
+// off it.
+test("an object's button names what tells it apart from a twin of its kind and name", async ({ page }) => {
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  const recipe = path.resolve(__dirname, '..', '..', 'examples', 'recipes', 'webhook-github', 'kourier');
+  const twin = (await readFile(path.join(recipe, 'agentbackend.yaml'), 'utf8')).replace('namespace: acme-webhooks', 'namespace: other');
+  await bindingView(page, 'YAML');
+  const yaml = yamlOf(page, 'binding.yaml');
+  await yaml.fill((await yaml.inputValue()) + '\n---\n' + twin);
+  const nav = page.getByRole('navigation', { name: 'Objects' });
+  await expect(nav.locator('[data-key="object:binding.yaml#2"]')).toHaveAttribute('aria-label', 'Open AgentBackend github-agent (other), unused');
+  await expect(routeOf(page).locator('[data-key="object:agentbackend.yaml#1"]')).toHaveAttribute('aria-label',
+    /^Open AgentBackend github-agent \(acme-webhooks\), /);
 });
 
 // While the files do not load, Try it is disabled and says why, which a screen reader hears as its description, and an event of
