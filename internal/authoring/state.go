@@ -243,6 +243,8 @@ type Counts struct {
 	// Problems is len(State.Problems), and Warnings len(State.Warnings).
 	Problems int `json:"problems"`
 	Warnings int `json:"warnings"`
+	// Placeholders is how many of State.Warnings are placeholders left to fill (reason tryout.WarningPlaceholder).
+	Placeholders int `json:"placeholders"`
 	// EventsExpected is how many events of the open Binding carry an expect for it, its kept example events among them, and
 	// EventsMissed how many of those ran and did not come to it: their report's expect did not hold, or the engine did not run them.
 	EventsExpected int `json:"eventsExpected"`
@@ -362,6 +364,11 @@ func (c *check) state(ctx context.Context, open, event string) (*State, error) {
 		}
 	}
 	st.Counts.Problems, st.Counts.Warnings = len(st.Problems), len(st.Warnings)
+	for _, w := range st.Warnings {
+		if w.Reason == tryout.WarningPlaceholder {
+			st.Counts.Placeholders++
+		}
+	}
 	if st.Open != nil {
 		for _, e := range st.Open.Events {
 			if !e.Expected {
@@ -387,7 +394,7 @@ func chosenReport(events []EventState, event string) *tryout.Report {
 }
 
 // place is the Problem of p, a problem or a warning, with its line and its object, and that object, for the caller to count it
-// against: nil for a problem of no document.
+// against: nil for a problem of no document. A document that does not parse says so in the page's words (parseMessage).
 func (c *check) place(p tryout.Problem) (Problem, *ObjectState) {
 	out := Problem{Problem: p}
 	docs, ok := c.docs[p.File]
@@ -400,6 +407,9 @@ func (c *check) place(p tryout.Problem) (Problem, *ObjectState) {
 	}
 	d := docs[p.Document-1] // config.Documents numbers them from 1, one by one
 	out.Line = d.problemLine(p.Path, p.Message)
+	if p.Path == "" {
+		out.Message, out.Line = d.parseMessage(p.Message, out.Line, len(docs) > 1)
+	}
 	var of *ObjectState
 	for i := range c.objects {
 		if o := &c.objects[i]; o.File == p.File && o.Document == p.Document {

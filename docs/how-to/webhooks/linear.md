@@ -199,9 +199,9 @@ agent-kourier try --config examples/recipes/webhook-linear/kourier/ --sample lin
 agent-kourier try --config examples/recipes/webhook-linear/kourier/ --sample linear/comment.create
 ```
 
-The new issue is taken by trigger `0`, the description change by trigger `1` and the comment by trigger `2`; the
+The new issue is matched by trigger `0`, the description change by trigger `1` and the comment by trigger `2`; the
 title change matches no trigger.
-Each report shows the decoded fields, the trigger that takes the event or the rule that turns it away, and for a
+Each report shows the decoded fields, the trigger that matches the event or the rule that turns it away, and for a
 match the first turn the agent would get. Its expect line says `as expected`.
 
 The samples carry the recipe's names, so they show what the recipe's triggers do, not your copy's. To try your

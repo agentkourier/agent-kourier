@@ -26,7 +26,7 @@ decode   accepted
     comment   text  -                       -
 
 triggers (2), first match wins
-  trigger 0 (webhookEvent) takes it
+  trigger 0 (webhookEvent) matches it
   thread  pr-42 (the connection's thread: prefix pr-, field number)
   not evaluated: rate limits, daily cap, session state
 

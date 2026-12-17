@@ -309,7 +309,7 @@ function verdict(r, showMiss) {
     }
   } else {
     children.push(el('div', { className: 'take' }, icon('check-circle-outline', 16),
-      el('span', { text: 'trigger ' + v.trigger + ' (' + v.type + ') takes it' })));
+      el('span', { text: 'trigger ' + v.trigger + ' (' + v.type + ') matches it' })));
     const items = Object.keys(v.fields || {}).sort().map((k) => [k, v.fields[k]]);
     if (v.thread !== null) {
       items.push(['thread', thread(v.thread)]);

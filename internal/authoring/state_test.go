@@ -2,6 +2,7 @@ package authoring
 
 import (
 	"encoding/json"
+	"errors"
 	"slices"
 	"strconv"
 	"strings"
@@ -118,7 +119,7 @@ func TestEveryBuiltinSampleReportsAsTryDoes(t *testing.T) {
 }
 
 // webhook-github: its three samples as expected; an edit that makes action miss gives one miss, named; YAML that does not parse
-// blocks every verdict and marks the line the loader names.
+// blocks every verdict, marks the line the loader names, and says so in plain words near that line, with the parser's own reason.
 func TestWebhookGitHub(t *testing.T) {
 	files := recipeFiles(t, "webhook-github")
 	s := newSession(t, files)
@@ -187,8 +188,8 @@ func TestWebhookGitHub(t *testing.T) {
 	if p.Part != tryout.PartConfig || p.File != "binding.yaml" || p.Document != 1 || p.Line != wantLine || p.Object != githubBindingID {
 		t.Errorf("problem %+v; want binding.yaml#1 at line %d, of the Binding", p, wantLine)
 	}
-	if !strings.Contains(p.Message, "yaml: line "+strconv.Itoa(wantLine)+":") {
-		t.Errorf("the problem's message %q does not name line %d, which it marks", p.Message, wantLine)
+	if want := "The YAML does not parse near line " + strconv.Itoa(wantLine) + ": mapping values are not allowed in this context"; p.Message != want {
+		t.Errorf("the problem's message %q; want %q, naming line %d, which it marks", p.Message, want, wantLine)
 	}
 	for _, e := range st.Open.Events {
 		if e.Ran || e.Report != nil {
@@ -253,7 +254,10 @@ func TestASampleOfAnotherRecipeRunsWithNoExpect(t *testing.T) {
 
 // Each problem marks a line: a path's, as Locate gives it; for one with no path, the line the loader's message names, counted from
 // the document's first line, even where this parser names another; a repeated key's value, as Locate gives it; else the document's
-// first line. A problem of a whole file marks line 1, and a rejection of a Binding marks its path in the Binding's document.
+// first line. A problem of a whole file marks line 1, and a rejection of a Binding marks its path in the Binding's document. YAML
+// that does not parse says so near the line it marks, with the parser's reason and without the loader's lines, and names its
+// document when the file has more than one; a parser's text that names no line says no line, and the document's first is marked.
+// Any other problem keeps the loader's words.
 func TestProblemLines(t *testing.T) {
 	const (
 		head    = "apiVersion: agentkourier.dev/v1alpha1\nkind: AgentBackend\n"
@@ -281,17 +285,27 @@ func TestProblemLines(t *testing.T) {
 		want  mark
 		// differs is the line this parser names for the document, which the mark does not take.
 		differs int
+		// message is what the problem says, when the page words it: "" keeps the loader's.
+		message string
 	}{
 		{
 			name:    "a flow mapping left open, in a second document: the loader names the line after this parser's",
 			files:   with("z.yaml", backend+"---\n"+head+"metadata: {name: b\nspec: 1\n"),
 			want:    mark{file: "z.yaml", document: 2, line: 8, object: "AgentBackend//"},
 			differs: 7,
+			message: "The YAML of document 2 does not parse near line 8: did not find expected ',' or '}'",
 		},
 		{
-			name:  "a repeated key",
-			files: with("z.yaml", backend+"---\n"+head+"metadata: {name: b, namespace: acme-webhooks}\nspec:\n  dialect: a2a\n  dialect: a2a\n"),
-			want:  mark{file: "z.yaml", document: 2, line: 11, object: "AgentBackend/acme-webhooks/b"},
+			name:    "a key indented under a scalar, in a file of one document",
+			files:   with("z.yaml", head+"metadata:\n  name: b\n   bad: 1\n"),
+			want:    mark{file: "z.yaml", document: 1, line: 5, object: "AgentBackend//b"},
+			message: "The YAML does not parse near line 5: mapping values are not allowed in this context",
+		},
+		{
+			name:    "a repeated key",
+			files:   with("z.yaml", backend+"---\n"+head+"metadata: {name: b, namespace: acme-webhooks}\nspec:\n  dialect: a2a\n  dialect: a2a\n"),
+			want:    mark{file: "z.yaml", document: 2, line: 11, object: "AgentBackend/acme-webhooks/b"},
+			message: `The YAML of document 2 does not parse near line 11: key "dialect" already set in map`,
 		},
 		{
 			name:  "an unknown field",
@@ -309,9 +323,22 @@ func TestProblemLines(t *testing.T) {
 			want:  mark{file: "z.yaml", document: 2, line: 6, object: "Nope/acme-webhooks/b"},
 		},
 		{
-			name:  "a separator the reader refuses",
-			files: with("z.yaml", backend+"---\n"+head+"--- foo\n"),
-			want:  mark{file: "z.yaml", document: 2, line: 6, object: "//"},
+			name:    "two repeated keys: the second's line is the file's",
+			files:   with("z.yaml", backend+"---\n"+head+"metadata: {name: b, namespace: acme-webhooks}\nspec:\n  dialect: a2a\n  dialect: a2a\n  url: x\n  url: y\n"),
+			want:    mark{file: "z.yaml", document: 2, line: 11, object: "AgentBackend/acme-webhooks/b"},
+			message: `The YAML of document 2 does not parse near line 11: key "dialect" already set in map; line 13: key "url" already set in map`,
+		},
+		{
+			name:    "a separator the reader refuses, which names no line: the document's first is marked, and no line is said",
+			files:   with("z.yaml", backend+"---\n"+head+"--- foo\n"),
+			want:    mark{file: "z.yaml", document: 2, line: 6, object: "//"},
+			message: "The YAML of document 2 does not parse: invalid Yaml document separator: foo",
+		},
+		{
+			name:    "a control character, which the parser names no line for",
+			files:   with("z.yaml", head+"metadata: {name: b, namespace: acme-webhooks}\nspec:\n  dialect: a2a\n  url: \"a\x01b\"\n"),
+			want:    mark{file: "z.yaml", document: 1, line: 1, object: "//"},
+			message: "The YAML does not parse: control characters are not allowed",
 		},
 		{
 			name:  "a file past the loader's cap on one file",
@@ -343,10 +370,18 @@ func TestProblemLines(t *testing.T) {
 				if l := Locate(text, p.Document, ""); l != tc.differs {
 					t.Errorf("Locate gives line %d; the case wants a document whose parser names line %d", l, tc.differs)
 				}
-				start := startRE.FindStringSubmatch(p.Message)
-				if start == nil || !strings.Contains(p.Message, "yaml: line "+strconv.Itoa(p.Line-atoi(t, start[1])+1)+":") {
-					t.Errorf("the message %q does not name line %d of the file", p.Message, p.Line)
+				loader := engineProblem(t, tc.files).Message
+				start := startRE.FindStringSubmatch(loader)
+				if start == nil || !strings.Contains(loader, "yaml: line "+strconv.Itoa(p.Line-atoi(t, start[1])+1)+":") {
+					t.Errorf("the loader's message %q does not name line %d of the file", loader, p.Line)
 				}
+			}
+			want := tc.message
+			if want == "" {
+				want = engineProblem(t, tc.files).Message
+			}
+			if p.Message != want {
+				t.Errorf("message %q; want %q", p.Message, want)
 			}
 			if p.Object != "" {
 				o := st.Objects[slices.IndexFunc(st.Objects, func(o ObjectState) bool { return o.File == p.File && o.Document == p.Document })]
@@ -356,6 +391,28 @@ func TestProblemLines(t *testing.T) {
 			}
 		})
 	}
+}
+
+// engineProblem is the one problem the engine finds in files: the loader's, or the rejection of a Binding.
+func engineProblem(t *testing.T, files []config.File) tryout.Problem {
+	t.Helper()
+	inspection, err := tryout.Inspect(t.Context(), files)
+	var ie *tryout.InputError
+	var problems []tryout.Problem
+	switch {
+	case errors.As(err, &ie):
+		problems = ie.Problems
+	case err != nil:
+		t.Fatal(err)
+	default:
+		for _, b := range inspection.Bindings {
+			problems = append(problems, b.Rejections...)
+		}
+	}
+	if len(problems) != 1 {
+		t.Fatalf("the engine finds %+v; want one problem", problems)
+	}
+	return problems[0]
 }
 
 // atoi is s as a number, failing the test when it is not one.

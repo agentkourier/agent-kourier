@@ -2,14 +2,14 @@
 // ChatConnection, the Binding and its AgentBackend, with the way the event went drawn through them; and after it the objects that are
 // not on it, with "Add an object".
 // With no route, every object is listed in the route's order (inRouteOrder).
-// Each object's stop is the button that opens it. The route and the way are the server's (a Binding's route in State.objects,
+// Each object's stop is the button that opens it, named "Open <kind> <name>" and what the stop says. The route and the way are the server's (a Binding's route in State.objects,
 // EventState.way): the page words their codes and draws them, and decides nothing. The line is solid as far as the event went and
 // dashed after; only the stop where it ended is marked, with a tick or a warning by the report's expectation, and with none it is
 // neutral. Nothing is called by the preview, the agent included, so the agent's stop says whether it would get the first turn.
 
 import { el, plural, soft } from './dom.js';
 import { icon } from './icons.js';
-import { apartOf, kindIcon, pill, stateOf } from './objects.js';
+import { apartOf, kindIcon, pill, stateOf, title } from './objects.js';
 
 // The stops of a way's end, in the order a message meets them: way.end names one.
 const stops = ['connection', 'binding', 'agent'];
@@ -56,15 +56,15 @@ export function bindingSays(b) {
     case 'thread_reply':
       return 'a bot\'s reply in a thread';
     case 'unmatched':
-      return t.length === 0 ? 'no trigger took it' : which + ' did not match';
+      return t.length === 0 ? 'no trigger matches it' : which + ' did not match';
     case 'excluded':
       return t.length === 1 ? which + ' excluded it' : 'excluded: ' + which + ' did not take it';
     case 'matched':
-      return which + ' takes it';
+      return which + ' matches it';
     case 'closed':
       return which + ' closes its thread';
     case 'refused':
-      return which + ' takes it, its turn refused';
+      return which + ' matches it, its turn refused';
   }
   return b.did;
 }
@@ -114,14 +114,17 @@ export function render(st, opts) {
   const rest = opts.route === null ? inRouteOrder(st.objects) : st.objects.filter((o) => !on.includes(o));
   const way = opts.event === null ? null : opts.event.way;
   const tone = way === null ? '' : toneOf(opts.event.report);
-  const button = (o, says, stop) => {
+  // An object's button is named "Open <kind> <name>", with what tells it apart, then what its stop says and its state: saidText is
+  // the stop's words as a screen reader hears them, or '' for none.
+  const button = (o, says, saidText, stop) => {
     const open = keyOf(o) === opts.openKey;
     const apart = apartOf(st.objects, o);
     const state = stateOf(o);
+    const label = ['Open ' + title(o) + (apart === '' ? '' : ' (' + apart + ')'), saidText, state.text].filter((x) => x !== '').join(', ');
     return el('button', {
       type: 'button',
       className: open ? 'object open' : 'object',
-      attrs: { 'aria-current': open ? 'true' : false, 'data-key': 'object:' + keyOf(o) },
+      attrs: { 'aria-current': open ? 'true' : false, 'aria-label': label, 'data-key': 'object:' + keyOf(o) },
       on: { click: () => opts.choose(o) },
     },
     mark(kindIcon(o.kind, o.platform), stop && o.kind === 'Binding'),
@@ -144,8 +147,9 @@ export function render(st, opts) {
       const says = words[i] === null ? null : el('span', { className: 'stop-says' + at },
         i === end && tone !== 'plain' ? icon(endIcon[tone], 14) : null, words[i],
         i === end ? el('span', { className: 'sr-only', text: ' (' + endWords[tone] + ')' }) : null);
+      const saidText = words[i] === null ? '' : words[i] + (i === end ? ' (' + endWords[tone] + ')' : '');
       return el('li', { className: 'route-stop' + (way === null ? '' : i <= end ? ' reached' : ' beyond') + (i === end ? ' end' : '') },
-        button(o, says, true), opts.beside(o), i + 1 < on.length ? leg(i + 1) : null);
+        button(o, says, saidText, true), opts.beside(o), i + 1 < on.length ? leg(i + 1) : null);
     });
     const e = opts.event;
     const name = e === null ? 'Binding ' + (opts.route.binding.name || '(no name)') : e.source === 'own' ? 'your event' : e.name;
@@ -172,7 +176,7 @@ export function render(st, opts) {
     el('h2', { className: 'route-title', text: 'Where the event goes' }),
     items,
     el('ul', { className: 'object-list' },
-      rest.map((o) => el('li', { className: 'object-item' }, button(o, null, false), opts.beside(o))),
+      rest.map((o) => el('li', { className: 'object-item' }, button(o, null, '', false), opts.beside(o))),
       el('li', { className: 'object-add' }, opts.add)));
 }
 

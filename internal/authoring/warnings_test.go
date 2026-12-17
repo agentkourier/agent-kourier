@@ -4,13 +4,15 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/agentkourier/agent-kourier/internal/broker/tryout"
 	"github.com/agentkourier/agent-kourier/internal/config"
 )
 
 // An empty start with a webhook-github connection, an a2a backend and a Binding added as the add form starts them loads with no
 // problem and with the engine's warnings: the backend's url and the Binding's channel are placeholders, and the Binding's trigger
-// has no match. Each is placed as a problem is, at the line of its path (a match that is not there marks its trigger), and given its
-// object, which counts it; the counts give their number. The objects with none count none.
+// has no match. Each is placed as a problem is, at the line of its path (a match that is not there marks its trigger), with the
+// engine's reason, and given its object, which counts it; the counts give their number, and how many are placeholders. The objects
+// with none count none.
 func TestWarningsOfAHalfBuiltSet(t *testing.T) {
 	s := newSession(t, nil)
 	mustAdd(t, s, addOf(t, offer(t, stateOf(t, s, "", ""), kindChatConnection, "webhook-github"), nil), "the connection")
@@ -22,26 +24,26 @@ func TestWarningsOfAHalfBuiltSet(t *testing.T) {
 	backendText, bindingText := textOf(t, st, backend.File), textOf(t, st, bindingObject.File)
 
 	type at struct {
-		object, file, path string
-		line               int
+		object, file, path, reason string
+		line                       int
 	}
 	var got []at
 	for _, w := range st.Warnings {
-		got = append(got, at{w.Object, w.File, w.Path, w.Line})
+		got = append(got, at{w.Object, w.File, w.Path, w.Reason, w.Line})
 		if w.Part != "config" || w.Document != 1 || w.Message == "" {
 			t.Errorf("warning %+v: want one of the config, in its file's first document, with a message", w)
 		}
 	}
 	want := []at{
-		{backend.ID, backend.File, "spec.url", lineHolding(t, backendText, "  url: ")},
-		{binding, bindingObject.File, "spec.chat.channel", lineHolding(t, bindingText, "    channel: ")},
-		{binding, bindingObject.File, "spec.chat.triggers[0].match", lineHolding(t, bindingText, "- type: webhookEvent")},
+		{backend.ID, backend.File, "spec.url", tryout.WarningPlaceholder, lineHolding(t, backendText, "  url: ")},
+		{binding, bindingObject.File, "spec.chat.channel", tryout.WarningPlaceholder, lineHolding(t, bindingText, "    channel: ")},
+		{binding, bindingObject.File, "spec.chat.triggers[0].match", tryout.WarningCatchAll, lineHolding(t, bindingText, "- type: webhookEvent")},
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("warnings at %+v;\nwant %+v", got, want)
 	}
-	if st.Blocked || len(st.Problems) != 0 || st.Counts.Problems != 0 || st.Counts.Warnings != 3 {
-		t.Errorf("counts %+v, problems %+v; want no problem and 3 warnings", st.Counts, st.Problems)
+	if st.Blocked || len(st.Problems) != 0 || st.Counts.Problems != 0 || st.Counts.Warnings != 3 || st.Counts.Placeholders != 2 {
+		t.Errorf("counts %+v, problems %+v; want no problem and 3 warnings, 2 of them placeholders", st.Counts, st.Problems)
 	}
 	for _, o := range st.Objects {
 		want := map[string]int{backend.ID: 1, binding: 2}[o.ID]
@@ -61,17 +63,17 @@ func TestWarningsOfAHalfBuiltSet(t *testing.T) {
 func TestNoWarnings(t *testing.T) {
 	files := recipeFiles(t, "webhook-github")
 	st := stateOf(t, newSession(t, files), githubBindingID, "")
-	if st.Warnings == nil || len(st.Warnings) != 0 || st.Counts.Warnings != 0 {
+	if st.Warnings == nil || len(st.Warnings) != 0 || st.Counts.Warnings != 0 || st.Counts.Placeholders != 0 {
 		t.Errorf("warnings %#v, counts %+v; want [] and none", st.Warnings, st.Counts)
 	}
 	i := slices.IndexFunc(files, func(f config.File) bool { return f.Name == "agentbackend.yaml" })
 	files[i].Data = []byte(replace(t, files, "agentbackend.yaml", "url: http://", "url: http://REPLACE-ME."))
-	if st := stateOf(t, newSession(t, files), githubBindingID, ""); len(st.Warnings) != 1 || st.Counts.Warnings != 1 {
+	if st := stateOf(t, newSession(t, files), githubBindingID, ""); len(st.Warnings) != 1 || st.Counts.Warnings != 1 || st.Counts.Placeholders != 1 {
 		t.Errorf("warnings %+v; want the placeholder of the backend's url", st.Warnings)
 	}
 	files[i].Data = []byte(replace(t, files, "agentbackend.yaml", "spec:", "spec: ["))
 	st = stateOf(t, newSession(t, files), githubBindingID, "")
-	if !st.Blocked || st.Warnings == nil || len(st.Warnings) != 0 || st.Counts.Warnings != 0 {
+	if !st.Blocked || st.Warnings == nil || len(st.Warnings) != 0 || st.Counts.Warnings != 0 || st.Counts.Placeholders != 0 {
 		t.Errorf("blocked %v, warnings %#v, counts %+v; want a blocked set with []", st.Blocked, st.Warnings, st.Counts)
 	}
 }

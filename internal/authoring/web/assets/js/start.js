@@ -108,5 +108,5 @@ function kinds() {
   return el('dl', { className: 'kinds' },
     kind('ChatConnection', 'Brings events in from Slack, Teams or one service\'s webhooks, such as GitHub\'s, and on Slack and Teams posts the agent\'s replies.'),
     kind('Binding', 'Joins one channel of a connection to one agent: its triggers pick the events the agent is sent.'),
-    kind('AgentBackend', 'Names the server your agents run on, by its URL, and how Agent Kourier talks to it: plain A2A (the agent-to-agent protocol) or kagent\'s flavour of it.'));
+    kind('AgentBackend', 'Names the server your agents run on, by its URL, and how Agent Kourier talks to it: plain A2A (the agent-to-agent protocol) or kagent\'s flavour of it (kagent, an agent platform for Kubernetes).'));
 }

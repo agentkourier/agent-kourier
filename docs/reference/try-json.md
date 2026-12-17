@@ -27,7 +27,7 @@ flag given before `--json` is text on standard error instead, since `--json` was
 | `message` | object | The message, for a message input ([below](#message)). `null` for a webhook input. |
 | `decode` | object | What the webhook connection made of a webhook input ([below](#decode)). `null` for a message input. |
 | `verdict` | object | What the Binding's triggers made of the input ([below](#verdict)). `null` when no trigger saw it: a webhook event the connection dropped, or one of another channel. |
-| `firstTurn` | object | The first turn, or why there is none ([below](#firstturn)). `null` when no trigger took the input, and for a close (`verdict.thread.closes`), whose prompt the broker never renders. |
+| `firstTurn` | object | The first turn, or why there is none ([below](#firstturn)). `null` when no trigger matched the input, and for a close (`verdict.thread.closes`), whose prompt the broker never renders. |
 | `outcome` | object | What the input came to: one word, the one an expect is compared with ([below](#outcome)). `null` on a report of problems. |
 | `agent` | object | The agent check ([below](#agent)). `null` without `--agent`. |
 | `expect` | object | The expect, and whether it held ([below](#expect)). `null` when the input carries none and no `--expect` was given. |
@@ -43,12 +43,12 @@ flag given before `--json` is text on standard error instead, since `--json` was
 
 ## `problems` and `warnings`
 
-A warning is one of two things, each in a config file, at the field's `path`:
+A warning is one of two things, each in a config file, at the field's `path`, and its `reason` says which:
 
-- a string value that holds `REPLACE-ME` or `REPLACEME`, the placeholders of the recipes and of the starting texts of
-  `agent-kourier ui`, such as `spec.url` of an AgentBackend;
-- a trigger of type `webhookEvent` with no `match` (its `path` is `spec.chat.triggers[<i>].match`): it takes every event
-  on its Binding's channel, but for those its `exclude` turns away.
+- `placeholder`: a string value that holds `REPLACE-ME` or `REPLACEME`, the placeholders of the recipes and of the
+  starting texts of `agent-kourier ui`, such as `spec.url` of an AgentBackend;
+- `catchAll`: a trigger of type `webhookEvent` with no `match` (its `path` is `spec.chat.triggers[<i>].match`): it
+  matches every event on its Binding's channel, but for those its `exclude` turns away.
 
 Each entry of either list:
 
@@ -59,7 +59,7 @@ Each entry of either list:
 | `document` | The YAML document in `file`, counted from 1; `0` when the problem is of the file itself, or there is no file. |
 | `path` | The field the problem is about, as the loader names it, such as `spec.chat.triggers[0].match.evnt`; empty when there is none. |
 | `message` | What is wrong. It never holds a secret. |
-| `reason` | The broker's reason for refusing the Binding, such as `UnsupportedOnPlatform`; empty for any other problem. |
+| `reason` | For a problem, the broker's reason for refusing the Binding, such as `UnsupportedOnPlatform`, and empty for any other problem. For a warning, which of the two it is: `placeholder` (a value that holds a placeholder) or `catchAll` (a `webhookEvent` trigger with no `match`). |
 | `secretFile` | For a problem of `secrets` that is about one Secret, the Secret's file under `--secrets`, `<namespace>/<name>/<key>`; empty for any other problem. |
 
 ## `message`
@@ -123,17 +123,17 @@ Each entry of `tried`:
 
 ## `verdict`
 
-What the Binding's triggers made of the input: the trigger that took it, or why none did. What the input came to is the
+What the Binding's triggers made of the input: the trigger that matched it, or why none did. What the input came to is the
 report's [`outcome`](#outcome).
 
 | Field | Meaning |
 |---|---|
 | `reason` | Why a message is `ignored`: `thread_reply` (a bot's reply inside a thread, on which no `botMessage` trigger is tried) or `dropped` (the Slack adapter drops it before any trigger sees it: a subtype it does not read, or nothing to read). Empty for any other outcome. |
 | `triggerCount` | How many triggers of the input's type the Binding has, tried in order, the first match winning: `botMessage` for a message, `webhookEvent` for an event. `0` for a Binding with no `botMessage` trigger, whose outcome for a bot's message is `other_bot`. |
-| `trigger` | The index in `chat.triggers` of the trigger that took the input, whether or not a turn would start. `null` when none did. |
-| `type` | That trigger's type. `null` when no trigger took the input. |
-| `fields` | The values the trigger extracted, by name. `{}` when it extracts none; `null` when no trigger took the input. |
-| `thread` | The thread the turn would belong to (below). `null` when no trigger took the input. |
+| `trigger` | The index in `chat.triggers` of the trigger that matched the input, whether or not a turn would start. `null` when none did. |
+| `type` | That trigger's type. `null` when no trigger matched the input. |
+| `fields` | The values the trigger extracted, by name. `{}` when it extracts none; `null` when no trigger matched the input. |
+| `thread` | The thread the turn would belong to (below). `null` when no trigger matched the input. |
 | `notEvaluated` | What `try` cannot know offline, when a turn would start: `own post` (for a Slack message's JSON, which may be Agent Kourier's own), `cooldown` (a message trigger with `thread.by`), `rate limits`, `daily cap` and `session state`. `null` when no turn would start. |
 | `why` | For `unmatched` and `excluded`, where each trigger turned the input away, in trigger order (below). `[]` otherwise. |
 
@@ -180,15 +180,15 @@ Each entry of `why`, the first rule of one trigger that turned the input away:
 | Field | Meaning |
 |---|---|
 | `word` | What the input came to, one of the words below. |
-| `trigger` | The index in `chat.triggers` of the trigger that took the input, for `matched`, `closed` and `refused`. `null` for any other word. |
+| `trigger` | The index in `chat.triggers` of the trigger that matched the input, for `matched`, `closed` and `refused`. `null` for any other word. |
 
 The words are those of `--expect`:
 
 | Word | The input |
 |---|---|
-| `matched` | A trigger took it, and a turn would start. |
-| `closed` | A trigger took it and it is a close (`verdict.thread.closes`), so no turn starts. Only a message can be one. |
-| `refused` | A trigger took it and its first turn was refused (`firstTurn.refused`), so no turn starts. |
+| `matched` | A trigger matched it, and a turn would start. |
+| `closed` | A trigger matched it and it is a close (`verdict.thread.closes`), so no turn starts. Only a message can be one. |
+| `refused` | A trigger matched it and its first turn was refused (`firstTurn.refused`), so no turn starts. |
 | `unmatched` | Each trigger that was tried turned it away, and none by its `exclude`. |
 | `excluded` | Each trigger that was tried turned it away, and at least one by its `exclude`. |
 | `other_bot` | A message of a bot that no `botMessage` trigger names. |
@@ -271,7 +271,7 @@ Each `expect`, the sample's and its case's:
 | Field | Meaning |
 |---|---|
 | `outcome` | The outcome. |
-| `trigger` | The trigger that takes it. `null` when the expect names none. |
+| `trigger` | The trigger that matches it. `null` when the expect names none. |
 | `fields` | The fields, by name: what the trigger extracts from a message, or what a webhook body decodes. |
 
 `case`, whose keys are left out when empty:

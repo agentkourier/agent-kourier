@@ -288,8 +288,10 @@ function shownPart(e, decodeOnly, ui, act) {
 }
 
 // ownForm makes the form for an event of the person's own, once: update shows it for the open object and the page's choices. While an
-// example event is shown, Start from this event fills the form with that event's kind, headers and body, which stay editable, and,
-// for a kept one, what it is; when the form holds something else, it asks first. Under the fields, the form lists what the open
+// example event is shown, Copy this event to edit fills the form with that event's kind, headers and body, which stay editable, and,
+// for a kept one, what it is; when the form holds something else, it asks first. Beside it, the event's name and a line that says
+// what it fills, by the event's kind, and that nothing runs until Try it, which describe it. While the files do not load, Try it is disabled, and a line under the form, which describes it,
+// says why. Under the fields, the form lists what the open
 // webhook connection, or the open Binding's, reads from a request, as the server read it from the connection's spec. Once the
 // person's event has run on the open Binding, Keep this event, after what the event is, keeps it as an example event of the set with
 // what it came to, which the server reads from its report.
@@ -317,7 +319,7 @@ function ownForm(act) {
     act.ownKind(select.value);
   });
 
-  let source = null; // the example event shown, which Start from this event fills the form with
+  let source = null; // the example event shown, which Copy this event to edit fills the form with
   const description = el('input', {
     id: 'keep-description', type: 'text', className: 'form-input', placeholder: 'e.g. a release published',
     attrs: { autocomplete: 'off', 'data-key': 'keep-description' },
@@ -336,8 +338,8 @@ function ownForm(act) {
   };
   const startName = el('span', { id: 'own-start-event', className: 'own-start-event' });
   const start = el('button', {
-    type: 'button', className: 'button', text: 'Start from this event',
-    attrs: { 'aria-describedby': 'own-start-event', 'data-key': 'own-start' },
+    type: 'button', className: 'button', text: 'Copy this event to edit',
+    attrs: { 'aria-describedby': 'own-start-event own-start-hint', 'data-key': 'own-start' },
     on: {
       click: () => {
         const e = source;
@@ -359,9 +361,12 @@ function ownForm(act) {
       },
     },
   });
-  const startRow = el('div', { className: 'own-start', hidden: true }, start, startName);
+  const startHint = el('p', { id: 'own-start-hint', className: 'hint' });
+  const startRow = el('div', { className: 'own-start', hidden: true }, el('div', { className: 'own-start-row' }, start, startName), startHint);
   const reads = el('section', { className: 'own-reads', hidden: true, attrs: { 'aria-labelledby': 'own-reads-title' } });
 
+  const submit = el('button', { type: 'submit', className: 'button primary', text: 'Try it', attrs: { 'data-key': 'own-submit' } });
+  const blockedNote = el('p', { id: 'own-blocked', className: 'bad-text', hidden: true, text: 'The files do not load: fix the problem first' });
   const form = el('form', {
     id: 'own-form',
     className: 'own-form',
@@ -376,7 +381,7 @@ function ownForm(act) {
   startRow, el('label', { htmlFor: 'own-kind', text: 'Kind' }), select, headersLabel, headers, bodyLabel, bodyText, error, reads,
   el('p', { className: 'muted', text: 'It runs against the files as they are now, as an example event does. It is held in memory while ' +
     'the page runs, and written to the directory only when you keep it and save.' }),
-  el('div', {}, el('button', { type: 'submit', className: 'button primary', text: 'Try it', attrs: { 'data-key': 'own-submit' } })));
+  blockedNote, el('div', {}, submit));
 
   // Keep this event: a form of its own, after the event's form, so that Enter in what the event is keeps it rather than tries it.
   let keepObject = '';
@@ -420,6 +425,9 @@ function ownForm(act) {
       showKind(kind);
       setText(error, own.error);
       error.hidden = own.error === '';
+      submit.disabled = blocked;
+      setAttr(submit, 'aria-describedby', blocked ? 'own-blocked' : false);
+      blockedNote.hidden = !blocked;
       source = shown !== null && (shown.source === 'sample' || shown.source === 'kept') && shown.input !== null ? shown : null;
       const keepable = own.open && !blocked && open.summary.kind === 'Binding' && shown !== null && shown.source === 'own' && shown.ran;
       keepObject = keepable ? open.object : '';
@@ -429,10 +437,22 @@ function ownForm(act) {
       keepError.hidden = kept.error === '';
       startRow.hidden = source === null;
       fill(startName, source === null ? null : soft(source.name));
+      setText(startHint, source === null ? '' : fillsWords(source.input.kind) + ' Nothing runs until you press Try it.');
       reads.hidden = !open.reads;
       fill(reads, open.reads ? readsList(open.reads) : null);
     },
   };
+}
+
+// fillsWords is what Copy this event to edit fills for an event of kind, by the names of the form's fields.
+function fillsWords(kind) {
+  switch (kind) {
+    case 'webhook':
+      return 'Fills Headers and Body below.';
+    case 'case':
+      return 'Fills the case below.';
+  }
+  return 'Fills the body below.';
 }
 
 // headerLines is headers as the form takes them: one "Name: value" a line.
@@ -469,7 +489,7 @@ function readsList(r) {
   ];
 }
 
-// replaceQuestion is the question asked before Start from this event replaces what the own-event form holds: a dialog of the page,
+// replaceQuestion is the question asked before Copy this event to edit replaces what the own-event form holds: a dialog of the page,
 // modal, made once at the end of the page's body, as the start screen's question is, and kept in replacing: the events pane is made
 // again after an empty set, and its form asks the same question. Keep what I typed has the focus, and Escape answers with it.
 let replacing = null;
@@ -515,7 +535,7 @@ function replaceQuestion() {
   return replacing;
 }
 
-// dismissReplace closes the question asked before Start from this event replaces what the own-event form holds, as Keep what I typed
+// dismissReplace closes the question asked before Copy this event to edit replaces what the own-event form holds, as Keep what I typed
 // does, when it is open: for a set that another took the place of.
 export function dismissReplace() {
   if (replacing !== null) {

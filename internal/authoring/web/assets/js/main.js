@@ -512,9 +512,11 @@ function headline(st) {
   if (parts.length > 0) {
     return { tone: 'bad', icon: 'alert-circle-outline', text: parts.join(', ') }; // a problem or a miss outranks a warning
   }
-  // A warning is what the broker accepts and is not finished: the header names them first, in the warning colour, never in green.
+  // A warning is what the broker accepts and is not finished: the header names them first, in the warning colour, never in green,
+  // and the placeholders among them that are left to fill, when there are any, in the place of "no problem".
+  const left = c.placeholders > 0 ? plural(c.placeholders, 'placeholder', 'placeholders') + ' to fill' : 'no problem';
   const said = c.warnings > 0
-    ? { tone: 'warn', icon: 'alert-outline', text: plural(c.warnings, 'warning', 'warnings') + ', no problem' }
+    ? { tone: 'warn', icon: 'alert-outline', text: plural(c.warnings, 'warning', 'warnings') + ', ' + left }
     : { tone: 'ok', icon: 'check-circle-outline', text: 'No problem' };
   if (c.eventsExpected > 0) {
     said.text += ', ' + plural(c.eventsExpected, 'example event', 'example events') + ' as expected';
@@ -1045,14 +1047,19 @@ function drawYAML(st, file, formShown) {
 }
 
 // problemList is the problems of st and then its warnings, in a box of its own that scrolls; null for none, which the header says. A
-// warning is drawn as a problem is, in the warning colour, and leads to its line or its field as a problem does.
+// warning is drawn as a problem is, in the warning colour, and leads to its line or its field as a problem does. Each names its
+// object first, its kind and name, underlined as a link's words are, then its place and its message. A problem's reason, the
+// broker's for refusing a Binding, follows its message; a warning's is the engine's word for the header to count, and is not shown.
 function problemList(st) {
   if (st.problems.length === 0 && st.warnings.length === 0) {
     return null;
   }
   const item = (p, i, kind) => {
-    const text = [code(events.place(p)), ' ', p.message, p.reason ? el('span', { className: 'muted', text: ' (' + p.reason + ')' }) : null];
     const isProblem = kind === 'problem';
+    const o = p.object === '' ? undefined : st.objects.find((x) => x.id === p.object && x.file === p.file && x.document === p.document);
+    const text = [o === undefined ? null : [el('span', { className: 'problem-object' }, soft(objects.title(o))), ' '],
+      code(events.place(p)), ' ', el('span', { className: 'problem-message', text: p.message }),
+      isProblem && p.reason ? el('span', { className: 'muted', text: ' (' + p.reason + ')' }) : null];
     const className = isProblem ? 'problem' : 'problem warning';
     const mark = icon(isProblem ? 'alert-circle-outline' : 'alert-outline', 16);
     const said = el('span', {}, isProblem ? null : el('span', { className: 'sr-only', text: 'Warning: ' }), text);
@@ -1153,6 +1160,9 @@ const eventActs = {
     drawMain(view.st);
   },
   sendOwn(kind, headerText, body) {
+    if (view.st !== null && view.st.blocked) {
+      return; // no event runs on files that do not load: Try it is disabled and says so
+    }
     const parsed = events.parseHeaders(headerText);
     if (parsed.error) {
       view.own.error = parsed.error;

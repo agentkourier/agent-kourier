@@ -1198,11 +1198,15 @@ a {
     margin: 0 4px 0 0;
     vertical-align: -2px;
   }
-  .route-stops .route-stop .object:hover {
+  .objects .route-stops .route-stop .object:hover {
     background: transparent;
+    box-shadow: none;
   }
   .route-stop .object:hover .object-text {
     background: var(--stage-panel);
+  }
+  .route-stop .object:not(.open):hover .object-text {
+    box-shadow: 0 0 0 1.5px var(--rule-strong);
   }
   .route-stop .object.open {
     background: transparent;
@@ -1661,6 +1665,16 @@ a {
 button.problem {
   cursor: pointer;
 }
+/* A problem or a warning reads as a link to its object: the object's name is underlined, and the item's border takes its words'
+   colour under the pointer. */
+.problem-object {
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+button.problem:hover {
+  border-color: currentColor;
+}
 .problem .muted {
   color: var(--bad);
 }
@@ -1911,13 +1925,18 @@ button.problem {
   font-size: 12px;
   color: var(--muted);
 }
-/* Start from this event, with the name of the event it starts from, which wraps between its parts. */
+/* Copy this event to edit, with the name of the event it copies, which wraps between its parts, and under them what it does. */
 .own-start {
+  margin-bottom: 4px;
+}
+.own-start-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px 10px;
-  margin-bottom: 4px;
+}
+.own-start .hint {
+  margin: 4px 0 0;
 }
 .own-start-event {
   min-width: 0;
@@ -2202,6 +2221,15 @@ button.problem {
 .objects .button:not(:disabled):hover,
 .objects .link-button:not(:disabled):hover {
   background: var(--stage-panel);
+}
+/* An object of the band under the pointer, at every width: its name underlined, as a link's words, and a ring in the border's colour
+   around it (under 1100px around the box of its words), which the open object's own ring keeps the place of. */
+.objects .object:hover .object-name {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.objects .object:not(.open):hover {
+  box-shadow: 0 0 0 1.5px var(--rule-strong);
 }
 .button.primary:not(:disabled):hover,
 .start-hero .button.primary:not(:disabled):hover,

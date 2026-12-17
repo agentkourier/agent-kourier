@@ -1208,7 +1208,7 @@ export function create(act) {
       scalarField(ctx, 'channel', 'Channel', f.channel, { extra: (control) => channelSource(control, f.channelSource) })));
     // The row that adds a trigger is beside the heading, in view above the first trigger however long the triggers are.
     parts.push(el('div', { className: 'triggers-head' },
-      el('h2', { className: 'form-heading' }, 'Triggers', el('span', { className: 'form-heading-note', text: 'first match wins' })),
+      el('h2', { className: 'form-heading' }, 'Triggers', el('span', { className: 'form-heading-note', text: 'numbered from 0, first match wins' })),
       addTrigger(ctx)));
     if (f.triggers.noMove !== '' && f.triggers.items.length > 1) {
       parts.push(note(ctx, 'The form moves no trigger of this Binding: ' + cut(f.triggers.noMove), f.triggers.line, 'no-move', false));
