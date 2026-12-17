@@ -399,22 +399,28 @@ func nonDot(t *testing.T, dir string) map[string]string {
 	return out
 }
 
-// A directory under examples/ that is moved while a save runs, and a symbolic link put in its place, is not written through: not when
-// the link leads out of the set's directory, nor when it leads to another directory of the set. The save fails, puts back what it
-// replaced, and writes nothing under the link's target. The new text it wrote beside the file before the move, which starts with a
-// dot, moved with the directory, and stays where it went.
+// A directory under examples/ that is moved while a save runs, and a symbolic link or another directory put in its place, is not
+// written through: not when the link leads out of the set's directory, nor when it leads to another directory of the set, nor when
+// the directory put in its place is a real one that holds the same file. The save fails, puts back what it replaced, and writes or
+// removes nothing in the directory put in its place, nor under the link's target. The new text it wrote beside the file before the
+// move, which starts with a dot, moved with the directory, and stays where it went.
 func TestSaveFollowsNoLinkPutInDuringIt(t *testing.T) {
 	for _, tc := range []struct {
-		name  string
-		where func(dir, outside string) (moveTo, link string)
+		name string
+		// at says whether the swap is made after the step op of a save, from from to to.
+		at func(dir, op, from, to string) bool
+		// moveTo is where the directory is moved, and put what is put in its place, reviews.
+		moveTo func(dir, outside string) string
+		put    func(t *testing.T, reviews, moveTo string)
+		// renames says a rename is made before the save fails: the swap is found at a rename, and not at the second read.
+		renames bool
 	}{
-		{"out of the set's directory", func(_, outside string) (string, string) {
-			to := filepath.Join(outside, "github-reviews")
-			return to, to
-		}},
-		{"to a directory of the set", func(dir, _ string) (string, string) {
-			return filepath.Join(dir, "examples", "cases", "elsewhere"), "elsewhere"
-		}},
+		{"a link out of the set's directory", onBinding, func(_, outside string) string { return filepath.Join(outside, "github-reviews") },
+			func(t *testing.T, reviews, moveTo string) { symlink(t, moveTo, reviews) }, true},
+		{"a link to a directory of the set", onBinding, inSet, func(t *testing.T, reviews, _ string) { symlink(t, "elsewhere", reviews) }, true},
+		{"another directory with the same file", onBinding, inSet, sameFileIn, true},
+		{"another directory, before the second read", func(_, op, from, _ string) bool { return op == "create" && isBackup(from, "index.yaml") },
+			inSet, sameFileIn, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir, s := keptDir(t)
@@ -423,26 +429,40 @@ func TestSaveFollowsNoLinkPutInDuringIt(t *testing.T) {
 			change(t, s, "binding.yaml", strings.Replace(before["binding.yaml"], "# A pull", "# a pull", 1))
 			keep(t, s, openedEvent(t), githubBindingID, "second")
 			reviews := filepath.Join(dir, "examples", "cases", "github-reviews")
-			moveTo, link := tc.where(dir, outside)
-			moved := false
+			moveTo := tc.moveTo(dir, outside)
+			moved, renamed := false, false
+			var put map[string]string // what was put in the directory's place, when it is a directory
 			s.fs = &testFS{after: func(op, from, to string) {
-				if op == "rename" && isTemp(from, "binding.yaml") && to == filepath.Join(dir, "binding.yaml") && !moved {
+				renamed = renamed || op == "rename"
+				if !moved && tc.at(dir, op, from, to) {
 					moved = true
 					if err := os.Rename(reviews, moveTo); err != nil {
 						t.Error(err)
 					}
-					symlink(t, link, reviews)
+					tc.put(t, reviews, moveTo)
+					if fi, err := os.Lstat(reviews); err == nil && fi.IsDir() {
+						put = tree(t, reviews)
+					}
 				}
 			}}
 			_, err := s.Save(t.Context(), revisionOf(t, s))
-			if !errors.Is(err, ErrRefused) {
-				t.Fatalf("Save = %v; want it refused", err)
+			if !errors.Is(err, ErrRefused) || !moved {
+				t.Fatalf("Save = %v (the directory moved: %t); want it refused", err, moved)
+			}
+			if renamed != tc.renames {
+				t.Errorf("a rename was made before the save failed: %t; want %t", renamed, tc.renames)
 			}
 			if got := nonDot(t, moveTo); !reflect.DeepEqual(got, map[string]string{"mine.json": before[keptCaseFile]}) {
 				t.Errorf("the directory moved holds %q; want mine.json alone, as it was", slices.Sorted(mapKeysOf(got)))
 			}
+			if put != nil {
+				// What was put in its place is as it was put: not a file of it written, removed or added, dot files among them.
+				if got := tree(t, reviews); !reflect.DeepEqual(got, put) {
+					t.Errorf("the directory put in its place holds %q; want %q", slices.Sorted(mapKeysOf(got)), slices.Sorted(mapKeysOf(put)))
+				}
+			}
 			// Put back as it was, the set is as it was before the save, but for what the save wrote beside its files.
-			if err := os.Remove(reviews); err != nil {
+			if err := os.RemoveAll(reviews); err != nil {
 				t.Fatal(err)
 			}
 			if err := os.Rename(moveTo, reviews); err != nil {
@@ -455,41 +475,115 @@ func TestSaveFollowsNoLinkPutInDuringIt(t *testing.T) {
 	}
 }
 
-// A file of the kept example events that a save makes has the permission bits of the index of the kept events, when there is one, or
-// else those of the set's directory, less any execute bit: none is easier to read than the files beside it.
-func TestSaveKeptNewFileMode(t *testing.T) {
-	dir, s := githubDir(t)
-	if err := os.Chmod(dir, 0o750); err != nil {
+// onBinding says the step is the rename of binding.yaml's new text onto it, the first rename of a save of the webhook-github recipe.
+func onBinding(dir, op, from, to string) bool {
+	return op == "rename" && isTemp(from, "binding.yaml") && to == filepath.Join(dir, "binding.yaml")
+}
+
+// inSet is where TestSaveFollowsNoLinkPutInDuringIt moves a directory within the set: beside it.
+func inSet(dir, _ string) string { return filepath.Join(dir, "examples", "cases", "elsewhere") }
+
+// sameFileIn makes reviews a new directory, which holds mine.json as the directory moved to moveTo holds it.
+func sameFileIn(t *testing.T, reviews, moveTo string) {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(moveTo, "mine.json"))
+	if err != nil {
 		t.Fatal(err)
 	}
-	keep(t, s, openedEvent(t), githubBindingID, "mine")
-	if _, err := s.Save(t.Context(), revisionOf(t, s)); err != nil {
+	mkdir(t, reviews)
+	if err := os.WriteFile(filepath.Join(reviews, "mine.json"), data, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	mode := func(name string) fs.FileMode {
-		t.Helper()
-		fi, err := os.Lstat(filepath.Join(dir, name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return fi.Mode().Perm()
+}
+
+// A save takes the permission bits and group of a kept event's file from the file it reads, through the directories it pins, and never
+// from a look by path that a link put in for a moment leads elsewhere: a swap of examples/ for a link to a directory whose files any
+// one may write, and back, while the save looks, makes the save refuse, or keep the file's bits. It never widens them.
+func TestSaveKeptModeFromTheFileRead(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		at   string // the path, from the set's directory, whose look the swap is made around
+	}{
+		{"around the look at the index", ExamplesIndex},
+		{"around the look at a directory under examples/", "examples/cases"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir, s := keptDir(t)
+			if err := os.Chmod(filepath.Join(dir, ExamplesIndex), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			// The directory the link leads to holds the same files, each with mode 0666.
+			wide := filepath.Join(t.TempDir(), "examples")
+			for name, data := range tree(t, filepath.Join(dir, "examples")) {
+				at := filepath.Join(wide, filepath.FromSlash(name))
+				if data == "/" {
+					mkdir(t, at)
+					continue
+				}
+				mkdir(t, filepath.Dir(at))
+				if err := os.WriteFile(at, []byte(data), 0o666); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chmod(at, 0o666); err != nil {
+					t.Fatal(err)
+				}
+			}
+			examples, aside := filepath.Join(dir, "examples"), filepath.Join(dir, ".examples-real")
+			keep(t, s, openedEvent(t), githubBindingID, "second")
+			s.fs = &testFS{looked: func(name string, before bool) {
+				if name != filepath.Join(dir, filepath.FromSlash(tc.at)) {
+					return
+				}
+				if before {
+					if err := os.Rename(examples, aside); err != nil {
+						t.Error(err)
+					}
+					symlink(t, wide, examples)
+					return
+				}
+				if err := os.Remove(examples); err != nil {
+					t.Error(err)
+				}
+				if err := os.Rename(aside, examples); err != nil {
+					t.Error(err)
+				}
+			}}
+			_, err := s.Save(t.Context(), revisionOf(t, s))
+			if err != nil && !errors.Is(err, ErrRefused) {
+				t.Fatalf("Save = %v; want it saved, or refused", err)
+			}
+			for _, name := range []string{ExamplesIndex, "examples/cases/github-reviews/second.json"} {
+				fi, err := os.Lstat(filepath.Join(dir, name))
+				if errors.Is(err, fs.ErrNotExist) && name != ExamplesIndex {
+					continue // the save was refused, and made no new file
+				}
+				if err != nil || fi.Mode().Perm() != 0o600 {
+					t.Errorf("%s: %v, %v; want mode 0600, the index's own", name, fi, err)
+				}
+			}
+		})
 	}
-	for _, name := range []string{keptCaseFile, ExamplesIndex} {
-		if got := mode(name); got != 0o640 {
-			t.Errorf("%s: mode %o; want 0640, the set directory's less execute", name, got)
-		}
-	}
-	if err := os.Chmod(filepath.Join(dir, ExamplesIndex), 0o600); err != nil {
-		t.Fatal(err)
-	}
+}
+
+// A file whose permission bits or group change while the save writes the new texts is in conflict at the second read, as one whose
+// text changed is: the save does not give the new text bits the file no longer has.
+func TestSaveKeptOwnerChangedIsAConflict(t *testing.T) {
+	dir, s := keptDir(t)
 	keep(t, s, openedEvent(t), githubBindingID, "second")
-	if _, err := s.Save(t.Context(), revisionOf(t, s)); err != nil {
-		t.Fatal(err)
+	index := filepath.Join(dir, ExamplesIndex)
+	s.fs = &testFS{after: func(op, from, _ string) {
+		if op == "create" && isTemp(from, "index.yaml") {
+			if err := os.Chmod(index, 0o600); err != nil {
+				t.Error(err)
+			}
+		}
+	}}
+	_, err := s.Save(t.Context(), revisionOf(t, s))
+	var ce *ConflictError
+	if !errors.As(err, &ce) || !slices.Contains(ce.Conflicts, Conflict{Name: ExamplesIndex, Reason: ConflictChanged}) {
+		t.Fatalf("Save = %v; want the index in conflict, changed", err)
 	}
-	if got := mode("examples/cases/github-reviews/second.json"); got != 0o600 {
-		t.Errorf("a new case beside an index of mode 0600: mode %o; want 0600", got)
-	}
-	if got := mode(ExamplesIndex); got != 0o600 {
-		t.Errorf("the index: mode %o; want 0600, its own", got)
+	if fi, err := os.Lstat(index); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Errorf("the index: %v, %v; want it as it was, mode 0600", fi, err)
 	}
 }

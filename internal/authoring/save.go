@@ -733,27 +733,22 @@ func (s *Session) readUnder(name string, pin pins) (onDisk, error) {
 			pin[at] = fi
 		}
 	}
-	path := filepath.Join(s.opts.Dir, filepath.FromSlash(name))
-	fi, err := s.fs.lstat(path)
+	// The file itself is looked at, and read, in the directory pinned for it, and its mode and group are those of the file read: a
+	// look by path could be led elsewhere by a link put on the path for a moment.
+	data, fi, err := s.fs.readUnder(s.opts.Dir, filepath.Join(s.opts.Dir, filepath.FromSlash(name)), pin)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		return onDisk{}, nil
-	case err != nil:
-		return onDisk{}, unreadable(name, err)
-	case fi.Mode()&fs.ModeSymlink != 0:
+	case errors.Is(err, errLink):
 		return onDisk{exists: true, link: true}, nil
-	}
-	d := onDisk{exists: true}
-	data, err := s.fs.readUnder(s.opts.Dir, path, pin)
-	switch {
 	case errors.Is(err, errNotRegular):
-		return d, nil
+		return onDisk{exists: true}, nil
 	case errors.Is(err, errMoved):
 		return onDisk{}, err
 	case err != nil:
 		return onDisk{}, unreadable(name, err)
 	}
-	d.regular, d.data, d.owner = true, data, owner{perm: fi.Mode().Perm(), gid: -1}
+	d := onDisk{exists: true, regular: true, data: data, owner: owner{perm: fi.Mode().Perm(), gid: -1}}
 	if st, ok := fi.Sys().(*syscall.Stat_t); ok {
 		d.owner.gid = int(st.Gid)
 	}
@@ -851,11 +846,14 @@ func (s *Session) write(ws []write, pin pins) error {
 			return fmt.Errorf("write %s beside its file, and replace no file: %w", w.name, err)
 		}
 	}
-	// The second read: a file that changed while the new texts were written is refused now, as the first read refuses it, and so is a
-	// directory on a path that is not the one pinned.
-	_, again, err := s.plan()
+	// The second read: a file that changed while the new texts were written, its text or its permission bits and group, is refused now,
+	// as the first read refuses it, and so is a directory on a path that is not the one pinned.
+	again, againPins, err := s.plan()
 	if err == nil {
-		err = samePins(pin, again)
+		err = samePins(pin, againPins)
+	}
+	if err == nil {
+		err = sameOwners(ws, again)
 	}
 	if err != nil {
 		clean(nil)
@@ -1046,8 +1044,12 @@ func putBackError(err error, done int, kept []notBack) error {
 	return fmt.Errorf("%w; %s; every other file is as it was", err, strings.Join(parts, "; "))
 }
 
-// errNotRegular is the error of reading a file of the directory that is not a regular file.
-var errNotRegular = errors.New("not a regular file")
+// errNotRegular is the error of reading a file of the directory that is not a regular file, and errLink of reading a file of the
+// kept example events that is a symbolic link.
+var (
+	errNotRegular = errors.New("not a regular file")
+	errLink       = errors.New("a symbolic link")
+)
 
 // pins are the directories under the set's on the paths of the kept example events' files, by their path from it ("examples/cases"):
 // as the save's first read found them (readUnder), or as it made them (makeParents). Each step a save takes under one is taken in the
@@ -1072,6 +1074,22 @@ func samePins(first, again pins) error {
 	return nil
 }
 
+// sameOwners is a *ConflictError that names each file of ws, a save's writes as the first read planned them, that existed and whose
+// permission bits or group are not those again, the second read's writes, gives it: changed, as a file whose text changed is.
+func sameOwners(ws, again []write) error {
+	var conflicts []Conflict
+	for _, w := range ws {
+		i := slices.IndexFunc(again, func(a write) bool { return a.name == w.name })
+		if w.existed && !w.remove && i >= 0 && again[i].owner != w.owner {
+			conflicts = append(conflicts, Conflict{Name: w.name, Reason: ConflictChanged})
+		}
+	}
+	if len(conflicts) > 0 {
+		return &ConflictError{Conflicts: conflicts}
+	}
+	return nil
+}
+
 // fileSystem is what a preview and a save do to the directory. The session's is osFS; a test gives one that fails a step, or records
 // the directory after each. Each name is a path, and each call that changes the directory, or reads a file of the kept example events,
 // is given the directory dir that name is in, or under, and the pins of the directories under dir: it does what it does in dir alone,
@@ -1081,8 +1099,9 @@ type fileSystem interface {
 	// readFile reads the file name, following a link, to one byte past tryout.MaxConfigBytes: errNotRegular when it is not a
 	// regular file.
 	readFile(name string) ([]byte, error)
-	// readUnder reads the file name under dir as readFile does, but follows no link at name itself, and none on its path.
-	readUnder(dir, name string, pin pins) ([]byte, error)
+	// readUnder reads the file name under dir as readFile does, but follows no link at name itself, and none on its path: errLink when
+	// name is a link. It returns too the file's own FileInfo, of the file it read.
+	readUnder(dir, name string, pin pins) ([]byte, fs.FileInfo, error)
 	// create makes the file name, which must not exist, not even as a link, with data, and syncs it. With keep, it has keep's
 	// permission bits and group, as far as the system allows (osFS.create); with none, newFileMode less the umask. On an error it
 	// leaves no file.
@@ -1157,6 +1176,8 @@ func openPinned(root *os.Root, name string, want fs.FileInfo) (*os.Root, error) 
 		return nil, err
 	}
 	// A link put in its place between the look and the open is followed by OpenRoot, within root: what was opened is checked again.
+	// No test reaches this check: the window between Lstat and OpenRoot is inside this function, and no step of fileSystem falls in
+	// it for a test's hook to swap the directory; the tests reach the check before it, with the swap made between two steps.
 	if fi, err := sub.Stat("."); err != nil || !os.SameFile(fi, want) {
 		_ = sub.Close()
 		if err != nil {
@@ -1190,17 +1211,30 @@ func (osFS) readFile(name string) ([]byte, error) {
 	return readRegular(f)
 }
 
-func (osFS) readUnder(dir, name string, pin pins) ([]byte, error) {
+func (osFS) readUnder(dir, name string, pin pins) ([]byte, fs.FileInfo, error) {
 	root, base, _, err := pinnedParent(dir, name, pin)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer func() { _ = root.Close() }()
+	switch fi, err := root.Lstat(base); {
+	case err != nil:
+		return nil, nil, err
+	case fi.Mode()&fs.ModeSymlink != 0:
+		return nil, nil, errLink
+	}
+	// O_NOFOLLOW: a link put in its place since the look fails the open, and is not followed.
 	f, err := root.OpenFile(base, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return readRegular(f)
+	fi, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return nil, nil, err
+	}
+	data, err := readRegular(f) // which closes f
+	return data, fi, err
 }
 
 // readRegular reads f, which it closes, to one byte past tryout.MaxConfigBytes: errNotRegular when it is not a regular file.

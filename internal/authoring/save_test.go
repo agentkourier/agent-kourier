@@ -533,6 +533,16 @@ type testFS struct {
 	after func(op, from, to string)
 	// created is told what each create is asked to keep of the file it is for.
 	created func(name string, keep *owner)
+	// looked, when set, runs around each lstat: before it with true, and after it with false.
+	looked func(name string, before bool)
+}
+
+func (f *testFS) lstat(name string) (fs.FileInfo, error) {
+	if f.looked != nil {
+		f.looked(name, true)
+		defer f.looked(name, false)
+	}
+	return f.osFS.lstat(name)
 }
 
 // step runs the step op, unless fail says it fails, and then the hook.

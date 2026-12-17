@@ -322,7 +322,7 @@ func rewrittenIndexProblem(kept []tryout.BuiltinSample) (tryout.Problem, bool) {
 		return tryout.Problem{}, true
 	}
 	return tryout.Problem{Part: tryout.PartExamples, Message: fmt.Sprintf("index.yaml: written as the page writes it, the index would be "+
-		"larger than %d MiB, the most it may be, so the page keeps, removes and keeps again no event: make its headers fewer or shorter",
+		"larger than %d MiB, the most it may be, so the page keeps, removes and keeps again no event: make it smaller (its headers, fields or descriptions)",
 		tryout.MaxKeptIndex>>20)}, false
 }
 
