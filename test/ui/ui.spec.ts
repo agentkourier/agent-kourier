@@ -212,6 +212,8 @@ test('the start screen opens the webhook-github recipe', async ({ page }) => {
   await expect(page.locator('[data-key="form-view:form"]')).toHaveAttribute('aria-pressed', 'true'); // the form first
   await expect(bindingForm(page, 'github-reviews').getByRole('list', { name: 'Triggers' })).toBeVisible();
   await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  // The Triggers heading says once how triggers are numbered, as in the YAML's index and try, and that the first match wins.
+  await expect(triggerControls(page, 'github-reviews').heading.locator('.form-heading-note')).toHaveText('numbered from 0, first match wins');
 });
 
 // The start screen says what each kind of object is, a sentence each under the picture, and what a trigger and an example event are
@@ -221,7 +223,7 @@ test('the start screen says what each object is, and what a trigger and an examp
   await expect(kinds.locator('dt')).toHaveText(['ChatConnection', 'Binding', 'AgentBackend']);
   await expect(kinds.locator('dd')).toHaveText([/^Brings events in from Slack, Teams or one service's webhooks, such as GitHub's, and on Slack and Teams posts the agent's replies\.$/,
     /^Joins one channel of a connection to one agent: its triggers pick the events the agent is sent\.$/,
-    /^Names the server your agents run on, by its URL, and how Agent Kourier talks to it: plain A2A \(the agent-to-agent protocol\) or kagent's flavour of it\.$/]);
+    /^Names the server your agents run on, by its URL, and how Agent Kourier talks to it: plain A2A \(the agent-to-agent protocol\) or kagent's flavour of it \(kagent, an agent platform for Kubernetes\)\.$/]);
   const words = page.getByText(/A trigger is a rule of a Binding .* An example event is an event built into the binary/);
   await expect(words).toBeVisible();
   expect(await words.evaluate((n) => Boolean(n.compareDocumentPosition(document.querySelector('[data-key^="recipe:"]')!) & Node.DOCUMENT_POSITION_FOLLOWING)),
@@ -308,7 +310,7 @@ test('from an empty start, the add form adds a connection, a backend and a Bindi
   }
   await expect(page.getByRole('heading', { level: 1, name: /^Binding / })).toBeVisible();
   await expect(page.getByRole('navigation', { name: 'Objects' }).locator('[data-key^="object:"]')).toHaveCount(3);
-  await expect(headState(page, '3 warnings, no problem')).toBeVisible();
+  await expect(headState(page, '3 warnings, 2 placeholders to fill')).toBeVisible();
 });
 
 // addThree starts empty and adds a webhook-github connection, an a2a backend and a Binding, as the add form starts them: the
@@ -339,9 +341,9 @@ function lineIn(text: string, s: string): number {
   return i + 1;
 }
 
-test("a half-built set says its warnings, then no problem, in the warning colour, and shows each at its field and its line", async ({ page }) => {
+test("a half-built set says its warnings and the placeholders left to fill, in the warning colour, and shows each at its field and its line", async ({ page }) => {
   await addThree(page);
-  const head = headState(page, '3 warnings, no problem');
+  const head = headState(page, '3 warnings, 2 placeholders to fill');
   await expect(head).toBeVisible();
   await expect(head).toHaveClass(/\bpill warn\b/);
   expect(await head.evaluate((n) => getComputedStyle(n).color), 'the warning colour, not the green of no problem')
@@ -391,9 +393,9 @@ test("a half-built set says its warnings, then no problem, in the warning colour
   await expect(pillOf('AgentBackend')).toHaveClass(/\bpill warn mark-only\b/);
   await expect(pillOf('ChatConnection')).toHaveCount(0);
   expect((await stopsOf(page)).slice(1)).toEqual([
-    expect.stringMatching(/^ChatConnection .*, no problem$/),
-    expect.stringMatching(/^Binding .*, 2 warnings$/),
-    expect.stringMatching(/^AgentBackend .*, 1 warning$/),
+    expect.stringMatching(/^Open ChatConnection .*, no problem$/),
+    expect.stringMatching(/^Open Binding .*, 2 warnings$/),
+    expect.stringMatching(/^Open AgentBackend .*, 1 warning$/),
   ]);
 
   // The list leads to the backend's url, at its line.
@@ -413,7 +415,7 @@ async function kindLines(page: Page): Promise<[string, boolean][]> {
 
 test("a stop's kind is one line beside a warning's mark, at every width the route is a row", async ({ page }) => {
   await addThree(page);
-  await expect(headState(page, '3 warnings, no problem')).toBeVisible();
+  await expect(headState(page, '3 warnings, 2 placeholders to fill')).toBeVisible();
   for (const width of [1100, 1280, 1439]) {
     await page.setViewportSize({ width, height: 900 });
     await expect(routeOf(page).locator('.pill.warn.mark-only'), `${width}px`).toHaveCount(2);
@@ -423,7 +425,7 @@ test("a stop's kind is one line beside a warning's mark, at every width the rout
 
 test("a stop's kind is one line beside a warning's mark and what the stop did with the event, at every width the route is a row", async ({ page }) => {
   await openRecipe(page, 'custom-bot-trigger');
-  await expect(headState(page, '2 warnings, no problem, 2 example events as expected')).toBeVisible();
+  await expect(headState(page, '2 warnings, 2 placeholders to fill, 2 example events as expected')).toBeVisible();
   await expect(routeOf(page)).toHaveAccessibleName('The way of ci/pipeline.failed');
   for (const width of [1100, 1280, 1439]) {
     await page.setViewportSize({ width, height: 900 });
@@ -452,7 +454,7 @@ spec:
 
 test('a miss, and then a problem, outrank a warning in the header and in the list', async ({ page }) => {
   await openRecipe(page, 'webhook-linear');
-  await expect(headState(page, '1 warning, no problem, 4 example events as expected')).toBeVisible();
+  await expect(headState(page, '1 warning, 1 placeholder to fill, 4 example events as expected')).toBeVisible();
   // The first trigger made to take no new issue: its event misses, and the header names the miss, not the warning.
   await page.locator('[data-key="form:binding.yaml#1|match|spec.chat.triggers[0].match.action"]').fill('^closed$');
   const miss = headState(page, '1 of 4 example events not as expected');
@@ -473,7 +475,7 @@ test('a miss, and then a problem, outrank a warning in the header and in the lis
 
 test("an example event that did not run says it runs when chosen, and that it carries no expectation for this Binding", async ({ page }) => {
   await addThree(page);
-  await expect(headState(page, '3 warnings, no problem')).toBeVisible();
+  await expect(headState(page, '3 warnings, 2 placeholders to fill')).toBeVisible();
   const event = page.locator('[data-key="event:github/pull_request.opened"]');
   await expect(event.locator('.pill')).toHaveText('not run, runs when chosen');
   await expect(event.locator('.event-summary')).toHaveText(/ · no expectation for this Binding$/);
@@ -635,7 +637,7 @@ test('as expected and after a miss, the result and every expected event are in o
   // As expected: the expectation held, then what took the event.
   await inWindow(page, all([
     ['the result', report.getByText(/^As the example event expects: /)],
-    ['the trigger that took it', report.getByText('trigger 0 (webhookEvent) takes it', { exact: true })],
+    ['the trigger that took it', report.getByText('trigger 0 (webhookEvent) matches it', { exact: true })],
   ]));
   await actionOf(page).fill('^closed$');
   await expect(headState(page, '2 of 3 example events not as expected')).toBeVisible();
@@ -691,7 +693,7 @@ test("the header is as tall in every state at a given width from 720px up, so th
   await expect(headState(page, '2 of 3 example events not as expected')).toBeVisible();
   await note('2 of 3 not as expected, changed');
   await actionOf(page).fill(was + '|REPLACE-ME');
-  await expect(headState(page, '1 warning, no problem, 3 example events as expected')).toBeVisible();
+  await expect(headState(page, '1 warning, 1 placeholder to fill, 3 example events as expected')).toBeVisible();
   await note('no problem and a warning, changed');
   await actionOf(page).fill(was);
   await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
@@ -812,7 +814,7 @@ for (const [recipe, other] of [['webhook-github', 'custom-bot-trigger'], ['custo
     const card = await discIcon(page.locator(`[data-key="recipe:${recipe}"] .disc`));
     expect(card, 'the icon of a webhook set and of a Slack set').not.toBe(await discIcon(page.locator(`[data-key="recipe:${other}"] .disc`)));
     await openRecipe(page, recipe);
-    await expect(page.getByRole('banner').getByText(/^(?:\d warnings?, no|No) problem, \d example events as expected$/)).toBeVisible();
+    await expect(page.getByRole('banner').getByText(/^(?:\d warnings?, \d placeholders? to fill|No problem), \d example events as expected$/)).toBeVisible();
     const stop = page.getByRole('navigation', { name: 'Objects' }).locator('[data-key^="object:"]').filter({ hasText: 'ChatConnection' });
     expect(await discIcon(stop.locator('.object-icon')), "the connection's stop").toBe(card);
     const events = page.locator('[data-key^="event:"]');
@@ -1334,7 +1336,7 @@ test('a rule that missed the event says which way, and is red only when the even
   await expect(said).toHaveCSS('color', muted);
   await expect(said.locator('svg')).toBeVisible();
   await expect(excludeOf(page)).not.toHaveCSS('border-top-color', signal);
-  await expect(routeOf(page).getByRole('button', { name: /^Binding github-reviews excluded: 2 triggers did not take it / })).toBeVisible();
+  await expect(routeOf(page).getByRole('button', { name: /^Open Binding github-reviews, excluded: 2 triggers did not take it / })).toBeVisible();
   // Matched only on closed, it is unmatched, against its expectation: the rule on action did not match it, in red, and nothing says
   // it was turned away.
   await actionOf(page).fill('^closed$');
@@ -1347,7 +1349,7 @@ test('a rule that missed the event says which way, and is red only when the even
   await expect(head.getByText('did not match the event', { exact: true })).toHaveClass(/\bpill bad\b/);
   await expect(actionRow.getByText('Did not match', { exact: true })).not.toHaveCSS('color', muted);
   await expect(actionOf(page)).toHaveCSS('border-top-color', signal);
-  await expect(routeOf(page).getByRole('button', { name: /^Binding github-reviews 2 triggers did not match / })).toBeVisible();
+  await expect(routeOf(page).getByRole('button', { name: /^Open Binding github-reviews, 2 triggers did not match / })).toBeVisible();
   for (const where of [page.locator('.editor'), report, routeOf(page)]) {
     await expect(where.getByText(/turned/i)).toHaveCount(0);
   }
@@ -1383,7 +1385,7 @@ test('an event with no expectation that a trigger takes says its outcome, and fo
     '{"action":"opened","repository":{"full_name":"acme/widgets"},"sender":{"login":"octocat"},"pull_request":{"number":7,"draft":false}}',
     'X-GitHub-Event: pull_request');
   await expect(report.locator('.outcome')).toHaveText('Outcome: matched by trigger 0');
-  await expect(report.getByText('trigger 0 (webhookEvent) takes it', { exact: true })).toBeVisible();
+  await expect(report.getByText('trigger 0 (webhookEvent) matches it', { exact: true })).toBeVisible();
   await expect(report.getByRole('button', { name: /^What the connection read \(\d+ fields\)$/ })).toHaveAttribute('aria-expanded', 'false');
 });
 
@@ -1400,7 +1402,7 @@ test('a ChatConnection shows what the connection read open, with no fold', async
 
 test('a message the Slack adapter drops shows the message open', async ({ page }) => {
   await openRecipe(page, 'custom-bot-trigger');
-  await expect(headState(page, '2 warnings, no problem, 2 example events as expected')).toBeVisible();
+  await expect(headState(page, '2 warnings, 2 placeholders to fill, 2 example events as expected')).toBeVisible();
   const report = await tryOwn(page, 'slackJSON', '{"type":"message","subtype":"channel_join","user":"U1","text":"joined","ts":"1700000000.000200"}');
   await expect(report.locator('.outcome')).toHaveText('Outcome: ignored');
   await expect(report.getByRole('heading', { name: 'Message, as the Slack adapter hands it on' })).toBeVisible();
@@ -1415,17 +1417,17 @@ async function ownForm(page: Page) {
   return form;
 }
 
-// replaceOwn is the question asked before Start from this event replaces what the own-event form holds.
+// replaceOwn is the question asked before Copy this event to edit replaces what the own-event form holds.
 function replaceOwn(page: Page) {
   return page.getByRole('dialog', { name: 'Replace what you typed?' });
 }
 
-test('Start from this event fills the own-event form with the example event shown, which runs to the same outcome', async ({ page }) => {
+test('Copy this event to edit fills the own-event form with the example event shown, which runs to the same outcome', async ({ page }) => {
   await openRecipe(page, 'webhook-github');
   await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
   const example = page.getByRole('region', { name: 'Report of github/pull_request.opened' });
   await expect(example.getByText(/^As the example event expects: matched, trigger 0,/)).toBeVisible();
-  await expect(example.getByText('trigger 0 (webhookEvent) takes it', { exact: true })).toBeVisible();
+  await expect(example.getByText('trigger 0 (webhookEvent) matches it', { exact: true })).toBeVisible();
   // The report says what a turn is where it first shows one.
   await expect(example.getByRole('heading', { name: 'First turn, as the agent would get it' })).toBeVisible();
   await expect(example.getByText('A turn is the message the agent is sent.', { exact: true })).toBeVisible();
@@ -1442,8 +1444,11 @@ test('Start from this event fills the own-event form with the example event show
   await expect(form.getByLabel('Kind').locator('option')).toHaveText(['A webhook event: its headers and body', "A Slack bot's message (YAML)",
     'A Slack message\'s JSON, as Slack\'s API returns it']);
   await expect(form.getByText(/agent-kourier/)).toHaveCount(0);
-  const start = form.getByRole('button', { name: 'Start from this event' });
-  await expect(start).toHaveAccessibleDescription('github/pull_request.opened');
+  const start = form.getByRole('button', { name: 'Copy this event to edit' });
+  // Beside it, the event's name and what it does, which a screen reader hears as its description.
+  const hint = 'Fills Headers and Body below. Nothing runs until you press Try it.';
+  await expect(form.getByText(hint, { exact: true })).toBeVisible();
+  await expect(start).toHaveAccessibleDescription('github/pull_request.opened ' + hint);
   await start.click();
   await expect(replaceOwn(page), 'a question over an empty form').toHaveCount(0);
   await expect(form.getByLabel('Kind')).toHaveValue('webhook');
@@ -1455,16 +1460,16 @@ test('Start from this event fills the own-event form with the example event show
   await form.getByRole('button', { name: 'Try it', exact: true }).click();
   const own = page.getByRole('region', { name: 'Report of your event' });
   await expect(own.locator('.outcome')).toHaveText('Outcome: matched by trigger 0');
-  await expect(own.getByText('trigger 0 (webhookEvent) takes it', { exact: true })).toBeVisible();
+  await expect(own.getByText('trigger 0 (webhookEvent) matches it', { exact: true })).toBeVisible();
   expect(await turn(own), 'the first turn of the event started from the example').toBe(exampleTurn);
-  await expect(form.getByRole('button', { name: 'Start from this event' }), 'Start from your own event').toBeHidden();
+  await expect(form.getByRole('button', { name: 'Copy this event to edit' }), 'Copy your own event').toBeHidden();
 });
 
 test('an event of your own kept on the page is saved, read again at the next start, and kept again once it misses', async ({ page, ui }) => {
   await openRecipe(page, 'webhook-github');
   await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
   const form = await ownForm(page);
-  await form.getByRole('button', { name: 'Start from this event' }).click();
+  await form.getByRole('button', { name: 'Copy this event to edit' }).click();
   // A header the connection does not read is not kept, and the page says so.
   const headers = form.getByLabel('Headers, one "Name: value" a line');
   await headers.fill((await headers.inputValue()) + '\nX-Api-Key: not-a-real-key');
@@ -1540,7 +1545,7 @@ test('a trigger moved up takes its place in the YAML, the route and a kept event
   await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
   // A pull request opened, kept: trigger 0 matches it.
   const form = await ownForm(page);
-  await form.getByRole('button', { name: 'Start from this event' }).click();
+  await form.getByRole('button', { name: 'Copy this event to edit' }).click();
   await form.getByRole('button', { name: 'Try it', exact: true }).click();
   const keep = page.getByRole('form', { name: 'Keep it as an example event' });
   await keep.getByLabel('What is this event?').fill('a pull request opened by hand');
@@ -1574,7 +1579,7 @@ test('a trigger moved up takes its place in the YAML, the route and a kept event
   await expect(headState(page, '2 of 4 example events not as expected')).toBeVisible();
   await entry.click();
   await expect(routeOf(page)).toHaveAccessibleName('The way of ' + name);
-  expect((await stopsOf(page))[2]).toBe('Binding github-reviews trigger 1 takes it, no problem');
+  expect((await stopsOf(page))[2]).toBe('Open Binding github-reviews, trigger 1 matches it, no problem');
   await expect(page.getByRole('region', { name: 'Report of ' + name }).getByText(/^As your kept event expects: matched/)).toBeVisible();
   // The YAML has the two triggers swapped.
   await bindingView(page, 'YAML');
@@ -1633,13 +1638,13 @@ test('triggers written as one flow list have no Move buttons, and the form says 
   await expect(binding.getByRole('button', { name: 'Remove trigger 0' })).toBeVisible();
 });
 
-test('Start from this event asks before it replaces what the form holds, and Escape and Keep what I typed keep it', async ({ page }) => {
+test('Copy this event to edit asks before it replaces what the form holds, and Escape and Keep what I typed keep it', async ({ page }) => {
   await openRecipe(page, 'webhook-github');
   await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
   const form = await ownForm(page);
   const body = form.getByLabel('The body');
   await body.fill('{"typed": true}');
-  const start = form.getByRole('button', { name: 'Start from this event' });
+  const start = form.getByRole('button', { name: 'Copy this event to edit' });
   await start.click();
   const q = replaceOwn(page);
   await expect(q).toContainText('github/pull_request.opened takes the place of the kind, headers and body in the form. What you typed is not kept.');
@@ -1660,12 +1665,12 @@ test('Start from this event asks before it replaces what the form holds, and Esc
   await expect(q).toHaveCount(0);
 });
 
-test('on a Slack set, Start from this event fills a message case, and the form lists nothing the connection reads', async ({ page }) => {
+test('on a Slack set, Copy this event to edit fills a message case, and the form lists nothing the connection reads', async ({ page }) => {
   await openRecipe(page, 'custom-bot-trigger');
-  await expect(headState(page, '2 warnings, no problem, 2 example events as expected')).toBeVisible();
+  await expect(headState(page, '2 warnings, 2 placeholders to fill, 2 example events as expected')).toBeVisible();
   const form = await ownForm(page);
   await form.getByLabel('Kind').selectOption('webhook');
-  await form.getByRole('button', { name: 'Start from this event' }).click();
+  await form.getByRole('button', { name: 'Copy this event to edit' }).click();
   await expect(form.getByLabel('Kind')).toHaveValue('case');
   await expect(form.getByLabel('Headers, one "Name: value" a line')).toBeHidden();
   await expect(form.getByLabel('The case')).toBeFocused();
@@ -1717,7 +1722,7 @@ test('the own-event form lists what the webhook connection reads, on its Binding
   expect(half, 'the rest as before').toContain('Delivery ID: header X-GitHub-Delivery');
 });
 
-test('the question before Start from this event replaces typed text closes, keeping it, when another tab replaces the set', async ({ page, ui }) => {
+test('the question before Copy this event to edit replaces typed text closes, keeping it, when another tab replaces the set', async ({ page, ui }) => {
   await openRecipe(page, 'webhook-github');
   await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
   const other = await otherTab(page, 'github-reviews');
@@ -1728,7 +1733,7 @@ test('the question before Start from this event replaces typed text closes, keep
   await form.getByLabel('The body').fill('{"typed": true}');
   // An edit of the old set, sent after the pause while the question is open, is answered with the other tab's set.
   await bindingForm(page, 'github-reviews').getByRole('textbox', { name: 'Channel', exact: true }).fill('acme/gadgets');
-  await form.getByRole('button', { name: 'Start from this event' }).click();
+  await form.getByRole('button', { name: 'Copy this event to edit' }).click();
   await expect(replaceOwn(page)).toBeVisible();
   await expect(page.getByRole('alert')).toContainText('The set was replaced in another tab');
   await expect(replaceOwn(page)).toHaveCount(0);
@@ -1826,13 +1831,18 @@ test("a YAML error's message is said once, at the editor, and the events pane sa
   const yaml = yamlOf(page, 'binding.yaml');
   await yaml.fill((await yaml.inputValue()) + 'spec: [\n');
   await expect(headState(page, 'No result: 1 problem stops the files loading')).toBeVisible();
-  // The problem at the editor: its place, then its message.
+  // The problem at the editor: its object, its place, then its message, which says near which line the YAML does not parse, the
+  // line the gutter marks, in the parser's words.
   const problem = page.locator('[data-key="problem:0"]');
-  const message = await problem.evaluate((node) => {
-    const text = node.querySelector('span')!.textContent!;
-    return text.slice(node.querySelector('code')!.textContent!.length + 1);
-  });
-  expect(message.length, 'the message').toBeGreaterThan(10);
+  await expect(problem.locator('.problem-object')).toHaveText('Binding github-reviews');
+  const message = (await problem.locator('.problem-message').textContent())!;
+  const near = /^The YAML does not parse near line (\d+): \S/.exec(message);
+  expect(near, `the message "${message}"`).not.toBeNull();
+  expect(message, 'the loader\'s lines, which count from the document').not.toMatch(/document starting|yaml: line/);
+  const text = await yaml.inputValue();
+  await yaml.evaluate((node, top) => { node.scrollTop = top; }, (Number(near![1]) - 1) * 20);
+  await expect(gutterMark(page, Number(near![1]))).toHaveClass(/\bmarked\b/);
+  expect(Number(near![1]), 'a line of the file').toBeLessThanOrEqual(text.split('\n').length);
   const shown = await page.evaluate(() => document.body.innerText);
   expect(shown.split(message).length - 1, `how many times the page shows "${message}"`).toBe(1);
   const noResult = page.getByRole('group', { name: 'No result' });
@@ -1841,17 +1851,132 @@ test("a YAML error's message is said once, at the editor, and the events pane sa
   await expect(yaml).toBeFocused();
 });
 
+// Each problem and warning in the list names its object, its kind and name, first, then its place and its message, and reads as a
+// link: the object's name is underlined, and the item changes under the pointer. Choosing one opens its object at its line.
+test('a problem or a warning names its object, then its place and its message, and reads as a link to it', async ({ page }) => {
+  await addThree(page);
+  await expect(headState(page, '3 warnings, 2 placeholders to fill')).toBeVisible();
+  const items = page.locator('[data-key^="warning:"]');
+  await expect(items.locator('.problem-object')).toHaveText(['AgentBackend agent', 'Binding github', 'Binding github']);
+  await expect(items.first()).toHaveAccessibleName(
+    /^Warning: AgentBackend agent agentbackend-agent\.yaml:\d+ spec\.url holds the placeholder REPLACE-ME; /);
+  // A warning's reason is the engine's, for the header to count: the list does not show it.
+  await expect(items.first()).not.toContainText('(placeholder)');
+  const name = items.first().locator('.problem-object');
+  expect(await name.evaluate((n) => getComputedStyle(n).textDecorationLine)).toBe('underline');
+  const look = () => items.first().evaluate((n) => getComputedStyle(n).borderColor + ' | ' + getComputedStyle(n).backgroundColor);
+  const before = await look();
+  await items.first().hover();
+  await expect.poll(look, 'the warning under the pointer').not.toBe(before);
+  await items.first().click();
+  await expect(page.getByRole('heading', { level: 1, name: 'AgentBackend agent' })).toBeVisible();
+
+  // A problem names its object as a warning does.
+  await page.locator('[data-key="object:agentbackend-agent.yaml#1"]').click();
+  const yaml = yamlOf(page, 'agentbackend-agent.yaml');
+  await yaml.fill((await yaml.inputValue()).replace('dialect: a2a', 'dialect: nope'));
+  await expect(page.locator('[data-key="problem:0"] .problem-object')).toHaveText('AgentBackend agent');
+  await expect(page.locator('[data-key="problem:0"]')).toHaveAccessibleName(/^AgentBackend agent agentbackend-agent\.yaml:\d+ spec\.dialect /);
+});
+
+// The objects in the route band, and in the band with no route, are buttons named "Open <kind> <name>" and what the stop says, with a
+// hover a person can see at every width: at 1100px and wider the button's ground changes, and under it the box of its words.
+test('each object of the band is a button that says it opens the object, with a hover seen at every width', async ({ page }) => {
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  const nav = page.getByRole('navigation', { name: 'Objects' });
+  for (const width of [1440, 1100, 1099, 900, 719, 375]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const key of ['chatconnection.yaml#1', 'agentbackend.yaml#1']) {
+      const button = nav.locator(`[data-key="object:${key}"]`);
+      const words = button.locator('.object-text');
+      const look = () => Promise.all([button, words].map((l) => l.evaluate((n) => {
+        const s = getComputedStyle(n);
+        return [s.backgroundColor, s.boxShadow, s.textDecorationLine].join(' | ');
+      })));
+      await page.mouse.move(0, 0);
+      const before = await look();
+      await button.hover();
+      await expect.poll(look, `${key} hovered at ${width}px`).not.toEqual(before);
+      expect(await button.locator('.object-name').evaluate((n) => getComputedStyle(n).textDecorationLine), `${key}'s name hovered at ${width}px`)
+        .toBe('underline');
+    }
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(routeOf(page).getByRole('button', { name: 'Open ChatConnection github, read 13 fields, no problem', exact: true })).toBeVisible();
+  // With no route, each object is still a button that says it opens the object.
+  await bindingView(page, 'YAML');
+  const yaml = yamlOf(page, 'binding.yaml');
+  await yaml.fill((await yaml.inputValue()) + 'spec: [\n');
+  await expect(nav.getByText('No route: the files do not load.', { exact: true })).toBeVisible();
+  await expect(nav.getByRole('button', { name: /^Open / })).toHaveText([/ChatConnection/, /Binding/, /AgentBackend/]);
+  await expect(nav.getByRole('button', { name: 'Open AgentBackend github-agent, no problem', exact: true })).toBeVisible();
+});
+
+// While the files do not load, Try it is disabled and says why, which a screen reader hears as its description, and an event of
+// the person's own is not sent, however the form is submitted; once they load, it is enabled and runs.
+test('while the files do not load, Try it is disabled and says why, and an event of your own is not sent', async ({ page }) => {
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  const form = await ownForm(page);
+  const tryIt = form.getByRole('button', { name: 'Try it', exact: true });
+  const why = 'The files do not load: fix the problem first';
+  await expect(tryIt).toBeEnabled();
+  await expect(form.getByText(why, { exact: true })).toBeHidden();
+  let sent = 0;
+  page.on('request', (r) => {
+    if (new URL(r.url()).pathname === '/api/event') {
+      sent++;
+    }
+  });
+  await bindingView(page, 'YAML');
+  const yaml = yamlOf(page, 'binding.yaml');
+  const text = await yaml.inputValue();
+  await yaml.fill(text + 'spec: [\n');
+  await expect(headState(page, 'No result: 1 problem stops the files loading')).toBeVisible();
+  await expect(tryIt).toBeDisabled();
+  await expect(form.getByText(why, { exact: true })).toBeVisible();
+  await expect(tryIt).toHaveAccessibleDescription(why);
+  await form.getByLabel('Headers, one "Name: value" a line').fill('X-GitHub-Event: ping');
+  await form.getByLabel('The body').fill('{}');
+  await form.evaluate((f) => (f as HTMLFormElement).requestSubmit());
+  // The text put back is the next request: an event of the person's own, had it been taken, would have gone before it.
+  await yaml.fill(text);
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  expect(sent, 'events sent while the files did not load').toBe(0);
+  await expect(tryIt).toBeEnabled();
+  await expect(tryIt).not.toHaveAttribute('aria-describedby', /./);
+  await expect(form.getByText(why, { exact: true })).toBeHidden();
+  await tryIt.click();
+  await expect(page.getByRole('region', { name: 'Report of your event' })).toBeVisible();
+  expect(sent).toBe(1);
+});
+
+// The header counts the placeholders left to fill among the warnings, in amber; once none is left, it says the other warnings and
+// no problem.
+test('the header counts the placeholders left to fill, and once they are filled says the other warnings and no problem', async ({ page }) => {
+  await addThree(page);
+  await expect(headState(page, '3 warnings, 2 placeholders to fill')).toHaveClass(/\bpill warn\b/);
+  await bindingForm(page, 'github').getByRole('textbox', { name: 'Channel' }).fill('acme/widgets');
+  await expect(headState(page, '2 warnings, 1 placeholder to fill')).toHaveClass(/\bpill warn\b/);
+  await page.locator('[data-key="object:agentbackend-agent.yaml#1"]').click();
+  const yaml = yamlOf(page, 'agentbackend-agent.yaml');
+  await yaml.fill((await yaml.inputValue()).replace('http://REPLACE-ME.', 'http://'));
+  // The trigger with no rule is left: a warning, and no placeholder.
+  await expect(headState(page, '1 warning, no problem')).toHaveClass(/\bpill warn\b/);
+});
+
 // routeOf is the route under the header: the list of its stops, named for the event whose way it draws, or for its Binding.
 function routeOf(page: Page) {
   return page.getByRole('navigation', { name: 'Objects' }).getByRole('list', { name: /^The (way|route) of / });
 }
 
 // stopsOf is what the route says, stop by stop, as a screen reader reads each: the event, then each object's stop, the button that
-// opens it, named by its kind, its name, what it did and, at the end, how the event ended there.
+// opens it, named "Open <kind> <name>", what it did and how the event ended there, and its state.
 async function stopsOf(page: Page): Promise<string[]> {
   return routeOf(page).locator(':scope > li').evaluateAll((items) => items.map((li) => {
     const button = li.querySelector('button.object');
-    return (button === null ? li.textContent ?? '' : button.textContent ?? '').replace(/\s+/g, ' ').trim();
+    return (button === null ? li.textContent ?? '' : button.getAttribute('aria-label') ?? '').replace(/\s+/g, ' ').trim();
   }));
 }
 
@@ -1876,23 +2001,23 @@ test('the route says what each stop did with the event shown, and marks only whe
   await expect(page.getByRole('navigation', { name: 'Objects' }).getByRole('heading', { level: 2, name: 'Where the event goes' })).toBeVisible();
   expect(await stopsOf(page)).toEqual([
     'Example event github/pull_request.opened',
-    'ChatConnection github read 13 fields, no problem',
-    'Binding github-reviews trigger 0 takes it, no problem',
-    'AgentBackend github-agent would get the first turn (it ended here, as expected), no problem',
+    'Open ChatConnection github, read 13 fields, no problem',
+    'Open Binding github-reviews, trigger 0 matches it, no problem',
+    'Open AgentBackend github-agent, would get the first turn (it ended here, as expected), no problem',
   ]);
   expect(await endOf(page)).toEqual({ end: 2, tone: 'ok', reached: 3, beyond: 0 });
   // A screen reader has a list of four stops, each object's stop a button named by what it says, the open one current.
   await expect(routeOf(page).getByRole('listitem')).toHaveCount(4);
-  const agent = routeOf(page).getByRole('button', { name: /^AgentBackend github-agent would get the first turn \(it ended here, as expected\) ?, no problem$/ });
+  const agent = routeOf(page).getByRole('button', { name: 'Open AgentBackend github-agent, would get the first turn (it ended here, as expected), no problem', exact: true });
   await expect(agent).toBeVisible();
-  await expect(routeOf(page).getByRole('button', { name: /^Binding github-reviews / })).toHaveAttribute('aria-current', 'true');
+  await expect(routeOf(page).getByRole('button', { name: /^Open Binding github-reviews, / })).toHaveAttribute('aria-current', 'true');
 
   // Missed: two triggers did not match it at the Binding, and the agent is not called.
   await actionOf(page).fill('^closed$');
   await expect(headState(page, '2 of 3 example events not as expected')).toBeVisible();
   expect((await stopsOf(page)).slice(2)).toEqual([
-    'Binding github-reviews 2 triggers did not match (it ended here, not as expected), no problem',
-    'AgentBackend github-agent not called, no problem',
+    'Open Binding github-reviews, 2 triggers did not match (it ended here, not as expected), no problem',
+    'Open AgentBackend github-agent, not called, no problem',
   ]);
   expect(await endOf(page)).toEqual({ end: 1, tone: 'bad', reached: 2, beyond: 1 });
 
@@ -1902,8 +2027,8 @@ test('the route says what each stop did with the event shown, and marks only whe
   await page.locator('[data-key="event:github/pull_request.draft"]').click();
   await expect(routeOf(page)).toHaveAccessibleName('The way of github/pull_request.draft');
   expect((await stopsOf(page)).slice(2)).toEqual([
-    'Binding github-reviews excluded: 2 triggers did not take it (it ended here, as expected), no problem',
-    'AgentBackend github-agent not called, no problem',
+    'Open Binding github-reviews, excluded: 2 triggers did not take it (it ended here, as expected), no problem',
+    'Open AgentBackend github-agent, not called, no problem',
   ]);
   expect(await endOf(page)).toEqual({ end: 1, tone: 'ok', reached: 2, beyond: 1 });
 
@@ -1912,9 +2037,9 @@ test('the route says what each stop did with the event shown, and marks only whe
   await expect(routeOf(page)).toHaveAccessibleName('The way of your event');
   expect(await stopsOf(page)).toEqual([
     'Your event tried on this page',
-    'ChatConnection github dropped: no channel in it (it ended here), no problem',
-    'Binding github-reviews, no problem',
-    'AgentBackend github-agent not called, no problem',
+    'Open ChatConnection github, dropped: no channel in it (it ended here), no problem',
+    'Open Binding github-reviews, no problem',
+    'Open AgentBackend github-agent, not called, no problem',
   ]);
   expect(await endOf(page)).toEqual({ end: 0, tone: 'plain', reached: 1, beyond: 2 });
 
@@ -1922,23 +2047,23 @@ test('the route says what each stop did with the event shown, and marks only whe
   await page.getByLabel('The body').fill(
     '{"action":"opened","repository":{"full_name":"acme/other"},"sender":{"login":"octocat"},"pull_request":{"number":7,"draft":false}}');
   await page.getByRole('button', { name: 'Try it', exact: true }).click();
-  await expect(routeOf(page).getByRole('button', { name: /^Binding github-reviews an event of another channel/ })).toBeVisible();
+  await expect(routeOf(page).getByRole('button', { name: /^Open Binding github-reviews, an event of another channel/ })).toBeVisible();
   expect(await endOf(page)).toEqual({ end: 1, tone: 'plain', reached: 2, beyond: 1 });
 });
 
 test("a Slack set's route says the adapter handed the message on, and a bot no trigger names sends the person to the triggers", async ({ page }) => {
   await openRecipe(page, 'custom-bot-trigger');
-  await expect(headState(page, '2 warnings, no problem, 2 example events as expected')).toBeVisible();
+  await expect(headState(page, '2 warnings, 2 placeholders to fill, 2 example events as expected')).toBeVisible();
   expect(await stopsOf(page)).toEqual([
     'Example event ci/pipeline.failed',
-    'ChatConnection slack handed the message on, no problem',
+    'Open ChatConnection slack, handed the message on, no problem',
     // The recipe's placeholders: the sender's bot ID in the Binding, the URL in the backend.
-    'Binding ci-failures trigger 0 takes it, 1 warning',
-    'AgentBackend ci-agents would get the first turn (it ended here, as expected), 1 warning',
+    'Open Binding ci-failures, trigger 0 matches it, 1 warning',
+    'Open AgentBackend ci-agents, would get the first turn (it ended here, as expected), 1 warning',
   ]);
   await tryOwn(page, 'slackJSON', '{"type":"message","subtype":"bot_message","bot_id":"B0OTHER","text":"hello","ts":"1700000000.000200"}');
   await expect(routeOf(page)).toHaveAccessibleName('The way of your event');
-  expect((await stopsOf(page))[1]).toBe('ChatConnection slack dropped: no trigger names this bot (it ended here), no problem');
+  expect((await stopsOf(page))[1]).toBe('Open ChatConnection slack, dropped: no trigger names this bot (it ended here), no problem');
   expect(await endOf(page)).toEqual({ end: 0, tone: 'plain', reached: 1, beyond: 2 });
 });
 
@@ -1973,9 +2098,9 @@ test("each stop opens its object and keeps the focus, and with a connection open
   await expect(routeOf(page)).toHaveAccessibleName('The route of Binding github-reviews');
   expect(await stopsOf(page)).toEqual([
     'Open the Binding to see an event on it',
-    'ChatConnection github, no problem',
-    'Binding github-reviews, no problem',
-    'AgentBackend github-agent, no problem',
+    'Open ChatConnection github, no problem',
+    'Open Binding github-reviews, no problem',
+    'Open AgentBackend github-agent, no problem',
   ]);
   expect(await endOf(page)).toEqual({ end: -1, tone: '', reached: 0, beyond: 0 });
   await stop('agentbackend.yaml#1').focus();
@@ -2012,7 +2137,7 @@ test("the route follows an edit of its Binding made in another object's YAML", a
   // With the backend open, the Binding is edited to name it: the route is the Binding's as it is now.
   await yaml.fill((await yaml.inputValue()).replace('backendRef: {name: github-agent}', 'backendRef: {name: other-agent}'));
   await expect.poll(() => stopKeysOf(page), 'the route after the edit').toEqual(['chatconnection.yaml#1', 'binding.yaml#1', 'binding.yaml#2']);
-  expect((await stopsOf(page))[3]).toBe('AgentBackend other-agent, no problem');
+  expect((await stopsOf(page))[3]).toBe('Open AgentBackend other-agent, no problem');
   await expect(nav.locator('.object-list [data-key="object:agentbackend.yaml#1"]')).toBeVisible();
 });
 
@@ -2059,7 +2184,7 @@ test('the route stays on a Binding renamed while it is open, and never moves to 
   await yaml.fill((await yaml.inputValue()).replace('name: github-reviews,', 'name: renamed-reviews,'));
   await expect(page.getByRole('heading', { level: 1, name: /^Binding renamed-reviews/ })).toBeVisible();
   await expect.poll(() => stopKeysOf(page)).toEqual(['chatconnection.yaml#1', 'binding.yaml#2', 'agentbackend.yaml#1']);
-  expect((await stopsOf(page))[2]).toMatch(/^Binding renamed-reviews\b/);
+  expect((await stopsOf(page))[2]).toMatch(/^Open Binding renamed-reviews,/);
   // With the backend of the first document open, the Binding's document goes: the second Binding takes its place in the file,
   // and the route is not its.
   await nav.locator('[data-key="object:binding.yaml#1"]').click();
@@ -2108,7 +2233,7 @@ test('the discs keep their places whatever the event did, and the band its heigh
   await expect(routeOf(page)).toHaveAccessibleName('The way of github/pull_request.draft');
   await note('excluded');
   await tryOwn(page, 'webhook', '{"action":"opened"}', 'X-GitHub-Event: pull_request');
-  await expect(routeOf(page).getByRole('button', { name: /^ChatConnection github dropped: / })).toBeVisible();
+  await expect(routeOf(page).getByRole('button', { name: /^Open ChatConnection github, dropped: / })).toBeVisible();
   await note('dropped');
   await routeOf(page).locator('[data-key="object:chatconnection.yaml#1"]').click();
   await expect(page.getByRole('heading', { level: 1, name: /^ChatConnection github/ })).toBeVisible();
@@ -3228,7 +3353,7 @@ async function openFrom(page: Page, place: string, heading: string): Promise<voi
 
 test("a webhook connection lists its own Binding's events first, and the others only on request", async ({ page }) => {
   await openRecipe(page, 'webhook-linear');
-  await expect(headState(page, '1 warning, no problem, 4 example events as expected')).toBeVisible();
+  await expect(headState(page, '1 warning, 1 placeholder to fill, 4 example events as expected')).toBeVisible();
   await openFrom(page, 'chatconnection.yaml#1', 'ChatConnection linear');
   expect(await eventLists(page)).toEqual({ first: linearEvents, others: [], othersOpen: 'false', shown: '', expectedWords: false });
   const toggle = page.locator('[data-key="toggle-others"]');
@@ -3260,7 +3385,7 @@ test("a webhook connection lists its own Binding's events first, and the others 
 
 test('a Binding and a connection each keep the event chosen on them, its report closed if it was, with one check for each object opened', async ({ page }) => {
   await openRecipe(page, 'webhook-linear');
-  await expect(headState(page, '1 warning, no problem, 4 example events as expected')).toBeVisible();
+  await expect(headState(page, '1 warning, 1 placeholder to fill, 4 example events as expected')).toBeVisible();
   await ranAndDrawn(page, 'linear/issue.create');
   await page.locator('[data-key="toggle-others"]').click();
   await page.locator('[data-key="event:jira/issue_created"]').click();
@@ -3302,7 +3427,7 @@ test('a Binding and a connection each keep the event chosen on them, its report 
 
 test('a set that takes the place of another keeps none of the events chosen on it', async ({ page }) => {
   await openRecipe(page, 'webhook-linear');
-  await expect(headState(page, '1 warning, no problem, 4 example events as expected')).toBeVisible();
+  await expect(headState(page, '1 warning, 1 placeholder to fill, 4 example events as expected')).toBeVisible();
   await page.locator('[data-key="toggle-others"]').click();
   await page.locator('[data-key="event:jira/issue_created"]').click();
   await ranAndDrawn(page, 'jira/issue_created');
@@ -3323,7 +3448,7 @@ test('a set that takes the place of another keeps none of the events chosen on i
 
 test('an event chosen on an object never shows on another that takes its name or its place', async ({ page }) => {
   await openRecipe(page, 'webhook-linear');
-  await expect(headState(page, '1 warning, no problem, 4 example events as expected')).toBeVisible();
+  await expect(headState(page, '1 warning, 1 placeholder to fill, 4 example events as expected')).toBeVisible();
   // binding.yaml holds the Binding, then connections that no Binding uses, named as each step needs.
   const text = await recipeText('webhook-linear', 'chatconnection.yaml');
   const connection = (name: string) => text.replace('name: linear,', `name: ${name},`);
@@ -3404,7 +3529,7 @@ test('an event chosen on an object never shows on another that takes its name or
 
 test('an event kept for an object that no longer lists it when it is opened again is dropped, as on a first visit', async ({ page }) => {
   await openRecipe(page, 'webhook-linear');
-  await expect(headState(page, '1 warning, no problem, 4 example events as expected')).toBeVisible();
+  await expect(headState(page, '1 warning, 1 placeholder to fill, 4 example events as expected')).toBeVisible();
   await page.locator('[data-key="toggle-others"]').click();
   await page.locator('[data-key="event:jira/issue_created"]').click();
   await ranAndDrawn(page, 'jira/issue_created');
@@ -3479,7 +3604,7 @@ test('the list that scrolls keeps its scroll when its object is opened again, an
   await page.setViewportSize({ width: 1440, height: 900 });
   // The other examples' box of the Linear connection.
   await openRecipe(page, 'webhook-linear');
-  await expect(headState(page, '1 warning, no problem, 4 example events as expected')).toBeVisible();
+  await expect(headState(page, '1 warning, 1 placeholder to fill, 4 example events as expected')).toBeVisible();
   await openFrom(page, 'chatconnection.yaml#1', 'ChatConnection linear');
   await page.locator('[data-key="toggle-others"]').click();
   const others = await chooseLast(page, page.locator('#other-events'));
@@ -3505,7 +3630,7 @@ test('the list that scrolls keeps its scroll when its object is opened again, an
 test('a scroll of the list made after its object is opened again stays over a check', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await openRecipe(page, 'webhook-linear');
-  await expect(headState(page, '1 warning, no problem, 4 example events as expected')).toBeVisible();
+  await expect(headState(page, '1 warning, 1 placeholder to fill, 4 example events as expected')).toBeVisible();
   await openFrom(page, 'chatconnection.yaml#1', 'ChatConnection linear');
   await page.locator('[data-key="toggle-others"]').click();
   const others = await chooseLast(page, page.locator('#other-events'));

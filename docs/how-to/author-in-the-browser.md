@@ -158,7 +158,10 @@ for text. The answer is the broker's own:
 
 - **Objects.** Under the header, headed **Where the event goes**, [the route](#follow-an-event-along-the-route) of the
   open Binding: the event shown, its ChatConnection, the Binding and its AgentBackend, each object a button that opens
-  it. The objects that are not on the route follow, one button each, with **Add an object** at the end, which shares
+  it. Under the pointer an object's name is underlined and a ring is drawn around it, or, in a window narrower than
+  1100px, around its words. A screen reader hears each as "Open", the object's kind and name, then what its stop says
+  and its state, such as "Open Binding github-reviews, trigger 0 matches it, no problem". The objects that are not on
+  the route follow, one button each, with **Add an object** at the end, which shares
   the route's line in a window at least 720px wide when no other object is listed. A button names the object's kind and
   name. When another object has the same kind and name, it adds the namespace, or, when the namespace does not tell them
   apart, the file too, and the document in a file of several. An object with problems shows their number, and a
@@ -167,18 +170,28 @@ for text. The answer is the broker's own:
   it as the current one. The editor's heading names the open object and its file, and its namespace and platform
   when it has them.
 - **Problems.** Every problem the broker's loader finds or, once the files load, every reason its reference check gives
-  for refusing a Binding, listed at the top of the editor; with none, there is no list. Each is marked at its line: the
-  line of its path in the file, or of the nearest part of the path that the file has, as for a required field that is
-  missing. A YAML error is marked at the line it names. Choose a problem to open its object there.
+  for refusing a Binding, listed at the top of the editor; with none, there is no list. Each problem of a file reads as
+  a link: it names its object first, when it is of one, its kind and name underlined, then its file, line and path,
+  then what is wrong;
+  under the pointer its border takes the colour of its words. Each is marked at its line: the line of its path in the file, or of the
+  nearest part of the path that the file has, as for a required field that is missing. Choose a problem to open its
+  object there.
+- **A YAML that does not parse.** It says "The YAML does not parse near line N:" and then the parser's own words, such
+  as "did not find expected node content", and the gutter marks line N. In a file of several documents it names the
+  document: "The YAML of document 2 does not parse near line N". The parser names the line of the mistake or the line
+  before it, so look at line N and the line after it. `agent-kourier try` prints the loader's own text for the same
+  problem, which counts its lines from the document's start.
 - **Warnings.** Once the files load, what Agent Kourier accepts as written and that is not finished, the same warnings
   `agent-kourier try` prints: a value that holds `REPLACE-ME` or `REPLACEME`, the placeholders of the recipes and of the
   starting texts of the add form, and a `webhookEvent` trigger with no match rule, which takes every event on its
   Binding's channel. They follow the problems in the list, in amber. Each is marked at its line as a problem is, and in
   the Binding form under the field it is about, such as the channel, or under the trigger's empty **Match**; a
-  trigger's heading counts its own. Choose a warning to open its object there. A warning stops no event and no save.
+  trigger's heading counts its own. A warning names its object and reads as a link, as a problem does: choose it to open
+  its object there. A warning stops no event and no save.
 - **The header.** What the check came to: no problem, the number of problems and of example events not as expected, or
-  "No result" when the files do not load. With no problem and warnings, it says so in amber, such as "3 warnings, no
-  problem", with the example events as expected after it when the Binding has some; a problem, or an example event not
+  "No result" when the files do not load. With no problem and warnings, it says so in amber, with how many of them are
+  placeholders left to fill, such as "3 warnings, 2 placeholders to fill", or, when none is a placeholder, "1 warning,
+  no problem", with the example events as expected after it when the Binding has some; a problem, or an example event not
   as expected, outranks a warning, and the header then names no warning. While the set differs from the directory it
   says "Changed, not saved". After a save it says how many files the save wrote, such as "Saved 3 files", which opens
   on their names. A screen reader hears the result whenever a check changes it, from a line that is hidden from the
@@ -203,7 +216,7 @@ the event's report:
 | Stop | What it says |
 |---|---|
 | ChatConnection | how many fields it read from a webhook event; that the Slack adapter handed the message on; or that it dropped the event, and why, such as "dropped: no channel in it". A Slack message of a bot that no `botMessage` trigger names says "dropped: no trigger names this bot": look at the Binding's triggers. |
-| Binding | which trigger takes the event, closes its thread, or takes it with its turn refused; that the triggers did not match it ("trigger 0 did not match", "2 triggers did not match"); that it was excluded ("trigger 0 excluded it", or, when several triggers missed it and one at least excluded it, "excluded: 2 triggers did not take it"); or that the event is of another channel, or a bot's reply in a thread, which no trigger is tried on. |
+| Binding | which trigger matches the event ("trigger 0 matches it"), closes its thread, or matches it with its turn refused; that the triggers did not match it ("trigger 0 did not match", "2 triggers did not match"); that it was excluded ("trigger 0 excluded it", or, when several triggers missed it and one at least excluded it, "excluded: 2 triggers did not take it"); or that the event is of another channel, or a bot's reply in a thread, which no trigger is tried on. |
 | AgentBackend | "would get the first turn", or "not called". The preview calls no agent. |
 
 Only the stop where the event ended is marked: with a tick when the event came out as its expectation says, with a
@@ -304,13 +317,15 @@ connection's platform changed, is dropped, and the object shows what it shows th
 case (YAML), as `try --input` takes one, or a Slack message's JSON, as Slack's API returns it. It runs as `try` runs
 its input, with the same bounds, so an input past one shows as a problem of the input. While it is chosen it runs again
 on every change. The command holds one such event in memory for the run, and writes it to the directory only when you
-keep it and save.
+keep it and save. While the files do not load, **Try it** is disabled, and the form says "The files do not load: fix
+the problem first"; nothing is sent until they load.
 
-While an example event is shown, the form has **Start from this event**, with the event's name beside it. It fills the
-form with that event's kind, headers (one `Name: value` a line) and body, which you then edit and try. When the form
-already holds something else, the page asks first, and **Keep what I typed** (or Escape) leaves the form as it was.
-On one of your kept events it also fills in what the event is, under **Keep this event**. Starting from an event saves
-nothing, and only **Try it** runs the event.
+While an example event is shown, the form has **Copy this event to edit**, with the event's name beside it and, under
+them, "Fills Headers and Body below. Nothing runs until you press Try it." It fills the form with that event's kind,
+headers (one `Name: value` a line) and body, which you then edit and try. When the form already holds something else,
+the page asks first, and **Keep what I typed** (or Escape) leaves the form as it was. On one of your kept events it also
+fills in what the event is, under **Keep this event**. Copying an event saves nothing, and only **Try it** runs the
+event.
 
 On a webhook ChatConnection, and on a Binding of one, the form lists under its fields **What the connection reads**,
 as the connection's spec writes it: each field, with the header it reads or the JSON Pointers into the body it tries
@@ -322,7 +337,7 @@ does not have the Binding's connection, and while the connection's document cann
 
 Once your own event has run on the open Binding, **Keep this event** comes under the form. Say what the event is, in one
 line, such as "a release published", and press it. The page keeps the event with what it comes to now, as the report
-shows it: the outcome, the trigger that took it, if one did, and the fields: every field the connection read from a
+shows it: the outcome, the trigger that matched it, if one did, and the fields: every field the connection read from a
 webhook event, or the values a trigger extracted from a message it took. The server reads these from its own run of the
 event, and the page sends none of them. The event is then one of
 [your kept example events](try-a-sample.md#check-your-kept-example-events), the ones `try --examples` checks: listed
@@ -382,7 +397,8 @@ A Binding has two views, **Form** and **YAML**, switched at the end of the edito
 - its triggers, added, moved and removed, and for each its type, a `botMessage` trigger's `from.id`, its `match` and `exclude`
   rules, its `extract` entries, its `promptTemplate`, and its `limits`.
 
-The form has the connection, the backend and the channel first, then the triggers under **Triggers**, first match wins.
+The form has the connection, the backend and the channel first, then the triggers under **Triggers**, whose heading says
+"numbered from 0, first match wins".
 Beside that heading, above the first trigger, are the type of a new trigger and **Add a trigger**, which adds one of
 that type after the last, open, with the focus on its heading; in a narrow window they go under the heading.
 Under **Channel**, the form says where the connection takes the channel from: a webhook connection's `channel.from`
@@ -402,8 +418,8 @@ the trigger types of the connection's platform, the fields a rule may read, and 
 
 ### Move a trigger
 
-Triggers are tried in order, and the first that matches an event takes it, so their order decides which trigger takes an
-event that more than one would match. An open trigger has **Move trigger N up**, except the first, and **Move trigger N
+Triggers are tried in order, and only the first that matches an event acts on it, so their order decides which trigger
+acts on an event that more than one would match. An open trigger has **Move trigger N up**, except the first, and **Move trigger N
 down**, except the last, beside **Remove trigger N**. A move swaps the trigger with the one above or below it: the lines of
 each, from its dash to its last line, comments on and inside them included, change places. Comment and blank lines between
 the two, and a comment above the first of them, stay where they are, so a comment written above a trigger does not go with

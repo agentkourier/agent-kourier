@@ -1312,14 +1312,17 @@ var jsString = regexp.MustCompile(`'(?:[^'\\\n]|\\.)*'`)
 
 // The page says one thing in one word, and names no command in its explanations: none of its texts holds the words it no longer
 // uses. A failed match rule "did not match", and only an exclude turned an event away, so the route, which words the triggers that
-// missed together, says turned of none; the engine's result is a result, not a verdict; an example event is not a sample. A text is
-// a string literal with a space in it: a lone word, such as the source 'sample', is a code the page compares, not words it shows.
+// missed together, says turned of none; the engine's result is a result, not a verdict; an example event is not a sample; a trigger
+// matches an event, as try's text says, and takes it nowhere ("takes it as written", of a value, is another sense). A text is a string
+// literal with a space in it: a lone word, such as the source 'sample', is a code the page compares, not words it shows.
 func TestPageSaysOneWordForEachThing(t *testing.T) {
 	gone := []string{
 		"agent-kourier try tries",
 		"try --input takes",
 		"No verdict",
 		"this turned the event away",
+		"trigger N takes it",
+		"Start from this event",
 	}
 	sample := regexp.MustCompile(`\bsamples?\b`)
 	for name, data := range embedded(t) {
@@ -1335,6 +1338,9 @@ func TestPageSaysOneWordForEachThing(t *testing.T) {
 				if strings.Contains(text, g) {
 					t.Errorf("%s says %q, which holds %q", name, text, g)
 				}
+			}
+			if strings.Contains(strings.ReplaceAll(text, "takes it as written", ""), "takes it") {
+				t.Errorf("%s says %q: a trigger matches an event", name, text)
 			}
 			if sample.MatchString(text) {
 				t.Errorf("%s says %q: the page says example event, not sample", name, text)
