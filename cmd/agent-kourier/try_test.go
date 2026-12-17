@@ -835,7 +835,8 @@ func TestTryWarningsKeepTheExitCode(t *testing.T) {
 			if err := json.Unmarshal(stdout.Bytes(), &r); err != nil {
 				t.Fatal(err)
 			}
-			if len(r.Warnings) != 1 || r.Warnings[0].Path != "spec.chat.triggers[0].from.id" || r.Warnings[0].File != "binding.yaml" {
+			if len(r.Warnings) != 1 || r.Warnings[0].Path != "spec.chat.triggers[0].from.id" || r.Warnings[0].File != "binding.yaml" ||
+				r.Warnings[0].Reason != tryout.WarningPlaceholder {
 				t.Errorf("warnings = %+v; want the placeholder of the Binding's from.id", r.Warnings)
 			}
 			stdout.Reset()

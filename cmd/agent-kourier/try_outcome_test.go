@@ -289,7 +289,7 @@ func TestTryTextSaysWhatStoppedTheTurn(t *testing.T) {
 		want []string
 		not  string
 	}{
-		{"a close", append(sre, "--sample", "alertmanager/resolved"), []string{"\n  trigger 0 (botMessage) takes it\n",
+		{"a close", append(sre, "--sample", "alertmanager/resolved"), []string{"\n  trigger 0 (botMessage) matches it\n",
 			"\nno turn: the message is a close: its fields satisfy closeWhen (state RESOLVED), so the broker starts no turn. If the\n" +
 				"         key's thread is open and its turn started, the broker posts \"Resolved at <time>.\" in it and closes it;\n" +
 				"         otherwise it posts nothing. try does not know which.\noutcome  closed by trigger 0\nexpect   "}, "first turn"},
@@ -380,7 +380,7 @@ func TestTryHelp(t *testing.T) {
 		}
 	}
 	for _, want := range []string{
-		"which trigger takes it (or, when it is unmatched or excluded, where each turned it away)",
+		"which trigger matches it (or, when it is unmatched or excluded, where each turned it away)",
 		"and for matched, closed and refused the trigger's index",
 		"With an expect (the input's own or --expect): 0 it held",
 	} {

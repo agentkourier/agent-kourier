@@ -16,13 +16,22 @@ import (
 	"github.com/agentkourier/agent-kourier/internal/config"
 )
 
+// The reasons of a warning, Problem.Reason: what kind of unfinished thing it is, so that a reader of the report can tell them apart
+// without reading the message.
+const (
+	// WarningPlaceholder is a string that holds one of the placeholders.
+	WarningPlaceholder = "placeholder"
+	// WarningCatchAll is a webhookEvent trigger with no match, which takes every event on its Binding's channel.
+	WarningCatchAll = "catchAll"
+)
+
 // placeholders are the values that the starters of agent-kourier ui and the recipes write where a value of the person's own goes. A
 // string that holds one is a warning: Agent Kourier takes it as written.
 var placeholders = []string{"REPLACE-ME", "REPLACEME"}
 
 // warnings are what a config that loads holds and the broker accepts, but that is not finished: each string of an object that holds
 // a placeholder, and each webhookEvent trigger with no match, which takes every event on its Binding's channel. Each is a Problem of
-// PartConfig, with the file and document of its object and the field's path, in the order of the files (by name, as the loader reads
+// PartConfig, with the file and document of its object, the field's path and its reason (WarningPlaceholder, WarningCatchAll), in the order of the files (by name, as the loader reads
 // them), of their documents, and of each object's fields. set is what config.LoadFiles made of files, and is not changed. None is
 // [], never nil.
 func warnings(set *config.Set, files []config.File) ([]Problem, error) {
@@ -94,7 +103,7 @@ func objectOf(set *config.Set, d config.Document) (any, error) {
 	return nil, nil
 }
 
-// warningsOf are the warnings of one loaded object, with their paths and messages: the placeholders in its strings, in the order of
+// warningsOf are the warnings of one loaded object, with their paths, messages and reasons: the placeholders in its strings, in the order of
 // its fields as it is written out (a mapping's keys sorted), then, for a Binding, its webhookEvent triggers with no match.
 func warningsOf(obj any) ([]Problem, error) {
 	j, err := json.Marshal(obj)
@@ -106,7 +115,8 @@ func warningsOf(obj any) ([]Problem, error) {
 	if err := walk(dec, "", func(path, s string) {
 		for _, ph := range placeholders {
 			if strings.Contains(s, ph) {
-				out = append(out, Problem{Path: path, Message: "holds the placeholder " + ph + "; Agent Kourier takes it as written, so put your own value in its place"})
+				out = append(out, Problem{Path: path, Reason: WarningPlaceholder,
+					Message: "holds the placeholder " + ph + "; Agent Kourier takes it as written, so put your own value in its place"})
 				return
 			}
 		}
@@ -122,7 +132,7 @@ func warningsOf(obj any) ([]Problem, error) {
 			if len(tr.Exclude) > 0 {
 				msg += " but those an exclude rule turns away"
 			}
-			out = append(out, Problem{Path: fmt.Sprintf("spec.chat.triggers[%d].match", i), Message: msg})
+			out = append(out, Problem{Path: fmt.Sprintf("spec.chat.triggers[%d].match", i), Message: msg, Reason: WarningCatchAll})
 		}
 	}
 	return out, nil

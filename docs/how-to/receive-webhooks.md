@@ -306,7 +306,7 @@ If it is not, `kubectl -n acme-webhooks get akbinding tickets-triage -o yaml` na
 ([Binding status](../reference/binding-status.md)).
 
 Before you send a delivery, `agent-kourier try --body` runs a body and its headers through the connection and the
-Binding on your machine, with no signature, and shows the fields, the trigger that takes it or the rule that turns it
+Binding on your machine, with no signature, and shows the fields, the trigger that matches it or the rule that turns it
 away, and the first turn: [Try a sample before you go live](try-a-sample.md).
 [Author in the browser](author-in-the-browser.md) shows the same for the built-in samples and a delivery of your own
 in a page on your computer, after each change to the files, with what the connection decodes from each (experimental).
@@ -499,7 +499,7 @@ delivery that way; any other invalid field goes on with the event, as below.
 ### What a taken event does
 
 An event the broker took is tried against the `webhookEvent` triggers of the Binding whose `chat.channel` is the event's channel, in
-order. The first that takes it starts the turn.
+order. The first that matches it starts the turn.
 
 The match is exact, letter case included (`Acme/Widgets` is not `acme/widgets`), and a channel of a connection belongs to one
 Binding at most: put all of a channel's triggers in one Binding. A channel that no Binding of the connection names starts nothing.

@@ -60,6 +60,32 @@ func TestTryJSONPageNamesEveryField(t *testing.T) {
 	}
 }
 
+// The reference page's row of a problem's `reason`, in the section of problems and warnings, names each reason a warning has, so that
+// a reader of warnings knows every value to expect.
+func TestTryJSONPageNamesEveryWarningReason(t *testing.T) {
+	data, err := os.ReadFile(tryJSONPage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	section, row := false, ""
+	for line := range strings.Lines(string(data)) {
+		switch {
+		case strings.HasPrefix(line, "## "):
+			section = strings.Contains(line, "`problems` and `warnings`")
+		case section && strings.HasPrefix(line, "| `reason` |"):
+			row = line
+		}
+	}
+	if row == "" {
+		t.Fatalf("%s has no row `reason` in the section of problems and warnings", tryJSONPage)
+	}
+	for _, reason := range []string{tryout.WarningPlaceholder, tryout.WarningCatchAll} {
+		if !strings.Contains(row, "`"+reason+"`") {
+			t.Errorf("the row of `reason` does not name the warning's reason `%s`: %s", reason, row)
+		}
+	}
+}
+
 // checkStruct requires the first of tables to have a row for each JSON field of typ, whose path is path, and, when nest is set,
 // each struct typ holds to have its own table among tables, introduced by a line that names the field holding it. A field of the
 // report (not of the samples list) may not be omitempty.

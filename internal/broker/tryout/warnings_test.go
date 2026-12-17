@@ -37,17 +37,17 @@ func placeholderMessage(ph string) string {
 const noMatchMessage = "has no rule, so this webhookEvent trigger takes every event on the Binding's channel"
 
 // Inspect warns of each string that holds a placeholder and of a webhookEvent trigger with no match, each in the file and document of
-// its object and at its path, in the order of the files and of the documents, and loads the set all the same.
+// its object and at its path, with its reason, in the order of the files and of the documents, and loads the set all the same.
 func TestInspectWarns(t *testing.T) {
 	got, err := tryout.Inspect(t.Context(), starterFiles(t))
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := []tryout.Problem{
-		{Part: tryout.PartConfig, File: "agentbackend-a2a.yaml", Document: 1, Path: "spec.url", Message: placeholderMessage("REPLACE-ME")},
-		{Part: tryout.PartConfig, File: "binding-webhook.yaml", Document: 1, Path: "spec.chat.channel", Message: placeholderMessage("REPLACE-ME")},
-		{Part: tryout.PartConfig, File: "binding-webhook.yaml", Document: 1, Path: "spec.chat.triggers[0].match", Message: noMatchMessage},
-		{Part: tryout.PartConfig, File: "chatconnection-webhook.yaml", Document: 1, Path: "spec.webhook.identity", Message: placeholderMessage("REPLACE-ME")},
+		{Part: tryout.PartConfig, File: "agentbackend-a2a.yaml", Document: 1, Path: "spec.url", Message: placeholderMessage("REPLACE-ME"), Reason: tryout.WarningPlaceholder},
+		{Part: tryout.PartConfig, File: "binding-webhook.yaml", Document: 1, Path: "spec.chat.channel", Message: placeholderMessage("REPLACE-ME"), Reason: tryout.WarningPlaceholder},
+		{Part: tryout.PartConfig, File: "binding-webhook.yaml", Document: 1, Path: "spec.chat.triggers[0].match", Message: noMatchMessage, Reason: tryout.WarningCatchAll},
+		{Part: tryout.PartConfig, File: "chatconnection-webhook.yaml", Document: 1, Path: "spec.webhook.identity", Message: placeholderMessage("REPLACE-ME"), Reason: tryout.WarningPlaceholder},
 	}
 	if !reflect.DeepEqual(got.Warnings, want) {
 		t.Errorf("warnings of the starters = %+v;\nwant %+v", got.Warnings, want)
@@ -95,9 +95,9 @@ spec:
 		t.Fatal(err)
 	}
 	want := []tryout.Problem{
-		{Part: tryout.PartConfig, File: "agentbackend-a2a.yaml", Document: 2, Path: "spec.headers[0].value", Message: placeholderMessage("REPLACEME")},
+		{Part: tryout.PartConfig, File: "agentbackend-a2a.yaml", Document: 2, Path: "spec.headers[0].value", Message: placeholderMessage("REPLACEME"), Reason: tryout.WarningPlaceholder},
 		{Part: tryout.PartConfig, File: "binding-webhook.yaml", Document: 1, Path: "spec.chat.triggers[1].match",
-			Message: noMatchMessage + " but those an exclude rule turns away"},
+			Message: noMatchMessage + " but those an exclude rule turns away", Reason: tryout.WarningCatchAll},
 	}
 	if !reflect.DeepEqual(got.Warnings, want) {
 		t.Errorf("warnings = %+v;\nwant %+v", got.Warnings, want)
@@ -135,7 +135,7 @@ func TestRecipesWarnOfTheirPlaceholders(t *testing.T) {
 			}
 			var at []string
 			for _, w := range got.Warnings {
-				if w.Part != tryout.PartConfig || !strings.HasPrefix(w.Message, "holds the placeholder ") {
+				if w.Part != tryout.PartConfig || w.Reason != tryout.WarningPlaceholder || !strings.HasPrefix(w.Message, "holds the placeholder ") {
 					t.Errorf("warning %+v: want a placeholder in the config", w)
 				}
 				at = append(at, w.File+"#"+strconv.Itoa(w.Document)+" "+w.Path)
@@ -171,7 +171,8 @@ func TestRunReportsWarnings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []tryout.Problem{{Part: tryout.PartConfig, File: "agentbackend.yaml", Document: 1, Path: "spec.url", Message: placeholderMessage("REPLACE-ME")}}
+	want := []tryout.Problem{{Part: tryout.PartConfig, File: "agentbackend.yaml", Document: 1, Path: "spec.url", Message: placeholderMessage("REPLACE-ME"),
+		Reason: tryout.WarningPlaceholder}}
 	if !reflect.DeepEqual(r.Warnings, want) || r.Expect == nil || !r.Expect.Held || !r.TurnStarts() {
 		t.Errorf("report = warnings %+v, expect %+v; want the placeholder's warning, and the sample as expected", r.Warnings, r.Expect)
 	}

@@ -307,9 +307,9 @@ func problemWords(problem string) string {
 	return "failed the id check (" + problem + ")"
 }
 
-// writeVerdict writes what the Binding's triggers made of the input: the trigger that takes it, what it extracted, the thread and what
+// writeVerdict writes what the Binding's triggers made of the input: the trigger that matches it, what it extracted, the thread and what
 // try cannot evaluate; or, when none does, where each trigger turned the input away or why none was tried. What the input came to is the
-// outcome line's to say, since an input that a trigger takes may start no turn.
+// outcome line's to say, since an input that a trigger matches may start no turn.
 func writeVerdict(w io.Writer, r *tryout.Report) {
 	v := r.Verdict
 	_, _ = fmt.Fprintf(w, "triggers (%d), first match wins\n", v.TriggerCount)
@@ -322,7 +322,7 @@ func writeVerdict(w io.Writer, r *tryout.Report) {
 		}
 		return
 	}
-	_, _ = fmt.Fprintf(w, "  trigger %d (%s) takes it\n", *v.Trigger, *v.Type)
+	_, _ = fmt.Fprintf(w, "  trigger %d (%s) matches it\n", *v.Trigger, *v.Type)
 	names := slices.Sorted(maps.Keys(v.Fields))
 	width := len("thread")
 	for _, n := range names {

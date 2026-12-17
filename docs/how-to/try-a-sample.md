@@ -4,7 +4,7 @@ For anyone writing or changing a Binding's `botMessage` or `webhookEvent` trigge
 input through the Binding on your own machine and seen what the live broker would do with it:
 
 - whether the connection takes it, or the step that drops it;
-- which trigger takes it, or the rule that turned each one away;
+- which trigger matches it, or the rule that turned each one away;
 - the fields and the thread;
 - the exact first turn the agent would get.
 

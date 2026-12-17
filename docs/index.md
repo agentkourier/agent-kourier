@@ -61,7 +61,7 @@ thread. Replies and questions come back in the same thread, and the session surv
     ([Reference agents that Crossplane declares](how-to/connect-claude-managed-agents.md#reference-agents-that-crossplane-declares)).
     In 0.12.0 `agent-kourier try` began running a Slack
     bot's message or a webhook delivery through a Binding on your own machine, with the broker's own code, to show which
-    trigger takes it and the first turn the agent would get
+    trigger matches it and the first turn the agent would get
     ([Try a sample before you go live](how-to/try-a-sample.md)). In 0.11.0 one experimental Claude Managed Agents add-on
     began serving the agents of many teams, each declared as a `ClaudeManagedAgent` in its team's namespace, and a
     resource could define its agent, which the add-on then makes and keeps in sync

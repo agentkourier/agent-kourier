@@ -348,7 +348,7 @@ type Problem struct {
 	// Message says what is wrong. It holds no value of the payload and no secret.
 	Message string `json:"message"`
 	// Reason is the broker's reason for refusing the Binding (config.RejectionReason, "UnsupportedOnPlatform"), for a problem the
-	// resolution found; empty otherwise.
+	// resolution found; for a warning, its kind, WarningPlaceholder or WarningCatchAll; empty otherwise.
 	Reason string `json:"reason"`
 	// SecretFile is, for a problem of PartSecrets about one Secret, that Secret's file under the secrets directory, laid out as
 	// AgentReport.TokenFile is; empty otherwise.

@@ -29,7 +29,7 @@ const tryUsage = `usage: agent-kourier try --config <dir> [--binding <namespace/
        agent-kourier try --print-sample <name>
 
 Runs one input through a Binding of a config on this machine, with the code the broker runs, and prints what would
-happen: whether the connection takes it, which trigger takes it (or, when it is unmatched or excluded, where each turned
+happen: whether the connection takes it, which trigger matches it (or, when it is unmatched or excluded, where each turned
 it away), the fields and the thread, and the exact first turn. It reads files only: it verifies no signature, posts
 nothing, and sends no request unless --agent is given.
 

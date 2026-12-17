@@ -35,7 +35,7 @@ func TestInspect(t *testing.T) {
 		{Name: "agent-kourier/sre-triage", Connection: "agent-kourier/slack", Platform: "slack", Channel: "CREPLACESRE",
 			Backend: "agent-kourier/agents", SecretFiles: []string{"agent-kourier/sre-triage-token/token"}, Rejections: []tryout.Problem{}},
 	}, Warnings: []tryout.Problem{{Part: tryout.PartConfig, File: "sre-binding.yaml", Document: 1, Path: "spec.chat.triggers[0].from.id",
-		Message: placeholderMessage("REPLACEME")}}}
+		Message: placeholderMessage("REPLACEME"), Reason: tryout.WarningPlaceholder}}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Inspect = %+v;\nwant %+v", got, want)
 	}

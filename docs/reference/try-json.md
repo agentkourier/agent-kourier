@@ -43,12 +43,12 @@ flag given before `--json` is text on standard error instead, since `--json` was
 
 ## `problems` and `warnings`
 
-A warning is one of two things, each in a config file, at the field's `path`:
+A warning is one of two things, each in a config file, at the field's `path`, and its `reason` says which:
 
-- a string value that holds `REPLACE-ME` or `REPLACEME`, the placeholders of the recipes and of the starting texts of
-  `agent-kourier ui`, such as `spec.url` of an AgentBackend;
-- a trigger of type `webhookEvent` with no `match` (its `path` is `spec.chat.triggers[<i>].match`): it takes every event
-  on its Binding's channel, but for those its `exclude` turns away.
+- `placeholder`: a string value that holds `REPLACE-ME` or `REPLACEME`, the placeholders of the recipes and of the
+  starting texts of `agent-kourier ui`, such as `spec.url` of an AgentBackend;
+- `catchAll`: a trigger of type `webhookEvent` with no `match` (its `path` is `spec.chat.triggers[<i>].match`): it
+  takes every event on its Binding's channel, but for those its `exclude` turns away.
 
 Each entry of either list:
 
@@ -59,7 +59,7 @@ Each entry of either list:
 | `document` | The YAML document in `file`, counted from 1; `0` when the problem is of the file itself, or there is no file. |
 | `path` | The field the problem is about, as the loader names it, such as `spec.chat.triggers[0].match.evnt`; empty when there is none. |
 | `message` | What is wrong. It never holds a secret. |
-| `reason` | The broker's reason for refusing the Binding, such as `UnsupportedOnPlatform`; empty for any other problem. |
+| `reason` | For a problem, the broker's reason for refusing the Binding, such as `UnsupportedOnPlatform`, and empty for any other problem. For a warning, which of the two it is: `placeholder` (a value that holds a placeholder) or `catchAll` (a `webhookEvent` trigger with no `match`). |
 | `secretFile` | For a problem of `secrets` that is about one Secret, the Secret's file under `--secrets`, `<namespace>/<name>/<key>`; empty for any other problem. |
 
 ## `message`
@@ -271,7 +271,7 @@ Each `expect`, the sample's and its case's:
 | Field | Meaning |
 |---|---|
 | `outcome` | The outcome. |
-| `trigger` | The trigger that takes it. `null` when the expect names none. |
+| `trigger` | The trigger that matches it. `null` when the expect names none. |
 | `fields` | The fields, by name: what the trigger extracts from a message, or what a webhook body decodes. |
 
 `case`, whose keys are left out when empty:

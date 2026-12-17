@@ -135,8 +135,8 @@ A run also reports warnings: what the config holds that Agent Kourier accepts as
 are two: a string value that holds `REPLACE-ME` or `REPLACEME`, the placeholders of the recipes and of the starting
 texts of `agent-kourier ui`, and a trigger of type `webhookEvent` with no `match`, which takes every event on its
 Binding's channel. The text lists them last, under `warnings (<n>), which Agent Kourier accepts as written`, one a line as
-`<file>#<document>: <path>: <message>`; with `--json` they are the report's `warnings`
-([The try report](try-json.md#problems-and-warnings)). They change no exit code. A run that stops on a problem
+`<file>#<document>: <path>: <message>`; with `--json` they are the report's `warnings`, each with a `reason` that says
+which it is, `placeholder` or `catchAll` ([The try report](try-json.md#problems-and-warnings)). They change no exit code. A run that stops on a problem
 (exit code `2`) reports no warning.
 
 `try` does not check the signature or its timestamp window, rate limits, the daily cap, session state, a message

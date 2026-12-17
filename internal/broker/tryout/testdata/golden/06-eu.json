@@ -17,7 +17,7 @@
       "document": 1,
       "path": "spec.chat.triggers[0].from.id",
       "message": "holds the placeholder REPLACEME; Agent Kourier takes it as written, so put your own value in its place",
-      "reason": "",
+      "reason": "placeholder",
       "secretFile": ""
     }
   ],
