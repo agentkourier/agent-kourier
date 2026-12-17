@@ -1644,6 +1644,7 @@
   "counts": {
     "problems": 0,
     "warnings": 0,
+    "placeholders": 0,
     "eventsExpected": 3,
     "eventsMissed": 0
   },

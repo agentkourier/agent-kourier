@@ -316,7 +316,7 @@ func TestABindingServedWithoutItsReport(t *testing.T) {
 	if o := st.Objects[slices.IndexFunc(st.Objects, func(o ObjectState) bool { return o.ID == githubBindingID })]; o.State != ObjectProblem {
 		t.Errorf("the Binding is %s; want problem", o.State)
 	}
-	if st.Counts != (Counts{Problems: 1, Warnings: 1, EventsExpected: 3, EventsMissed: 0}) { // sre-triage's sender is a placeholder
+	if st.Counts != (Counts{Problems: 1, Warnings: 1, Placeholders: 1, EventsExpected: 3, EventsMissed: 0}) { // sre-triage's sender is a placeholder
 		t.Errorf("counts %+v; want the expected samples to run and hold", st.Counts)
 	}
 	for _, e := range st.Open.Events {

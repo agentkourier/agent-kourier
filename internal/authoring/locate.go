@@ -3,6 +3,7 @@ package authoring
 import (
 	"bytes"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -373,6 +374,34 @@ func firstLines(doc []byte, n int) []byte {
 		end += i + 1
 	}
 	return doc[:end]
+}
+
+// loaderStartRE finds the start the loader gives the text of a document that does not parse: "document starting at line 6: ".
+// It gives it to such a problem only.
+var loaderStartRE = regexp.MustCompile(`^document starting at line \d+: `)
+
+// parserReasonRE finds where the YAML parser's own lines start in what follows the loader's start: "yaml: line 4: ", or each
+// "\n  line 4: " of "yaml: unmarshal errors:", as a repeated key gives it. Those lines count from the document's first line.
+var parserReasonRE = regexp.MustCompile(`^yaml: line \d+: |^yaml: unmarshal errors:\n {2}line \d+: |\n {2}line \d+: `)
+
+// parseMessage is what the page says of a problem of the loader, message, with no path, in a document numbered document: when the
+// document does not parse, "The YAML does not parse near line <line>: <the parser's reason>", line being the line of the file the
+// problem marks, and the reason the parser's words without the lines the loader and the parser count from the document's start,
+// which would name other lines than the mark. many says the file has more than one document, which the message then names. The
+// line is near the mistake, not its own: the parser names the mistake's line or the one before it. Any other message is returned
+// as it is. agent-kourier try prints the loader's text.
+func parseMessage(message string, line, document int, many bool) string {
+	start := loaderStartRE.FindString(message)
+	if start == "" {
+		return message
+	}
+	reasons := parserReasonRE.Split(strings.TrimPrefix(message, start), -1)
+	reasons = slices.DeleteFunc(reasons, func(r string) bool { return r == "" })
+	of := ""
+	if many {
+		of = " of document " + strconv.Itoa(document)
+	}
+	return "The YAML" + of + " does not parse near line " + strconv.Itoa(line) + ": " + strings.Join(reasons, "; ")
 }
 
 // parserLineRE finds the line the YAML parser names in its message, as in "yaml: line 4: did not find expected key".
