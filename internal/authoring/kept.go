@@ -459,9 +459,9 @@ func (s *Session) rekeep(ctx context.Context, name string) ([]keptFile, error) {
 	expect := reportExpect(r, message)
 	var out []keptFile
 	if message {
-		data, err := yamlText(keptCase{Name: k.Case.Name, Binding: k.Case.Binding, Message: k.Case.Message, Expect: expect})
+		data, err := caseText(k, expect)
 		if err != nil {
-			return nil, fmt.Errorf("write the case of %s: %w", name, err)
+			return nil, err
 		}
 		out = withFile(s.examples, newKeptFile(caseFile(name, true), data))
 	} else {
@@ -477,6 +477,100 @@ func (s *Session) rekeep(ctx context.Context, name string) ([]keptFile, error) {
 		return nil, err
 	}
 	return out, nil
+}
+
+// caseText is the text of the case file of the kept message case k with the expectation expect.
+func caseText(k tryout.BuiltinSample, expect *keptExpect) ([]byte, error) {
+	data, err := yamlText(keptCase{Name: k.Case.Name, Binding: k.Case.Binding, Message: k.Case.Message, Expect: expect})
+	if err != nil {
+		return nil, fmt.Errorf("write the case of %s: %w", k.Name, err)
+	}
+	return data, nil
+}
+
+// followMove returns the examples files and kept events that the edit e, which made after of the set's files, leaves: those of the
+// session, unless e moves a trigger of a Binding (a MoveItem of its spec.chat.triggers[i]) and changes the Binding's file. Then each kept
+// event of that Binding whose expectation names one of the two triggers names the other, and the files are written anew, as a rekeep
+// writes them (in the index, or a message case's own file), and held to the same bounds; nothing else of them changes, and no event
+// is run. A recipe's built-in samples are not the person's and do not follow. A move made while the kept events do not read, whose
+// expectations could not follow it, is refused, and so is one whose files would not read back with the new expectations.
+func (s *Session) followMove(e EditChange, after []config.File) ([]keptFile, []tryout.BuiltinSample, error) {
+	binding, from, to, ok := movedTrigger(s.files, e)
+	if !ok || slices.EqualFunc(s.files, after, func(a, b config.File) bool { return a.Name == b.Name && bytes.Equal(a.Data, b.Data) }) {
+		return s.examples, s.kept, nil
+	}
+	if len(s.examplesProblems) > 0 {
+		return nil, nil, fmt.Errorf("%w: the kept example events in %s/ do not read, so no trigger moves until they are fixed: their "+
+			"expectations name triggers by their place, which a move changes: %s", ErrRefused, ExamplesDir, problemsText(s.examplesProblems))
+	}
+	files, entries, index := s.examples, keptEntries(s.kept), false
+	moved := map[string]*keptExpect{}
+	for i, k := range s.kept {
+		if k.Binding != binding || k.Expect.Trigger == nil || (*k.Expect.Trigger != from && *k.Expect.Trigger != to) {
+			continue
+		}
+		expect := expectOf(k.Expect)
+		expect.Trigger = new(from + to - *k.Expect.Trigger)
+		moved[k.Name] = expect
+		if k.Case == nil {
+			entries[i].Expect, index = expect, true
+			continue
+		}
+		data, err := caseText(k, expect)
+		if err != nil {
+			return nil, nil, err
+		}
+		files = withFile(files, newKeptFile(caseFile(k.Name, true), data))
+	}
+	if len(moved) == 0 {
+		return s.examples, s.kept, nil
+	}
+	if index {
+		data, err := indexText(entries)
+		if err != nil {
+			return nil, nil, err
+		}
+		files = withFile(files, newKeptFile(ExamplesIndex, data))
+	}
+	if err := keptBound(files); err != nil {
+		return nil, nil, err
+	}
+	kept, err := loadKept(files)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%w: the kept example events cannot follow the trigger: %s", ErrRefused, problemsText(problemsOf(err)))
+	}
+	for _, k := range kept {
+		if want, ok := moved[k.Name]; ok && !reflect.DeepEqual(expectOf(k.Expect), want) {
+			return nil, nil, fmt.Errorf("%w: the kept example events cannot follow the trigger: %s would not read back as it was written",
+				ErrRefused, k.Name)
+		}
+	}
+	return files, kept, nil
+}
+
+// movedTrigger says which triggers the edit e of files swaps: the Binding's name, "namespace/name", and the two indexes, and true;
+// false when e is no MoveItem of a Binding's spec.chat.triggers[i] to an index.
+func movedTrigger(files []config.File, e EditChange) (binding string, from, to int, ok bool) {
+	if e.Edit.Op != MoveItem {
+		return "", 0, 0, false
+	}
+	if from, ok = triggerItem(e.Edit.Path); !ok {
+		return "", 0, 0, false
+	}
+	if to, ok = itemIndex(e.Edit.Value); !ok {
+		return "", 0, 0, false
+	}
+	binding, ok = bindingOf(files, e.Object)
+	return binding, from, to, ok
+}
+
+// triggerItem is the index of the trigger that path names as written, spec.chat.triggers[i], and false for any other path.
+func triggerItem(path string) (int, bool) {
+	p := steps(path)
+	if formatPath(p) != path || len(p) != 4 || p[0].key != "spec" || p[1].key != "chat" || p[2].key != "triggers" || p[3].key != "" {
+		return 0, false
+	}
+	return p[3].index, true
 }
 
 // keptBound is an error that wraps ErrRefused when a file of files is past the bound try --examples reads it to: the index past

@@ -179,7 +179,10 @@ type ReplaceFile struct {
 // change, a file the set does not have, a recipe that is no recipe, a recipe or an empty start on a set that may not be replaced
 // (replaceable), and a set past the engine's bounds on config files (tryout.MaxConfigFiles, tryout.MaxConfigBytes). An edit that cannot be made in place is an error that wraps
 // ErrNotLocal, and one that does not fit the document, or names an object or a path of the set that no form edits (hasForm), wraps ErrBadEdit.
-// A change of the kept example events (Keep, Unkeep, Rekeep) the session does not take wraps ErrRefused and says why. On any error the
+// A change of the kept example events (Keep, Unkeep, Rekeep) the session does not take wraps ErrRefused and says why. A trigger moved
+// (a MoveItem of a Binding's spec.chat.triggers[i]) rewrites, in the same change, the expectation of each kept example event of the
+// Binding that names either of the two triggers, so that it names its trigger's new place (followMove); a move made while the kept
+// events do not read, or whose rewrite they would not read back, is refused, and wraps ErrRefused. On any error the
 // set, its kept example events and its revision are as they were. A recipe or an empty start that takes the set's place puts the
 // kept example events back as the directory had them when they were read or last saved: those kept or removed since are of the set
 // replaced.
@@ -209,6 +212,13 @@ func (s *Session) Apply(ctx context.Context, revision int64, c Change) (int64, e
 	if err := withinBounds(files); err != nil {
 		return 0, fmt.Errorf("apply a change: %w", err)
 	}
+	examples, kept := s.examples, s.kept
+	if c.Edit != nil {
+		// A trigger moved takes the kept example events of its Binding with it, in this change or not at all.
+		if examples, kept, err = s.followMove(*c.Edit, files); err != nil {
+			return 0, fmt.Errorf("apply a change: %w", err)
+		}
+	}
 	switch {
 	case c.UseRecipe != "" || c.EmptySet:
 		// The kept events are read first, so that a failure leaves the session as it was.
@@ -221,6 +231,8 @@ func (s *Session) Apply(ctx context.Context, revision int64, c Change) (int64, e
 		s.examples, s.kept = s.examplesSaved, kept
 	case c.Add != nil:
 		s.added = addedFrom(s.added, s.files, files, c.Add.recipe())
+	case c.Edit != nil:
+		s.examples, s.kept = examples, kept
 	}
 	s.files = files
 	s.revision++
@@ -322,8 +334,11 @@ func edited(files []config.File, e EditChange) ([]config.File, error) {
 	o := objects[i]
 	f := slices.IndexFunc(files, func(f config.File) bool { return f.Name == o.File })
 	if !hasForm(o, files[f].Data, e.Edit) {
-		return nil, fmt.Errorf("%w: %s at %s is in no form: only a Binding and a webhook connection's fields have a form", ErrBadEdit,
-			e.Object, e.Edit.Path)
+		which := "only a Binding and a webhook connection's fields have a form"
+		if e.Edit.Op == MoveItem {
+			which = "only a Binding's triggers move"
+		}
+		return nil, fmt.Errorf("%w: %s at %s is in no form: %s", ErrBadEdit, e.Object, e.Edit.Path, which)
 	}
 	edit := e.Edit
 	edit.Document = o.Document
@@ -336,11 +351,16 @@ func edited(files []config.File, e EditChange) ([]config.File, error) {
 	return out, nil
 }
 
-// hasForm says whether the edit e, of the object o in the file whose text is data, is one that a form makes: any edit of a Binding;
-// and, of a ChatConnection whose document writes spec.platform: webhook, an edit inside an item of spec.webhook.fields, a field
-// removed from that list (an edit at an item's own path), a field appended to it, or the list added to spec.webhook as its fields
-// key. Nothing renames, removes or replaces the list itself.
+// hasForm says whether the edit e, of the object o in the file whose text is data, is one that a form makes: a move (MoveItem) of a
+// Binding's trigger, and no other move; any other edit of a Binding; and, of a ChatConnection whose document writes
+// spec.platform: webhook, an edit inside an item of spec.webhook.fields, a field removed from that list (a RemoveItem at an item's
+// own path), a field appended to it, or the list added to spec.webhook as its fields key. Nothing renames, removes, moves or replaces
+// the list itself or its fields.
 func hasForm(o Object, data []byte, e Edit) bool {
+	if e.Op == MoveItem {
+		_, ok := triggerItem(e.Path)
+		return o.Kind == kindBinding && ok
+	}
 	switch o.Kind {
 	case kindBinding:
 		return true

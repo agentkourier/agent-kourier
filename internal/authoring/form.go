@@ -69,6 +69,9 @@ type Scalar struct {
 type Triggers struct {
 	Section
 	Items []Trigger `json:"items"`
+	// NoMove says why no trigger moves (MoveItem), in the words of the edit's refusal: FlowMove for a list written in flow style
+	// ([{...}, {...}]). Empty when they move.
+	NoMove string `json:"noMove"`
 }
 
 // Trigger is one item of spec.chat.triggers.
@@ -180,6 +183,9 @@ func (c *check) form(o *ObjectState, chosen *tryout.Report) *Form {
 	f.ChannelSource = channelSource(conn, platform, known)
 	f.ReadOnly = c.readOnly(o)
 	if seq := r.lookup(f.Triggers.Path); seq != nil && seq.Kind == yaml.SequenceNode {
+		if isFlow(seq) {
+			f.Triggers.NoMove = FlowMove
+		}
 		for i := range seq.Content {
 			t := r.trigger(fmt.Sprintf("%s[%d]", f.Triggers.Path, i))
 			names := make([]string, 0, len(t.Extract.Entries))

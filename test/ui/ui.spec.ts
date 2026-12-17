@@ -1535,6 +1535,104 @@ test('an event of your own kept on the page is saved, read again at the next sta
   }
 });
 
+test('a trigger moved up takes its place in the YAML, the route and a kept event, with what the form kept of it and the focus', async ({ page }) => {
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  // A pull request opened, kept: trigger 0 matches it.
+  const form = await ownForm(page);
+  await form.getByRole('button', { name: 'Start from this event' }).click();
+  await form.getByRole('button', { name: 'Try it', exact: true }).click();
+  const keep = page.getByRole('form', { name: 'Keep it as an example event' });
+  await keep.getByLabel('What is this event?').fill('a pull request opened by hand');
+  await keep.getByRole('button', { name: 'Keep this event' }).click();
+  const name = 'github-reviews/a-pull-request-opened-by-hand';
+  const entry = page.locator(`[data-key="event:${name}"]`);
+  await expect(entry).toContainText('a pull request opened by hand, which trigger 0 matches');
+  await expect(headState(page, 'No problem, 4 example events as expected')).toBeVisible();
+
+  // The first trigger closed and the second open, with a rule typed in its add row: the second moves up.
+  const c = triggerControls(page, 'github-reviews');
+  const binding = bindingForm(page, 'github-reviews');
+  await c.heads.nth(0).click();
+  await c.heads.nth(1).click();
+  await expect(c.heads.nth(0)).toHaveAttribute('aria-expanded', 'false');
+  await expect(binding.getByRole('button', { name: 'Move trigger 0 up' })).toHaveCount(0);
+  await expect(binding.getByRole('button', { name: 'Move trigger 1 down' })).toHaveCount(0);
+  const patternOf = (i: number) => binding.locator('.trigger').nth(i).getByRole('group', { name: 'Add a rule to match' }).getByLabel('Pattern');
+  const pattern = patternOf(1);
+  await pattern.fill('^typed$');
+  await binding.getByRole('button', { name: 'Move trigger 1 up' }).click();
+
+  // The comment trigger is trigger 0 now, open, with the rule typed in its add row, and the focus on its head; the other is closed.
+  await expect(c.heads.nth(0)).toBeFocused();
+  await expect(c.heads.nth(0)).toHaveAttribute('aria-expanded', 'true');
+  await expect(c.heads.nth(1)).toHaveAttribute('aria-expanded', 'false');
+  await expect(c.heads.nth(0)).toContainText('4 match rules');
+  await expect(patternOf(0)).toHaveValue('^typed$');
+  // The kept event follows its trigger and holds; the recipe's own expectations do not follow, and miss.
+  await expect(entry).toContainText('a pull request opened by hand, which trigger 1 matches');
+  await expect(headState(page, '2 of 4 example events not as expected')).toBeVisible();
+  await entry.click();
+  await expect(routeOf(page)).toHaveAccessibleName('The way of ' + name);
+  expect((await stopsOf(page))[2]).toBe('Binding github-reviews trigger 1 takes it, no problem');
+  await expect(page.getByRole('region', { name: 'Report of ' + name }).getByText(/^As your kept event expects: matched/)).toBeVisible();
+  // The YAML has the two triggers swapped.
+  await bindingView(page, 'YAML');
+  const text = await yamlOf(page, 'binding.yaml').inputValue();
+  expect(text.indexOf("event: '^(issue_comment|pull_request_review_comment)$'")).toBeLessThan(text.indexOf("match: {event: '^pull_request$'"));
+  expect(text.indexOf('# an issue_comment on a plain issue has no pull request URL')).toBeLessThan(text.indexOf("match: {event: '^pull_request$'"));
+
+  // Moved back down, it is trigger 1 again, with the focus on its head, and the kept event and the recipe's expectations hold.
+  await bindingView(page, 'Form');
+  await binding.getByRole('button', { name: 'Move trigger 0 down' }).click();
+  await expect(c.heads.nth(1)).toBeFocused();
+  await expect(c.heads.nth(1)).toContainText('4 match rules');
+  await expect(patternOf(1)).toHaveValue('^typed$');
+  await expect(headState(page, 'No problem, 4 example events as expected')).toBeVisible();
+  await expect(entry).toContainText('a pull request opened by hand, which trigger 0 matches');
+});
+
+test('a value typed in a trigger while its move is on its way is not sent, since its path names another trigger now', async ({ page }) => {
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  const binding = bindingForm(page, 'github-reviews');
+  const c = triggerControls(page, 'github-reviews');
+  await c.heads.nth(1).click();
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route('**/api/change', async (route) => {
+    if ((route.request().postData() ?? '').includes('"moveItem"')) {
+      await held;
+    }
+    await route.continue();
+  });
+  const sent = page.waitForRequest((r) => r.url().endsWith('/api/change') && (r.postData() ?? '').includes('"moveItem"'));
+  await binding.getByRole('button', { name: 'Move trigger 1 up' }).click();
+  await sent;
+  await binding.locator('.trigger').nth(1).getByLabel('Runs a day (maxRunsPerDay)').fill('7');
+  release();
+  await expect(page.getByRole('alert')).toContainText('A change in the form was not sent: a trigger was moved,');
+  await page.unroute('**/api/change');
+  await bindingView(page, 'YAML');
+  const text = await yamlOf(page, 'binding.yaml').inputValue();
+  expect(text).not.toContain('maxRunsPerDay: 7');
+  expect(text.indexOf("event: '^(issue_comment|pull_request_review_comment)$'")).toBeLessThan(text.indexOf("match: {event: '^pull_request$'"));
+});
+
+test('triggers written as one flow list have no Move buttons, and the form says how to move them', async ({ page }) => {
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  await bindingView(page, 'YAML');
+  const yaml = yamlOf(page, 'binding.yaml');
+  const text = await yaml.inputValue();
+  await yaml.fill(text.slice(0, text.indexOf('    triggers:\n')) + "    triggers: [{type: webhookEvent, match: {event: '^ping$'}}, {type: webhookEvent}]\n");
+  await bindingView(page, 'Form');
+  const binding = bindingForm(page, 'github-reviews');
+  await expect(binding.getByText('The form moves no trigger of this Binding: write the list one item per line to move its items.', { exact: true })).toBeVisible();
+  await expect(binding.getByRole('button', { name: /^Move trigger/ })).toHaveCount(0);
+  await expect(binding.getByRole('button', { name: 'Remove trigger 0' })).toBeVisible();
+});
+
 test('Start from this event asks before it replaces what the form holds, and Escape and Keep what I typed keep it', async ({ page }) => {
   await openRecipe(page, 'webhook-github');
   await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();

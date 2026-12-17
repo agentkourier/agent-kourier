@@ -379,7 +379,7 @@ The page does not cover what `try` does not:
 A Binding has two views, **Form** and **YAML**, switched at the end of the editor's heading. The form edits:
 
 - its backend, its connection and its channel;
-- its triggers, added and removed, and for each its type, a `botMessage` trigger's `from.id`, its `match` and `exclude`
+- its triggers, added, moved and removed, and for each its type, a `botMessage` trigger's `from.id`, its `match` and `exclude`
   rules, its `extract` entries, its `promptTemplate`, and its `limits`.
 
 The form has the connection, the backend and the channel first, then the triggers under **Triggers**, first match wins.
@@ -399,6 +399,31 @@ first table of a trigger, the form says that each pattern is a regular expressio
 
 A trigger's `thread` is shown, and is edited in the YAML view. What the form offers comes from the broker's own lists:
 the trigger types of the connection's platform, the fields a rule may read, and the names a template may read.
+
+### Move a trigger
+
+Triggers are tried in order, and the first that matches an event takes it, so their order decides which trigger takes an
+event that more than one would match. An open trigger has **Move trigger N up**, except the first, and **Move trigger N
+down**, except the last, beside **Remove trigger N**. A move swaps the trigger with the one above or below it: the lines of
+each, from its dash to its last line, comments on and inside them included, change places. Comment and blank lines between
+the two, and a comment above the first of them, stay where they are, so a comment written above a trigger does not go with
+it. The server checks the result as it checks any edit. Triggers are numbered from 0, as in the YAML and in `try`, and a
+moved trigger takes the number of its new place. It stays open or closed, keeps what you typed in it and did not add, and
+the focus goes with it.
+
+The kept example events of the Binding follow their trigger, in the same change: a kept event whose expectation names
+trigger 1 names trigger 0 once trigger 1 moves up, and the other way round, and its line in the list says so. Nothing else
+of a kept event changes, and the move runs none to write it: an event that more than one trigger matches can come to
+another trigger after a move, and then misses until you press **Keep what it comes to now**. A recipe's example events do
+not follow: their expectations are the recipe's, so after a move in a recipe's Binding one that names either trigger
+misses, unless the trigger now in that place matches it too.
+
+Triggers written as one list in brackets (`triggers: [{...}, {...}]`) have no move buttons: the form says to write the
+list one item per line to move its items. A move is also refused, and nothing changes, while the kept example events do not
+read ([Keep an event as an example](#keep-an-event-as-an-example)), since their expectations could not follow it, and
+when the kept events it rewrites would be past the bounds that every change of the kept events is held to: trigger 9
+written as 10 takes a byte more in each kept event that names it. Only a Binding's triggers move: the server refuses a
+move of any other list, and says so.
 
 An edit changes only the lines of what it sets. Every other byte of the file, comments included, stays as it was. The
 server checks that the edited file reads as the old one with that one change. When it does not, the edit is refused,
@@ -463,7 +488,8 @@ the edited file does not read as the old one with that one change. Of a ChatConn
 when its document says `platform: webhook`, and then only an edit inside one field of `spec.webhook.fields`, a field
 removed from the list or appended to it, or the list added to `spec.webhook` as its `fields` key. It refuses any other edit of a
 ChatConnection, renaming, removing or replacing the list included, and says that only a Binding and a webhook
-connection's fields have a form. What a field may be, its name, its pointers, its header and its kind, is the broker's own check of the
+connection's fields have a form. It refuses a field moved up or down in the list too, and says that only a Binding's
+triggers move. What a field may be, its name, its pointers, its header and its kind, is the broker's own check of the
 files: a problem of a field is in the list of problems, and choosing it opens the form at that field's control. A
 problem elsewhere in the connection opens its YAML view at its line. A warning about a field shows under its row.
 
