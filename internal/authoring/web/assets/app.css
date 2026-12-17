@@ -2964,9 +2964,16 @@ select.form-input,
   padding: 12px 16px 16px;
   border-top: 1px solid var(--rule);
 }
-/* Removing a trigger is quiet: it is there when wanted, and does not call for the eye. */
+/* Moving and removing a trigger are quiet: they are there when wanted, and do not call for the eye. */
+.trigger-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0 4px;
+  margin-left: auto;
+}
+.move-trigger,
 .remove-trigger {
-  align-self: flex-end;
   color: var(--muted);
   font-weight: 400;
 }

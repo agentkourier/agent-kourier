@@ -12,9 +12,9 @@
 //     touches typed text: edits.js alone keeps it, and the YAML view shows the server's text only when none is kept.
 //   - While a form edit of a file waits or is not answered (busy), the YAML view of that file is read-only, however it was reached:
 //     the switch, a problem, an object of the same file. Text typed there starts from the server's text with those edits made.
-//   - An edit is made on the form as the person saw it. An edit that moves paths (a trigger, rule or entry removed or renamed) or a
-//     typed change of the file, sent after that form was drawn, makes the edit stale: it is not sent, since its path may name another
-//     value now, and the page says so.
+//   - An edit is made on the form as the person saw it. An edit that moves paths (a trigger moved, a trigger, rule or entry removed or
+//     renamed) or a typed change of the file, sent after that form was drawn, makes the edit stale: it is not sent, since its path may
+//     name another value now, and the page says so. A trigger moved takes with it what the form keeps of it by its path (swapped).
 //
 // A refused edit keeps what the person typed in its control, with why under it, until they change it or the file's paths move.
 
@@ -35,8 +35,8 @@ const sentenceCap = 240;
 // The form's fixed sentences.
 const textNotLocal = 'Make this change in the YAML view: the form cannot make it without changing other lines of the file.';
 const textBug = 'The page sent a change the server could not read (400). This is a bug in the page: make the change in the YAML view.';
-const textStale = 'A change in the form was not sent: a trigger, rule or entry was removed or renamed, or the YAML changed, after the' +
-  ' form it was made in was drawn. Make it again.';
+const textStale = 'A change in the form was not sent: a trigger was moved, a trigger, rule or entry removed or renamed, or the YAML' +
+  ' changed, after the form it was made in was drawn. Make it again.';
 const textNoPath = 'Its name holds a "." or a "[", which the form cannot name in an edit: edit it in the YAML view.';
 const textControl = 'It holds a tab or another control character, which the form does not show as it is: edit it in the YAML view.';
 const textNoPlace = 'The form cannot add it to this document: add it in the YAML view.';
@@ -156,7 +156,20 @@ function editBody(object, e) {
 
 // movesPaths says whether an edit can change what another path of the document names.
 function movesPaths(op) {
-  return op === 'removeItem' || op === 'removeEntry' || op === 'renameEntry';
+  return op === 'removeItem' || op === 'removeEntry' || op === 'renameEntry' || op === 'moveItem';
+}
+
+// movedKey is key, a control's or an add row's (key below), with the path a in it made b: null when key is of another object than
+// objectKey, or its path is not a or under it.
+function movedKey(key, objectKey, a, b) {
+  const head = 'form:' + objectKey + '|';
+  const bar = key.indexOf('|', head.length);
+  const path = key.slice(bar + 1);
+  const under = path === a || (path.startsWith(a) && ['.', '[', ':'].includes(path.charAt(a.length)));
+  if (!key.startsWith(head) || bar < 0 || !under) {
+    return null;
+  }
+  return key.slice(0, bar + 1) + b + path.slice(a.length);
 }
 
 // cut is a server's sentence as the form shows it: cleaned, without the words every refused change starts with, and cut to
@@ -181,7 +194,7 @@ export function create(act) {
   const modeOf = (kind) => modes.get(kind) || 'form';
   const queue = []; // edits not sent, oldest first
   let flight = null; // {edit, revision}: the edit sent last, until its answer is drawn or refused
-  let settledFocus = ''; // the control to focus once an edit whose answer was not drawn is
+  let settledFocus = ''; // the control to focus once an edit whose answer was not drawn is: a key, or keys, the first drawn of them
   const held = new Map(); // control key -> {value, text, line, layout, file}: what the person typed, not taken, and why
   let notice = null; // {objectKey, file, text, line, layout}: why an edit with no control of its own was not made
   const drafts = new Map(); // add row key -> what is typed in it
@@ -200,6 +213,47 @@ export function create(act) {
   let timer = 0;
 
   const layoutOf = (file) => layout.get(file) || 0;
+
+  // swapped makes what the form keeps of the trigger at path a, in the document objectKey of file, the trigger's at b, and the other
+  // way round, once a move (moveItem) made the two change places: whether it is open, what is typed in its add rows and in its controls
+  // and not taken, and the rule's add row that opened the connection (back). items are the document's triggers before the move. A
+  // value held in the file's form is kept as of the move, not dropped as old (prune): its key names the same trigger still.
+  function swapped(objectKey, file, items, a, b) {
+    if (!expanded.has(objectKey)) {
+      expanded.set(objectKey, new Set(items.length > 0 ? [items[0].path] : []));
+    }
+    const open = expanded.get(objectKey);
+    const openA = open.has(a);
+    const openB = open.has(b);
+    open.delete(a);
+    open.delete(b);
+    if (openA) {
+      open.add(b);
+    }
+    if (openB) {
+      open.add(a);
+    }
+    for (const kept of [drafts, held]) {
+      const moved = [];
+      for (const [k, v] of kept) {
+        const to = movedKey(k, objectKey, a, b) ?? movedKey(k, objectKey, b, a);
+        if (to !== null) {
+          moved.push([k, to, v]);
+        }
+      }
+      moved.forEach(([k]) => kept.delete(k));
+      moved.forEach(([, to, v]) => kept.set(to, v));
+    }
+    if (back !== null && back.key === objectKey) {
+      back.draft = movedKey(back.draft, objectKey, a, b) ?? movedKey(back.draft, objectKey, b, a) ?? back.draft;
+      back.trigger = back.trigger === a ? b : back.trigger === b ? a : back.trigger;
+    }
+    for (const h of held.values()) {
+      if (h.file === file) {
+        h.layout = layoutOf(file);
+      }
+    }
+  }
 
   // forget drops every edit not sent, in flight or held.
   function forget() {
@@ -958,6 +1012,34 @@ export function create(act) {
     }
   }
 
+  // moveButton is the button that moves trigger t, at index i, to index to, one place up or down (way): null when there is no trigger
+  // there, or the triggers do not move (the server's noMove). Once moved, the trigger keeps what the form kept of it, and the focus
+  // goes with it, to the same button at its new place, or to its head when it has none there.
+  function moveButton(ctx, t, i, to, way) {
+    const tr = ctx.form.triggers;
+    if (to < 0 || to >= tr.items.length || tr.noMove !== '') {
+      return null;
+    }
+    const k = key(ctx, 'trigger-move-' + way, t.path);
+    const other = tr.items[to].path;
+    return el('button', {
+      type: 'button', className: 'link-button move-trigger', text: 'Move trigger ' + i + ' ' + way, disabled: ctx.lock !== null,
+      attrs: pressable(k),
+      on: {
+        click: () => {
+          const items = tr.items.slice();
+          const objectKey = ctx.objectKey;
+          const file = ctx.file;
+          enqueue(ctx, {
+            make: () => ({ op: 'moveItem', path: t.path, value: to }), control: k, line: t.line,
+            focusAfter: [key(ctx, 'trigger-move-' + way, other), key(ctx, 'trigger', other)],
+            after: () => swapped(objectKey, file, items, t.path, other),
+          }, true);
+        },
+      },
+    });
+  }
+
   // trigger draws one trigger: a button that opens and closes it, and, open, what the form edits of it.
   function trigger(ctx, t, i) {
     const open = isOpen(ctx, t.path, i);
@@ -998,16 +1080,18 @@ export function create(act) {
             enqueue(ctx, { make: (paths) => place(paths, t.type.path, to, false), control: typeKey, shown: String(j), select: true, line: t.line }, true);
           }
         })),
-      el('button', {
-        type: 'button', className: 'link-button remove-trigger', text: 'Remove trigger ' + i, disabled: ctx.lock !== null,
-        attrs: pressable(key(ctx, 'trigger-remove', t.path)),
-        on: {
-          click: () => enqueue(ctx, {
-            make: () => ({ op: 'removeItem', path: t.path }), control: key(ctx, 'trigger-remove', t.path),
-            focusAfter: key(ctx, 'trigger-add', ctx.form.triggers.path) + ':type', line: t.line,
-          }, true),
-        },
-      })));
+      el('div', { className: 'trigger-actions' },
+        moveButton(ctx, t, i, i - 1, 'up'), moveButton(ctx, t, i, i + 1, 'down'),
+        el('button', {
+          type: 'button', className: 'link-button remove-trigger', text: 'Remove trigger ' + i, disabled: ctx.lock !== null,
+          attrs: pressable(key(ctx, 'trigger-remove', t.path)),
+          on: {
+            click: () => enqueue(ctx, {
+              make: () => ({ op: 'removeItem', path: t.path }), control: key(ctx, 'trigger-remove', t.path),
+              focusAfter: key(ctx, 'trigger-add', ctx.form.triggers.path) + ':type', line: t.line,
+            }, true),
+          },
+        }))));
     if (offers === null) {
       parts.push(note(ctx, ctx.form.choices.types.length === 0
         ? 'The form offers no field for this trigger: the Binding\'s connection is not in the files, or its platform is not known.'
@@ -1126,6 +1210,9 @@ export function create(act) {
     parts.push(el('div', { className: 'triggers-head' },
       el('h2', { className: 'form-heading' }, 'Triggers', el('span', { className: 'form-heading-note', text: 'first match wins' })),
       addTrigger(ctx)));
+    if (f.triggers.noMove !== '' && f.triggers.items.length > 1) {
+      parts.push(note(ctx, 'The form moves no trigger of this Binding: ' + cut(f.triggers.noMove), f.triggers.line, 'no-move', false));
+    }
     if (f.triggers.items.length === 0) {
       parts.push(el('p', { className: 'muted', text: 'This Binding lists no trigger.' }));
     } else {
