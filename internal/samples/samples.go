@@ -24,6 +24,8 @@ import (
 	"strings"
 	"unicode"
 
+	"go.yaml.in/yaml/v3"
+
 	"github.com/agentkourier/agent-kourier/internal/config"
 )
 
@@ -178,6 +180,11 @@ func loadFS(fsys fs.FS, o options) ([]Sample, error) {
 	if err != nil {
 		return nil, err
 	}
+	if o.kept {
+		if err := noAliases(data); err != nil {
+			return nil, fmt.Errorf("index.yaml: %w", err)
+		}
+	}
 	var idx index
 	if err := config.DecodeStrict(data, &idx); err != nil {
 		return nil, fmt.Errorf("index.yaml: %w", err)
@@ -307,6 +314,11 @@ func entryProblems(e entry, o options) []error {
 // sampleCase parses a message sample's case, which needs, beyond what ParseCase needs of any case, a Binding, an expect and,
 // for a built-in sample, a name: a kept example event's index entry says what it is.
 func sampleCase(data []byte, o options) (*Case, error) {
+	if o.kept {
+		if err := noAliases(data); err != nil {
+			return nil, err
+		}
+	}
 	c, err := ParseCase(data)
 	if err != nil {
 		return nil, err
@@ -412,4 +424,27 @@ func prefixEach(where string, err error) error {
 		out[i] = fmt.Errorf("%s: %w", where, e)
 	}
 	return errors.Join(out...)
+}
+
+// errAlias is the refusal of a kept example event's file that holds a YAML anchor or alias.
+var errAlias = errors.New("an anchor or an alias, which a kept example event's file may not hold: write each value out")
+
+// noAliases is errAlias when data, a kept example event's index or case, holds a YAML anchor or alias. They are refused before the
+// file is decoded, since decoding writes out every alias in full: a file of a few KiB that names one large value many times would
+// take far more memory than its bound. Every document of data is read; YAML that does not parse is left for the decode to report.
+func noAliases(data []byte) error {
+	var walk func(n *yaml.Node) bool
+	walk = func(n *yaml.Node) bool {
+		return n.Anchor != "" || n.Kind == yaml.AliasNode || slices.ContainsFunc(n.Content, walk)
+	}
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	for {
+		var doc yaml.Node
+		if err := dec.Decode(&doc); err != nil {
+			return nil // io.EOF after the last document, or YAML the decode reports
+		}
+		if walk(&doc) {
+			return errAlias
+		}
+	}
 }

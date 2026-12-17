@@ -3,6 +3,7 @@ package samples_test
 import (
 	"fmt"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -260,5 +261,49 @@ func TestKeptEventProblem(t *testing.T) {
 		if got := fmt.Sprint(err); (tt.want == "" && err != nil) || (tt.want != "" && got != tt.want) {
 			t.Errorf("KeptEventProblem(%q) = %v; want %q", tt.event, err, tt.want)
 		}
+	}
+}
+
+// A kept index or case with a YAML anchor or alias is refused before it is decoded: a small file of aliases would expand to many
+// times its size. The aliases here, 2,000 of one 64 KiB value, expand to 125 MiB of text; the refusal allocates next to nothing.
+func TestLoadKeptRefusesAnchorsAndAliases(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("x: &h " + strings.Repeat("a", 64<<10) + "\nsamples: []\npad:\n")
+	for range 2000 {
+		b.WriteString("- *h\n")
+	}
+	bomb := b.String()
+	tests := []struct {
+		name string
+		fsys fstest.MapFS
+		want string
+	}{
+		{"an alias bomb in the index", fstest.MapFS{"index.yaml": {Data: []byte(bomb)}},
+			"index.yaml: an anchor or an alias, which a kept example event's file may not hold: write each value out"},
+		{"an anchor in the index", keptFS(strings.Replace(keptIndex, "headers: [{name", "headers: &h [{name", 1)),
+			"index.yaml: an anchor or an alias"},
+		{"an alias in a case", func() fstest.MapFS {
+			fsys := keptFS(keptIndex)
+			fsys["cases/ci-failures/a-flaky-test.yaml"] = &fstest.MapFile{Data: []byte("binding: &b agent-kourier/ci-failures\nmessage: {bot: B1, title: *b}\nexpect: {outcome: excluded}\n")}
+			return fsys
+		}(), "cases/ci-failures/a-flaky-test.yaml: an anchor or an alias"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var before, after runtime.MemStats
+			runtime.ReadMemStats(&before)
+			_, err := samples.LoadKept(tt.fsys)
+			runtime.ReadMemStats(&after)
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("LoadKept error = %v; want one containing %q", err, tt.want)
+			}
+			if got := after.TotalAlloc - before.TotalAlloc; got > 64<<20 {
+				t.Errorf("the refusal allocated %d MiB", got>>20)
+			}
+		})
+	}
+	// The built-in samples are the binary's own, and are not held to it.
+	if _, err := samples.All(); err != nil {
+		t.Fatal(err)
 	}
 }
