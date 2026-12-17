@@ -523,10 +523,13 @@ A save:
 - refuses to replace a file that is a symbolic link: change the file it points to outside the page. The diff shows the
   text it points to. Under `examples/` it follows no link at all: a kept event's file, or a directory on its path, that
   is a symbolic link, or a file where a directory should be, stops the save. So does a directory on that path that is
-  moved, replaced or made a link while the save runs: the save puts back what it replaced, and a new text it wrote
-  beside a file in that directory before then, whose name starts with a dot, stays where the directory went.
+  moved, replaced or made a link while the save runs. The save then puts back what it replaced elsewhere; a file in
+  that directory that it had already replaced or removed is not put back, and the error names it: it holds the new
+  text, with its old text, if it had one, in the copy beside it whose name starts with a dot and ends in
+  `.agent-kourier-old`, or, removed, is in that copy. The new texts and copies the save wrote in that directory stay where the directory went.
 - writes nothing when a file changed on disk since the command read it or last saved it, was removed, or appeared in the
-  directory: the page names each file. It checks before and after it writes the new texts beside the files. A file
+  directory: the page names each file. It checks before and after it writes the new texts beside the files, and at the
+  second check a file whose permission bits or group changed since the first is changed too. A file
   changed after that second check, and before the save renames onto it, is overwritten. The conflict stays until the
   file on disk is as the command read it or last saved it. To keep both, copy what you need from the page, stop the
   command and start it again, which reads the files as they are; or put the files back as they were, and save again.

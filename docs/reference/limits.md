@@ -354,20 +354,23 @@ end in `.agent-kourier-new` and `.agent-kourier-old`, which the loader does not 
 and the group of the file it replaces, and no one else can open it while it is made. When the group cannot be kept, because you
 are not in it, the file gets the group the system gives a new file and no group access, so a save never widens who can read a
 file. A new file is made with 0644, less the umask. If any of those writes fails, it replaces nothing and removes them. It then
-reads the directory again, and writes nothing when a file changed on disk since the command read it or last saved it; a file
-changed after that second read, and before the save renames onto it, is overwritten. Last, it renames each new text onto its
+reads the directory again, and writes nothing when a file changed on disk since the command read it or last saved it, or its
+permission bits or group changed since the first read; a file changed after that second read, and before the save renames onto it,
+is overwritten. Last, it renames each new text onto its
 file's name, so that the name always holds the old file or the new one. If a rename fails, it puts back the files it had already
 replaced from their copies, and its error names any it could not; the command's log line can cut that name off, at [the bound on
 an error's text in a log line](#what-the-broker-keeps-and-logs). A save refuses to replace a file that is a symbolic link, or a
 file it cannot read.
 
 The files of kept events under `examples/` are saved with the rest, in the same way and in the same all-or-nothing save. Every
-write, rename and removal is made inside `--config`, which a symbolic link on a name cannot lead out of. Under `examples/` a save
-follows no link: a file, or a directory on its path, that is a link, or a file where a directory should be, makes it write
-nothing. Each directory on the path is opened one name at a time, and each write, rename and removal there is made only while it
-is the directory the save first read or made, not a link nor another one put in its place while the save runs; if it is not, the
-save fails and puts back what it replaced, and a new text it wrote beside a file in that directory before then, whose name starts
-with a dot, stays where the directory went. A directory under `examples/` that a file needs is made with the permission bits of
+write, rename and removal is made inside `--config`, which a symbolic link on a name cannot lead out of. Under `examples/` the
+steps of a save follow no link and are made in the directories it read, or made: a file, or a directory on its path, that is a
+link, or a file where a directory should be, makes it write nothing, and a directory on the path that is not the one it read, or
+made, when it comes to a step there, makes it fail. A kept event's file keeps the permission bits and group of the file it read
+there. A save that fails so puts back what it replaced elsewhere; a file in that directory that it had already replaced or removed
+is not put back, and the error names it: it holds the new text, with its old text, if it had one, in the `.agent-kourier-old` copy
+beside it, or, removed, is in that copy. The new texts and copies it wrote in that directory, whose names start with a dot, stay where the
+directory went. A directory under `examples/` that a file needs is made with the permission bits of
 `--config`, less the umask, and a save that fails removes the directories it made. A new file under `examples/` gets the
 permission bits of `examples/index.yaml` when it exists, and otherwise those of `--config` less any execute bit. The file of a kept event removed on the page is the one file a save removes:
 it is renamed beside itself first, and a failed save puts it back.
