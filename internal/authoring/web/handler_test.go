@@ -680,6 +680,7 @@ func TestEditChange(t *testing.T) {
 		{`{"object": "ChatConnection/acme-webhooks/github", "op": "set", "path": "spec.webhook.identity", "value": "x"}`, "badEdit"},
 		{`{"object": "` + githubBindingID + `", "op": "moveItem", "path": "spec.chat.triggers[1]", "value": "0"}`, "badEdit"},
 		{`{"object": "` + githubBindingID + `", "op": "moveItem", "path": "spec.chat.triggers[1]", "value": 2}`, "badEdit"},
+		{`{"object": "ChatConnection/acme-webhooks/github", "op": "moveItem", "path": "spec.webhook.fields[0]", "value": 1}`, "badEdit"},
 	} {
 		w := serve(h, request(http.MethodPost, "/api/change", editBody(1, tc.edit)))
 		var body map[string]string

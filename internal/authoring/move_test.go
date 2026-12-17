@@ -3,6 +3,7 @@ package authoring
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -141,8 +142,8 @@ func TestMoveATriggerRenumbersAKeptCase(t *testing.T) {
 	}
 }
 
-// Only the kept events of the Binding whose trigger moved follow it: another Binding's, a move that changes nothing in the file, and a
-// move of a list that holds no trigger leave every kept file as it was.
+// Only the kept events of the Binding whose trigger moved follow it: another Binding's, and a move that changes nothing in the file,
+// leave every kept file as it was.
 func TestAMoveRenumbersOnlyItsBindingsKeptEvents(t *testing.T) {
 	first := newSession(t, recipeFiles(t, "webhook-github"))
 	keep(t, first, sampleEvent(t, "github/pull_request.opened"), githubBindingID, "mine")
@@ -167,15 +168,6 @@ func TestAMoveRenumbersOnlyItsBindingsKeptEvents(t *testing.T) {
 		t.Errorf("after the move: mine %d, another's %d; want 1 and 0", keptTrigger(t, s, "github-reviews/mine"), keptTrigger(t, s, "github-reviews/another-s"))
 	}
 
-	// A field of the connection moved: no trigger moves, and no kept file changes.
-	saved := examplesOf(s)
-	if _, err := s.Apply(t.Context(), revisionOf(t, s), editOf(githubConnection, Edit{Op: MoveItem, Path: "spec.webhook.fields[0]", Value: 1})); err != nil {
-		t.Fatal(err)
-	}
-	if !equalExamples(saved, examplesOf(s)) {
-		t.Error("a move of a connection's field changed the kept files")
-	}
-
 	// Two triggers alike: the move leaves the file as it was, and the kept events with it.
 	text := setText(t, s, "binding.yaml")
 	const dash = "      - type: webhookEvent\n"
@@ -184,7 +176,7 @@ func TestAMoveRenumbersOnlyItsBindingsKeptEvents(t *testing.T) {
 	if _, err := s.Apply(t.Context(), revisionOf(t, s), Change{ReplaceFile: &ReplaceFile{Name: "binding.yaml", Text: same}}); err != nil {
 		t.Fatal(err)
 	}
-	saved = examplesOf(s)
+	saved := examplesOf(s)
 	if _, err := moveTrigger(s, t, githubBindingID, 0, 1); err != nil {
 		t.Fatal(err)
 	}
@@ -226,7 +218,97 @@ func TestNoTriggerMovesWhileTheKeptEventsDoNotRead(t *testing.T) {
 	if _, err := s.Apply(t.Context(), rev, editOf(githubBindingID, Edit{Op: SetScalar, Path: "spec.chat.channel", Value: "acme/other"})); err != nil {
 		t.Errorf("an edit that moves no trigger: %v", err)
 	}
-	if _, err := s.Apply(t.Context(), rev+1, editOf(githubConnection, Edit{Op: MoveItem, Path: "spec.webhook.fields[0]", Value: 1})); err != nil {
-		t.Errorf("a move of a connection's field: %v", err)
+}
+
+// Only a Binding's triggers move: a move of a webhook connection's field, or of a Binding's list that is not its triggers, is no
+// edit a form makes, and is refused with nothing changed.
+func TestOnlyTriggersMove(t *testing.T) {
+	s := newSession(t, recipeFiles(t, "webhook-github"))
+	text := setText(t, s, "binding.yaml")
+	at := strings.Index(text, "    triggers:\n")
+	mentions := text[:at] + "    mentions:\n      - {name: ana, user: UANA1}\n      - {name: bo, user: UBOB1}\n" + text[at:]
+	if _, err := s.Apply(t.Context(), revisionOf(t, s), Change{ReplaceFile: &ReplaceFile{Name: "binding.yaml", Text: mentions}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []Change{
+		editOf(githubConnection, Edit{Op: MoveItem, Path: "spec.webhook.fields[0]", Value: int64(1)}),
+		editOf(githubBindingID, Edit{Op: MoveItem, Path: "spec.chat.mentions[0]", Value: int64(1)}),
+		editOf(githubBindingID, Edit{Op: MoveItem, Path: "spec.chat.triggers[1].match.event", Value: int64(0)}),
+	} {
+		e := c.Edit
+		rev := revisionOf(t, s)
+		connection, binding := setText(t, s, "chatconnection.yaml"), setText(t, s, "binding.yaml")
+		_, err := s.Apply(t.Context(), rev, c)
+		if !errors.Is(err, ErrBadEdit) || !strings.Contains(err.Error(), "only a Binding's triggers move") {
+			t.Errorf("a move of %s in %s: %v; want ErrBadEdit, only a Binding's triggers move", e.Edit.Path, e.Object, err)
+		}
+		if revisionOf(t, s) != rev || setText(t, s, "chatconnection.yaml") != connection || setText(t, s, "binding.yaml") != binding {
+			t.Errorf("a refused move of %s changed the set", e.Edit.Path)
+		}
+	}
+}
+
+// A move whose kept events, rewritten, would be past the bounds try --examples reads them to is refused, and nothing changes: trigger
+// 9 written as 10 takes a byte more in each entry of an index just under its bound.
+func TestAMoveWhoseKeptEventsWouldPassTheirBoundIsRefused(t *testing.T) {
+	files := recipeFiles(t, "webhook-github")
+	const dash = "      - type: webhookEvent\n"
+	b := slices.IndexFunc(files, func(f config.File) bool { return f.Name == "binding.yaml" })
+	text := string(files[b].Data)
+	second := text[strings.LastIndex(text, dash):]
+	text += strings.Repeat(second, 8) + strings.Replace(second, "'^created$'", "'^edited$'", 1) // triggers 2 to 9 like 1, and 10
+	files[b].Data = []byte(text)
+	sample, err := tryout.Sample("github/pull_request.opened")
+	if err != nil {
+		t.Fatal(err)
+	}
+	nine := 9
+	entries := make([]keptEntry, 0, samples.MaxKept)
+	var kept []config.File
+	for i := range samples.MaxKept {
+		name := fmt.Sprintf("github-reviews/e%d", i)
+		e := keptEntry{Name: name, Kind: samples.KindWebhook, Event: fmt.Sprintf("e%d", i), Binding: githubBinding,
+			Expect: &keptExpect{Outcome: samples.OutcomeMatched, Trigger: &nine}}
+		for j := range 3 {
+			e.Headers = append(e.Headers, keptHeader{Name: fmt.Sprintf("X-P%d", j), Value: strings.Repeat("x", 4000)})
+		}
+		entries = append(entries, e)
+		kept = append(kept, config.File{Name: "examples/cases/" + name + ".json", Data: sample.Body})
+	}
+	// The headers grow until the index is 32 bytes under its bound: the move adds 64.
+	for i := 0; ; i++ {
+		index, err := indexText(entries)
+		if err != nil {
+			t.Fatal(err)
+		}
+		short := tryout.MaxKeptIndex - 32 - len(index)
+		if short == 0 {
+			kept = append(kept, config.File{Name: ExamplesIndex, Data: index})
+			break
+		}
+		h := &entries[i%len(entries)].Headers[i/len(entries)%3]
+		if short < 0 || i >= 3*len(entries) {
+			t.Fatalf("the index is %d bytes, not %d", len(index), tryout.MaxKeptIndex-32)
+		}
+		h.Value += strings.Repeat("x", min(short, tryout.MaxHeaderValue-len(h.Value)))
+	}
+	s, err := New(files, Options{Examples: Examples{Files: kept}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := stateOf(t, s, githubBindingID, "").Problems; slices.ContainsFunc(p, func(p Problem) bool { return p.Part == tryout.PartExamples }) {
+		t.Fatalf("the kept events are a problem: %+v", p)
+	}
+	rev, binding, before := revisionOf(t, s), setText(t, s, "binding.yaml"), examplesOf(s)
+	if _, err := moveTrigger(s, t, githubBindingID, 9, 10); !errors.Is(err, ErrRefused) ||
+		!strings.Contains(err.Error(), "the index of kept example events would be larger than 1 MiB") {
+		t.Errorf("a move past the index's bound: %v", err)
+	}
+	if revisionOf(t, s) != rev || setText(t, s, "binding.yaml") != binding || !equalExamples(before, examplesOf(s)) || keptTrigger(t, s, "github-reviews/e0") != 9 {
+		t.Error("a refused move changed the set or the kept events")
+	}
+	// A move that names no kept event's trigger rewrites none, and is made.
+	if _, err := moveTrigger(s, t, githubBindingID, 0, 1); err != nil {
+		t.Errorf("a move that rewrites no kept event: %v", err)
 	}
 }

@@ -334,8 +334,11 @@ func edited(files []config.File, e EditChange) ([]config.File, error) {
 	o := objects[i]
 	f := slices.IndexFunc(files, func(f config.File) bool { return f.Name == o.File })
 	if !hasForm(o, files[f].Data, e.Edit) {
-		return nil, fmt.Errorf("%w: %s at %s is in no form: only a Binding and a webhook connection's fields have a form", ErrBadEdit,
-			e.Object, e.Edit.Path)
+		which := "only a Binding and a webhook connection's fields have a form"
+		if e.Edit.Op == MoveItem {
+			which = "only a Binding's triggers move"
+		}
+		return nil, fmt.Errorf("%w: %s at %s is in no form: %s", ErrBadEdit, e.Object, e.Edit.Path, which)
 	}
 	edit := e.Edit
 	edit.Document = o.Document
@@ -348,11 +351,16 @@ func edited(files []config.File, e EditChange) ([]config.File, error) {
 	return out, nil
 }
 
-// hasForm says whether the edit e, of the object o in the file whose text is data, is one that a form makes: any edit of a Binding;
-// and, of a ChatConnection whose document writes spec.platform: webhook, an edit inside an item of spec.webhook.fields, a field
-// removed from that list (an edit at an item's own path), a field appended to it, or the list added to spec.webhook as its fields
-// key. Nothing renames, removes or replaces the list itself.
+// hasForm says whether the edit e, of the object o in the file whose text is data, is one that a form makes: a move (MoveItem) of a
+// Binding's trigger, and no other move; any other edit of a Binding; and, of a ChatConnection whose document writes
+// spec.platform: webhook, an edit inside an item of spec.webhook.fields, a field removed from that list (a RemoveItem at an item's
+// own path), a field appended to it, or the list added to spec.webhook as its fields key. Nothing renames, removes, moves or replaces
+// the list itself or its fields.
 func hasForm(o Object, data []byte, e Edit) bool {
+	if e.Op == MoveItem {
+		_, ok := triggerItem(e.Path)
+		return o.Kind == kindBinding && ok
+	}
 	switch o.Kind {
 	case kindBinding:
 		return true

@@ -551,16 +551,26 @@ func (s *Session) followMove(e EditChange, after []config.File) ([]keptFile, []t
 // movedTrigger says which triggers the edit e of files swaps: the Binding's name, "namespace/name", and the two indexes, and true;
 // false when e is no MoveItem of a Binding's spec.chat.triggers[i] to an index.
 func movedTrigger(files []config.File, e EditChange) (binding string, from, to int, ok bool) {
-	path := steps(e.Edit.Path)
-	if e.Edit.Op != MoveItem || formatPath(path) != e.Edit.Path || len(path) != 4 || path[0].key != "spec" || path[1].key != "chat" ||
-		path[2].key != "triggers" || path[3].key != "" {
+	if e.Edit.Op != MoveItem {
+		return "", 0, 0, false
+	}
+	if from, ok = triggerItem(e.Edit.Path); !ok {
 		return "", 0, 0, false
 	}
 	if to, ok = itemIndex(e.Edit.Value); !ok {
 		return "", 0, 0, false
 	}
 	binding, ok = bindingOf(files, e.Object)
-	return binding, path[3].index, to, ok
+	return binding, from, to, ok
+}
+
+// triggerItem is the index of the trigger that path names as written, spec.chat.triggers[i], and false for any other path.
+func triggerItem(path string) (int, bool) {
+	p := steps(path)
+	if formatPath(p) != path || len(p) != 4 || p[0].key != "spec" || p[1].key != "chat" || p[2].key != "triggers" || p[3].key != "" {
+		return 0, false
+	}
+	return p[3].index, true
 }
 
 // keptBound is an error that wraps ErrRefused when a file of files is past the bound try --examples reads it to: the index past
