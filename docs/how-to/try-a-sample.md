@@ -31,7 +31,7 @@ point `--config` at your directory. Keep the inputs you try out of that director
 
 ## Try a built-in sample
 
-`try` carries samples for the shipped recipes, inputs that a trigger takes and inputs that a rule turns away. List them,
+`try` carries samples for the shipped recipes, inputs that a trigger matches and inputs that a rule turns away. List them,
 then write one to a file:
 
 ```text
@@ -71,7 +71,7 @@ The report is in the order the broker works:
   says so, and gives the `--header` to add. An `id` field none of whose values passes the id check
   shows as `invalid`, with each value and the check it failed. When a later value passed, the line shows it, with the
   ones before it as `passed over`.
-- **triggers**: the first match wins. When a trigger takes the input, its index and type, the values it extracted, and
+- **triggers**: the first match wins. When a trigger matches the input, its index and type, the values it extracted, and
   the thread the turn would belong to. When each one turned the input away, the first rule of each that did. When none
   was tried on a message, why: the Binding has no `botMessage` trigger, none names the sender, the message is a bot's
   reply in a thread, or the Slack adapter drops it. `not evaluated` lists what `try` cannot know offline, when a turn
@@ -237,7 +237,7 @@ Only bot messages can be tried. Person messages, mentions and Microsoft Teams me
 `--expect <outcome>[:<trigger>]` states what an input should come to: `matched`, `matched:0`, `excluded`, and so on. It
 is compared with the report's `outcome` line, so you can take the word from there. A sample carries its own expect, and
 a case file may carry one, and either may name the fields too; `--expect` replaces it, and compares no fields. Three of
-the outcomes are for an input that a trigger takes, and each may name the trigger's index:
+the outcomes are for an input that a trigger matches, and each may name the trigger's index:
 
 | Outcome | Means |
 |---|---|
@@ -245,7 +245,7 @@ the outcomes are for an input that a trigger takes, and each may name the trigge
 | `closed` | The message is a close: the fields the trigger extracted satisfy its `thread.closeWhen`. Only a message can be one. |
 | `refused` | The first turn was refused: the template read a value that is refused, or it failed to run. |
 
-The others are for an input that no trigger takes: `unmatched`, `excluded`, `other_bot` or `ignored` when the triggers
+The others are for an input that no trigger matches: `unmatched`, `excluded`, `other_bot` or `ignored` when the triggers
 do not, `malformed`, `unmapped`, `self` or `ignored` when the connection drops the event, and `other_channel` for an
 event of another channel. A difference is reported, and the run exits `5`:
 

@@ -344,7 +344,7 @@ does not have the Binding's connection, and while the connection's document cann
 Once your own event has run on the open Binding, **Keep this event** comes under the form. Say what the event is, in one
 line, such as "a release published", and press it. The page keeps the event with what it comes to now, as the report
 shows it: the outcome, the trigger that matched it, if one did, and the fields: every field the connection read from a
-webhook event, or the values a trigger extracted from a message it took. The server reads these from its own run of the
+webhook event, or the values a trigger extracted from a message it matched. The server reads these from its own run of the
 event, and the page sends none of them. The event is then one of
 [your kept example events](try-a-sample.md#check-your-kept-example-events), the ones `try --examples` checks: listed
 first on its Binding, under **Your example events**, run on every change, and counted in the header.
