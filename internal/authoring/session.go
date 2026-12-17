@@ -84,6 +84,8 @@ type Session struct {
 	// examplesProblems are why the kept example events did not read at start (Options.Examples): while there are any, the session holds
 	// no kept event, takes no change of them, and a save writes nothing under ExamplesDir.
 	examplesProblems []tryout.Problem
+	// keptNote is what the last change said besides making it (State.KeptNote): set by a Keep, and emptied by every change.
+	keptNote string
 	// check is the check in flight, nil when there is none.
 	check *inFlight
 	// agentChecks are the AgentBackends, by ID, whose agent is being checked: at most MaxAgentChecks.
@@ -124,7 +126,12 @@ func New(files []config.File, opts Options) (*Session, error) {
 	if s.examples, s.kept, err = newExamples(opts.Examples); err != nil {
 		return nil, fmt.Errorf("start a session: %w", err)
 	}
-	s.examplesSaved, s.examplesProblems = s.examples, slices.Clone(opts.Examples.Problems)
+	s.examplesProblems = slices.Clone(opts.Examples.Problems)
+	if p, ok := rewrittenIndexProblem(s.kept); !ok {
+		// Every kept change writes the index anew: one that would not fit is no change the page can make, so none is offered.
+		s.examples, s.kept, s.examplesProblems = nil, nil, []tryout.Problem{p}
+	}
+	s.examplesSaved = s.examples
 	s.opts.Examples = Examples{}
 	return s, nil
 }
@@ -185,6 +192,7 @@ func (s *Session) Apply(ctx context.Context, revision int64, c Change) (int64, e
 	if revision != s.revision {
 		return 0, fmt.Errorf("apply a change against revision %d, the set is at %d: %w", revision, s.revision, ErrStale)
 	}
+	s.keptNote = ""
 	if countSet(c) == 1 && (c.Keep != nil || c.Unkeep != nil || c.Rekeep != nil) {
 		if err := s.applyKept(ctx, c); err != nil {
 			return 0, fmt.Errorf("apply a change: %w", err)
@@ -203,12 +211,13 @@ func (s *Session) Apply(ctx context.Context, revision int64, c Change) (int64, e
 	}
 	switch {
 	case c.UseRecipe != "" || c.EmptySet:
-		s.start++
-		s.added = nil
+		// The kept events are read first, so that a failure leaves the session as it was.
 		kept, err := loadKept(s.examplesSaved) // they read when they were read or saved
 		if err != nil {
 			return 0, fmt.Errorf("apply a change: read the kept example events again: %w", err)
 		}
+		s.start++
+		s.added = nil
 		s.examples, s.kept = s.examplesSaved, kept
 	case c.Add != nil:
 		s.added = addedFrom(s.added, s.files, files, c.Add.recipe())
@@ -443,7 +452,8 @@ func (s *Session) State(ctx context.Context, open, event string) (*State, error)
 	}
 	s.mu.Lock()
 	c := &check{opts: s.opts, samples: s.samples, files: s.files, revision: s.revision, disk: s.disk, start: s.start, own: s.own,
-		added: s.added, kept: s.kept, examples: s.examples, examplesSaved: s.examplesSaved, examplesProblems: s.examplesProblems}
+		added: s.added, kept: s.kept, examples: s.examples, examplesSaved: s.examplesSaved, examplesProblems: s.examplesProblems,
+		keptNote: s.keptNote}
 	s.mu.Unlock()
 	st, err := c.state(ctx, open, event)
 	return answer(ctx, st, err)

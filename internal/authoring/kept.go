@@ -251,8 +251,11 @@ func newExamples(e Examples) ([]keptFile, []tryout.BuiltinSample, error) {
 	}
 	files := make([]keptFile, 0, len(e.Files))
 	for _, f := range e.Files {
-		if !strings.HasPrefix(f.Name, ExamplesDir+"/") || slices.ContainsFunc(files, func(k keptFile) bool { return k.Name == f.Name }) {
-			return nil, nil, fmt.Errorf("%w: the kept example event's file %s is not under %s/, or is given twice", ErrRefused, f.Name, ExamplesDir)
+		if err := examplesName(f.Name); err != nil {
+			return nil, nil, fmt.Errorf("%w: %w", ErrRefused, err)
+		}
+		if slices.ContainsFunc(files, func(k keptFile) bool { return k.Name == f.Name }) {
+			return nil, nil, fmt.Errorf("%w: the kept example event's file %s is given twice", ErrRefused, f.Name)
 		}
 		files = append(files, newKeptFile(f.Name, slices.Clone(f.Data)))
 	}
@@ -284,10 +287,11 @@ func (s *Session) applyKept(ctx context.Context, c Change) error {
 			"fixed: %s", ErrRefused, ExamplesDir, problemsText(s.examplesProblems))
 	}
 	var files []keptFile
+	var note string
 	var err error
 	switch {
 	case c.Keep != nil:
-		files, err = s.keep(ctx, *c.Keep)
+		files, note, err = s.keep(ctx, *c.Keep)
 	case c.Unkeep != nil:
 		files, err = s.unkeep(c.Unkeep.Name)
 	default:
@@ -296,35 +300,54 @@ func (s *Session) applyKept(ctx context.Context, c Change) error {
 	if err != nil {
 		return err
 	}
+	if err := keptBound(files); err != nil {
+		return err
+	}
 	kept, err := loadKept(files)
 	if err != nil {
 		return fmt.Errorf("%w: the event cannot be kept: %s", ErrRefused, problemsText(problemsOf(err)))
 	}
-	s.examples, s.kept = files, kept
+	s.examples, s.kept, s.keptNote = files, kept, note
 	return nil
 }
 
-// keep is the examples files with the person's own event kept on the Binding k.Object as k says.
-func (s *Session) keep(ctx context.Context, k Keep) ([]keptFile, error) {
+// rewrittenIndexProblem is the problem of kept, the kept events read at start, when the index the page writes of them anew would be
+// past tryout.MaxKeptIndex, and false; or true when it would not.
+func rewrittenIndexProblem(kept []tryout.BuiltinSample) (tryout.Problem, bool) {
+	if len(kept) == 0 {
+		return tryout.Problem{}, true
+	}
+	index, err := indexText(keptEntries(kept))
+	if err == nil && len(index) <= tryout.MaxKeptIndex {
+		return tryout.Problem{}, true
+	}
+	return tryout.Problem{Part: tryout.PartExamples, Message: fmt.Sprintf("index.yaml: written as the page writes it, the index would be "+
+		"larger than %d MiB, the most it may be, so the page keeps, removes and keeps again no event: make its headers fewer or shorter",
+		tryout.MaxKeptIndex>>20)}, false
+}
+
+// keep is the examples files with the person's own event kept on the Binding k.Object as k says, and the note that says which headers
+// it left out (State.KeptNote).
+func (s *Session) keep(ctx context.Context, k Keep) ([]keptFile, string, error) {
 	description := strings.TrimSpace(k.Description)
 	switch {
 	case s.own == nil:
-		return nil, fmt.Errorf("%w: there is no event of your own to keep: try one first", ErrRefused)
+		return nil, "", fmt.Errorf("%w: there is no event of your own to keep: try one first", ErrRefused)
 	case s.own.Kind == EventSlackJSON:
-		return nil, fmt.Errorf("%w: a Slack message's JSON is not kept: write it as a message case to keep it", ErrRefused)
+		return nil, "", fmt.Errorf("%w: a Slack message's JSON is not kept: write it as a message case to keep it", ErrRefused)
 	case len(s.kept) >= samples.MaxKept:
-		return nil, fmt.Errorf("%w: at most %d kept example events", ErrRefused, samples.MaxKept)
+		return nil, "", fmt.Errorf("%w: at most %d kept example events", ErrRefused, samples.MaxKept)
 	}
 	if err := samples.KeptEventProblem(description); err != nil {
-		return nil, fmt.Errorf("%w: what the event is: %w", ErrRefused, err)
+		return nil, "", fmt.Errorf("%w: what the event is: %w", ErrRefused, err)
 	}
 	binding, ok := bindingOf(s.files, k.Object)
 	if !ok {
-		return nil, fmt.Errorf("%w: the set has no Binding %s", ErrRefused, k.Object)
+		return nil, "", fmt.Errorf("%w: the set has no Binding %s", ErrRefused, k.Object)
 	}
 	for _, h := range s.own.Headers {
 		if samples.CredentialHeader(h.Name) {
-			return nil, fmt.Errorf("%w: %s is a credential header, which a kept event may not carry (%s): take it out of the event", ErrRefused,
+			return nil, "", fmt.Errorf("%w: %s is a credential header, which a kept event may not carry (%s): take it out of the event", ErrRefused,
 				h.Name, strings.Join(samples.CredentialHeaders(), ", "))
 		}
 	}
@@ -335,24 +358,43 @@ func (s *Session) keep(ctx context.Context, k Keep) ([]keptFile, error) {
 	} else {
 		var body bytes.Buffer
 		if err := json.Compact(&body, []byte(s.own.Body)); err != nil || !jsonObject(body.Bytes()) {
-			return nil, fmt.Errorf("%w: the body is not one JSON object, which a kept webhook event's body must be", ErrRefused)
+			return nil, "", fmt.Errorf("%w: the body is not one JSON object, which a kept webhook event's body must be", ErrRefused)
 		}
 		in.Body, in.Headers, in.Webhook = body.Bytes(), slices.Clone(s.own.Headers), true
 	}
 	r, err := s.runKept(ctx, binding, in)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
+	note := ""
 	if !message {
-		// The connection's signature header is left out of the kept file: try does not check a signature, and the value may be a
-		// real delivery's.
-		verify := verifyHeader(s.files, r.Connection)
-		kept := slices.DeleteFunc(slices.Clone(in.Headers), func(h samples.Header) bool { return verify != "" && strings.EqualFold(h.Name, verify) })
-		if len(kept) != len(in.Headers) {
+		// Only the headers the connection reads are kept, marked read: any other may carry what a real delivery sent, and none
+		// changes what the event comes to. The signature header is left out too, since try does not check a signature.
+		read, verify := connectionHeaders(s.files, r.Connection)
+		var kept []samples.Header
+		var dropped []string
+		for _, h := range in.Headers {
+			reads := slices.ContainsFunc(read, func(n string) bool { return strings.EqualFold(n, h.Name) })
+			if !reads || verify != "" && strings.EqualFold(h.Name, verify) {
+				dropped = append(dropped, h.Name)
+				continue
+			}
+			h.Read = true
+			kept = append(kept, h)
+		}
+		if len(dropped) > 0 {
+			before := reportExpect(r, false)
 			in.Headers = kept
 			if r, err = s.runKept(ctx, binding, in); err != nil {
-				return nil, err
+				return nil, "", err
 			}
+			if after := reportExpect(r, false); !reflect.DeepEqual(before, after) {
+				return nil, "", fmt.Errorf("%w: a kept event keeps only the headers its connection reads for a field or the delivery, never "+
+					"the signature, and without %s the event does not come to what it comes to with %s: %s", ErrRefused,
+					strings.Join(dropped, ", "), them(dropped), expectChange(before, after))
+			}
+			note = "Kept without " + strings.Join(dropped, ", ") + ": a kept event keeps only the headers its connection reads " +
+				"for a field or the delivery, and never the signature."
 		}
 	}
 	name := samples.KeptName(binding, description, s.takenNames())
@@ -362,31 +404,31 @@ func (s *Session) keep(ctx context.Context, k Keep) ([]keptFile, error) {
 	if message {
 		c, err := samples.ParseCase(in.Case)
 		if err != nil { // the run parsed it
-			return nil, fmt.Errorf("%w: the case does not parse: %w", ErrRefused, err)
+			return nil, "", fmt.Errorf("%w: the case does not parse: %w", ErrRefused, err)
 		}
 		data, err := yamlText(keptCase{Name: c.Name, Binding: binding, Message: c.Message, Expect: expect})
 		if err != nil {
-			return nil, fmt.Errorf("write the case of %s: %w", name, err)
+			return nil, "", fmt.Errorf("write the case of %s: %w", name, err)
 		}
 		file = newKeptFile(caseFile(name, true), data)
 		entries = append(entries, keptEntry{Name: name, Kind: samples.KindMessage, Event: description})
 	} else {
 		e := keptEntry{Name: name, Kind: samples.KindWebhook, Event: description, Binding: binding, Expect: expect}
 		for _, h := range in.Headers {
-			e.Headers = append(e.Headers, keptHeader{Name: h.Name, Value: h.Value})
+			e.Headers = append(e.Headers, keptHeader(h))
 		}
 		file = newKeptFile(caseFile(name, false), in.Body)
 		entries = append(entries, e)
 	}
 	index, err := indexText(entries)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	out := withFile(withFile(s.examples, newKeptFile(ExamplesIndex, index)), file)
 	if err := readsBack(out, name, description, expect); err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	return out, nil
+	return out, note, nil
 }
 
 // unkeep is the examples files without the kept event called name.
@@ -449,19 +491,15 @@ func keptBound(files []keptFile) error {
 			bound, what = tryout.MaxBody, "a kept webhook body"
 		}
 		if len(f.Data) > bound {
-			return fmt.Errorf("%w: the event cannot be kept: %s would be larger than %d MiB, the most it may be", ErrRefused, what, bound>>20)
+			return fmt.Errorf("%w: %s would be larger than %d MiB, the most it may be", ErrRefused, what, bound>>20)
 		}
 	}
 	return nil
 }
 
-// readsBack is an error unless files are within the bounds try --examples reads them to (keptBound), and read back as kept events
-// (loadKept) among which the one called name has the event and the expectation it was written with: a value the YAML writer would
-// change on the way is refused, and nothing is kept.
+// readsBack is an error unless files read back as kept events (loadKept) among which the one called name has the event and the
+// expectation it was written with: a value the YAML writer would change on the way is refused, and nothing is kept.
 func readsBack(files []keptFile, name, event string, expect *keptExpect) error {
-	if err := keptBound(files); err != nil {
-		return err
-	}
 	kept, err := loadKept(files)
 	if err != nil {
 		return fmt.Errorf("%w: the event cannot be kept: %s", ErrRefused, problemsText(problemsOf(err)))
@@ -525,9 +563,10 @@ func bindingOf(files []config.File, id string) (string, bool) {
 	return "", false
 }
 
-// verifyHeader is spec.webhook.verify.header of the ChatConnection called name, "namespace/name", in files, as its document writes it:
-// empty when it has none, or its document does not decode.
-func verifyHeader(files []config.File, name string) string {
+// connectionHeaders are the headers the webhook ChatConnection called name, "namespace/name", in files reads, as its document writes
+// them: read, those of its fields (spec.webhook.fields[].header) and of the delivery (spec.webhook.delivery.header), and verify, that
+// of the signature (spec.webhook.verify.header). None when it has none, or its document does not decode.
+func connectionHeaders(files []config.File, name string) (read []string, verify string) {
 	for _, f := range files {
 		for _, d := range parseFile(f.Data) {
 			if d.object(f.Name).ID != kindChatConnection+"/"+name {
@@ -535,12 +574,55 @@ func verifyHeader(files []config.File, name string) string {
 			}
 			var cc v1alpha1.ChatConnection
 			if d.root == nil || sigsyaml.Unmarshal(d.Data, &cc) != nil || cc.Spec.Webhook == nil {
-				return ""
+				return nil, ""
 			}
-			return cc.Spec.Webhook.Verify.Header
+			w := cc.Spec.Webhook
+			for _, field := range w.Fields {
+				if field.Header != "" {
+					read = append(read, field.Header)
+				}
+			}
+			if w.Delivery != nil && w.Delivery.Header != "" {
+				read = append(read, w.Delivery.Header)
+			}
+			return read, w.Verify.Header
 		}
 	}
-	return ""
+	return nil, ""
+}
+
+// them is "it" for one of names, and "them" for more.
+func them(names []string) string {
+	if len(names) == 1 {
+		return "it"
+	}
+	return "them"
+}
+
+// expectChange says how after, what an event comes to, differs from before, what it came to.
+func expectChange(before, after *keptExpect) string {
+	switch {
+	case before.Outcome != after.Outcome:
+		return fmt.Sprintf("it comes to %s, not %s", after.Outcome, before.Outcome)
+	case !reflect.DeepEqual(before.Trigger, after.Trigger):
+		return "another trigger takes it"
+	}
+	names := map[string]bool{}
+	for k := range before.Fields {
+		names[k] = true
+	}
+	for k := range after.Fields {
+		names[k] = true
+	}
+	var differ []string
+	for _, k := range slices.Sorted(maps.Keys(names)) {
+		b, inBefore := before.Fields[k]
+		a, inAfter := after.Fields[k]
+		if inBefore != inAfter || a != b {
+			differ = append(differ, k)
+		}
+	}
+	return "the fields " + strings.Join(differ, ", ") + " differ"
 }
 
 // problemsOf are the problems of err, an *tryout.InputError, or one problem of the examples that says err.

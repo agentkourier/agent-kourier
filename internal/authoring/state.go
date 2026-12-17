@@ -70,6 +70,9 @@ type State struct {
 	// Open is the object the check was asked for: null when none was, or the set has no object of that ID.
 	Open   *OpenState `json:"open"`
 	Counts Counts     `json:"counts"`
+	// KeptNote is what the last change said besides making it, until the next change: the headers Keep left out of the event it
+	// kept. Empty for none.
+	KeptNote string `json:"keptNote"`
 }
 
 // FileState is one file of the set.
@@ -263,6 +266,8 @@ type check struct {
 	examples         []keptFile
 	examplesSaved    []keptFile
 	examplesProblems []tryout.Problem
+	// keptNote is Session.keptNote as the check began.
+	keptNote string
 
 	// docs are the documents of each file, by its name, each parsed once.
 	docs map[string][]parsedDocument
@@ -276,7 +281,7 @@ type check struct {
 func (c *check) state(ctx context.Context, open, event string) (*State, error) {
 	st := &State{Revision: c.revision, Empty: len(c.files) == 0, Experimental: true, AgentCheck: c.opts.Agent != nil,
 		PauseMS: CheckPause.Milliseconds(), Files: make([]FileState, 0, len(c.files)), Problems: []Problem{}, Warnings: []Problem{},
-		Replaceable: replaceable(c.files, c.disk), Start: c.start}
+		Replaceable: replaceable(c.files, c.disk), Start: c.start, KeptNote: c.keptNote}
 	c.docs = map[string][]parsedDocument{}
 	c.objects = []ObjectState{}
 	for _, f := range c.files {

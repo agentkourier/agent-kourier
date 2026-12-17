@@ -1438,7 +1438,7 @@ test('Start from this event fills the own-event form with the example event show
   const form = await ownForm(page);
   // The form names no command: it says how the event runs in the page's words.
   await expect(form.getByText('It runs against the files as they are now, as an example event does. It is held in memory while the page runs, ' +
-    'and saved only when you keep it.', { exact: true })).toBeVisible();
+    'and written to the directory only when you keep it and save.', { exact: true })).toBeVisible();
   await expect(form.getByLabel('Kind').locator('option')).toHaveText(['A webhook event: its headers and body', "A Slack bot's message (YAML)",
     'A Slack message\'s JSON, as Slack\'s API returns it']);
   await expect(form.getByText(/agent-kourier/)).toHaveCount(0);
@@ -1465,6 +1465,9 @@ test('an event of your own kept on the page is saved, read again at the next sta
   await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
   const form = await ownForm(page);
   await form.getByRole('button', { name: 'Start from this event' }).click();
+  // A header the connection does not read is not kept, and the page says so.
+  const headers = form.getByLabel('Headers, one "Name: value" a line');
+  await headers.fill((await headers.inputValue()) + '\nX-Api-Key: not-a-real-key');
   await form.getByRole('button', { name: 'Try it', exact: true }).click();
   const own = page.getByRole('region', { name: 'Report of your event' });
   await expect(own.locator('.outcome')).toHaveText('Outcome: matched by trigger 0');
@@ -1483,6 +1486,8 @@ test('an event of your own kept on the page is saved, read again at the next sta
   const entry = page.locator(`[data-key="event:${name}"]`);
   await expect(entry).toContainText('a pull request opened by hand, which trigger 0 matches · kept in examples/');
   await expect(page.getByRole('heading', { name: 'Your example events' })).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'Kept without' })).toHaveText('Kept without X-Api-Key: a kept event keeps only ' +
+    'the headers its connection reads for a field or the delivery, and never the signature.');
   await expect(description).toHaveValue('');
   await expect(headState(page, 'No problem, 4 example events as expected')).toBeVisible();
 
@@ -1494,7 +1499,8 @@ test('an event of your own kept on the page is saved, read again at the next sta
   await expect(headState(page, 'Saved 5 files')).toBeVisible();
   const index = await readFile(path.join(ui.dir, 'examples', 'index.yaml'), 'utf8');
   expect(index).toContain('event: a pull request opened by hand');
-  expect(index).not.toMatch(/signature/i);
+  expect(index).not.toMatch(/signature|X-Api-Key|not-a-real-key/i);
+  expect(index).toContain('read: true');
 
   // A second run of the page on the directory reads the kept event, and it holds there.
   const again = await startServer(ui.dir);

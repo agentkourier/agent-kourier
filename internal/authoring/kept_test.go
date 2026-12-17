@@ -3,6 +3,7 @@ package authoring
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -351,5 +352,171 @@ func TestReplacementDropsEventsKeptSince(t *testing.T) {
 	}
 	if stateOf(t, s, "", "").Dirty != true { // the recipe itself is not saved
 		t.Error("the set is not dirty")
+	}
+}
+
+// quotedIndex is the examples files of n webhook events of the webhook-github recipe's Binding, each with 64 headers whose values are
+// single quotes, written double-quoted: the page writes them single-quoted, each quote twice, so its index is larger than the one read.
+func quotedIndex(t *testing.T, n int) []config.File {
+	t.Helper()
+	sample, err := tryout.Sample("github/pull_request.opened")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b strings.Builder
+	b.WriteString("samples:\n")
+	files := []config.File{}
+	for i := range n {
+		name := fmt.Sprintf("github-reviews/e%d", i)
+		fmt.Fprintf(&b, "- {name: %s, kind: webhook, event: e%d, binding: acme-webhooks/github-reviews, expect: {outcome: matched}, headers: [", name, i)
+		for j := range 64 {
+			fmt.Fprintf(&b, "{name: X-P%d, value: \"%s\"},", j, strings.Repeat("'", 120))
+		}
+		b.WriteString("]}\n")
+		files = append(files, config.File{Name: "examples/cases/" + name + ".json", Data: sample.Body})
+	}
+	return append(files, config.File{Name: ExamplesIndex, Data: []byte(b.String())})
+}
+
+// Kept events whose index, written anew as every kept change writes it, would be past its bound are a problem at start: no kept change
+// is offered, since none could be saved, and none is made.
+func TestKeptEventsWhoseIndexWouldNotFit(t *testing.T) {
+	files := quotedIndex(t, 64)
+	index := files[len(files)-1].Data
+	if len(index) > tryout.MaxKeptIndex {
+		t.Fatalf("the index read is %d bytes, past the bound itself", len(index))
+	}
+	s, err := New(recipeFiles(t, "webhook-github"), Options{Examples: Examples{Files: files}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := stateOf(t, s, githubBindingID, "")
+	if !slices.ContainsFunc(st.Problems, func(p Problem) bool {
+		return p.Part == tryout.PartExamples && strings.Contains(p.Message, "the index would be larger than 1 MiB")
+	}) {
+		t.Errorf("the problems: %+v", st.Problems)
+	}
+	if _, err := s.Apply(t.Context(), st.Revision, Change{Unkeep: &Unkeep{Name: "github-reviews/e0"}}); !errors.Is(err, ErrRefused) {
+		t.Errorf("an unkeep: %v", err)
+	}
+	if len(examplesOf(s)) != 0 {
+		t.Error("the session holds the files")
+	}
+
+	// Were they taken all the same, an unkeep, whose index is written anew, would be refused by the bound every kept change is held to.
+	if s.examples, s.kept, err = newExamples(Examples{Files: files}); err != nil {
+		t.Fatal(err)
+	}
+	s.examplesProblems = nil
+	_, err = s.Apply(t.Context(), revisionOf(t, s), Change{Unkeep: &Unkeep{Name: "github-reviews/e0"}})
+	if !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "the index of kept example events would be larger than 1 MiB") {
+		t.Errorf("an unkeep past the index's bound: %v", err)
+	}
+}
+
+// withHeaderFields is the webhook-github recipe with n more fields on its connection, X-P0 and on, each read from a header of that
+// name: headers a kept event keeps.
+func withHeaderFields(t *testing.T, n int) []config.File {
+	t.Helper()
+	files := recipeFiles(t, "webhook-github")
+	var more strings.Builder
+	for i := range n {
+		fmt.Fprintf(&more, "      - {name: p%d, header: X-P%d}\n", i, i)
+	}
+	text := replace(t, files, "chatconnection.yaml", "    fields:\n", "    fields:\n"+more.String())
+	for i := range files {
+		if files[i].Name == "chatconnection.yaml" {
+			files[i].Data = []byte(text)
+		}
+	}
+	return files
+}
+
+// A keep that would take the index past the bound try --examples reads it to is refused, and changes nothing: the headers of webhook
+// events are in it.
+func TestKeepWithinTheIndexBound(t *testing.T) {
+	s := newSession(t, withHeaderFields(t, 16))
+	e := openedEvent(t)
+	for i := range 16 {
+		e.Headers = append(e.Headers, samples.Header{Name: fmt.Sprintf("X-P%d", i), Value: strings.Repeat("x", 8000)})
+	}
+	var err error
+	for i := 0; err == nil; i++ {
+		if i > samples.MaxKept {
+			t.Fatal("every keep was taken")
+		}
+		if err = s.SetEvent(e); err != nil {
+			t.Fatal(err)
+		}
+		rev, before := revisionOf(t, s), examplesOf(s)
+		_, err = s.Apply(t.Context(), rev, Change{Keep: &Keep{Object: githubBindingID, Description: fmt.Sprintf("event %d", i)}})
+		if err == nil {
+			continue
+		}
+		if !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "the index of kept example events would be larger than 1 MiB, the most it may be") {
+			t.Errorf("keep %d: %v; want the index's bound", i, err)
+		}
+		if revisionOf(t, s) != rev || !maps.Equal(examplesOf(s), before) || len(before[ExamplesIndex]) > tryout.MaxKeptIndex {
+			t.Error("a refused keep changed the revision or the kept events")
+		}
+	}
+}
+
+// A kept webhook event keeps only the headers its connection reads, for a field or the delivery, each marked read, and never the
+// signature's; the page is told which it left out.
+func TestKeepKeepsOnlyTheHeadersTheConnectionReads(t *testing.T) {
+	s := newSession(t, recipeFiles(t, "webhook-github"))
+	e := openedEvent(t)
+	e.Headers = append(e.Headers, samples.Header{Name: "X-Hub-Signature", Value: "sha1=0123"}, samples.Header{Name: "X-Api-Key", Value: "not-a-real-key"})
+	keep(t, s, e, githubBindingID, "mine")
+	index := examplesOf(s)[ExamplesIndex]
+	for _, gone := range []string{"x-hub-signature-256", "X-Hub-Signature", "X-Api-Key", "not-a-real-key", "0123"} {
+		if strings.Contains(index, gone) {
+			t.Errorf("the index holds %q:\n%s", gone, index)
+		}
+	}
+	kept := mustKept(t, examplesOf(s))
+	if got := kept[0].Headers; len(got) != 2 || got[0].Name != "X-GitHub-Event" || got[1].Name != "X-GitHub-Delivery" || !got[0].Read || !got[1].Read {
+		t.Errorf("the kept headers: %+v; want X-GitHub-Event and X-GitHub-Delivery, read", got)
+	}
+	st := stateOf(t, s, githubBindingID, "")
+	if want := "Kept without x-hub-signature-256, X-Hub-Signature, X-Api-Key: a kept event keeps only the headers its connection reads for " +
+		"a field or the delivery, and never the signature."; st.KeptNote != want {
+		t.Errorf("the note: %q; want %q", st.KeptNote, want)
+	}
+	change(t, s, "binding.yaml", replace(t, recipeFiles(t, "webhook-github"), "binding.yaml", "# A pull", "# a pull"))
+	if st := stateOf(t, s, githubBindingID, ""); st.KeptNote != "" {
+		t.Errorf("after another change the note is %q", st.KeptNote)
+	}
+}
+
+// Keep runs the event again without the headers it leaves out, and is refused when that changes what it comes to. The connection's API
+// lets no field read the signature's header, so no set makes that happen: expectChange, which says how it changed, is checked here.
+func TestExpectChange(t *testing.T) {
+	zero, one := 0, 1
+	for _, tc := range []struct {
+		before, after keptExpect
+		want          string
+	}{
+		{keptExpect{Outcome: "matched"}, keptExpect{Outcome: "unmatched"}, "it comes to unmatched, not matched"},
+		{keptExpect{Outcome: "matched", Trigger: &zero}, keptExpect{Outcome: "matched", Trigger: &one}, "another trigger takes it"},
+		{keptExpect{Outcome: "matched", Fields: keptFields{"a": "1", "b": "2"}}, keptExpect{Outcome: "matched", Fields: keptFields{"a": "1", "c": "2"}},
+			"the fields b, c differ"},
+		{keptExpect{Outcome: "matched", Fields: keptFields{"a": "1"}}, keptExpect{Outcome: "matched", Fields: keptFields{"a": "2"}}, "the fields a differ"},
+	} {
+		if got := expectChange(&tc.before, &tc.after); got != tc.want {
+			t.Errorf("expectChange(%+v, %+v) = %q; want %q", tc.before, tc.after, got, tc.want)
+		}
+	}
+}
+
+// A kept event's file given at start whose name a save would not write is refused, as a save refuses it.
+func TestKeptFileNamesReadAtStart(t *testing.T) {
+	for _, name := range []string{"examples/cases/../../binding.yaml", "examples/cases/.hidden.json", "examples/other.yaml", "binding.yaml",
+		"examples/cases/a b.json"} {
+		_, err := New(recipeFiles(t, "webhook-github"), Options{Examples: Examples{Files: []config.File{{Name: name, Data: []byte("{}")}}}})
+		if !errors.Is(err, ErrRefused) {
+			t.Errorf("New with a kept file %q: %v; want it refused", name, err)
+		}
 	}
 }

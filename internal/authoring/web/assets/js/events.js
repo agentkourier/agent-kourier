@@ -136,8 +136,12 @@ function body(st, open, ui, act) {
   // The person's kept example events come first, under a heading of their own, each with a control that removes it.
   const kept = open.events.filter((e) => e.source === 'kept');
   if (kept.length > 0) {
-    out.push(el('h3', { className: 'events-group', text: 'Your example events' }),
-      el('ul', { className: 'event-list', attrs: { 'data-key': 'kept-events' } }, kept.map(entry)));
+    out.push(el('h3', { className: 'events-group', text: 'Your example events' }));
+    // What the last keep left out of the event it kept, in the server's words, until the next change.
+    if (st.keptNote) {
+      out.push(el('p', { className: 'muted', text: st.keptNote, attrs: { role: 'status', 'data-key': 'kept-note' } }));
+    }
+    out.push(el('ul', { className: 'event-list', attrs: { 'data-key': 'kept-events' } }, kept.map(entry)));
   }
   const listed = open.events.filter((e) => e.source !== 'kept');
   const first = listed.filter(listedFirst);
@@ -371,7 +375,7 @@ function ownForm(act) {
   },
   startRow, el('label', { htmlFor: 'own-kind', text: 'Kind' }), select, headersLabel, headers, bodyLabel, bodyText, error, reads,
   el('p', { className: 'muted', text: 'It runs against the files as they are now, as an example event does. It is held in memory while ' +
-    'the page runs, and saved only when you keep it.' }),
+    'the page runs, and written to the directory only when you keep it and save.' }),
   el('div', {}, el('button', { type: 'submit', className: 'button primary', text: 'Try it', attrs: { 'data-key': 'own-submit' } })));
 
   // Keep this event: a form of its own, after the event's form, so that Enter in what the event is keeps it rather than tries it.
@@ -393,7 +397,8 @@ function ownForm(act) {
   },
   el('h3', { id: 'keep-title', className: 'own-reads-title', text: 'Keep it as an example event' }),
   el('label', { htmlFor: 'keep-description', text: 'What is this event?' }), description, keepError,
-  el('p', { className: 'muted', text: keptNote + ' It is kept with what it comes to now, and runs on every change.' }),
+  el('p', { className: 'muted', text: keptNote + ' A webhook event keeps only the headers its connection reads for a field or the ' +
+    'delivery. It is kept with what it comes to now, and runs on every change.' }),
   el('div', {}, keepButton));
   return {
     element: el('div', { className: 'own' }, toggle, form, keepForm),
