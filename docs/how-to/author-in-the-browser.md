@@ -415,12 +415,15 @@ The kept example events of the Binding follow their trigger, in the same change:
 trigger 1 names trigger 0 once trigger 1 moves up, and the other way round, and its line in the list says so. Nothing else
 of a kept event changes, and the move runs none to write it: an event that more than one trigger matches can come to
 another trigger after a move, and then misses until you press **Keep what it comes to now**. A recipe's example events do
-not follow: their expectations are the recipe's, so after a move in a recipe's Binding those that name either trigger
-miss.
+not follow: their expectations are the recipe's, so after a move in a recipe's Binding one that names either trigger
+misses, unless the trigger now in that place matches it too.
 
 Triggers written as one list in brackets (`triggers: [{...}, {...}]`) have no move buttons: the form says to write the
 list one item per line to move its items. A move is also refused, and nothing changes, while the kept example events do not
-read ([Keep an event as an example](#keep-an-event-as-an-example)), since their expectations could not follow it.
+read ([Keep an event as an example](#keep-an-event-as-an-example)), since their expectations could not follow it, and
+when the kept events it rewrites would be past the bounds that every change of the kept events is held to: trigger 9
+written as 10 takes a byte more in each kept event that names it. Only a Binding's triggers move: the server refuses a
+move of any other list, and says so.
 
 An edit changes only the lines of what it sets. Every other byte of the file, comments included, stays as it was. The
 server checks that the edited file reads as the old one with that one change. When it does not, the edit is refused,
@@ -485,7 +488,8 @@ the edited file does not read as the old one with that one change. Of a ChatConn
 when its document says `platform: webhook`, and then only an edit inside one field of `spec.webhook.fields`, a field
 removed from the list or appended to it, or the list added to `spec.webhook` as its `fields` key. It refuses any other edit of a
 ChatConnection, renaming, removing or replacing the list included, and says that only a Binding and a webhook
-connection's fields have a form. What a field may be, its name, its pointers, its header and its kind, is the broker's own check of the
+connection's fields have a form. It refuses a field moved up or down in the list too, and says that only a Binding's
+triggers move. What a field may be, its name, its pointers, its header and its kind, is the broker's own check of the
 files: a problem of a field is in the list of problems, and choosing it opens the form at that field's control. A
 problem elsewhere in the connection opens its YAML view at its line. A warning about a field shows under its row.
 
