@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"regexp"
 	"slices"
@@ -431,7 +432,8 @@ var errAlias = errors.New("an anchor or an alias, which a kept example event's f
 
 // noAliases is errAlias when data, a kept example event's index or case, holds a YAML anchor or alias. They are refused before the
 // file is decoded, since decoding writes out every alias in full: a file of a few KiB that names one large value many times would
-// take far more memory than its bound. Every document of data is read; YAML that does not parse is left for the decode to report.
+// take far more memory than its bound. Every document of data is read, and YAML that does not parse is refused here too: what this
+// reader cannot read is not handed to another that might read it otherwise.
 func noAliases(data []byte) error {
 	var walk func(n *yaml.Node) bool
 	walk = func(n *yaml.Node) bool {
@@ -440,8 +442,11 @@ func noAliases(data []byte) error {
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	for {
 		var doc yaml.Node
-		if err := dec.Decode(&doc); err != nil {
-			return nil // io.EOF after the last document, or YAML the decode reports
+		switch err := dec.Decode(&doc); {
+		case errors.Is(err, io.EOF):
+			return nil
+		case err != nil:
+			return fmt.Errorf("does not parse as YAML, so it is not read: %w", err)
 		}
 		if walk(&doc) {
 			return errAlias

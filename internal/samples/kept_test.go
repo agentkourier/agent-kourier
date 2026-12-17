@@ -282,6 +282,13 @@ func TestLoadKeptRefusesAnchorsAndAliases(t *testing.T) {
 			"index.yaml: an anchor or an alias, which a kept example event's file may not hold: write each value out"},
 		{"an anchor in the index", keptFS(strings.Replace(keptIndex, "headers: [{name", "headers: &h [{name", 1)),
 			"index.yaml: an anchor or an alias"},
+		{"an index that does not parse", fstest.MapFS{"index.yaml": {Data: []byte("samples:\n- {name: a\n  kind: [\n")}},
+			"index.yaml: does not parse as YAML, so it is not read: yaml: line"},
+		{"a case that does not parse", func() fstest.MapFS {
+			fsys := keptFS(keptIndex)
+			fsys["cases/ci-failures/a-flaky-test.yaml"] = &fstest.MapFile{Data: []byte("binding: [agent-kourier/ci-failures\n")}
+			return fsys
+		}(), "cases/ci-failures/a-flaky-test.yaml: does not parse as YAML, so it is not read: yaml: line"},
 		{"an alias in a case", func() fstest.MapFS {
 			fsys := keptFS(keptIndex)
 			fsys["cases/ci-failures/a-flaky-test.yaml"] = &fstest.MapFile{Data: []byte("binding: &b agent-kourier/ci-failures\nmessage: {bot: B1, title: *b}\nexpect: {outcome: excluded}\n")}
