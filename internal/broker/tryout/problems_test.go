@@ -46,7 +46,7 @@ func TestRunGivesNoPathToAProblemOfNoField(t *testing.T) {
 		t.Errorf("problems = %#v;\nwant %#v", got, want)
 	}
 	got = problems(t, tryout.RunRequest{Config: configFiles(t, sreRecipe), Input: tryout.Input{Case: []byte("message: [\n")}})
-	if len(got) != 1 || got[0].Path != "" || !strings.HasPrefix(got[0].Message, "decode: ") {
-		t.Errorf("problems = %+v; want one with no path whose message is the whole decode error", got)
+	if len(got) != 1 || got[0].Path != "" || !strings.HasPrefix(got[0].Message, "does not parse as YAML, so it is not read: ") {
+		t.Errorf("problems = %+v; want one with no path whose message is the whole parse error", got)
 	}
 }

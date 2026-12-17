@@ -172,7 +172,13 @@ type Message struct {
 // not have (a webhook key among them) are errors. message is required, and must be a bot's message with something a
 // trigger can read; a person's message (user) is refused. Every problem is reported, joined; each that is about one field (an
 // unknown one among them) is a *v1alpha1.FieldError, which reads "path: message".
+//
+// Before it is decoded, a case that holds a YAML anchor or alias, in any of its documents, is refused, and so is one that does not
+// parse as YAML (noAliases): decoding writes out every alias in full, so a case within its bound could take far more memory.
 func ParseCase(data []byte) (*Case, error) {
+	if err := noAliases(data); err != nil {
+		return nil, err
+	}
 	var c Case
 	if err := config.DecodeStrict(data, &c); err != nil {
 		return nil, err

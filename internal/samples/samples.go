@@ -315,11 +315,6 @@ func entryProblems(e entry, o options) []error {
 // sampleCase parses a message sample's case, which needs, beyond what ParseCase needs of any case, a Binding, an expect and,
 // for a built-in sample, a name: a kept example event's index entry says what it is.
 func sampleCase(data []byte, o options) (*Case, error) {
-	if o.kept {
-		if err := noAliases(data); err != nil {
-			return nil, err
-		}
-	}
 	c, err := ParseCase(data)
 	if err != nil {
 		return nil, err
@@ -427,10 +422,10 @@ func prefixEach(where string, err error) error {
 	return errors.Join(out...)
 }
 
-// errAlias is the refusal of a kept example event's file that holds a YAML anchor or alias.
-var errAlias = errors.New("an anchor or an alias, which a kept example event's file may not hold: write each value out")
+// errAlias is the refusal of a message case or a kept example event's file that holds a YAML anchor or alias.
+var errAlias = errors.New("an anchor or an alias, which a message case or a kept example event's file may not hold: write each value out")
 
-// noAliases is errAlias when data, a kept example event's index or case, holds a YAML anchor or alias. They are refused before the
+// noAliases is errAlias when data, a message case or a kept example event's index, holds a YAML anchor or alias. They are refused before the
 // file is decoded, since decoding writes out every alias in full: a file of a few KiB that names one large value many times would
 // take far more memory than its bound. Every document of data is read, and YAML that does not parse is refused here too: what this
 // reader cannot read is not handed to another that might read it otherwise.

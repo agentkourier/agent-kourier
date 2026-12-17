@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -619,6 +620,34 @@ func TestTryReadsStandardInput(t *testing.T) {
 		bytes.NewReader(body), &stdout, &stderr, env{}.get)
 	if code != exitOK || !strings.HasPrefix(stdout.String(), "try stdin against Binding acme-webhooks/github-reviews\n") {
 		t.Errorf("tryCommand = %d, stdout %q, stderr %q; want 0 and a report of stdin", code, stdout.String(), stderr.String())
+	}
+}
+
+// - refuses a case that holds a YAML anchor or alias, before it is decoded: the run exits 2, and its memory stays near the case's size,
+// where decoding would write out every alias in full.
+func TestTryRefusesAnAliasInACase(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("binding: agent-kourier/sre-triage\nmessage: {bot: B1, title: FIRING}\nx: &h " + strings.Repeat("a", 64<<10) + "\npad:\n")
+	for range 2000 {
+		b.WriteString("- *h\n")
+	}
+	if b.Len() > tryout.MaxCaseBytes {
+		t.Fatalf("the case is %d bytes, past the bound", b.Len())
+	}
+	name := filepath.Join(t.TempDir(), "case.yaml")
+	if err := os.WriteFile(name, []byte(b.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	code := tryCommand([]string{"--config", sreConfig, "--input", name}, nil, &stdout, &stderr, env{}.get)
+	runtime.ReadMemStats(&after)
+	if code != exitUsage || !strings.Contains(stdout.String()+stderr.String(), "an anchor or an alias, which a message case") {
+		t.Errorf("tryCommand = %d, stdout %q, stderr %q; want %d and the refusal of an anchor or an alias", code, stdout.String(), stderr.String(), exitUsage)
+	}
+	if got := after.TotalAlloc - before.TotalAlloc; got > 64<<20 {
+		t.Errorf("the refusal allocated %d MiB", got>>20)
 	}
 }
 
