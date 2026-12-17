@@ -21,7 +21,7 @@ import (
 const (
 	// WarningPlaceholder is a string that holds one of the placeholders.
 	WarningPlaceholder = "placeholder"
-	// WarningCatchAll is a webhookEvent trigger with no match, which takes every event on its Binding's channel.
+	// WarningCatchAll is a webhookEvent trigger with no match, which matches every event on its Binding's channel.
 	WarningCatchAll = "catchAll"
 )
 
@@ -30,7 +30,7 @@ const (
 var placeholders = []string{"REPLACE-ME", "REPLACEME"}
 
 // warnings are what a config that loads holds and the broker accepts, but that is not finished: each string of an object that holds
-// a placeholder, and each webhookEvent trigger with no match, which takes every event on its Binding's channel. Each is a Problem of
+// a placeholder, and each webhookEvent trigger with no match, which matches every event on its Binding's channel. Each is a Problem of
 // PartConfig, with the file and document of its object, the field's path and its reason (WarningPlaceholder, WarningCatchAll), in the order of the files (by name, as the loader reads
 // them), of their documents, and of each object's fields. set is what config.LoadFiles made of files, and is not changed. None is
 // [], never nil.
@@ -128,7 +128,7 @@ func warningsOf(obj any) ([]Problem, error) {
 			if tr.Type != v1alpha1.TriggerWebhookEvent || len(tr.Match) > 0 {
 				continue
 			}
-			msg := "has no rule, so this webhookEvent trigger takes every event on the Binding's channel"
+			msg := "has no rule, so this webhookEvent trigger matches every event on the Binding's channel"
 			if len(tr.Exclude) > 0 {
 				msg += " but those an exclude rule turns away"
 			}

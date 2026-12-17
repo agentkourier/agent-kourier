@@ -87,7 +87,7 @@ The report is in the order the broker works:
   it posts nothing. `try` does not know the state of the thread, so it says both. `--sample alertmanager/resolved` shows
   a close. For any other input the line is `no turn: the agent is not called`, or with `--agent`
   `no turn: the input starts none`.
-- **outcome**: what the input came to, in one word, and `by trigger N` when a trigger took it. Every report has this
+- **outcome**: what the input came to, in one word, and `by trigger N` when a trigger matched it. Every report has this
   line, and the word is the one that `--expect` takes ([the words](#check-several-inputs-at-once)).
 - **expect**: when the input carries one, or you give `--expect`. It says where the expect came from (`from the sample`,
   `from the case` or `from --expect`), then `as expected` or each difference: for a field, the value it should have and
@@ -95,7 +95,7 @@ The report is in the order the broker works:
 - **agent**: the [agent check](#check-the-agent), with `--agent`, after a line that says no turn was sent. Without it, a
   report whose input would start a turn ends `not sent: add --agent to check the agent`.
 - **warnings**: last, when the config holds what Agent Kourier accepts as written and is not finished: a value that holds
-  the placeholder `REPLACE-ME` or `REPLACEME`, or a `webhookEvent` trigger with no `match`, which takes every event on
+  the placeholder `REPLACE-ME` or `REPLACEME`, or a `webhookEvent` trigger with no `match`, which matches every event on
   its Binding's channel. Each names its file, document and field. They change neither the outcome nor the exit code;
   the [Alertmanager post](#try-an-alertmanager-post) below shows one, the recipe's sender ID.
 

@@ -358,14 +358,14 @@ test("a half-built set says its warnings and the placeholders left to fill, in t
   await expect(page.getByRole('heading', { level: 2, name: '3 warnings', exact: true })).toBeVisible();
   const list = page.locator('[data-key^="warning:"]');
   await expect(list).toHaveText([/spec\.url holds the placeholder REPLACE-ME/, /spec\.chat\.channel holds the placeholder REPLACE-ME/,
-    /spec\.chat\.triggers\[0\]\.match has no rule, so this webhookEvent trigger takes every event on the Binding's channel/]);
+    /spec\.chat\.triggers\[0\]\.match has no rule, so this webhookEvent trigger matches every event on the Binding's channel/]);
   await expect(page.locator('[data-key^="problem:"]')).toHaveCount(0);
 
   // In the form: under the channel, under the trigger's empty Match, and on the trigger's head.
   const form = bindingForm(page, 'github');
   await expect(form.locator('.warn-note').filter({ hasText: 'holds the placeholder REPLACE-ME' })).toHaveCount(1);
   await expect(form.getByRole('textbox', { name: 'Channel' })).toHaveAccessibleDescription(/Warning: holds the placeholder REPLACE-ME/);
-  await expect(form.locator('.warn-note').filter({ hasText: 'takes every event on the Binding' })).toBeVisible();
+  await expect(form.locator('.warn-note').filter({ hasText: 'matches every event on the Binding' })).toBeVisible();
   await expect(form.locator('.trigger-head .pill.warn')).toHaveText('1 warning');
   // An empty Match says what it does, and the trigger says once what a pattern is.
   await expect(form.getByText('No rule, so every event matches.', { exact: true })).toBeVisible();
@@ -1118,7 +1118,7 @@ test('a trigger with no rule on a connection with no field leads to the connecti
   const connection = yamlOf(page, 'chatconnection.yaml');
   const conn = await connection.inputValue();
   await connection.fill(conn.slice(0, conn.indexOf('    fields:\n')).replace(/^ {4}thread: .*\n/m, ''));
-  // The trigger with no rule takes every event, which the broker warns of; the files load.
+  // The trigger with no rule matches every event, which the broker warns of; the files load.
   await expect(page.getByRole('banner').getByText(/^1 warning, no problem/)).toBeVisible();
   await page.locator('[data-key="object:binding.yaml#1"]').click();
   await bindingView(page, 'Form');

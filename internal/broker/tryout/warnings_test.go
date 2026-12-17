@@ -34,7 +34,7 @@ func placeholderMessage(ph string) string {
 }
 
 // noMatchMessage is the message of a warning of a webhookEvent trigger with no match.
-const noMatchMessage = "has no rule, so this webhookEvent trigger takes every event on the Binding's channel"
+const noMatchMessage = "has no rule, so this webhookEvent trigger matches every event on the Binding's channel"
 
 // Inspect warns of each string that holds a placeholder and of a webhookEvent trigger with no match, each in the file and document of
 // its object and at its path, with its reason, in the order of the files and of the documents, and loads the set all the same.

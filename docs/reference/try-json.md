@@ -48,7 +48,7 @@ A warning is one of two things, each in a config file, at the field's `path`, an
 - `placeholder`: a string value that holds `REPLACE-ME` or `REPLACEME`, the placeholders of the recipes and of the
   starting texts of `agent-kourier ui`, such as `spec.url` of an AgentBackend;
 - `catchAll`: a trigger of type `webhookEvent` with no `match` (its `path` is `spec.chat.triggers[<i>].match`): it
-  takes every event on its Binding's channel, but for those its `exclude` turns away.
+  matches every event on its Binding's channel, but for those its `exclude` turns away.
 
 Each entry of either list:
 

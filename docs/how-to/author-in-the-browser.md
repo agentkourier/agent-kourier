@@ -183,7 +183,7 @@ for text. The answer is the broker's own:
   problem, which counts its lines from the document's start.
 - **Warnings.** Once the files load, what Agent Kourier accepts as written and that is not finished, the same warnings
   `agent-kourier try` prints: a value that holds `REPLACE-ME` or `REPLACEME`, the placeholders of the recipes and of the
-  starting texts of the add form, and a `webhookEvent` trigger with no match rule, which takes every event on its
+  starting texts of the add form, and a `webhookEvent` trigger with no match rule, which matches every event on its
   Binding's channel. They follow the problems in the list, in amber. Each is marked at its line as a problem is, and in
   the Binding form under the field it is about, such as the channel, or under the trigger's empty **Match**; a
   trigger's heading counts its own. A warning names its object and reads as a link, as a problem does: choose it to open

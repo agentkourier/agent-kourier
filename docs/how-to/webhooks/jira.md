@@ -232,9 +232,9 @@ agent-kourier try --config examples/recipes/webhook-jira/kourier/ --sample jira/
 agent-kourier try --config examples/recipes/webhook-jira/kourier/ --sample jira/issue_updated.other
 ```
 
-The new issue is taken by trigger `0` and the summary change by trigger `1`; the change to another field matches no
+The new issue is matched by trigger `0` and the summary change by trigger `1`; the change to another field matches no
 trigger.
-Each report shows the decoded fields, the trigger that takes the event or the rule that turns it away, and for a
+Each report shows the decoded fields, the trigger that matches the event or the rule that turns it away, and for a
 match the first turn the agent would get. Its expect line says `as expected`.
 
 The samples carry the recipe's names, so they show what the recipe's triggers do, not your copy's. Atlassian's

@@ -309,8 +309,8 @@ agent-kourier try --config examples/recipes/webhook-github/kourier/ --sample git
 agent-kourier try --config examples/recipes/webhook-github/kourier/ --sample github/issue_comment.mention
 ```
 
-The pull request starts a review by trigger `0`, the draft is excluded, and the comment is taken by trigger `1`.
-Each report shows the decoded fields, the trigger that takes the event or the rule that turns it away, and for a
+The pull request starts a review by trigger `0`, the draft is excluded, and the comment is matched by trigger `1`.
+Each report shows the decoded fields, the trigger that matches the event or the rule that turns it away, and for a
 match the first turn the agent would get. Its expect line says `as expected`.
 
 The samples carry the recipe's names, so they show what the recipe's triggers do, not your copy's. To try your
