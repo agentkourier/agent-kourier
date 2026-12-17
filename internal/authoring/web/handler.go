@@ -248,7 +248,8 @@ type changeBody struct {
 }
 
 // editRequest is an edit of a Binding's form, or of a webhook connection's fields' form, as the page sends it: the object's ID, the operation (ops), the path, the key, and the
-// value as JSON, whose strings are written quoted when Quoted is set (editValue).
+// value as JSON, whose strings are written quoted when Quoted is set (editValue). A moveItem's value is the index the item moves to, a
+// JSON number.
 type editRequest struct {
 	Object string          `json:"object"`
 	Op     string          `json:"op"`
@@ -266,6 +267,7 @@ var ops = map[string]authoring.Op{
 	"removeEntry": authoring.RemoveEntry,
 	"appendItem":  authoring.AppendItem,
 	"removeItem":  authoring.RemoveItem,
+	"moveItem":    authoring.MoveItem,
 }
 
 // editOf returns the session's change of raw, an editRequest as JSON that the request's decoder took, or false when raw is not one:

@@ -678,6 +678,8 @@ func TestEditChange(t *testing.T) {
 		{`{"object": "Binding/acme-webhooks/nope", "op": "set", "path": "spec.chat.channel", "value": "x"}`, "badEdit"},
 		{`{"object": "` + githubBindingID + `", "op": "addEntry", "path": "", "key": "k", "value": "x"}`, "badEdit"},
 		{`{"object": "ChatConnection/acme-webhooks/github", "op": "set", "path": "spec.webhook.identity", "value": "x"}`, "badEdit"},
+		{`{"object": "` + githubBindingID + `", "op": "moveItem", "path": "spec.chat.triggers[1]", "value": "0"}`, "badEdit"},
+		{`{"object": "` + githubBindingID + `", "op": "moveItem", "path": "spec.chat.triggers[1]", "value": 2}`, "badEdit"},
 	} {
 		w := serve(h, request(http.MethodPost, "/api/change", editBody(1, tc.edit)))
 		var body map[string]string
@@ -708,17 +710,26 @@ func TestEditChange(t *testing.T) {
 		t.Errorf("an edit against an old revision: revision %d; want the current State", stale.Revision)
 	}
 
+	// A trigger moved up is answered with the form after the move: the trigger that was second is first.
+	move := `{"object": "` + githubBindingID + `", "op": "moveItem", "path": "spec.chat.triggers[1]", "value": 0}`
+	st = stateOf(t, serve(h, request(http.MethodPost, "/api/change", editBody(2, move))), http.StatusOK)
+	if items := st.Open.Form.Triggers.Items; st.Revision != 3 || len(items) != 2 || items[0].Match.Rules[0].Pattern != "^(issue_comment|pull_request_review_comment)$" {
+		t.Errorf("a trigger moved up: revision %d, triggers %+v", st.Revision, items)
+	}
+	back := `{"object": "` + githubBindingID + `", "op": "moveItem", "path": "spec.chat.triggers[0]", "value": 1}`
+	stateOf(t, serve(h, request(http.MethodPost, "/api/change", editBody(3, back))), http.StatusOK)
+
 	// An edit of a webhook connection's fields, with the connection open, is answered with its form after the edit.
 	const conn = "ChatConnection/acme-webhooks/github"
-	rename := `{"revision": 2, "open": "` + conn + `", "event": "", "change": {"edit": {"object": "` + conn +
+	rename := `{"revision": 4, "open": "` + conn + `", "event": "", "change": {"edit": {"object": "` + conn +
 		`", "op": "set", "path": "spec.webhook.fields[12].name", "value": "note"}}}`
 	st = stateOf(t, serve(h, request(http.MethodPost, "/api/change", strings.NewReader(rename))), http.StatusOK)
-	if f := st.Open.ConnectionForm; st.Revision != 3 || f == nil || f.Items[12].Name.Text != "note" {
+	if f := st.Open.ConnectionForm; st.Revision != 5 || f == nil || f.Items[12].Name.Text != "note" {
 		t.Errorf("an edit of the connection's fields: revision %d, form %+v", st.Revision, f)
 	}
 }
 
-// An edit's operation is one of six names, and its value is a string, an integer, a boolean, an array or an object, each written as
+// An edit's operation is one of seven names, and its value is a string, an integer, a boolean, an array or an object, each written as
 // Edit takes it. Anything else is refused with 400 and reaches nothing.
 func TestEditRequests(t *testing.T) {
 	for _, tc := range []struct {
@@ -749,6 +760,10 @@ func TestEditRequests(t *testing.T) {
 			&authoring.EditChange{Object: "o", Edit: authoring.Edit{Op: authoring.RemoveEntry, Path: "p"}}},
 		{`{"object": "o", "op": "removeItem", "path": "p[0]"}`,
 			&authoring.EditChange{Object: "o", Edit: authoring.Edit{Op: authoring.RemoveItem, Path: "p[0]"}}},
+		{`{"object": "o", "op": "moveItem", "path": "p[1]", "value": 0}`,
+			&authoring.EditChange{Object: "o", Edit: authoring.Edit{Op: authoring.MoveItem, Path: "p[1]", Value: int64(0)}}},
+		{`{"object": "o", "op": "moveItem", "path": "p[1]", "value": 0.5}`, nil},
+		{`{"object": "o", "op": "move", "path": "p[1]", "value": 0}`, nil},
 		{`{"object": "o", "op": "set", "path": "p", "value": null}`, nil},
 		{`{"object": "o", "op": "set", "path": "p", "value": 1.5}`, nil},
 		{`{"object": "o", "op": "set", "path": "p", "value": 1e3}`, nil},

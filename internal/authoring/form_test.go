@@ -375,3 +375,27 @@ func TestAReadOnlyForm(t *testing.T) {
 		})
 	}
 }
+
+// Triggers written as one flow list are not moved, and the form says why in the words of the move's refusal; triggers written one a
+// line are.
+func TestAFlowListOfTriggersSaysItIsNotMoved(t *testing.T) {
+	files := recipeFiles(t, "webhook-github")
+	if f := formOf(t, stateOf(t, newSession(t, files), githubBindingID, "")); f.Triggers.NoMove != "" {
+		t.Errorf("triggers one a line: no move %q; want none", f.Triggers.NoMove)
+	}
+	i := slices.IndexFunc(files, func(f config.File) bool { return f.Name == "binding.yaml" })
+	text := string(files[i].Data)
+	head, _, _ := strings.Cut(text, "    triggers:\n")
+	text = head + "    triggers: [{type: webhookEvent, match: {event: '^ping$'}}, {type: webhookEvent}]\n"
+	set := slices.Clone(files)
+	set[i] = config.File{Name: "binding.yaml", Data: []byte(text)}
+	s := newSession(t, set)
+	f := formOf(t, stateOf(t, s, githubBindingID, ""))
+	if f.Triggers.NoMove != FlowMove || len(f.Triggers.Items) != 2 {
+		t.Errorf("a flow list of triggers: no move %q, %d triggers; want %q and 2", f.Triggers.NoMove, len(f.Triggers.Items), FlowMove)
+	}
+	_, err := s.Apply(t.Context(), revisionOf(t, s), editOf(githubBindingID, Edit{Op: MoveItem, Path: f.Triggers.Items[1].Path, Value: 0}))
+	if !errors.Is(err, ErrNotLocal) || !strings.HasSuffix(err.Error(), FlowMove) {
+		t.Errorf("a move in it: %v; want the refusal that says %q", err, FlowMove)
+	}
+}

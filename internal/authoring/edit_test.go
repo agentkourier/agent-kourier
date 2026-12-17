@@ -189,9 +189,30 @@ func oracle(t *testing.T, v any, e Edit) any {
 	case RemoveItem:
 		last := parts[len(parts)-1].(int)
 		return set(v, parts[:len(parts)-1], func(s any) any { return append(s.([]any)[:last:last], s.([]any)[last+1:]...) })
+	case MoveItem:
+		last, to := parts[len(parts)-1].(int), oracleIndex(t, e.Value)
+		return set(v, parts[:len(parts)-1], func(s any) any {
+			items := slices.Clone(s.([]any))
+			moved := items[last]
+			items = slices.Insert(slices.Delete(items, last, last+1), to, moved)
+			return items
+		})
 	}
 	t.Fatalf("op %v", e.Op)
 	return nil
+}
+
+// oracleIndex returns the Value of a MoveItem as the index it names.
+func oracleIndex(t *testing.T, v any) int {
+	t.Helper()
+	switch v := v.(type) {
+	case int:
+		return v
+	case int64:
+		return int(v)
+	}
+	t.Fatalf("not an index: %#v", v)
+	return 0
 }
 
 // oracleJSON returns a Value of an Edit as the loader's JSON decodes it.
@@ -635,6 +656,72 @@ func TestTriggersAndExtracts(t *testing.T) {
 	}
 }
 
+// TestMoveEveryRecipeTrigger is the floor for moving a trigger: in every recipe Binding, with each line ending, each trigger moves down
+// past the next one. The loader reads the two swapped and nothing else changed, every comment is still there, the lines that change are
+// the two triggers' alone, and the recipe still loads. Moving it back up gives the file back byte for byte.
+func TestMoveEveryRecipeTrigger(t *testing.T) {
+	moved := 0
+	for _, r := range recipes.All() {
+		for fi, f := range r.Files {
+			for variant, text := range variants(f.Data) {
+				before := comments(t, text)
+				for n, ns := range nodes(t, text) {
+					if value(ns[0].n, "kind") == nil || value(ns[0].n, "kind").Value != "Binding" {
+						continue
+					}
+					items := ns[slices.IndexFunc(ns, func(nd node) bool { return nd.path == "spec.chat.triggers" })].n.Content
+					first := config.Documents(text)[n-1].Line - 1
+					for i := 0; i+1 < len(items); i++ {
+						e := Edit{Op: MoveItem, Document: n, Path: fmt.Sprintf("spec.chat.triggers[%d]", i), Value: i + 1}
+						name := fmt.Sprintf("%s/%s (%s) #%d %s", r.Name, f.Name, variant, n, e.Path)
+						out, err := e.Apply(text)
+						if err != nil {
+							t.Errorf("%s: %v", name, err)
+							continue
+						}
+						moved++
+						assertOracle(t, text, out, e)
+						assertLineEndings(t, name, text, out)
+						if after := comments(t, out); !slices.Equal(before, after) {
+							t.Errorf("%s: comments\n%q\nthen\n%q", name, before, after)
+						}
+						// From the earlier trigger's dash to the later one's last line, which is the next node's line less one, or the
+						// document's last line.
+						from, to := changedLines(append(slices.Clip(text), '\n'), append(slices.Clip(out), '\n'))
+						_, end := unitLines(ns, ns[slices.IndexFunc(ns, func(nd node) bool { return nd.path == fmt.Sprintf("spec.chat.triggers[%d]", i+1) })], node{})
+						if from < first+items[i].Line || to > first+end {
+							t.Errorf("%s: lines %d..%d changed, the triggers' are %d..%d", name, from, to, first+items[i].Line, first+end)
+						}
+						if variant == "lf" {
+							files := slices.Clone(r.Files)
+							files[fi] = config.File{Name: f.Name, Data: out}
+							if _, err := config.LoadFiles(t.Context(), files); err != nil {
+								t.Errorf("%s: the recipe does not load:\n%v\n%s", name, err, out)
+							}
+						}
+						back, err := Edit{Op: MoveItem, Document: n, Path: fmt.Sprintf("spec.chat.triggers[%d]", i+1), Value: int64(i)}.Apply(out)
+						if err != nil || !bytes.Equal(back, text) {
+							t.Errorf("%s: moved back, %v, the file is not as it was:\n%s", name, err, back)
+						}
+					}
+				}
+			}
+		}
+	}
+	if moved < 9 { // 18 when this was written: six Bindings of two or more triggers, three line endings each
+		t.Errorf("only %d triggers moved", moved)
+	}
+}
+
+// A move in a flow list is refused with words that say how to make it.
+func TestMoveInAFlowListSaysHow(t *testing.T) {
+	text := []byte("triggers: [{type: mention}, {type: botMessage}]\n")
+	_, err := Edit{Op: MoveItem, Document: 1, Path: "triggers[0]", Value: 1}.Apply(text)
+	if !errors.Is(err, ErrNotLocal) || !strings.HasSuffix(err.Error(), ": "+FlowMove) {
+		t.Errorf("the error %v; want ErrNotLocal ending %q", err, FlowMove)
+	}
+}
+
 // TestEditExact pins the text of edits on shapes the recipes do not have: line endings, documents, non-ASCII text, quoted
 // keys, each scalar style, block scalars with their indicators, empty values, the last entry or item removed, comments on
 // removal, indentless and compact sequences, flow collections.
@@ -649,6 +736,9 @@ func TestEditExact(t *testing.T) {
 	remove := func(path string) Edit { return Edit{Op: RemoveEntry, Document: 1, Path: path} }
 	appendItem := func(path string, v any) Edit { return Edit{Op: AppendItem, Document: 1, Path: path, Value: v} }
 	removeItem := func(path string) Edit { return Edit{Op: RemoveItem, Document: 1, Path: path} }
+	move := func(doc int, path string, to int) Edit {
+		return Edit{Op: MoveItem, Document: doc, Path: path, Value: to}
+	}
 	cases := []struct {
 		name, text string
 		e          Edit
@@ -773,6 +863,28 @@ func TestEditExact(t *testing.T) {
 		{"field entry removed", "f:\n  - {n: a, h: X, k: id}\n", remove("f[0].h"), "f:\n  - {n: a, k: id}\n"},
 		{"field removed", "f:\n  - {n: a}\n  - {n: b}\n  - {n: c}\n", removeItem("f[1]"), "f:\n  - {n: a}\n  - {n: c}\n"},
 		{"explicit key's value", "? a\n: 1\n", set(1, "a", 2), "? a\n: 2\n"},
+
+		// Moves: two items change places, each with its lines; the lines between them stay.
+		{"move the first down", "s:\n  - a\n  - b\n  - c\n", move(1, "s[0]", 1), "s:\n  - b\n  - a\n  - c\n"},
+		{"move the last up", "s:\n  - a\n  - b\n  - c\n", move(1, "s[2]", 1), "s:\n  - a\n  - c\n  - b\n"},
+		{"move the middle up", "s:\n  - a\n  - b\n  - c\n", move(1, "s[1]", 0), "s:\n  - b\n  - a\n  - c\n"},
+		{"move the middle down", "s:\n  - a\n  - b\n  - c\n", move(1, "s[1]", 2), "s:\n  - a\n  - c\n  - b\n"},
+		{"move an int64 index", "s:\n  - a\n  - b\n", Edit{Op: MoveItem, Document: 1, Path: "s[1]", Value: int64(0)}, "s:\n  - b\n  - a\n"},
+		{"move triggers, comments inside each go with it and those between stay",
+			"triggers:\n  # the first\n  - type: mention  # on the dash line\n    # inside\n    match: {text: x}\n  # between\n\n" +
+				"  - type: botMessage\n    promptTemplate: |\n      a # not a comment\n      b\n  # after\nt: 1\n",
+			move(1, "triggers[1]", 0),
+			"triggers:\n  # the first\n  - type: botMessage\n    promptTemplate: |\n      a # not a comment\n      b\n  # between\n\n" +
+				"  - type: mention  # on the dash line\n    # inside\n    match: {text: x}\n  # after\nt: 1\n"},
+		{"move items of different lengths and offsets", "s:\n  -   a: 1\n      b: 2\n  - c\n", move(1, "s[0]", 1), "s:\n  - c\n  -   a: 1\n      b: 2\n"},
+		{"move indentless items", "s:\n- a\n- b\nt: 1\n", move(1, "s[1]", 0), "s:\n- b\n- a\nt: 1\n"},
+		{"move with crlf", "s:\r\n  - a\r\n  - b\r\n", move(1, "s[1]", 0), "s:\r\n  - b\r\n  - a\r\n"},
+		{"move keeps each line ending in its place", "s:\n  - a\r\n  - b\n", move(1, "s[1]", 0), "s:\n  - b\r\n  - a\n"},
+		{"move to the end of a file with no final newline", "s:\n  - a\n  - b", move(1, "s[0]", 1), "s:\n  - b\n  - a"},
+		{"move in a second document", "a: 1\n---\ns:\n  - x\n  - y\n---\nc: 3\n", move(2, "s[0]", 1), "a: 1\n---\ns:\n  - y\n  - x\n---\nc: 3\n"},
+		{"move flow items of a block list", "f:\n  - {n: a}\n  - {n: b}\n  - {n: c}\n", move(1, "f[2]", 1), "f:\n  - {n: a}\n  - {n: c}\n  - {n: b}\n"},
+		{"move an empty item", "s:\n  -\n  - b\n", move(1, "s[0]", 1), "s:\n  - b\n  -\n"},
+		{"move two equal items changes nothing", "s:\n  - a\n  - a  # c\n", move(1, "s[0]", 1), "s:\n  - a\n  - a  # c\n"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -867,6 +979,19 @@ func TestEditRefused(t *testing.T) {
 		{"remove an item by key", "m: {a: 1}\n", Edit{Op: RemoveItem, Document: 1, Path: "m.a"}, ErrBadEdit},
 		{"remove an entry by index", "s: [a]\n", Edit{Op: RemoveEntry, Document: 1, Path: "s[0]"}, ErrBadEdit},
 		{"append to a mapping", "m: {a: 1}\n", Edit{Op: AppendItem, Document: 1, Path: "m", Value: 1}, ErrBadEdit},
+
+		{"move in a flow list", "s: [a, b]\n", Edit{Op: MoveItem, Document: 1, Path: "s[0]", Value: 1}, ErrNotLocal},
+		{"move in a flow list of triggers", "triggers: [{type: mention}, {type: botMessage}]\n", Edit{Op: MoveItem, Document: 1, Path: "triggers[1]", Value: 0}, ErrNotLocal},
+		{"move an alias before its anchor", "s:\n  - a: &x 1\n  - b: *x\n", Edit{Op: MoveItem, Document: 1, Path: "s[1]", Value: 0}, ErrNotLocal},
+		{"move an item below its dash", "s:\n  -\n    a: 1\n  - b\n", Edit{Op: MoveItem, Document: 1, Path: "s[1]", Value: 0}, ErrNotLocal},
+		{"move two places", "s:\n  - a\n  - b\n  - c\n", Edit{Op: MoveItem, Document: 1, Path: "s[0]", Value: 2}, ErrBadEdit},
+		{"move past the end", "s:\n  - a\n  - b\n", Edit{Op: MoveItem, Document: 1, Path: "s[1]", Value: 2}, ErrBadEdit},
+		{"move to its own place", "s:\n  - a\n  - b\n", Edit{Op: MoveItem, Document: 1, Path: "s[1]", Value: 1}, ErrBadEdit},
+		{"move before the first", "s:\n  - a\n  - b\n", Edit{Op: MoveItem, Document: 1, Path: "s[0]", Value: -1}, ErrBadEdit},
+		{"move to a string", "s:\n  - a\n  - b\n", Edit{Op: MoveItem, Document: 1, Path: "s[0]", Value: "1"}, ErrBadEdit},
+		{"move to nothing", "s:\n  - a\n  - b\n", Edit{Op: MoveItem, Document: 1, Path: "s[0]"}, ErrBadEdit},
+		{"move an entry", "m:\n  a: 1\n  b: 2\n", Edit{Op: MoveItem, Document: 1, Path: "m.a", Value: 1}, ErrBadEdit},
+		{"move a list", "s:\n  - a\n  - b\n", Edit{Op: MoveItem, Document: 1, Path: "s", Value: 1}, ErrBadEdit},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -881,8 +1006,9 @@ const randomSeed = 20261214
 // TestRandomEdits applies random edits of every operation, with values from needQuoting and nested ones, to random places of
 // random recipe files, with each of their line endings. Each edit either is refused, with the text as it was, or gives a text
 // the loader reads as the old document with the edit made to it, with the same line endings, and with no line changed outside
-// the edited node's (from its first line to the line of the node after it). The recipes hold one refused shape alone: the
-// first entry of a mapping that starts on its item's dash line ("- type: ..."), which cannot be removed.
+// the edited node's (from its first line to the line of the node after it; for a move, from the first line of the earlier item to
+// the line of the node after the later one). The recipes hold two refused shapes alone: the first entry of a mapping that starts
+// on its item's dash line ("- type: ..."), which cannot be removed; and an item of a flow list, which cannot be moved.
 func TestRandomEdits(t *testing.T) {
 	t.Logf("seed %d", randomSeed)
 	rng := rand.New(rand.NewPCG(randomSeed, randomSeed))
@@ -936,6 +1062,7 @@ func TestRandomEdits(t *testing.T) {
 				t.Errorf("%s: the text changed on a refusal", name)
 			case errors.Is(err, ErrBadEdit) && (e.Op == AddEntry || e.Op == RenameEntry) && hasKey(keyHolder(e, s.target, s.holder), e.Key, s.target.key):
 			case errors.Is(err, ErrNotLocal) && e.Op == RemoveEntry && firstOnDashLine(text, s.target, s.holder, s.p.lines[s.n]):
+			case errors.Is(err, ErrNotLocal) && e.Op == MoveItem && s.holder.n.Style&yaml.FlowStyle != 0 && strings.HasSuffix(err.Error(), FlowMove):
 			default:
 				t.Errorf("%s: %v", name, err)
 			}
@@ -947,7 +1074,7 @@ func TestRandomEdits(t *testing.T) {
 		if got := comments(t, out); !slices.Equal(got, s.p.comments) {
 			t.Errorf("%s: comments %q, were %q", name, got, s.p.comments)
 		}
-		first, last := unitLines(s.p.all[s.n], s.target, s.holder)
+		first, last := editLines(s.p.all[s.n], e, s.target, s.holder)
 		off := s.p.lines[s.n] - 1
 		// A file with no line break at its end keeps none: a removal that reaches its end also takes the line break before,
 		// which a line break added to both sides leaves out of the comparison.
@@ -976,7 +1103,7 @@ func TestRandomEdits(t *testing.T) {
 		}
 	}
 	t.Logf("edits made and refused: %v", counts)
-	for _, op := range []Op{SetScalar, AddEntry, RenameEntry, RemoveEntry, AppendItem, RemoveItem} {
+	for _, op := range []Op{SetScalar, AddEntry, RenameEntry, RemoveEntry, AppendItem, RemoveItem, MoveItem} {
 		if counts[op.String()] < 100 {
 			t.Errorf("only %d edits made of %v", counts[op.String()], op)
 		}
@@ -1043,7 +1170,7 @@ func randomEdit(rng *rand.Rand, n int, ns []node) (Edit, node, node) {
 		return "key" + strconv.Itoa(rng.IntN(50))
 	}
 	for {
-		switch op := Op(1 + rng.IntN(6)); op {
+		switch op := Op(1 + rng.IntN(7)); op {
 		case SetScalar:
 			if i := pick(func(nd node) bool { return nd.n.Kind == yaml.ScalarNode }); i >= 0 {
 				return Edit{Op: op, Document: n, Path: ns[i].path, Value: scalar()}, ns[i], parentOf(i)
@@ -1072,8 +1199,63 @@ func randomEdit(rng *rand.Rand, n int, ns []node) (Edit, node, node) {
 			if i := pick(func(nd node) bool { return strings.HasSuffix(nd.path, "]") }); i >= 0 {
 				return Edit{Op: op, Document: n, Path: ns[i].path}, ns[i], parentOf(i)
 			}
+		case MoveItem:
+			// An item of a list of two or more, to the place before or after its own.
+			var items []int
+			for i, nd := range ns {
+				if strings.HasSuffix(nd.path, "]") && len(parentOf(i).n.Content) > 1 {
+					items = append(items, i)
+				}
+			}
+			if len(items) > 0 {
+				i := items[rng.IntN(len(items))]
+				from, to := pathIndex(ns[i].path), 0
+				switch {
+				case from == 0:
+					to = 1
+				case from == len(parentOf(i).n.Content)-1:
+					to = from - 1
+				default:
+					to = from - 1 + 2*rng.IntN(2)
+				}
+				return Edit{Op: op, Document: n, Path: ns[i].path, Value: to}, ns[i], parentOf(i)
+			}
 		}
 	}
+}
+
+// pathIndex is the index a path that ends in one ends in, or -1.
+func pathIndex(path string) int {
+	at := strings.LastIndexByte(path, '[')
+	if at < 0 || !strings.HasSuffix(path, "]") {
+		return -1
+	}
+	i, err := strconv.Atoi(path[at+1 : len(path)-1])
+	if err != nil {
+		return -1
+	}
+	return i
+}
+
+// editLines returns the lines of the document, from 1, that e, an edit of target, which holder holds, may change: unitLines; and for
+// a MoveItem, from the first line of the earlier of the two items to the line of the first node after the later one.
+func editLines(ns []node, e Edit, target, holder node) (first, last int) {
+	to, ok := itemIndex(e.Value)
+	if e.Op != MoveItem || !ok || pathIndex(target.path) < 0 {
+		return unitLines(ns, target, holder)
+	}
+	other := target.path[:strings.LastIndexByte(target.path, '[')] + "[" + strconv.Itoa(to) + "]"
+	i := slices.IndexFunc(ns, func(nd node) bool { return nd.path == other })
+	if i < 0 {
+		return unitLines(ns, target, holder)
+	}
+	early, late := target, ns[i]
+	if to < pathIndex(target.path) {
+		early, late = late, early
+	}
+	first, _ = unitLines(ns, early, holder)
+	_, last = unitLines(ns, late, holder)
+	return first, last
 }
 
 // parentOf returns the node that holds ns[i], by their paths, or no node for the root.
@@ -1117,14 +1299,14 @@ func unitLines(ns []node, target, holder node) (first, last int) {
 // other documents as they were, the line endings kept, and no line changed outside the edited node's.
 func FuzzEdit(f *testing.F) {
 	for i, r := range allRecipeFiles() {
-		f.Add(string(r.data), uint8(1+i%6), uint8(i), uint16(i*7), "k", "x", uint8(i))
+		f.Add(string(r.data), uint8(1+i%7), uint8(i), uint16(i*7), "k", "x", uint8(i))
 	}
 	for i, s := range []string{"a: 1\r\nb: [x, y]\n", "s:\n- a\n- b\n", "m: {a: 1,\n b: 2}\n", "a: |\n  x\nb: 'y'\n---\nc: 1", "a: &x 1\nb: *x\n", "m:\n  a: 1  # c\n", "a:\n  x # c\nb: [{c: 1}]\n"} {
-		f.Add(s, uint8(1+i%6), uint8(i), uint16(i), "k", "z\nw", uint8(i))
+		f.Add(s, uint8(1+i%7), uint8(i), uint16(i), "k", "z\nw", uint8(i))
 	}
 	f.Fuzz(func(t *testing.T, text string, op, doc uint8, which uint16, key, value string, kind uint8) {
 		values := []any{value, Quoted(value), len(value)*7 - 20, len(value)%2 == 0, Map{{key, value}, {"n", len(key)}}, []any{value, Quoted(key), true}}
-		e := Edit{Op: Op(op % 7), Document: 1, Key: key, Value: values[int(kind)%len(values)]}
+		e := Edit{Op: Op(op % 8), Document: 1, Key: key, Value: values[int(kind)%len(values)]}
 		var ns []node
 		target, holder := -1, node{}
 		docs := config.Documents([]byte(text))
@@ -1135,6 +1317,10 @@ func FuzzEdit(f *testing.F) {
 				ns, target = all, int(which)%len(all)
 				e.Path, holder = ns[target].path, parentOf(ns, target)
 			}
+		}
+		// A move takes the index before or after the item's own, mostly: else the value drawn above, which it refuses.
+		if i := pathIndex(e.Path); e.Op == MoveItem && i >= 0 && kind%4 != 0 {
+			e.Value = i + 1 - 2*int(kind%2)
 		}
 		in := []byte(text)
 		out, err := e.Apply(in)
@@ -1172,7 +1358,7 @@ func FuzzEdit(f *testing.F) {
 			}
 			// A path that two nodes have names one of them only, so the lines are bounded for a path that one node has.
 			if target >= 0 && len(slices.DeleteFunc(slices.Clone(ns), func(nd node) bool { return nd.path != e.Path })) == 1 {
-				first, last := unitLines(ns, ns[target], holder)
+				first, last := editLines(ns, e, ns[target], holder)
 				off := before[i].Line - 1
 				from, to := changedLines(append(slices.Clip(in), '\n'), append(slices.Clip(out), '\n'))
 				if from < off+first || to > off+last || from-1 > off+last {

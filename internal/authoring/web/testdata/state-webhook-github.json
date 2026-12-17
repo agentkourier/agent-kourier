@@ -640,7 +640,8 @@
             },
             "templateNames": []
           }
-        ]
+        ],
+        "noMove": ""
       },
       "choices": {
         "backends": [

@@ -49,7 +49,14 @@ const (
 	AppendItem
 	// RemoveItem removes the item at Path, a path that ends in an index.
 	RemoveItem
+	// MoveItem moves the item at Path, a path that ends in an index, to Value, the index just before or just after its own: the two
+	// items change places.
+	MoveItem
 )
+
+// FlowMove is why an item of a flow sequence ([a, b]) is not moved (MoveItem), in the words of the error that refuses it: a flow
+// sequence's items share its lines, which a move does not cut.
+const FlowMove = "write the list one item per line to move its items"
 
 // String returns the operation's name.
 func (o Op) String() string {
@@ -66,6 +73,8 @@ func (o Op) String() string {
 		return "append item"
 	case RemoveItem:
 		return "remove item"
+	case MoveItem:
+		return "move item"
 	}
 	return "op " + strconv.Itoa(int(o))
 }
@@ -87,6 +96,9 @@ func (o Op) String() string {
 //     written in block style, two more spaces in, and in flow style inside a flow collection or as an item after an item in
 //     flow style; an empty one as {} or [].
 //
+// A move swaps the lines of the two items, each from its dash's line to the line its value ends on, what is on those lines included;
+// the lines between the two (blank, or comments) stay where they are, and so does each line ending, by its place in the file.
+//
 // What is kept: a comment on the line of a scalar that is set or of a key that is renamed stays. A removal deletes none of
 // the file's comments: a comment line inside what is removed stays where it is, and a comment that ended a removed line stays
 // as a line of its own, at that line's indentation. Removing the last entry of a block mapping, or the last item of a block
@@ -97,7 +109,8 @@ func (o Op) String() string {
 // What is refused with ErrNotLocal: a path through an alias, or a node with an anchor or a tag; a document with a merge key
 // (<<), a tagged key or a complex key, or with two keys of a mapping that the loader reads
 // as one JSON key (1 and '1'); a flow collection over several lines; a plain scalar over several lines; a
-// block scalar with an indentation indicator; adding to, or appending to, a key with no value; removing the first entry of a
+// block scalar with an indentation indicator; moving an item of a flow sequence (FlowMove); adding to, or appending to, a key with no
+// value; removing the first entry of a
 // mapping that starts on its item's dash line ("- type: ..."); emptying a collection that is not a key's value; an item of a
 // block sequence that does not start on its dash's line; a key not at the start of its line; a document the reader refuses or
 // that does not parse, with a carriage return that does not end a line, a byte order mark, or a YAML line break other than
@@ -110,11 +123,12 @@ type Edit struct {
 	Document int
 	// Path is written as validation problems write it: "spec.chat.triggers[0].match.action". It names the scalar for
 	// SetScalar, the mapping for AddEntry, the entry for RenameEntry and RemoveEntry, the sequence for AppendItem and the item
-	// for RemoveItem. The empty path is the document's root.
+	// for RemoveItem and MoveItem. The empty path is the document's root.
 	Path string
 	// Key is the new entry's key for AddEntry and the new key for RenameEntry.
 	Key string
-	// Value is the new value for SetScalar, AddEntry and AppendItem.
+	// Value is the new value for SetScalar, AddEntry and AppendItem, and for MoveItem the index the item moves to, an int or an
+	// int64.
 	Value any
 }
 
@@ -194,8 +208,24 @@ func (e Edit) check() error {
 		return checkValue(e.Value)
 	case RenameEntry, RemoveEntry, RemoveItem:
 		return nil
+	case MoveItem:
+		if _, ok := itemIndex(e.Value); !ok {
+			return fmt.Errorf("%w: an item is moved to an index, a whole number from 0, not %T %v", ErrBadEdit, e.Value, e.Value)
+		}
+		return nil
 	}
 	return fmt.Errorf("%w: unknown operation %d", ErrBadEdit, int(e.Op))
+}
+
+// itemIndex returns v, the Value of a MoveItem, as an index, and whether it is one: an int or an int64 from 0 that an int holds.
+func itemIndex(v any) (int, bool) {
+	switch v := v.(type) {
+	case int:
+		return v, v >= 0
+	case int64:
+		return int(v), v >= 0 && v <= math.MaxInt
+	}
+	return 0, false
 }
 
 // checkValue refuses, with ErrBadEdit, a value that holds a type an Edit does not write, or a Map with a key twice.
@@ -226,7 +256,7 @@ func checkValue(v any) error {
 
 // fits refuses, with ErrBadEdit, an edit whose path names a node the operation does not take: SetScalar takes a scalar that
 // is not the root, AddEntry a mapping, AppendItem a sequence, RenameEntry and RemoveEntry a mapping's value, RemoveItem a
-// sequence's item. A key with no value, for AddEntry and AppendItem, is refused with ErrNotLocal: it has no place to add to.
+// sequence's item, and MoveItem a sequence's item and the index of the item just before or just after it. A key with no value, for AddEntry and AppendItem, is refused with ErrNotLocal: it has no place to add to.
 func (e Edit) fits(chain []reached) error {
 	r := chain[len(chain)-1]
 	var ok bool
@@ -248,6 +278,11 @@ func (e Edit) fits(chain []reached) error {
 		}
 	case RemoveItem:
 		ok = r.parent != nil && r.parent.Kind == yaml.SequenceNode
+	case MoveItem:
+		ok = r.parent != nil && r.parent.Kind == yaml.SequenceNode
+		if to, _ := itemIndex(e.Value); ok && ((to != r.index-1 && to != r.index+1) || to >= len(r.parent.Content)) {
+			return fmt.Errorf("%w: an item moves to the place just before or just after its own, in its list, not to %d", ErrBadEdit, to)
+		}
 	}
 	if !ok {
 		return fmt.Errorf("%w: the path does not name what the operation takes", ErrBadEdit)
@@ -655,7 +690,7 @@ func (e Edit) onValue(doc any, path []step) (any, error) {
 // written otherwise ("true" beside "yes", "1" beside "0x1"): the key is there, as when it is written the same.
 var errKeyThere = errors.New("the mapping has the key, as the loader reads it")
 
-// onParent makes a rename or a removal to v, the mapping or sequence that holds the entry or item last names.
+// onParent makes a rename, a removal or a move to v, the mapping or sequence that holds the entry or item last names.
 func (e Edit) onParent(v any, last step) (any, error) {
 	switch e.Op {
 	case RenameEntry, RemoveEntry:
@@ -681,6 +716,14 @@ func (e Edit) onParent(v any, last step) (any, error) {
 			return nil, errors.New("not an item")
 		}
 		return slices.Delete(s, last.index, last.index+1), nil
+	case MoveItem:
+		s, ok := v.([]any)
+		to, _ := itemIndex(e.Value)
+		if !ok || last.key != "" || last.index >= len(s) || to >= len(s) {
+			return nil, errors.New("not an item")
+		}
+		s[last.index], s[to] = s[to], s[last.index]
+		return s, nil
 	}
 	return nil, fmt.Errorf("unknown operation %d", int(e.Op))
 }
@@ -887,6 +930,8 @@ func (d *editDoc) plan(e Edit, chain []reached) ([]splice, error) {
 		return d.appendItem(e, chain)
 	case RemoveItem:
 		return d.removeItem(chain)
+	case MoveItem:
+		return d.moveItem(e, chain)
 	}
 	return nil, fmt.Errorf("%w: unknown operation %d", ErrBadEdit, int(e.Op))
 }
@@ -1151,6 +1196,45 @@ func (d *editDoc) removeItem(chain []reached) ([]splice, error) {
 		return nil, err
 	}
 	return d.removeLines(chain, line, end, spans, len(s.Content) == 1, "[]")
+}
+
+// moveItem swaps the lines of the item and those of the item it moves to the place of, each from its dash's line to the line its
+// value ends on; the lines between the two stay. Each line ending stays where it was, so that a last line with none keeps none. An
+// item of a flow sequence is refused (FlowMove).
+func (d *editDoc) moveItem(e Edit, chain []reached) ([]splice, error) {
+	r := chain[len(chain)-1]
+	s := r.parent
+	if isFlow(s) {
+		return nil, fmt.Errorf("%w: %s", ErrNotLocal, FlowMove)
+	}
+	dash, _, err := d.blockItems(s)
+	if err != nil {
+		return nil, err
+	}
+	to, _ := itemIndex(e.Value)
+	var first, last [2]int // the lines of the earlier item, then of the later one
+	for k, i := range []int{min(r.index, to), max(r.index, to)} {
+		if first[k], err = d.dashLine(s, i, dash); err != nil {
+			return nil, err
+		}
+		end, err := d.itemEnd(s, i)
+		if err != nil {
+			return nil, err
+		}
+		last[k] = end.line
+	}
+	var order []int // the lines in their new order
+	for _, span := range [][2]int{{first[1], last[1]}, {last[0] + 1, first[1] - 1}, {first[0], last[0]}} {
+		for l := span[0]; l <= span[1]; l++ {
+			order = append(order, l)
+		}
+	}
+	var b strings.Builder
+	for k, l := range order {
+		b.Write(d.f.content(l))
+		b.WriteString(d.f.eol(first[0] + k))
+	}
+	return []splice{{d.f.start(first[0]), d.f.next(last[1]), b.String()}}, nil
 }
 
 // removeLines removes the lines from first to end's, what a block entry or item takes, keeping their comments. When last is
