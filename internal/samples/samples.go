@@ -18,11 +18,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"regexp"
 	"slices"
 	"strings"
 	"unicode"
+
+	"go.yaml.in/yaml/v3"
 
 	"github.com/agentkourier/agent-kourier/internal/config"
 )
@@ -120,6 +123,20 @@ const (
 	MaxKeptEvent = 120
 )
 
+// KeptEventProblem says what is wrong with event as the description of a kept example event (its Event), or nil when nothing is: it
+// is one line of 1 to MaxKeptEvent bytes, not only white space, with no control or format character.
+func KeptEventProblem(event string) error {
+	switch {
+	case strings.TrimSpace(event) == "":
+		return errors.New("it is required")
+	case len(event) > MaxKeptEvent:
+		return fmt.Errorf("at most %d bytes, and it has %d", MaxKeptEvent, len(event))
+	case strings.ContainsFunc(event, func(r rune) bool { return unicode.IsControl(r) || unicode.In(r, unicode.Zl, unicode.Zp, unicode.Cf) }):
+		return errors.New("one line, with no control or format character")
+	}
+	return nil
+}
+
 // options say which samples a tree holds: the built-in ones, or a set's kept example events (kept).
 type options struct {
 	kept bool
@@ -163,6 +180,11 @@ func loadFS(fsys fs.FS, o options) ([]Sample, error) {
 	data, err := fs.ReadFile(fsys, "index.yaml")
 	if err != nil {
 		return nil, err
+	}
+	if o.kept {
+		if err := noAliases(data); err != nil {
+			return nil, fmt.Errorf("index.yaml: %w", err)
+		}
 	}
 	var idx index
 	if err := config.DecodeStrict(data, &idx); err != nil {
@@ -273,11 +295,8 @@ func entryProblems(e entry, o options) []error {
 		if e.Builder != nil {
 			problems = append(problems, fieldProblem("builder", "a kept example event has none"))
 		}
-		switch {
-		case len(e.Event) > MaxKeptEvent:
-			problems = append(problems, fieldProblem("event", "at most %d bytes, and it has %d", MaxKeptEvent, len(e.Event)))
-		case strings.ContainsFunc(e.Event, func(r rune) bool { return unicode.IsControl(r) || unicode.In(r, unicode.Zl, unicode.Zp, unicode.Cf) }):
-			problems = append(problems, fieldProblem("event", "one line, with no control or format character"))
+		if err := KeptEventProblem(e.Event); err != nil && strings.TrimSpace(e.Event) != "" { // an empty one is said above
+			problems = append(problems, fieldProblem("event", "%s", err))
 		}
 		return problems
 	}
@@ -296,6 +315,11 @@ func entryProblems(e entry, o options) []error {
 // sampleCase parses a message sample's case, which needs, beyond what ParseCase needs of any case, a Binding, an expect and,
 // for a built-in sample, a name: a kept example event's index entry says what it is.
 func sampleCase(data []byte, o options) (*Case, error) {
+	if o.kept {
+		if err := noAliases(data); err != nil {
+			return nil, err
+		}
+	}
 	c, err := ParseCase(data)
 	if err != nil {
 		return nil, err
@@ -401,4 +425,31 @@ func prefixEach(where string, err error) error {
 		out[i] = fmt.Errorf("%s: %w", where, e)
 	}
 	return errors.Join(out...)
+}
+
+// errAlias is the refusal of a kept example event's file that holds a YAML anchor or alias.
+var errAlias = errors.New("an anchor or an alias, which a kept example event's file may not hold: write each value out")
+
+// noAliases is errAlias when data, a kept example event's index or case, holds a YAML anchor or alias. They are refused before the
+// file is decoded, since decoding writes out every alias in full: a file of a few KiB that names one large value many times would
+// take far more memory than its bound. Every document of data is read, and YAML that does not parse is refused here too: what this
+// reader cannot read is not handed to another that might read it otherwise.
+func noAliases(data []byte) error {
+	var walk func(n *yaml.Node) bool
+	walk = func(n *yaml.Node) bool {
+		return n.Anchor != "" || n.Kind == yaml.AliasNode || slices.ContainsFunc(n.Content, walk)
+	}
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	for {
+		var doc yaml.Node
+		switch err := dec.Decode(&doc); {
+		case errors.Is(err, io.EOF):
+			return nil
+		case err != nil:
+			return fmt.Errorf("does not parse as YAML, so it is not read: %w", err)
+		}
+		if walk(&doc) {
+			return errAlias
+		}
+	}
 }

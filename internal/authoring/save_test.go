@@ -295,7 +295,7 @@ func TestOnlyAWarningThatStopsTheSaveSaysItWritesNothing(t *testing.T) {
 		s.mu.Lock()
 		set := s.files
 		s.mu.Unlock()
-		warnings, err := s.checkWarnings(t.Context(), set)
+		warnings, err := s.checkWarnings(t.Context(), set, nil, nil)
 		if err != nil || len(warnings) == 0 {
 			t.Fatalf("%s: the warnings %q, %v; want some", tc.name, warnings, err)
 		}
@@ -533,6 +533,16 @@ type testFS struct {
 	after func(op, from, to string)
 	// created is told what each create is asked to keep of the file it is for.
 	created func(name string, keep *owner)
+	// looked, when set, runs around each lstat: before it with true, and after it with false.
+	looked func(name string, before bool)
+}
+
+func (f *testFS) lstat(name string) (fs.FileInfo, error) {
+	if f.looked != nil {
+		f.looked(name, true)
+		defer f.looked(name, false)
+	}
+	return f.osFS.lstat(name)
 }
 
 // step runs the step op, unless fail says it fails, and then the hook.
@@ -549,23 +559,23 @@ func (f *testFS) step(op, from, to string, do func() error) error {
 	return nil
 }
 
-func (f *testFS) create(name string, data []byte, keep *owner) error {
+func (f *testFS) create(dir, name string, data []byte, keep *owner, pin pins) error {
 	if f.created != nil {
 		f.created(name, keep)
 	}
-	return f.step("create", name, "", func() error { return f.osFS.create(name, data, keep) })
+	return f.step("create", name, "", func() error { return f.osFS.create(dir, name, data, keep, pin) })
 }
 
-func (f *testFS) rename(from, to string) error {
-	return f.step("rename", from, to, func() error { return f.osFS.rename(from, to) })
+func (f *testFS) rename(dir, from, to string, pin pins) error {
+	return f.step("rename", from, to, func() error { return f.osFS.rename(dir, from, to, pin) })
 }
 
-func (f *testFS) remove(name string) error {
-	return f.step("remove", name, "", func() error { return f.osFS.remove(name) })
+func (f *testFS) remove(dir, name string, pin pins) error {
+	return f.step("remove", name, "", func() error { return f.osFS.remove(dir, name, pin) })
 }
 
-func (f *testFS) mkdir(name string) error {
-	return f.step("mkdir", name, "", func() error { return f.osFS.mkdir(name) })
+func (f *testFS) mkdir(dir, name string, perm fs.FileMode, pin pins) error {
+	return f.step("mkdir", name, "", func() error { return f.osFS.mkdir(dir, name, perm, pin) })
 }
 
 // isTemp says whether name is the new text written beside the file target, and isBackup whether it is where the old one is kept.
@@ -1037,7 +1047,7 @@ func TestCreateRefusesWhatIsThere(t *testing.T) {
 	}
 	before := entries(t, dir)
 	for _, name := range []string{file, link} {
-		if err := (osFS{}).create(name, []byte("# new\n"), nil); !errors.Is(err, fs.ErrExist) {
+		if err := (osFS{}).create(dir, name, []byte("# new\n"), nil, nil); !errors.Is(err, fs.ErrExist) {
 			t.Errorf("create over %s: %v; want fs.ErrExist", filepath.Base(name), err)
 		}
 	}
@@ -1066,8 +1076,8 @@ func TestCreateOpensNarrow(t *testing.T) {
 	dir := t.TempDir()
 	for _, perm := range []fs.FileMode{0o600, 0o640, 0o644, 0o664} {
 		var opened fs.FileMode
-		o := osFS{openFile: func(name string, flag int, mode fs.FileMode) (*os.File, error) {
-			f, err := os.OpenFile(name, flag, mode)
+		o := osFS{openFile: func(root *os.Root, name string, flag int, mode fs.FileMode) (*os.File, error) {
+			f, err := root.OpenFile(name, flag, mode)
 			if err == nil {
 				fi, serr := f.Stat()
 				if serr != nil {
@@ -1078,7 +1088,7 @@ func TestCreateOpensNarrow(t *testing.T) {
 			return f, err
 		}}
 		name := filepath.Join(dir, perm.String())
-		if err := o.create(name, []byte("# kept\n"), &owner{perm: perm, gid: -1}); err != nil {
+		if err := o.create(dir, name, []byte("# kept\n"), &owner{perm: perm, gid: -1}, nil); err != nil {
 			t.Fatal(err)
 		}
 		if opened&^perm != 0 || opened&0o077 != 0 {
@@ -1120,7 +1130,7 @@ func TestCreateKeepsTheOwner(t *testing.T) {
 			continue
 		}
 		name := filepath.Join(dir, fmt.Sprintf("f%d", i))
-		if err := (osFS{}).create(name, []byte("# kept\n"), &owner{perm: tc.perm, gid: tc.gid}); err != nil {
+		if err := (osFS{}).create(dir, name, []byte("# kept\n"), &owner{perm: tc.perm, gid: tc.gid}, nil); err != nil {
 			t.Fatal(err)
 		}
 		fi, err := os.Lstat(name)

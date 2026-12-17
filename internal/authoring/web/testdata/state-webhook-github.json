@@ -696,6 +696,7 @@
       {
         "name": "github/pull_request.opened",
         "summary": "a pull request opened, which starts a review",
+        "event": "",
         "source": "sample",
         "expected": true,
         "forConnection": false,
@@ -928,6 +929,7 @@
       {
         "name": "github/pull_request.draft",
         "summary": "a draft pull request, which an exclude rule turns away",
+        "event": "",
         "source": "sample",
         "expected": true,
         "forConnection": false,
@@ -1162,6 +1164,7 @@
       {
         "name": "github/issue_comment.mention",
         "summary": "a comment that mentions the agent, which trigger 1 matches",
+        "event": "",
         "source": "sample",
         "expected": true,
         "forConnection": false,
@@ -1389,6 +1392,7 @@
       {
         "name": "bitbucket/pullrequest.created",
         "summary": "a pull request created",
+        "event": "",
         "source": "sample",
         "expected": false,
         "forConnection": false,
@@ -1400,6 +1404,7 @@
       {
         "name": "bitbucket/pullrequest.draft",
         "summary": "a draft pull request",
+        "event": "",
         "source": "sample",
         "expected": false,
         "forConnection": false,
@@ -1411,6 +1416,7 @@
       {
         "name": "bitbucket/pullrequest.comment_created",
         "summary": "a comment that mentions the agent",
+        "event": "",
         "source": "sample",
         "expected": false,
         "forConnection": false,
@@ -1422,6 +1428,7 @@
       {
         "name": "jira/issue_created",
         "summary": "an issue created",
+        "event": "",
         "source": "sample",
         "expected": false,
         "forConnection": false,
@@ -1433,6 +1440,7 @@
       {
         "name": "jira/issue_updated.summary",
         "summary": "a summary change",
+        "event": "",
         "source": "sample",
         "expected": false,
         "forConnection": false,
@@ -1444,6 +1452,7 @@
       {
         "name": "jira/issue_updated.other",
         "summary": "a change to another field",
+        "event": "",
         "source": "sample",
         "expected": false,
         "forConnection": false,
@@ -1455,6 +1464,7 @@
       {
         "name": "linear/issue.create",
         "summary": "an issue created",
+        "event": "",
         "source": "sample",
         "expected": false,
         "forConnection": false,
@@ -1466,6 +1476,7 @@
       {
         "name": "linear/issue.update.description",
         "summary": "a description change",
+        "event": "",
         "source": "sample",
         "expected": false,
         "forConnection": false,
@@ -1477,6 +1488,7 @@
       {
         "name": "linear/issue.update.title",
         "summary": "a title change",
+        "event": "",
         "source": "sample",
         "expected": false,
         "forConnection": false,
@@ -1488,6 +1500,7 @@
       {
         "name": "linear/comment.create",
         "summary": "a comment that mentions the agent",
+        "event": "",
         "source": "sample",
         "expected": false,
         "forConnection": false,
@@ -1632,5 +1645,6 @@
     "warnings": 0,
     "eventsExpected": 3,
     "eventsMissed": 0
-  }
+  },
+  "keptNote": ""
 }

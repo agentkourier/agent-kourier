@@ -70,6 +70,7 @@ const view = {
   recheck: null, // a request answered 409 with no State (stale), {req, dropped}: nothing is sent until the State asked for is drawn, and
   // what the 409 drops then is dropped with what was typed meanwhile, over text the server no longer has
   own: { open: false, kind: '', error: '', pending: null }, // the own-event form's text is the form's
+  keeping: { pending: null, sending: null, error: '' }, // a change of the kept example events: keepChange says what each holds
   saveStep: '', // 'preview' or 'save': the save's request to send once no typed text waits
   saveRevision: 0, // the revision of the set the preview shown is of: the save is of it, or of nothing
   saveNote: '', // a word for the next preview: why it was asked for again
@@ -286,9 +287,10 @@ function followReplace(st, req, applied) {
   return true;
 }
 
-// build is the request to send now: the person's own event, an add, the text typed, a form edit, what is to take the set's place, the
-// save's preview or the save, or else a fresh check of what is open. Text typed and form edits go before a replacement, as they would
-// before anything else: they are of the set the replacement takes the place of, which the person chose to leave.
+// build is the request to send now: the person's own event, an add, the text typed, a form edit, a change of the kept example events,
+// what is to take the set's place, the save's preview or the save, or else a fresh check of what is open. Text typed and form edits
+// go before a replacement, as they would before anything else: they are of the set the replacement takes the place of, which the
+// person chose to leave.
 function build() {
   if (view.own.pending !== null) {
     const body = view.own.pending;
@@ -346,6 +348,19 @@ function build() {
       body: { revision: view.revision, open: view.open, event: view.chosen, change: { edit: formEdit.body } },
     };
   }
+  // A change of the kept example events goes after the edits, so that what it keeps, or keeps again, runs against every edit made.
+  if (view.keeping.pending !== null && !bindingForm.waiting()) {
+    const k = view.keeping.pending;
+    view.keeping.pending = null;
+    view.keeping.sending = k;
+    if (view.saveStep !== '' || replaceWaits()) {
+      api.ask(); // the save or a replacement waits: it goes in the request after this one
+    }
+    return {
+      kind: 'state', method: 'POST', path: '/api/change', kept: k,
+      body: { revision: view.revision, open: view.open, event: view.chosen, change: k.change },
+    };
+  }
   if (replaceWaits() && !bindingForm.waiting()) {
     const r = view.replace;
     view.replace = null;
@@ -380,7 +395,8 @@ function stateRequest() {
 
 // changesWait says whether a change or a save waits to be sent.
 function changesWait() {
-  return view.add.pending !== null || replaceWaits() || typedText.waiting() || bindingForm.waiting() || view.saveStep !== '';
+  return view.add.pending !== null || view.keeping.pending !== null || replaceWaits() || typedText.waiting() || bindingForm.waiting() ||
+    view.saveStep !== '';
 }
 
 // replaceWaits says whether a replacement waits to be sent: the person said so, or none was asked.
@@ -799,7 +815,7 @@ function newSet(st) {
     kept: new Map(), listScroll: null, recalled: false,
     waiting: false, anchor: '', folds: new Set(), saveStep: '', saveRevision: 0, saveNote: '', saved: null, savedNote: false, binding: null,
     add: { open: false, offer: '', values: {}, error: '', input: '', pending: null, sending: false }, back: null, lastFocus: null,
-    edited: false, sticky: '', replace: null, recheck: null,
+    edited: false, sticky: '', replace: null, recheck: null, keeping: { pending: null, sending: null, error: '' },
   });
   if (yaml !== null) {
     const fresh = yamlview.create(typed); // a new text area: the old one's undo would bring back the old set's text
@@ -946,7 +962,7 @@ function drawMain(st) {
     });
     eventsPane.draw(st, open, {
       fileOnly: view.fileOnly, chosen: view.chosen, closed: view.closed, othersOpen: view.othersOpen, waiting: view.waiting,
-      folds: view.folds, own: view.own,
+      folds: view.folds, own: view.own, kept: { sending: view.keeping.sending || view.keeping.pending, error: view.keeping.error },
     });
   });
   if (open !== null && view.listScroll !== null) {
@@ -1147,7 +1163,55 @@ const eventActs = {
     view.own.pending = { kind, body, headers: parsed.headers };
     api.ask();
   },
+  keep(object, description) {
+    keepChange('keep', { keep: { object, description } }, 'keep');
+  },
+  unkeep(name) {
+    keepChange('unkeep', { unkeep: { name } }, 'kept-events');
+  },
+  rekeep(name) {
+    keepChange('rekeep', { rekeep: { name } }, 'event:' + name);
+  },
 };
+
+// keepChange sends change, a change of the kept example events of the kind what ('keep', 'unkeep' or 'rekeep'), and keeps the place
+// of anchor, the control the person acted on, or the list it leaves. view.keeping holds: pending, the change to send; sending, the one
+// sent whose answer has not come, {what, change}; and error, why the last Keep this event was not made, in the server's words. While
+// one is pending or on its way the controls that change the kept events are disabled: two of them never cross.
+function keepChange(what, change, anchor) {
+  if (view.keeping.pending !== null || view.keeping.sending !== null) {
+    return;
+  }
+  changed();
+  view.keeping.error = '';
+  view.keeping.pending = { what, change };
+  view.anchor = anchor;
+  drawMain(view.st);
+  api.ask();
+}
+
+// keepWords is the start of what the page says of a change of the kept example events that was not made, by its kind.
+const keepWords = { keep: 'Not kept: ', unkeep: 'Not removed: ', rekeep: 'Not kept again: ' };
+
+// keepingDone ends k, a change of the kept example events that was sent, once its answer came: applied says it was made. A Keep this
+// event that was made empties what the event is.
+function keepingDone(k, applied) {
+  view.keeping.sending = null;
+  if (applied && k.what === 'keep' && eventsPane !== null) {
+    eventsPane.clearKept();
+  }
+}
+
+// keepingFailed says why k, a change of the kept example events, was not made: a keep's under its form, any other's in the alert.
+function keepingFailed(k, why) {
+  keepingDone(k, false);
+  if (k.what === 'keep') {
+    view.keeping.error = why;
+    drawMain(view.st);
+  } else {
+    showAlert(why);
+  }
+}
 
 // addActs is what the add form calls on the person's acts. view.add holds: open, whether the form is open; offer, the key of the
 // offer chosen ('' for the first); values, what the person gave each input, by offer key and input name; error, why the last add
@@ -1319,6 +1383,9 @@ function notApplied(st, req, dropped) {
   if (!saving) {
     view.add.sending = false;
   }
+  if (req.kept !== undefined) {
+    keepingDone(req.kept, false);
+  }
   draw(st);
   const saveWord = saving ? staleSave(req) : '';
   if (req.replace !== undefined && lost.length === 0) {
@@ -1382,6 +1449,9 @@ api.connect({
     }
     view.waiting = false;
     const added = finishAdd(st);
+    if (req.kept !== undefined) {
+      keepingDone(req.kept, true);
+    }
     draw(st);
     const node = added === '' ? null : byKey('object:' + added);
     if (node !== null) {
@@ -1423,6 +1493,9 @@ api.connect({
       // A change of this page's made its request's revision plus one, as every change advances it by one: a replacement waiting
       // behind it moves on to that, or starts from it while the check is to come, so that the check's answer is the replacement's
       // revision unless another tab changed the set too.
+      if (req.kept !== undefined) {
+        keepingDone(req.kept, true);
+      }
       if (ownChange(req)) {
         view.applied = req.body.revision + 1;
         if (view.replace !== null && req.body.revision === view.replace.revision) {
@@ -1467,6 +1540,8 @@ api.connect({
       drawMain(view.st);
     } else if (req.add !== undefined) {
       addFailed('Not added: ' + sentence(reason), about.input);
+    } else if (req.kept !== undefined) {
+      keepingFailed(req.kept, keepWords[req.kept.what] + sentence(reason));
     } else if (req.replace !== undefined) {
       view.replaced = null;
       // It stays over the State asked for next, which draws what the server now allows.
@@ -1500,6 +1575,10 @@ api.connect({
       drawMain(view.st);
     } else if (req.add !== undefined) {
       addFailed('Not added. ' + text);
+    } else if (req.kept !== undefined) {
+      // It may have been applied before the check that answers it failed: the check asked for next says.
+      keepingFailed(req.kept, keepWords[req.kept.what].replace(/: $/, '. ') + text);
+      api.ask();
     } else if (req.replace !== undefined) {
       // It may have been applied before the check that answers it failed: a check goes first, and its start says.
       view.replaced.unsure = true;

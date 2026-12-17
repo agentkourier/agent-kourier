@@ -1925,6 +1925,23 @@ button.problem {
   font-size: 12px;
   overflow-wrap: break-word;
 }
+/* Keep this event: what the event is, in the page's own type, not code. */
+.keep-form .form-input {
+  font-family: inherit;
+}
+/* The heading of the person's kept example events, and of the other examples after them. */
+.events-group {
+  margin-top: 4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+/* A kept example event's Remove, under its entry, at the end of the line. */
+.remove-kept {
+  display: flex;
+  width: fit-content;
+  min-height: 28px;
+  margin: -4px 14px 8px auto;
+}
 /* What the connection reads, under the fields: a heading, its fields as the report's table of them, and its other sources. */
 .own-reads {
   display: flex;

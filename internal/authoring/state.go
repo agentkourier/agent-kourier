@@ -25,7 +25,8 @@ const CheckPause = 300 * time.Millisecond
 type State struct {
 	// Revision is the revision of the set that was checked.
 	Revision int64 `json:"revision"`
-	// Dirty says a file of the set differs from the directory as it was read: changed, or not in it.
+	// Dirty says a file of the set differs from the directory as it was read or last saved: changed, or not in it; or that the files of
+	// its kept example events do (a save writes or removes one under ExamplesDir).
 	Dirty bool `json:"dirty"`
 	// Empty says the set has no file.
 	Empty bool `json:"empty"`
@@ -42,7 +43,8 @@ type State struct {
 	// Problems are every problem the broker's loader finds in the set or, when it loads, every rejection its reference check gives a
 	// Binding, in the engine's order. That includes the rejection of the report of a Binding the broker serves without its report
 	// (spec.chat.report): the Binding is marked ObjectProblem, while its events run and count as any served Binding's, and their
-	// reports carry the note that agent-kourier try prints for it.
+	// reports carry the note that agent-kourier try prints for it. After them come the problems of the kept example events that did
+	// not read when the command started (tryout.PartExamples, of no file of the set): no event is kept until they are fixed.
 	Problems []Problem `json:"problems"`
 	// Warnings are the engine's warnings of a set that loads (tryout.Inspection.Warnings), each placed as a problem is: what the set
 	// holds that the broker accepts and that is not finished. They block nothing. [] while the set does not load.
@@ -68,6 +70,9 @@ type State struct {
 	// Open is the object the check was asked for: null when none was, or the set has no object of that ID.
 	Open   *OpenState `json:"open"`
 	Counts Counts     `json:"counts"`
+	// KeptNote is what the last change said besides making it, until the next change: the headers Keep left out of the event it
+	// kept. Empty for none.
+	KeptNote string `json:"keptNote"`
 }
 
 // FileState is one file of the set.
@@ -147,8 +152,8 @@ type OpenState struct {
 	// ConnectionForm is the form of a webhook ChatConnection's fields, null for another object, a connection on another platform, and
 	// one whose document does not parse. Beside each field it shows what the decode of the chosen event read for it.
 	ConnectionForm *ConnectionForm `json:"connectionForm"`
-	// Events are, for a Binding, the built-in samples of its connection's platform, those that carry an expect for it first, and then
-	// the person's own event; for a webhook ChatConnection, the webhook samples, those for a Binding that uses it first, and the
+	// Events are, for a Binding, its kept example events, then the built-in samples of its connection's platform, those that carry an
+	// expect for it first, and then the person's own event; for a webhook ChatConnection, the webhook samples, those for a Binding that uses it first, and the
 	// person's own event, tried on a Binding of the connection. Empty for any other object.
 	Events []EventState `json:"events"`
 	// Notes say what the preview does not cover for the object, or what it needs.
@@ -181,20 +186,26 @@ type Summary struct {
 const (
 	// SourceSample is a built-in sample.
 	SourceSample = "sample"
+	// SourceKept is a kept example event of the set (ExamplesDir).
+	SourceKept = "kept"
 	// SourceOwn is the person's own event.
 	SourceOwn = "own"
 )
 
 // EventState is one event that can be tried on the open object.
 type EventState struct {
-	// Name is a sample's name, or OwnEvent.
+	// Name is a sample's name, a kept example event's, or OwnEvent.
 	Name string `json:"name"`
 	// Summary says what a sample's event is and, on the Binding it carries an expect for, what that Binding does with it; elsewhere,
-	// what the event is alone, since the rest is true of that Binding only. For the person's own event, its kind.
+	// what the event is alone, since the rest is true of that Binding only. A kept example event's says what it is and what it should
+	// come to (samples.Summary). For the person's own event, its kind.
 	Summary string `json:"summary"`
-	// Source is SourceSample or SourceOwn.
+	// Event is what a kept example event is, as the person described it when they kept it; empty for any other.
+	Event string `json:"event"`
+	// Source is SourceSample, SourceKept or SourceOwn.
 	Source string `json:"source"`
-	// Expected says the sample carries an expect for the open Binding: it runs on every check, and its report compares its outcome.
+	// Expected says the event carries an expect for the open Binding, a sample's or a kept example event's: it runs on every check, and
+	// its report compares its outcome.
 	Expected bool `json:"expected"`
 	// ForConnection says the sample is of the open object's connection, a webhook connection: the open ChatConnection, or the open
 	// Binding's. It is, when the Binding the sample is for uses that connection, by the Binding it names; when the add form added
@@ -211,8 +222,8 @@ type EventState struct {
 	Way *Way `json:"way"`
 	// Ran says the event ran in this check: it is expected, or it was chosen, and the set loads.
 	Ran bool `json:"ran"`
-	// Input is what the event is, for the page to show beside its report: set for the event chosen (State's event), whether or not it
-	// ran, and null for every other.
+	// Input is what the event is, for the page to show beside its report, and to copy into the form of an event of the person's own:
+	// set for the event chosen (State's event), whether or not it ran, and null for every other.
 	Input *EventInput `json:"input"`
 }
 
@@ -232,8 +243,8 @@ type Counts struct {
 	// Problems is len(State.Problems), and Warnings len(State.Warnings).
 	Problems int `json:"problems"`
 	Warnings int `json:"warnings"`
-	// EventsExpected is how many events of the open Binding carry an expect for it, and EventsMissed how many of those ran and did
-	// not come to it: their report's expect did not hold, or the engine did not run them.
+	// EventsExpected is how many events of the open Binding carry an expect for it, its kept example events among them, and
+	// EventsMissed how many of those ran and did not come to it: their report's expect did not hold, or the engine did not run them.
 	EventsExpected int `json:"eventsExpected"`
 	EventsMissed   int `json:"eventsMissed"`
 }
@@ -249,6 +260,14 @@ type check struct {
 	own      *Event
 	// added is Session.added as the check began.
 	added map[string]string
+	// kept, examples, examplesSaved and examplesProblems are the session's kept example events, their files, those files as the
+	// directory has them, and why they did not read, as the check began.
+	kept             []tryout.BuiltinSample
+	examples         []keptFile
+	examplesSaved    []keptFile
+	examplesProblems []tryout.Problem
+	// keptNote is Session.keptNote as the check began.
+	keptNote string
 
 	// docs are the documents of each file, by its name, each parsed once.
 	docs map[string][]parsedDocument
@@ -262,7 +281,7 @@ type check struct {
 func (c *check) state(ctx context.Context, open, event string) (*State, error) {
 	st := &State{Revision: c.revision, Empty: len(c.files) == 0, Experimental: true, AgentCheck: c.opts.Agent != nil,
 		PauseMS: CheckPause.Milliseconds(), Files: make([]FileState, 0, len(c.files)), Problems: []Problem{}, Warnings: []Problem{},
-		Replaceable: replaceable(c.files, c.disk), Start: c.start}
+		Replaceable: replaceable(c.files, c.disk), Start: c.start, KeptNote: c.keptNote}
 	c.docs = map[string][]parsedDocument{}
 	c.objects = []ObjectState{}
 	for _, f := range c.files {
@@ -303,6 +322,7 @@ func (c *check) state(ctx context.Context, open, event string) (*State, error) {
 			}
 		}
 	}
+	problems = append(problems, c.examplesProblems...)
 	for _, p := range problems {
 		placed, o := c.place(p)
 		if o != nil {
@@ -319,6 +339,7 @@ func (c *check) state(ctx context.Context, open, event string) (*State, error) {
 			st.Warnings = append(st.Warnings, placed)
 		}
 	}
+	st.Dirty = st.Dirty || examplesDirty(c.examples, c.examplesSaved)
 	c.states()
 	st.Objects = c.objects
 	if st.Add, err = c.addOffers(); err != nil {

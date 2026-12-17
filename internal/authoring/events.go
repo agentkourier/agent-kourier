@@ -70,9 +70,11 @@ func (c *check) usedBy(ref func(tryout.BindingInfo) string, o *ObjectState) []st
 	return out
 }
 
-// openBinding fills in the summary, notes and events of the open Binding o, whose spec is spec. Its events are the built-in
-// samples for its connection's platform and the person's own event. A sample carries its expect only for the Binding it names: those
-// run on every check, are listed first, and say what the Binding does with the event (its summary). Next come the samples of its
+// openBinding fills in the summary, notes and events of the open Binding o, whose spec is spec. Its events are its kept example events,
+// the built-in samples for its connection's platform and the person's own event. The kept example events of the Binding come first,
+// each with its expect, run on every check, and say what the event is and what it should come to (samples.Summary). A sample carries
+// its expect only for the Binding it names: those run on every check, are listed next, and say what the Binding does with the event
+// (its summary). Next come the samples of its
 // connection (ofConnection, with from the recipe the connection was added from in this run, and the Bindings that use the
 // connection), then the others; all of these run when chosen, with no expect, and say only what the event is. While the set does
 // not load nothing runs, and the platform is not known, so only the samples that name the Binding are listed.
@@ -99,7 +101,22 @@ func (c *check) openBinding(ctx context.Context, out *OpenState, o *ObjectState,
 	if hasUnreadTrigger(spec) {
 		out.Notes = append(out.Notes, noteUnread)
 	}
-	var expected, first, others []EventState
+	var kept, expected, first, others []EventState
+	for _, k := range c.kept {
+		if k.Binding != name {
+			continue
+		}
+		ev := EventState{Name: k.Name, Summary: k.Summary, Event: k.Event, Source: SourceKept, Expected: true}
+		if k.Name == event {
+			ev.Input = sampleInput(k)
+		}
+		if info != nil {
+			if err := c.run(ctx, &ev, name, k.Input()); err != nil {
+				return err
+			}
+		}
+		kept = append(kept, ev)
+	}
 	for _, s := range c.samples {
 		ev := EventState{Name: s.Name, Summary: s.Event, Source: SourceSample, Expected: s.Binding == name}
 		if !ev.Expected && (o.Platform == "" || s.Platform != o.Platform) {
@@ -128,7 +145,7 @@ func (c *check) openBinding(ctx context.Context, out *OpenState, o *ObjectState,
 		}
 	}
 	// Appended to out.Events, which is never nil, so that a Binding that lists none sends a list: slices.Concat of empty slices is nil.
-	out.Events = append(out.Events, slices.Concat(expected, first, others)...)
+	out.Events = append(out.Events, slices.Concat(kept, expected, first, others)...)
 	return c.ownEvent(ctx, out, name, info != nil, event)
 }
 
@@ -257,8 +274,8 @@ func (c *check) ownEvent(ctx context.Context, out *OpenState, binding string, ru
 	return nil
 }
 
-// sampleInput is the EventInput of the sample s: a copy of its body and headers, or of its case. Input already copies the sample's
-// bytes and headers.
+// sampleInput is the EventInput of the sample s, a built-in one or a kept example event: a copy of its body and headers, or of its
+// case. Input already copies the sample's bytes and headers.
 func sampleInput(s tryout.BuiltinSample) *EventInput {
 	in := s.Input()
 	if in.Case != nil {
