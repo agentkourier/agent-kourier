@@ -1043,11 +1043,10 @@ test('under its rules, the row that adds a rule says New rule and is dashed, not
     await expect(row.getByText('New rule', { exact: true }), `the ${which} row's label`).toBeVisible();
     await expect(row.getByRole('button', { name: 'Add the rule', exact: true })).toBeVisible();
     await expect(row.getByRole('textbox', { name: 'Pattern', exact: true })).toHaveAttribute('placeholder', 'a pattern');
-    const look = await row.evaluate((n) => {
-      const st = getComputedStyle(n);
-      return { style: st.borderTopStyle, width: st.borderTopWidth, values: n.querySelectorAll('.rule-value').length };
-    });
-    expect(look, `the ${which} row's border and value column`).toEqual({ style: 'dashed', width: '1px', values: 0 });
+    // Retrying assertions: the form may draw the row again while it is read, and a row read once in between has no style.
+    await expect(row, `the ${which} row's border`).toHaveCSS('border-top-style', 'dashed');
+    await expect(row, `the ${which} row's border`).toHaveCSS('border-top-width', '1px');
+    await expect(row.locator('.rule-value'), `the ${which} row's value column`).toHaveCount(0);
   }
 });
 
