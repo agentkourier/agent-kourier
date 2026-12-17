@@ -549,23 +549,23 @@ func (f *testFS) step(op, from, to string, do func() error) error {
 	return nil
 }
 
-func (f *testFS) create(dir, name string, data []byte, keep *owner) error {
+func (f *testFS) create(dir, name string, data []byte, keep *owner, pin pins) error {
 	if f.created != nil {
 		f.created(name, keep)
 	}
-	return f.step("create", name, "", func() error { return f.osFS.create(dir, name, data, keep) })
+	return f.step("create", name, "", func() error { return f.osFS.create(dir, name, data, keep, pin) })
 }
 
-func (f *testFS) rename(dir, from, to string) error {
-	return f.step("rename", from, to, func() error { return f.osFS.rename(dir, from, to) })
+func (f *testFS) rename(dir, from, to string, pin pins) error {
+	return f.step("rename", from, to, func() error { return f.osFS.rename(dir, from, to, pin) })
 }
 
-func (f *testFS) remove(dir, name string) error {
-	return f.step("remove", name, "", func() error { return f.osFS.remove(dir, name) })
+func (f *testFS) remove(dir, name string, pin pins) error {
+	return f.step("remove", name, "", func() error { return f.osFS.remove(dir, name, pin) })
 }
 
-func (f *testFS) mkdir(dir, name string, perm fs.FileMode) error {
-	return f.step("mkdir", name, "", func() error { return f.osFS.mkdir(dir, name, perm) })
+func (f *testFS) mkdir(dir, name string, perm fs.FileMode, pin pins) error {
+	return f.step("mkdir", name, "", func() error { return f.osFS.mkdir(dir, name, perm, pin) })
 }
 
 // isTemp says whether name is the new text written beside the file target, and isBackup whether it is where the old one is kept.
@@ -1037,7 +1037,7 @@ func TestCreateRefusesWhatIsThere(t *testing.T) {
 	}
 	before := entries(t, dir)
 	for _, name := range []string{file, link} {
-		if err := (osFS{}).create(dir, name, []byte("# new\n"), nil); !errors.Is(err, fs.ErrExist) {
+		if err := (osFS{}).create(dir, name, []byte("# new\n"), nil, nil); !errors.Is(err, fs.ErrExist) {
 			t.Errorf("create over %s: %v; want fs.ErrExist", filepath.Base(name), err)
 		}
 	}
@@ -1078,7 +1078,7 @@ func TestCreateOpensNarrow(t *testing.T) {
 			return f, err
 		}}
 		name := filepath.Join(dir, perm.String())
-		if err := o.create(dir, name, []byte("# kept\n"), &owner{perm: perm, gid: -1}); err != nil {
+		if err := o.create(dir, name, []byte("# kept\n"), &owner{perm: perm, gid: -1}, nil); err != nil {
 			t.Fatal(err)
 		}
 		if opened&^perm != 0 || opened&0o077 != 0 {
@@ -1120,7 +1120,7 @@ func TestCreateKeepsTheOwner(t *testing.T) {
 			continue
 		}
 		name := filepath.Join(dir, fmt.Sprintf("f%d", i))
-		if err := (osFS{}).create(dir, name, []byte("# kept\n"), &owner{perm: tc.perm, gid: tc.gid}); err != nil {
+		if err := (osFS{}).create(dir, name, []byte("# kept\n"), &owner{perm: tc.perm, gid: tc.gid}, nil); err != nil {
 			t.Fatal(err)
 		}
 		fi, err := os.Lstat(name)

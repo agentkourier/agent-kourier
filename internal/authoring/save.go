@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -195,16 +197,16 @@ func (s *Session) previewExamples(ctx context.Context, p *Preview, examples, sav
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		d, err := s.readUnder(name)
+		d, err := s.readUnder(name, pins{})
 		if err != nil {
 			return err
 		}
 		hash, read := hashes[name]
 		reason := conflictOf(hash, read, d)
 		i := slices.IndexFunc(examples, func(f keptFile) bool { return f.Name == name })
+		// The warnings first, as for a file of the set: a file the directory holds as the set has it is still in conflict when the
+		// session did not read it so, and the save refuses it.
 		switch {
-		case i >= 0 && d.regular && bytes.Equal(d.data, examples[i].Data):
-			continue // as the set has it, whatever the session read
 		case d.through != "":
 			if !slices.Contains(p.Warnings, throughWarning(d.through)) {
 				p.Warnings = append(p.Warnings, throughWarning(d.through))
@@ -213,6 +215,9 @@ func (s *Session) previewExamples(ctx context.Context, p *Preview, examples, sav
 			p.Warnings = append(p.Warnings, linkWarning(name))
 		case reason != "":
 			p.Warnings = append(p.Warnings, conflictWarning(name, reason))
+		}
+		if i >= 0 && d.regular && d.through == "" && bytes.Equal(d.data, examples[i].Data) {
+			continue
 		}
 		var data []byte
 		if i >= 0 {
@@ -475,14 +480,14 @@ func (s *Session) Save(ctx context.Context, revision int64) ([]string, error) {
 	if err := examplesNames(s.examples); err != nil {
 		return nil, fmt.Errorf("save: %w", err)
 	}
-	writes, err := s.plan()
+	writes, pin, err := s.plan()
 	if err != nil {
 		return nil, fmt.Errorf("save: %w", err)
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("save: %w", err)
 	}
-	if err := s.write(writes); err != nil {
+	if err := s.write(writes, pin); err != nil {
 		return nil, fmt.Errorf("save: %w", err)
 	}
 	disk := make(map[string][sha256.Size]byte, len(s.files))
@@ -501,17 +506,19 @@ func (s *Session) Save(ctx context.Context, revision int64) ([]string, error) {
 }
 
 // plan reads the directory for each file of the set and of its kept example events, and returns the files to write: those that differ
-// from what the session read, or last saved; and the files of kept example events to remove. A file in conflict is a *ConflictError
-// that names every one, a file to replace that is a symbolic link an error that wraps ErrRefused, as are a file of the kept example
-// events with a link, or something not a directory, on its path (readUnder) and a file that cannot be read.
-func (s *Session) plan() ([]write, error) {
+// from what the session read, or last saved; and the files of kept example events to remove. It returns too the directories it found
+// on the paths of the kept example events' files (pins). A file in conflict is a *ConflictError that names every one, a file to replace
+// that is a symbolic link an error that wraps ErrRefused, as are a file of the kept example events with a link, or something not a
+// directory, on its path (readUnder) and a file that cannot be read.
+func (s *Session) plan() ([]write, pins, error) {
 	var conflicts []Conflict
 	var links, through []string
 	var writes []write
+	pin := pins{}
 	for _, f := range s.files {
 		d, err := s.read(f.Name)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		hash, read := s.disk[f.Name]
 		switch reason := conflictOf(hash, read, d); {
@@ -525,11 +532,12 @@ func (s *Session) plan() ([]write, error) {
 		}
 	}
 	if len(s.examplesProblems) == 0 {
+		var indexOwner *owner
 		hashes := keptHashes(s.examplesSaved)
 		for _, name := range keptNames(s.examples, s.examplesSaved) {
-			d, err := s.readUnder(name)
+			d, err := s.readUnder(name, pin)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			hash, read := hashes[name]
 			i := slices.IndexFunc(s.examples, func(f keptFile) bool { return f.Name == name })
@@ -548,19 +556,41 @@ func (s *Session) plan() ([]write, error) {
 			default:
 				writes = append(writes, write{name: name, data: s.examples[i].Data, existed: d.exists, old: d.data, owner: d.owner})
 			}
+			if name == ExamplesIndex && d.regular {
+				indexOwner = &owner{perm: d.owner.perm, gid: -1}
+			}
 		}
+		s.ownNewExamples(writes, indexOwner)
 	}
 	switch {
 	case len(conflicts) > 0:
-		return nil, &ConflictError{Conflicts: conflicts}
+		return nil, nil, &ConflictError{Conflicts: conflicts}
 	case len(links) > 0:
-		return nil, fmt.Errorf("%w: %s is a symbolic link, which a save does not replace: change the file it points to outside the page",
+		return nil, nil, fmt.Errorf("%w: %s is a symbolic link, which a save does not replace: change the file it points to outside the page",
 			ErrRefused, strings.Join(links, ", "))
 	case len(through) > 0:
-		return nil, fmt.Errorf("%w: %s is a symbolic link, or not a directory, which a save does not write through: make it a directory "+
-			"outside the page", ErrRefused, strings.Join(through, ", "))
+		return nil, nil, fmt.Errorf("%w: %s is a symbolic link, or not a directory, which a save does not write through: make it a "+
+			"directory outside the page", ErrRefused, strings.Join(through, ", "))
 	}
-	return writes, nil
+	return writes, pin, nil
+}
+
+// ownNewExamples gives each new file of the kept example events among writes the permission bits it is made with: those of the index of
+// the kept events, index, when the directory has one, or else those of the set's directory, less any execute bit. A file of the kept
+// events is then no easier to read than the files beside it.
+func (s *Session) ownNewExamples(writes []write, index *owner) {
+	if index == nil {
+		fi, err := s.fs.lstat(s.opts.Dir)
+		if err != nil {
+			return // no directory yet: a new file has newFileMode, as one of the set has
+		}
+		index = &owner{perm: fi.Mode().Perm() & 0o666, gid: -1}
+	}
+	for i := range writes {
+		if w := &writes[i]; !w.existed && !w.remove && strings.HasPrefix(w.name, ExamplesDir+"/") {
+			w.owner, w.ownNew = *index, true
+		}
+	}
 }
 
 // plainNames is an error that wraps ErrRefused when a file of files has a name that is not plain (plainName).
@@ -684,8 +714,9 @@ func (s *Session) read(name string) (onDisk, error) {
 
 // readUnder reads the file name of the kept example events ("examples/cases/<name>.json") as read does, but follows no symbolic link
 // and reads nothing out of the directory: each directory on its path from ExamplesDir down is looked at first, and the first that is a
-// link, or not a directory, is d.through, with nothing past it read; a file that is a link exists, and is not read.
-func (s *Session) readUnder(name string) (onDisk, error) {
+// link, or not a directory, is d.through, with nothing past it read; a file that is a link exists, and is not read. Each directory it
+// finds is added to pin, and the file is read through them (fileSystem.readUnder).
+func (s *Session) readUnder(name string, pin pins) (onDisk, error) {
 	parts := strings.Split(name, "/")
 	for i := 1; i < len(parts); i++ {
 		at := strings.Join(parts[:i], "/")
@@ -697,6 +728,9 @@ func (s *Session) readUnder(name string) (onDisk, error) {
 			return onDisk{}, unreadable(at, err)
 		case fi.Mode()&fs.ModeSymlink != 0, !fi.IsDir():
 			return onDisk{through: at}, nil
+		}
+		if _, ok := pin[at]; !ok {
+			pin[at] = fi
 		}
 	}
 	path := filepath.Join(s.opts.Dir, filepath.FromSlash(name))
@@ -710,10 +744,12 @@ func (s *Session) readUnder(name string) (onDisk, error) {
 		return onDisk{exists: true, link: true}, nil
 	}
 	d := onDisk{exists: true}
-	data, err := s.fs.readUnder(s.opts.Dir, path)
+	data, err := s.fs.readUnder(s.opts.Dir, path, pin)
 	switch {
 	case errors.Is(err, errNotRegular):
 		return d, nil
+	case errors.Is(err, errMoved):
+		return onDisk{}, err
 	case err != nil:
 		return onDisk{}, unreadable(name, err)
 	}
@@ -760,7 +796,9 @@ type write struct {
 	existed bool
 	old     []byte
 	owner   owner
-	remove  bool
+	// ownNew says a new file is made with owner's permission bits too (ownNewExamples).
+	ownNew bool
+	remove bool
 	// target is the file's path; temp is where its new text is written, beside it; backup is where a copy of its old text is
 	// written, when it existed, or where a file removed is moved. placed says the new text has been moved onto target, or the file
 	// removed moved to backup.
@@ -768,8 +806,10 @@ type write struct {
 	placed               bool
 }
 
-// write writes ws into the directory, as Save says.
-func (s *Session) write(ws []write) error {
+// write writes ws into the directory, as Save says. pin are the directories the plan found on the paths of the kept example events'
+// files: every directory the save makes under the set's is added to them, and each step under one is made in the directory pinned
+// (pins).
+func (s *Session) write(ws []write, pin pins) error {
 	if len(ws) == 0 {
 		return nil
 	}
@@ -782,14 +822,14 @@ func (s *Session) write(ws []write) error {
 	clean := func(keep map[string]bool) {
 		for _, p := range beside {
 			if !keep[p] {
-				_ = s.fs.remove(s.opts.Dir, p) // one already moved onto its target is gone, and this does nothing
+				_ = s.fs.remove(s.opts.Dir, p, pin) // one already moved onto its target is gone, and this does nothing
 			}
 		}
 		for i := len(dirs) - 1; i >= 0; i-- {
-			_ = s.fs.remove(s.opts.Dir, dirs[i]) // only when it is empty
+			_ = s.fs.remove(s.opts.Dir, dirs[i], pin) // only when it is empty
 		}
 		if made {
-			_ = s.fs.remove(filepath.Dir(s.opts.Dir), s.opts.Dir) // only when it is empty
+			_ = s.fs.remove(filepath.Dir(s.opts.Dir), s.opts.Dir, nil) // only when it is empty
 		}
 	}
 	for i := range ws {
@@ -799,20 +839,25 @@ func (s *Session) write(ws []write) error {
 			w.backup = besideName(w, backupSuffix) // the file is moved there, once every new text is written
 			continue
 		}
-		err := s.makeParents(w.name, &dirs)
+		err := s.makeParents(w.name, &dirs, pin)
 		if err == nil {
-			w.temp, err = s.besideTarget(w, tempSuffix, w.data, &beside)
+			w.temp, err = s.besideTarget(w, tempSuffix, w.data, &beside, pin)
 		}
 		if err == nil && w.existed {
-			w.backup, err = s.besideTarget(w, backupSuffix, w.old, &beside)
+			w.backup, err = s.besideTarget(w, backupSuffix, w.old, &beside, pin)
 		}
 		if err != nil {
 			clean(nil)
 			return fmt.Errorf("write %s beside its file, and replace no file: %w", w.name, err)
 		}
 	}
-	// The second read: a file that changed while the new texts were written is refused now, as the first read refuses it.
-	if _, err := s.plan(); err != nil {
+	// The second read: a file that changed while the new texts were written is refused now, as the first read refuses it, and so is a
+	// directory on a path that is not the one pinned.
+	_, again, err := s.plan()
+	if err == nil {
+		err = samePins(pin, again)
+	}
+	if err != nil {
 		clean(nil)
 		return err
 	}
@@ -820,14 +865,14 @@ func (s *Session) write(ws []write) error {
 		w := &ws[i]
 		var err error
 		if w.remove {
-			if err = s.fs.rename(s.opts.Dir, w.target, w.backup); err == nil {
+			if err = s.fs.rename(s.opts.Dir, w.target, w.backup, pin); err == nil {
 				beside = append(beside, w.backup)
 			}
 		} else {
-			err = s.fs.rename(s.opts.Dir, w.temp, w.target)
+			err = s.fs.rename(s.opts.Dir, w.temp, w.target, pin)
 		}
 		if err != nil {
-			kept := s.putBack(ws[:i])
+			kept := s.putBack(ws[:i], pin)
 			keep := map[string]bool{}
 			for _, k := range kept {
 				keep[k.backup] = true
@@ -839,12 +884,12 @@ func (s *Session) write(ws []write) error {
 	}
 	for _, w := range ws {
 		if w.existed {
-			_ = s.fs.remove(s.opts.Dir, w.backup) // no longer needed; one left behind starts with a dot, and the loader skips it
+			_ = s.fs.remove(s.opts.Dir, w.backup, pin) // no longer needed; one left behind starts with a dot, and the loader skips it
 		}
 	}
 	// The moves are done; a failure to make them durable on a crash of the system does not undo them.
 	for _, d := range writtenDirs(s.opts.Dir, ws, dirs) {
-		_ = s.fs.syncDir(d)
+		_ = s.fs.syncDir(s.opts.Dir, d, pin)
 	}
 	return nil
 }
@@ -876,7 +921,7 @@ func (s *Session) makeDir() (bool, error) {
 	if err := s.fs.mkdirAll(filepath.Dir(s.opts.Dir)); err != nil {
 		return false, fmt.Errorf("make the directory's parent: %w", err)
 	}
-	switch err := s.fs.mkdir(filepath.Dir(s.opts.Dir), s.opts.Dir, dirMode); {
+	switch err := s.fs.mkdir(filepath.Dir(s.opts.Dir), s.opts.Dir, dirMode, nil); {
 	case errors.Is(err, fs.ErrExist):
 		return false, nil
 	case err != nil:
@@ -889,9 +934,9 @@ func (s *Session) makeDir() (bool, error) {
 const dirMode fs.FileMode = 0o755
 
 // makeParents makes each directory on the path of the file name, under the set's directory, that is not there, with the permission
-// bits of the set's directory, and adds its path to made. A part of the path that is a symbolic link, or not a directory, is an
-// error: the plan refuses one, and this one appeared since.
-func (s *Session) makeParents(name string, made *[]string) error {
+// bits of the set's directory, adds its path to made, and pins it. A part of the path that is a symbolic link, or not a directory, or
+// not the directory pinned for it, is an error: the plan refuses one, and this one appeared since.
+func (s *Session) makeParents(name string, made *[]string, pin pins) error {
 	parts := strings.Split(name, "/")
 	if len(parts) == 1 {
 		return nil
@@ -902,33 +947,39 @@ func (s *Session) makeParents(name string, made *[]string) error {
 	}
 	perm := fi.Mode().Perm()
 	for i := 1; i < len(parts); i++ {
-		at := filepath.Join(s.opts.Dir, filepath.FromSlash(strings.Join(parts[:i], "/")))
+		rel := strings.Join(parts[:i], "/")
+		at := filepath.Join(s.opts.Dir, filepath.FromSlash(rel))
 		fi, err := s.fs.lstat(at)
-		switch {
-		case errors.Is(err, fs.ErrNotExist):
-			if err := s.fs.mkdir(s.opts.Dir, at, perm); err != nil {
-				return fmt.Errorf("make the directory %s: %w", strings.Join(parts[:i], "/"), err)
+		if errors.Is(err, fs.ErrNotExist) {
+			if err := s.fs.mkdir(s.opts.Dir, at, perm, pin); err != nil {
+				return fmt.Errorf("make the directory %s: %w", rel, err)
 			}
 			*made = append(*made, at)
+			fi, err = s.fs.lstat(at)
+		}
+		switch {
 		case err != nil:
 			return err
 		case fi.Mode()&fs.ModeSymlink != 0, !fi.IsDir():
-			return fmt.Errorf("%w: %s is a symbolic link, or not a directory, which a save does not write through", ErrRefused,
-				strings.Join(parts[:i], "/"))
+			return fmt.Errorf("%w: %s is a symbolic link, or not a directory, which a save does not write through", ErrRefused, rel)
 		}
+		if p, ok := pin[rel]; ok && !os.SameFile(p, fi) {
+			return fmt.Errorf("%s: %w", rel, errMoved)
+		}
+		pin[rel] = fi
 	}
 	return nil
 }
 
 // besideTarget writes data to a new file beside the file of w, in its directory, with its permission bits and group when it exists,
-// and adds its path to made.
-func (s *Session) besideTarget(w *write, suffix string, data []byte, made *[]string) (string, error) {
+// or the bits it is to be made with (write.ownNew), and adds its path to made.
+func (s *Session) besideTarget(w *write, suffix string, data []byte, made *[]string, pin pins) (string, error) {
 	path := besideName(w, suffix)
 	var keep *owner
-	if w.existed {
+	if w.existed || w.ownNew {
 		keep = &w.owner
 	}
-	if err := s.fs.create(s.opts.Dir, path, data, keep); err != nil {
+	if err := s.fs.create(s.opts.Dir, path, data, keep, pin); err != nil {
 		return "", err
 	}
 	*made = append(*made, path)
@@ -948,15 +999,15 @@ func besideName(w *write, suffix string) string {
 
 // putBack undoes done, the files a save has moved onto their names or removed, the last first: a file that existed is put back from
 // the copy of its old text, or from where it was moved, and a new file is removed. It returns those it could not undo.
-func (s *Session) putBack(done []write) []notBack {
+func (s *Session) putBack(done []write, pin pins) []notBack {
 	var out []notBack
 	for i := len(done) - 1; i >= 0; i-- {
 		w := done[i]
 		var err error
 		if w.existed {
-			err = s.fs.rename(s.opts.Dir, w.backup, w.target)
+			err = s.fs.rename(s.opts.Dir, w.backup, w.target, pin)
 		} else {
-			err = s.fs.remove(s.opts.Dir, w.target)
+			err = s.fs.remove(s.opts.Dir, w.target, pin)
 		}
 		if err != nil {
 			out = append(out, notBack{write: w, err: err})
@@ -998,47 +1049,134 @@ func putBackError(err error, done int, kept []notBack) error {
 // errNotRegular is the error of reading a file of the directory that is not a regular file.
 var errNotRegular = errors.New("not a regular file")
 
+// pins are the directories under the set's on the paths of the kept example events' files, by their path from it ("examples/cases"):
+// as the save's first read found them (readUnder), or as it made them (makeParents). Each step a save takes under one is taken in the
+// directory pinned, which is opened one name at a time and found to be no link and that very directory (osFS), so that no link put on
+// the path while the save runs, even one to a directory of the set, leads a step anywhere else. The second read is held to them too
+// (samePins).
+type pins map[string]fs.FileInfo
+
+// errMoved is the error of a step of a save under a directory that is not the one pinned for its path: moved, replaced, or made a
+// link since the save read it.
+var errMoved = fmt.Errorf("%w: a directory on the path was moved, replaced or made a symbolic link while the save ran, and a save "+
+	"follows no link under %s/", ErrRefused, ExamplesDir)
+
+// samePins is errMoved when a directory of again, the second read's pins, is not the one first, the first read's and those the save
+// made, pin for its path.
+func samePins(first, again pins) error {
+	for _, rel := range slices.Sorted(maps.Keys(again)) {
+		if p, ok := first[rel]; ok && !os.SameFile(p, again[rel]) {
+			return fmt.Errorf("%s: %w", rel, errMoved)
+		}
+	}
+	return nil
+}
+
 // fileSystem is what a preview and a save do to the directory. The session's is osFS; a test gives one that fails a step, or records
 // the directory after each. Each name is a path, and each call that changes the directory, or reads a file of the kept example events,
-// is given the directory dir that name is in, or under: it does what it does in dir alone, and no link on name's path leads it out.
+// is given the directory dir that name is in, or under, and the pins of the directories under dir: it does what it does in dir alone,
+// and only in the directories pinned on name's path (pins), so that no link on that path leads it anywhere else.
 type fileSystem interface {
 	lstat(name string) (fs.FileInfo, error)
 	// readFile reads the file name, following a link, to one byte past tryout.MaxConfigBytes: errNotRegular when it is not a
 	// regular file.
 	readFile(name string) ([]byte, error)
-	// readUnder reads the file name under dir as readFile does, but follows no link at name itself, and none out of dir.
-	readUnder(dir, name string) ([]byte, error)
+	// readUnder reads the file name under dir as readFile does, but follows no link at name itself, and none on its path.
+	readUnder(dir, name string, pin pins) ([]byte, error)
 	// create makes the file name, which must not exist, not even as a link, with data, and syncs it. With keep, it has keep's
 	// permission bits and group, as far as the system allows (osFS.create); with none, newFileMode less the umask. On an error it
 	// leaves no file.
-	create(dir, name string, data []byte, keep *owner) error
-	rename(dir, from, to string) error
-	remove(dir, name string) error
+	create(dir, name string, data []byte, keep *owner, pin pins) error
+	// rename moves from to to, in one directory. remove removes name, a file or an empty directory; a directory pinned is removed only
+	// while it is the one pinned.
+	rename(dir, from, to string, pin pins) error
+	remove(dir, name string, pin pins) error
 	// mkdirAll makes the directory name and its parents, mode 0755 less the umask; mkdir makes name alone, with perm less the umask,
 	// and fails with fs.ErrExist when it is there.
 	mkdirAll(name string) error
-	mkdir(dir, name string, perm fs.FileMode) error
-	syncDir(name string) error
+	mkdir(dir, name string, perm fs.FileMode, pin pins) error
+	// syncDir makes the entries of the directory name, dir or one under it, durable.
+	syncDir(dir, name string, pin pins) error
 }
 
-// osFS is the system's file system. Its calls given a directory open it as an os.Root, and act on the name's path from there.
-// openFile, when set, opens the files create makes in place of os.Root.OpenFile: a test's view of the mode a file is opened with,
-// which nothing can see from outside before create changes it.
+// osFS is the system's file system. Its calls given a directory open it as an os.Root, and then each directory on the name's path below
+// it in turn, by its name alone, each checked against its pin (openPinned); the step itself is taken in the last, by the name's last
+// part. openFile, when set, opens the files create makes in place of os.Root.OpenFile: a test's view of the mode a file is opened
+// with, which nothing can see from outside before create changes it.
 type osFS struct {
 	openFile func(root *os.Root, name string, flag int, perm fs.FileMode) (*os.File, error)
 }
 
-// in opens dir as a root and returns it with name's path from it. The caller closes the root.
-func in(dir, name string) (*os.Root, string, error) {
+// relPath is name's path from dir, with slashes: "." for dir itself.
+func relPath(dir, name string) (string, error) {
 	rel, err := filepath.Rel(dir, name)
 	if err != nil {
-		return nil, "", err
+		return "", err
 	}
+	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("%w: %s is not under %s", ErrRefused, name, dir)
+	}
+	return filepath.ToSlash(rel), nil
+}
+
+// pinnedDir opens dir as a root, and then the directory rel ("." for dir itself) under it, one directory at a time, each as pin has
+// it (openPinned). The caller closes the root it returns.
+func pinnedDir(dir, rel string, pin pins) (*os.Root, error) {
 	root, err := os.OpenRoot(dir)
-	if err != nil {
-		return nil, "", err
+	if err != nil || rel == "." {
+		return root, err
 	}
-	return root, rel, nil
+	parts := strings.Split(rel, "/")
+	for i, part := range parts {
+		at := strings.Join(parts[:i+1], "/")
+		sub, err := openPinned(root, part, pin[at])
+		_ = root.Close()
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", at, err)
+		}
+		root = sub
+	}
+	return root, nil
+}
+
+// openPinned opens the directory name of root, a single name, as a root, when it is want: not a link, and the very directory want is,
+// both before it is opened and after. Anything else is errMoved, and none is opened.
+func openPinned(root *os.Root, name string, want fs.FileInfo) (*os.Root, error) {
+	if want == nil {
+		return nil, errMoved // not on a path the save read or made: no step is taken there
+	}
+	fi, err := root.Lstat(name)
+	switch {
+	case err != nil:
+		return nil, err
+	case fi.Mode()&fs.ModeSymlink != 0, !fi.IsDir(), !os.SameFile(fi, want):
+		return nil, errMoved
+	}
+	sub, err := root.OpenRoot(name)
+	if err != nil {
+		return nil, err
+	}
+	// A link put in its place between the look and the open is followed by OpenRoot, within root: what was opened is checked again.
+	if fi, err := sub.Stat("."); err != nil || !os.SameFile(fi, want) {
+		_ = sub.Close()
+		if err != nil {
+			return nil, err
+		}
+		return nil, errMoved
+	}
+	return sub, nil
+}
+
+// pinnedParent opens the directory that name is in, under dir, as pinnedDir does, and returns it with name's last part and its path
+// from dir. The caller closes the root.
+func pinnedParent(dir, name string, pin pins) (root *os.Root, base, rel string, err error) {
+	if rel, err = relPath(dir, name); err != nil {
+		return nil, "", "", err
+	}
+	if root, err = pinnedDir(dir, path.Dir(rel), pin); err != nil {
+		return nil, "", "", err
+	}
+	return root, path.Base(rel), rel, nil
 }
 
 func (osFS) lstat(name string) (fs.FileInfo, error) { return os.Lstat(name) }
@@ -1052,13 +1190,13 @@ func (osFS) readFile(name string) ([]byte, error) {
 	return readRegular(f)
 }
 
-func (osFS) readUnder(dir, name string) ([]byte, error) {
-	root, rel, err := in(dir, name)
+func (osFS) readUnder(dir, name string, pin pins) ([]byte, error) {
+	root, base, _, err := pinnedParent(dir, name, pin)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = root.Close() }()
-	f, err := root.OpenFile(rel, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
+	f, err := root.OpenFile(base, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -1083,8 +1221,8 @@ func readRegular(f *os.File) ([]byte, error) {
 // access, and reads what is written next. It is then given keep's group, and then keep.perm exactly, before a byte is written. When
 // the group cannot be kept (the person is not in it), the file keeps the group it was made with, and no group access: a save never
 // widens who can read a file.
-func (o osFS) create(dir, name string, data []byte, keep *owner) error {
-	root, rel, err := in(dir, name)
+func (o osFS) create(dir, name string, data []byte, keep *owner, pin pins) error {
+	root, base, _, err := pinnedParent(dir, name, pin)
 	if err != nil {
 		return err
 	}
@@ -1096,7 +1234,7 @@ func (o osFS) create(dir, name string, data []byte, keep *owner) error {
 	mode := openMode(keep)
 	// O_EXCL refuses any entry of the name, a link that points nowhere among them; O_NOFOLLOW, which O_EXCL leaves nothing to do, says
 	// the same should O_EXCL ever be taken away.
-	f, err := open(root, rel, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, mode)
+	f, err := open(root, base, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, mode)
 	if err != nil {
 		return err
 	}
@@ -1113,7 +1251,7 @@ func (o osFS) create(dir, name string, data []byte, keep *owner) error {
 		err = cerr
 	}
 	if err != nil {
-		_ = root.Remove(rel)
+		_ = root.Remove(base)
 		return err
 	}
 	return nil
@@ -1149,43 +1287,64 @@ func settle(f *os.File, keep owner) error {
 	return f.Chmod(perm)
 }
 
-func (osFS) rename(dir, from, to string) error {
-	root, relFrom, err := in(dir, from)
+func (osFS) rename(dir, from, to string, pin pins) error {
+	root, base, rel, err := pinnedParent(dir, from, pin)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = root.Close() }()
-	relTo, err := filepath.Rel(dir, to)
+	relTo, err := relPath(dir, to)
 	if err != nil {
 		return err
 	}
-	return root.Rename(relFrom, relTo)
+	if path.Dir(relTo) != path.Dir(rel) {
+		return fmt.Errorf("rename %s to %s: not in one directory", rel, relTo)
+	}
+	return root.Rename(base, path.Base(relTo))
 }
 
-func (osFS) remove(dir, name string) error {
-	root, rel, err := in(dir, name)
+func (osFS) remove(dir, name string, pin pins) error {
+	root, base, rel, err := pinnedParent(dir, name, pin)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = root.Close() }()
-	return root.Remove(rel)
+	if want, ok := pin[rel]; ok {
+		// A directory the save made is removed only while it is that directory: not a link, or another, put in its place.
+		if fi, err := root.Lstat(base); err != nil || !os.SameFile(fi, want) {
+			if err != nil {
+				return err
+			}
+			return errMoved
+		}
+	}
+	return root.Remove(base)
 }
 
 func (osFS) mkdirAll(name string) error {
 	return os.MkdirAll(name, 0o755) //nolint:gosec // the directory of config files, as a person makes one by hand
 }
 
-func (osFS) mkdir(dir, name string, perm fs.FileMode) error {
-	root, rel, err := in(dir, name)
+func (osFS) mkdir(dir, name string, perm fs.FileMode, pin pins) error {
+	root, base, _, err := pinnedParent(dir, name, pin)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = root.Close() }()
-	return root.Mkdir(rel, perm)
+	return root.Mkdir(base, perm)
 }
 
-func (osFS) syncDir(name string) error {
-	d, err := os.Open(name) //nolint:gosec // the directory the person named
+func (osFS) syncDir(dir, name string, pin pins) error {
+	rel, err := relPath(dir, name)
+	if err != nil {
+		return err
+	}
+	root, err := pinnedDir(dir, rel, pin)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	d, err := root.Open(".")
 	if err != nil {
 		return err
 	}
