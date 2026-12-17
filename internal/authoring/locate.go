@@ -3,7 +3,6 @@ package authoring
 import (
 	"bytes"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -380,28 +379,51 @@ func firstLines(doc []byte, n int) []byte {
 // It gives it to such a problem only.
 var loaderStartRE = regexp.MustCompile(`^document starting at line \d+: `)
 
-// parserReasonRE finds where the YAML parser's own lines start in what follows the loader's start: "yaml: line 4: ", or each
-// "\n  line 4: " of "yaml: unmarshal errors:", as a repeated key gives it. Those lines count from the document's first line.
-var parserReasonRE = regexp.MustCompile(`^yaml: line \d+: |^yaml: unmarshal errors:\n {2}line \d+: |\n {2}line \d+: `)
+// parserAtRE finds the line the YAML parser names at the start of its text, "yaml: line 4: ", and unmarshalRE each line of the
+// parser's "yaml: unmarshal errors:", as a repeated key gives it ("\n  line 4: "). Those lines count from the document's first
+// line.
+var (
+	parserAtRE  = regexp.MustCompile(`^yaml: line \d+: `)
+	unmarshalRE = regexp.MustCompile(`\n {2}line (\d+): `)
+)
 
-// parseMessage is what the page says of a problem of the loader, message, with no path, in a document numbered document: when the
-// document does not parse, "The YAML does not parse near line <line>: <the parser's reason>", line being the line of the file the
-// problem marks, and the reason the parser's words without the lines the loader and the parser count from the document's start,
-// which would name other lines than the mark. many says the file has more than one document, which the message then names. The
-// line is near the mistake, not its own: the parser names the mistake's line or the one before it. Any other message is returned
-// as it is. agent-kourier try prints the loader's text.
-func parseMessage(message string, line, document int, many bool) string {
+// parseMessage is what the page says of a problem of the loader, message, with no path, in the document d, which it marks at the
+// file's line mark, and the line to mark: when the document does not parse, "The YAML does not parse near line <mark>: <the
+// parser's reason>" when the loader's text names a line, and "The YAML does not parse: <reason>" when it names none, as for a
+// control character or a separator the reader refuses, which is marked at the document's first line, whatever line this
+// package's parser names. The reason is the parser's words without the lines the
+// loader and the parser count from the document's start, which would name other lines than the mark; a further reason of
+// "yaml: unmarshal errors:" keeps its own line, as the file counts it. many says the file has more than one document, which the
+// message then names. The line is near the mistake, not its own: the parser names the mistake's line or the one before it. Any
+// other message is returned as it is, with mark. agent-kourier try prints the loader's text.
+func (d parsedDocument) parseMessage(message string, mark int, many bool) (string, int) {
 	start := loaderStartRE.FindString(message)
 	if start == "" {
-		return message
+		return message, mark
 	}
-	reasons := parserReasonRE.Split(strings.TrimPrefix(message, start), -1)
-	reasons = slices.DeleteFunc(reasons, func(r string) bool { return r == "" })
-	of := ""
+	rest, near := strings.TrimPrefix(message, start), false
+	switch {
+	case parserAtRE.MatchString(rest):
+		rest, near = rest[len(parserAtRE.FindString(rest)):], true
+	case strings.HasPrefix(rest, "yaml: unmarshal errors:") && unmarshalRE.MatchString(rest):
+		reasons := unmarshalRE.Split(rest, -1)[1:]
+		lines := unmarshalRE.FindAllStringSubmatch(rest, -1)
+		for i := 1; i < len(reasons); i++ {
+			n, _ := strconv.Atoi(lines[i][1]) // the pattern's digits are a number
+			reasons[i] = "line " + strconv.Itoa(d.at(n)) + ": " + reasons[i]
+		}
+		rest, near = strings.Join(reasons, "; "), true
+	default:
+		rest = strings.TrimPrefix(rest, "yaml: ")
+	}
+	head := "The YAML"
 	if many {
-		of = " of document " + strconv.Itoa(document)
+		head += " of document " + strconv.Itoa(d.N)
 	}
-	return "The YAML" + of + " does not parse near line " + strconv.Itoa(line) + ": " + strings.Join(reasons, "; ")
+	if near {
+		return head + " does not parse near line " + strconv.Itoa(mark) + ": " + rest, mark
+	}
+	return head + " does not parse: " + rest, d.Line
 }
 
 // parserLineRE finds the line the YAML parser names in its message, as in "yaml: line 4: did not find expected key".

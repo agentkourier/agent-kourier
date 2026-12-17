@@ -408,7 +408,7 @@ func (c *check) place(p tryout.Problem) (Problem, *ObjectState) {
 	d := docs[p.Document-1] // config.Documents numbers them from 1, one by one
 	out.Line = d.problemLine(p.Path, p.Message)
 	if p.Path == "" {
-		out.Message = parseMessage(p.Message, out.Line, p.Document, len(docs) > 1)
+		out.Message, out.Line = d.parseMessage(p.Message, out.Line, len(docs) > 1)
 	}
 	var of *ObjectState
 	for i := range c.objects {

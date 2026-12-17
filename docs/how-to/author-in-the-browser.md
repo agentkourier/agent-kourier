@@ -158,9 +158,11 @@ for text. The answer is the broker's own:
 
 - **Objects.** Under the header, headed **Where the event goes**, [the route](#follow-an-event-along-the-route) of the
   open Binding: the event shown, its ChatConnection, the Binding and its AgentBackend, each object a button that opens
-  it. Under the pointer an object's name is underlined and a ring is drawn around it, or, in a window narrower than
-  1100px, around its words. A screen reader hears each as "Open", the object's kind and name, then what its stop says
-  and its state, such as "Open Binding github-reviews, trigger 0 matches it, no problem". The objects that are not on
+  it. Under the pointer an object's name is underlined and a ring is drawn around it; a stop of the route, in a window
+  narrower than 1100px, has the ring around its words instead, and an object that is not on the route keeps it around the
+  whole button. A screen reader hears each as "Open", the object's kind and name, then what its stop says and its
+  state, such as "Open Binding github-reviews, trigger 0 matches it, no problem", with what tells it apart from a twin
+  in brackets after the name, such as "Open AgentBackend github-agent (acme-webhooks), no problem". The objects that are not on
   the route follow, one button each, with **Add an object** at the end, which shares
   the route's line in a window at least 720px wide when no other object is listed. A button names the object's kind and
   name. When another object has the same kind and name, it adds the namespace, or, when the namespace does not tell them
@@ -179,8 +181,11 @@ for text. The answer is the broker's own:
 - **A YAML that does not parse.** It says "The YAML does not parse near line N:" and then the parser's own words, such
   as "did not find expected node content", and the gutter marks line N. In a file of several documents it names the
   document: "The YAML of document 2 does not parse near line N". The parser names the line of the mistake or the line
-  before it, so look at line N and the line after it. `agent-kourier try` prints the loader's own text for the same
-  problem, which counts its lines from the document's start.
+  before it, so look at line N and the line after it. A key repeated more than once in a document says each further
+  repeat with its own line ("; line 13: key "url" already set in map"). A mistake the parser gives no line for, such as
+  a control character, an alias whose anchor is not there or a separator line with text after `---`, says "The YAML does not parse:" and
+  the parser's words, and is marked at its document's first line. `agent-kourier try` prints the loader's own text for
+  the same problem, which counts its lines from the document's start.
 - **Warnings.** Once the files load, what Agent Kourier accepts as written and that is not finished, the same warnings
   `agent-kourier try` prints: a value that holds `REPLACE-ME` or `REPLACEME`, the placeholders of the recipes and of the
   starting texts of the add form, and a `webhookEvent` trigger with no match rule, which matches every event on its

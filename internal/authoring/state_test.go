@@ -256,7 +256,8 @@ func TestASampleOfAnotherRecipeRunsWithNoExpect(t *testing.T) {
 // the document's first line, even where this parser names another; a repeated key's value, as Locate gives it; else the document's
 // first line. A problem of a whole file marks line 1, and a rejection of a Binding marks its path in the Binding's document. YAML
 // that does not parse says so near the line it marks, with the parser's reason and without the loader's lines, and names its
-// document when the file has more than one; any other problem keeps the loader's words.
+// document when the file has more than one; a parser's text that names no line says no line, and the document's first is marked.
+// Any other problem keeps the loader's words.
 func TestProblemLines(t *testing.T) {
 	const (
 		head    = "apiVersion: agentkourier.dev/v1alpha1\nkind: AgentBackend\n"
@@ -322,10 +323,22 @@ func TestProblemLines(t *testing.T) {
 			want:  mark{file: "z.yaml", document: 2, line: 6, object: "Nope/acme-webhooks/b"},
 		},
 		{
-			name:    "a separator the reader refuses",
+			name:    "two repeated keys: the second's line is the file's",
+			files:   with("z.yaml", backend+"---\n"+head+"metadata: {name: b, namespace: acme-webhooks}\nspec:\n  dialect: a2a\n  dialect: a2a\n  url: x\n  url: y\n"),
+			want:    mark{file: "z.yaml", document: 2, line: 11, object: "AgentBackend/acme-webhooks/b"},
+			message: `The YAML of document 2 does not parse near line 11: key "dialect" already set in map; line 13: key "url" already set in map`,
+		},
+		{
+			name:    "a separator the reader refuses, which names no line: the document's first is marked, and no line is said",
 			files:   with("z.yaml", backend+"---\n"+head+"--- foo\n"),
 			want:    mark{file: "z.yaml", document: 2, line: 6, object: "//"},
-			message: "The YAML of document 2 does not parse near line 6: invalid Yaml document separator: foo",
+			message: "The YAML of document 2 does not parse: invalid Yaml document separator: foo",
+		},
+		{
+			name:    "a control character, which the parser names no line for",
+			files:   with("z.yaml", head+"metadata: {name: b, namespace: acme-webhooks}\nspec:\n  dialect: a2a\n  url: \"a\x01b\"\n"),
+			want:    mark{file: "z.yaml", document: 1, line: 1, object: "//"},
+			message: "The YAML does not parse: control characters are not allowed",
 		},
 		{
 			name:  "a file past the loader's cap on one file",
