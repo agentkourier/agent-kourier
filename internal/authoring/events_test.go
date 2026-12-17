@@ -3,6 +3,7 @@ package authoring
 import (
 	"encoding/json"
 	"errors"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -62,6 +63,8 @@ func TestOwnEvent(t *testing.T) {
 		{"a credential header", Event{Kind: EventWebhook, Body: "{}", Headers: []samples.Header{{Name: "Authorization", Value: "x"}}},
 			"credential headers are refused"},
 		{"a case on a webhook connection", Event{Kind: EventCase, Body: "binding: a/b\n"}, ""},
+		{"a case with an alias", Event{Kind: EventCase, Body: "binding: &b a/b\nmessage: {bot: B1, text: *b}\n"},
+			"an anchor or an alias, which a message case or a kept example event's file may not hold"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if err := s.SetEvent(tc.e); err != nil {
@@ -75,6 +78,33 @@ func TestOwnEvent(t *testing.T) {
 				t.Errorf("problems %+v; want one of the input that says %q", r.Problems, tc.want)
 			}
 		})
+	}
+}
+
+// The person's own case is refused, as try --input refuses it, when it holds an anchor or an alias, and the run's memory stays near the
+// case's size, where decoding would write out every alias in full.
+func TestOwnCaseWithAnAliasBomb(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("binding: agent-kourier/sre-triage\nmessage: {bot: B1, title: FIRING}\nx: &h " + strings.Repeat("a", 64<<10) + "\npad:\n")
+	for range 2000 {
+		b.WriteString("- *h\n")
+	}
+	s := newSession(t, recipeFiles(t, "sre-triage"))
+	if err := s.SetEvent(Event{Kind: EventCase, Body: b.String()}); err != nil {
+		t.Fatal(err)
+	}
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	st := stateOf(t, s, "Binding/agent-kourier/sre-triage", OwnEvent)
+	runtime.ReadMemStats(&after)
+	r := eventOf(t, st, OwnEvent).Report
+	if r == nil || !slices.ContainsFunc(r.Problems, func(p tryout.Problem) bool {
+		return p.Part == tryout.PartInput && strings.Contains(p.Message, "an anchor or an alias")
+	}) {
+		t.Errorf("report %+v; want the refusal of an anchor or an alias as a problem of the input", r)
+	}
+	if got := after.TotalAlloc - before.TotalAlloc; got > 64<<20 {
+		t.Errorf("the check allocated %d MiB", got>>20)
 	}
 }
 

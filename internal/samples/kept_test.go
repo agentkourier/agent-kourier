@@ -279,7 +279,7 @@ func TestLoadKeptRefusesAnchorsAndAliases(t *testing.T) {
 		want string
 	}{
 		{"an alias bomb in the index", fstest.MapFS{"index.yaml": {Data: []byte(bomb)}},
-			"index.yaml: an anchor or an alias, which a kept example event's file may not hold: write each value out"},
+			"index.yaml: an anchor or an alias, which a message case or a kept example event's file may not hold: write each value out"},
 		{"an anchor in the index", keptFS(strings.Replace(keptIndex, "headers: [{name", "headers: &h [{name", 1)),
 			"index.yaml: an anchor or an alias"},
 		{"an index that does not parse", fstest.MapFS{"index.yaml": {Data: []byte("samples:\n- {name: a\n  kind: [\n")}},
@@ -309,7 +309,7 @@ func TestLoadKeptRefusesAnchorsAndAliases(t *testing.T) {
 			}
 		})
 	}
-	// The built-in samples are the binary's own, and are not held to it.
+	// The built-in samples, whose cases ParseCase holds to it too, still load.
 	if _, err := samples.All(); err != nil {
 		t.Fatal(err)
 	}

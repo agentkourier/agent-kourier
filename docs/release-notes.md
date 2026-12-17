@@ -60,6 +60,9 @@ and its AgentBackend as files, with the broker's checks after each change. The G
   regular file. It used to wait at the start until the FIFO had a writer.
 - **`try` prints a config file's name without its control and format characters** (a terminal escape, a right-to-left
   override), each replaced by a space, in its problems on standard error. It used to print the name as the directory held it.
+- **`try --input` refuses a message case that holds a YAML anchor (`&`) or alias (`*`)**, with exit code 2, before it is
+  decoded, and so does the page's run of a case of your own. Decoding writes out every alias in full, so a case within its
+  2 MiB could take far more memory. Write each value out.
 - **The prompt agent runs on Pydantic AI 2.81.0** (from 2.57.0). Its MCP client, `fastmcp-slim`, moves back from 4.2.9 to
   4.2.5, the newest that Pydantic AI 2.81.0 accepts. Its `agent.yaml` takes five more `model_settings`:
   `request_timeout`, `first_event_timeout`, `max_retries`, `thinking_summary` and `citations`. It refuses the sixth new one,

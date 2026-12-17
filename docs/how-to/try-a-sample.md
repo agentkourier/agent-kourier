@@ -211,7 +211,7 @@ Start from a case file instead: the fields a trigger reads, as YAML, in the shap
 `bot` is the bot ID the trigger names, and `title`, `link`, `fallback`, `footer` and `body` are the first
 attachment's `title`, `title_link`, `fallback`, `footer` and `text`. `text` is the message's own text, and
 `inThread: true` makes it a reply inside a thread. A key the case does not have is refused, and so is `user`: a
-person's message is not an input `try` takes.
+person's message is not an input `try` takes. So is a YAML anchor (`&`) or alias (`*`): write each value out.
 
 Now an alert that should start a turn and does not. Your EU team's alerts go to a second receiver,
 `slack-critical-eu`, which posts to the same channel. Copy the case to `eu.yaml` and paste in what that receiver posts:
