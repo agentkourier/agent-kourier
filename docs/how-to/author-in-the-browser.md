@@ -330,9 +330,12 @@ first on its Binding, under **Your example events**, run on every change, and co
 
 Its name is the Binding's name and what the event is, in lower case, such as
 `github-reviews/a-release-published`, with `-2`, `-3` and so on added when the set already has that name in any case. A
-kept webhook event keeps its headers and its body, written on one line with no space between tokens; the header the
-connection reads the signature from (`verify.header`) is left out, in any case. A message case keeps its message, with
-the Binding and the expectation.
+kept webhook event keeps its body, written on one line with no space between tokens, and only the headers its
+connection reads: those of its fields (a field's `header`) and of the delivery (`delivery.header`), the names compared in
+any case, each written with `read: true`. Every other header is left out, the one the connection reads the signature
+from (`verify.header`) among them, and the page names the headers it left out above **Your example events**, until the
+next change. Keep runs the event again without them, and is refused when it then comes to another outcome, another
+trigger or other fields. A message case keeps its message, with the Binding and the expectation.
 
 Keep is refused, with the reason, and nothing changes, for:
 
@@ -341,7 +344,8 @@ Keep is refused, with the reason, and nothing changes, for:
 - a webhook body that is not one JSON object;
 - what the event is when it is empty, longer than 120 bytes, or more than one line;
 - a 65th kept event in the set, or a file past the bounds `try --examples` reads
-  ([Limits](../reference/limits.md#author-in-the-browser));
+  ([Limits](../reference/limits.md#author-in-the-browser)). Remove and Keep what it comes to now are held to the same
+  bounds;
 - an event that does not run on the Binding, such as a message case on a webhook Binding.
 
 When a kept event no longer comes to what it was kept with, its report says how, and **Keep what it comes to now** writes
@@ -513,10 +517,14 @@ A save:
   command dies or the computer stops in the middle of a save, some files can hold the new text and others the old
   ([Limits](../reference/limits.md#author-in-the-browser) says how a save writes, and what it leaves then).
 - keeps the permission bits and the group of each file it replaces. When you are not in the file's group, the file gets
-  the group a new file gets, and no group access. A new file is made with 0644, less the umask.
+  the group a new file gets, and no group access. A new file is made with 0644, less the umask; a new file under
+  `examples/` gets the permission bits of `examples/index.yaml` when it exists, and otherwise those of the directory
+  less any execute bit.
 - refuses to replace a file that is a symbolic link: change the file it points to outside the page. The diff shows the
   text it points to. Under `examples/` it follows no link at all: a kept event's file, or a directory on its path, that
-  is a symbolic link, or a file where a directory should be, stops the save.
+  is a symbolic link, or a file where a directory should be, stops the save. So does a directory on that path that is
+  moved, replaced or made a link while the save runs: the save puts back what it replaced, and a new text it wrote
+  beside a file in that directory before then, whose name starts with a dot, stays where the directory went.
 - writes nothing when a file changed on disk since the command read it or last saved it, was removed, or appeared in the
   directory: the page names each file. It checks before and after it writes the new texts beside the files. A file
   changed after that second check, and before the save renames onto it, is overwritten. The conflict stays until the
