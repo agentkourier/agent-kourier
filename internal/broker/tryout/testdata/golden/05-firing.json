@@ -50,6 +50,7 @@
       "field": "",
       "key": "KubePodCrashLooping shop",
       "value": "KubePodCrashLooping shop",
+      "missing": false,
       "closeWhen": {
         "state": "RESOLVED"
       },

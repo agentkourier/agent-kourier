@@ -225,6 +225,9 @@ func deliveryText(d *tryout.DecodeReport) string {
 // droppedOnText says what the step that dropped an event read, or "" for a step that reads no one value (the parse).
 func droppedOnText(d *tryout.DecodeReport) string {
 	on := strings.Join(d.DroppedOn, ", ")
+	if len(d.DroppedFrom) > 0 {
+		on += " (" + strings.Join(d.DroppedFrom, ", ") + ")"
+	}
 	switch {
 	case on == "":
 		return ""
@@ -235,7 +238,8 @@ func droppedOnText(d *tryout.DecodeReport) string {
 	case d.Reason == "bad_id":
 		return "; it reads the thread from the field " + on + ", whose value must pass the id check and hold no colon"
 	}
-	return "; it reads the thread from the field " + on
+	return "; it reads the thread from the field " + on + ", which has no value in the event (with thread.whenMissing: keep, the connection" +
+		" takes it as a thread of its own)"
 }
 
 // droppedAt is the step of the webhook platform that dropped an event before its fields were read.
@@ -383,6 +387,9 @@ func threadText(t *tryout.ThreadReport) string {
 	switch t.By {
 	case "connection":
 		switch {
+		case t.Missing:
+			return fmt.Sprintf("%s (the event's own: it has no value in the thread's field %s, and the connection's thread.whenMissing is keep)",
+				value(t.Value), t.Field)
 		case t.Field == "":
 			return value(t.Value) + " (the event's own: the connection names no thread)"
 		case t.Prefix == "":

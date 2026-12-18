@@ -16,6 +16,7 @@
     "outcome": "self",
     "reason": "",
     "droppedOn": null,
+    "droppedFrom": null,
     "channel": "acme/widgets",
     "bindingChannel": "acme/widgets",
     "channelMatched": true,

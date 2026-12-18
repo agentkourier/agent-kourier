@@ -16,6 +16,7 @@
     "outcome": "accepted",
     "reason": "",
     "droppedOn": null,
+    "droppedFrom": null,
     "channel": "acme/widgets",
     "bindingChannel": "acme/widgets",
     "channelMatched": true,
@@ -165,6 +166,7 @@
       "field": "number",
       "key": "",
       "value": "pr-42",
+      "missing": false,
       "closeWhen": null,
       "closes": false
     },

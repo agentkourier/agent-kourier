@@ -1,0 +1,34 @@
+$ agent-kourier try --config examples/recipes/webhook-github/kourier/ --binding acme-webhooks/github-reviews \
+    --body release.json --header 'X-GitHub-Event: release'
+try release.json against Binding acme-webhooks/github-reviews
+connection acme-webhooks/github (webhook)
+signature not checked: the event did not arrive as a webhook request
+
+decode   accepted
+  channel   acme/widgets  (the Binding's channel)
+  actor     octocat
+  delivery  -  (no X-GitHub-Delivery header: the broker only logs and traces it)
+  fields
+    NAME      KIND  SOURCE                 VALUE
+    event     id    header X-GitHub-Event  release
+    action    id    /action                published
+    number    id    -                      -
+    prNumber  id    -                      -
+    draft     id    -                      -
+    repo      id    /repository/full_name  acme/widgets
+    headSHA   id    -                      -
+    baseSHA   id    -                      -
+    title     text  -                      -
+    body      text  -                      -
+    headRef   text  -                      -
+    url       text  -                      -
+    comment   text  -                      -
+
+triggers (2), first match wins
+  trigger 0: match action '^(opened|reopened|synchronize|ready_for_review)$' did not match "published"
+  trigger 1: match action '^created$' did not match "published"
+
+no turn: the agent is not called
+outcome  unmatched
+$ echo $?
+5

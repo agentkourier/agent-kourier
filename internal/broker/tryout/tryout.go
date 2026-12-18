@@ -395,8 +395,10 @@ func (r *Report) runWebhook(rb config.ResolvedBinding, replay *trigger.Replay, i
 	r.Verdict.Thread = &ThreadReport{By: "connection", Value: d.Inbound.At.Thread}
 	if th := spec.Thread; th != nil {
 		r.Verdict.Thread.Prefix, r.Verdict.Thread.Field = th.Prefix, th.Field
-	} else {
+	}
+	if d.Inbound.At.Thread == "" {
 		r.Verdict.Thread.Value = d.Inbound.At.ID // each event is a thread of its own
+		r.Verdict.Thread.Missing = spec.Thread != nil
 	}
 	r.firstTurn(m, "", []string{"rate limits", "daily cap", "session state"})
 	return v.Outcome, nil
@@ -420,6 +422,13 @@ func decodeReport(d webhook.Decoded, rb config.ResolvedBinding, spec *v1alpha1.W
 		dec.DroppedOn = slices.Clone(spec.Actor.From)
 	case "no_thread", "bad_id":
 		dec.DroppedOn = []string{spec.Thread.Field}
+		if i := slices.IndexFunc(spec.Fields, func(f v1alpha1.WebhookField) bool { return f.Name == spec.Thread.Field }); i >= 0 {
+			if f := spec.Fields[i]; f.Header != "" {
+				dec.DroppedFrom = []string{"header " + f.Header}
+			} else {
+				dec.DroppedFrom = slices.Clone(f.From)
+			}
+		}
 	}
 	dec.ChannelMatched = d.Channel != "" && d.Channel == dec.BindingChannel
 	if spec.Delivery != nil {

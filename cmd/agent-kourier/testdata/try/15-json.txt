@@ -17,6 +17,7 @@ $ agent-kourier try --config examples/recipes/webhook-github/kourier/ --binding 
     "outcome": "accepted",
     "reason": "",
     "droppedOn": null,
+    "droppedFrom": null,
     "channel": "acme/widgets",
     "bindingChannel": "acme/widgets",
     "channelMatched": true,
