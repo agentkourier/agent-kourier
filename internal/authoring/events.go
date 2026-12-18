@@ -72,8 +72,8 @@ func (c *check) usedBy(ref func(tryout.BindingInfo) string, o *ObjectState) []st
 
 // openBinding fills in the summary, notes and events of the open Binding o, whose spec is spec. Its events are its kept example events,
 // the built-in samples for its connection's platform and the person's own event. A built-in sample whose name a kept event of the set
-// has, as a recipe's copy of it has (recipeExamples), is not listed: the kept event is. The kept example events of the Binding come first,
-// each with its expect, run on every check, and say what the event is and what it should come to (samples.Summary). A sample carries
+// has, as a recipe's copy of it has (recipeExamples), is not listed: the kept event is. The kept example events of the Binding come
+// first, each with its expect, run on every check, and say what the event is and what it should come to (samples.Summary). A sample carries
 // its expect only for the Binding it names: those run on every check, are listed next, and say what the Binding does with the event
 // (its summary). Next come the samples of its
 // connection (ofConnection, with from the recipe the connection was added from in this run, and the Bindings that use the
