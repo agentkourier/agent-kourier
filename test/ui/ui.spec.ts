@@ -1372,7 +1372,7 @@ test('an event the connection drops says its outcome, with what the connection r
   await openRecipe(page, 'webhook-github');
   await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
   const report = await tryOwn(page, 'webhook', '{"action":"opened"}', 'X-GitHub-Event: pull_request');
-  await expect(report.locator('.outcome')).toHaveText('Outcome: unmapped');
+  await expect(report.locator('.outcome')).toHaveText('Outcome: dropped by the connection (unmapped)');
   await expect(report.getByRole('heading', { name: 'Decode: what the connection read from the event' })).toBeVisible();
   await expect(report.getByText('Dropped by the connection (unmapped: no_channel).', { exact: true })).toBeVisible();
   await expect(report.getByText('Its channel comes from /repository/full_name: this event has no channel there.', { exact: true })).toBeVisible();
@@ -1434,7 +1434,17 @@ test('a drop of the thread says which field it comes from, and Change the thread
 
   const report = await tryOwn(page, 'webhook', '{"action":"published","release":{"tag_name":"v1.2.0"},"repository":{"full_name":"acme/widgets"},' +
     '"sender":{"login":"octocat"}}', 'X-GitHub-Event: release');
+  await expect(report.locator('.outcome')).toHaveText('Outcome: dropped by the connection (unmapped)');
   await expect(report.getByText('Dropped by the connection (unmapped: no_thread).', { exact: true })).toBeVisible();
+  // The event's row leads with the drop too, on one line as a sample's longer words are, at both widths the page is laid out for.
+  const own = page.locator('[data-key="event:own"] .pill');
+  const sample = page.locator('[data-key="event:github/pull_request.opened"] .pill');
+  await expect(own).toHaveText('dropped (unmapped)');
+  for (const width of [1440, 1100]) {
+    await page.setViewportSize({ width, height: 900 });
+    const [a, b] = [await own.boundingBox(), await sample.boundingBox()];
+    expect(a!.height, `the row's mark at ${width}px, against ${await sample.textContent()}`).toBe(b!.height);
+  }
   await expect(report.getByText('Its thread comes from the field number (/pull_request/number, /issue/number), which this event does not' +
     ' have, and the connection keeps no event without it.', { exact: true })).toBeVisible();
   await expect(routeOf(page).getByRole('button', { name: /^Open ChatConnection github, dropped: no thread in it / })).toBeVisible();
@@ -1527,7 +1537,7 @@ test('a message the Slack adapter drops shows the message open', async ({ page }
   await openRecipe(page, 'custom-bot-trigger');
   await expect(headState(page, '2 warnings, 2 placeholders to fill, 2 example events as expected')).toBeVisible();
   const report = await tryOwn(page, 'slackJSON', '{"type":"message","subtype":"channel_join","user":"U1","text":"joined","ts":"1700000000.000200"}');
-  await expect(report.locator('.outcome')).toHaveText('Outcome: ignored');
+  await expect(report.locator('.outcome')).toHaveText('Outcome: dropped by the connection (ignored)');
   await expect(report.getByRole('heading', { name: 'Message, as the Slack adapter hands it on' })).toBeVisible();
   await expect(report.getByRole('button', { name: /^Message, as the Slack adapter hands it on/ })).toHaveCount(0);
 });

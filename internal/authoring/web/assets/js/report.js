@@ -36,7 +36,14 @@ export function keptNoRun(e) {
   return dropOutcomes.includes(e.want.outcome) ? 'dropped, as kept' : 'no trigger, as kept';
 }
 
-// eventStatus is what an event's row says of its report: a tone (ok, bad, neutral, plain, dim), an icon and a text.
+// isDrop says whether the outcome o is a drop of the connection's (dropOutcomes): the page leads with the drop, and keeps the
+// engine's word.
+function isDrop(o) {
+  return dropOutcomes.includes(o.word);
+}
+
+// eventStatus is what an event's row says of its report: a tone (ok, bad, neutral, plain, dim), an icon and a text. An event with no
+// expectation that the connection drops says "dropped" first, the outcome's word after it in brackets.
 export function eventStatus(ev) {
   const r = ev.report;
   if (!ev.ran || r === null) {
@@ -46,7 +53,8 @@ export function eventStatus(ev) {
     return { tone: 'bad', icon: 'alert-circle-outline', text: plural(r.problems.length, 'problem', 'problems') + ' with the input' };
   }
   if (r.expect === null) {
-    return { tone: 'plain', icon: 'play-circle-outline', text: outcomeText(r.outcome) };
+    const text = isDrop(r.outcome) ? 'dropped (' + r.outcome.word + ')' : outcomeText(r.outcome);
+    return { tone: 'plain', icon: 'play-circle-outline', text };
   }
   const noRun = keptNoRun(r.expect);
   if (noRun !== '') {
@@ -117,7 +125,8 @@ function ran(r, opts) {
 }
 
 // result is the expectation and how it came out, and the outcome when nothing else in the report says it: no expectation, or one that
-// failed on a trigger or a field (its words do not name the outcome).
+// failed on a trigger or a field (its words do not name the outcome). A drop of the connection's says so first, the outcome's word in
+// brackets.
 function result(r, opts) {
   if (!ran(r, opts)) {
     return null;
@@ -125,7 +134,8 @@ function result(r, opts) {
   const e = r.expect;
   const saysOutcome = e !== null && (e.held || e.want.outcome !== r.outcome.word);
   return [e === null ? null : expect(e, opts.rekeep || null),
-    saysOutcome ? null : el('p', { className: 'outcome' }, 'Outcome: ', mono(outcomeText(r.outcome)))];
+    saysOutcome ? null : el('p', { className: 'outcome' }, 'Outcome: ',
+      isDrop(r.outcome) ? ['dropped by the connection (', mono(r.outcome.word), ')'] : mono(outcomeText(r.outcome)))];
 }
 
 // decodeIsTheAnswer says whether what the connection read is the answer, and so is drawn open where the cause goes: for a
