@@ -71,7 +71,7 @@ func (c *check) usedBy(ref func(tryout.BindingInfo) string, o *ObjectState) []st
 }
 
 // openBinding fills in the summary, notes and events of the open Binding o, whose spec is spec. Its events are its kept example events,
-// the built-in samples for its connection's platform and the person's own event. A built-in sample whose name a kept event of the set
+// the built-in samples for its connection's platform and the person's own event. A built-in sample whose name one of its kept events
 // has, as a recipe's copy of it has (recipeExamples), is not listed: the kept event is. The kept example events of the Binding come
 // first, each with its expect, run on every check, and say what the event is and what it should come to (samples.Summary). A sample carries
 // its expect only for the Binding it names: those run on every check, are listed next, and say what the Binding does with the event
@@ -119,8 +119,8 @@ func (c *check) openBinding(ctx context.Context, out *OpenState, o *ObjectState,
 		kept = append(kept, ev)
 	}
 	for _, s := range c.samples {
-		if slices.ContainsFunc(c.kept, func(k tryout.BuiltinSample) bool { return k.Name == s.Name }) {
-			continue // its copy, a kept event, is the one listed
+		if slices.ContainsFunc(c.kept, func(k tryout.BuiltinSample) bool { return k.Name == s.Name && k.Binding == name }) {
+			continue // its copy, a kept event of this Binding, is the one listed
 		}
 		ev := EventState{Name: s.Name, Summary: s.Event, Source: SourceSample, Expected: s.Binding == name}
 		if !ev.Expected && (o.Platform == "" || s.Platform != o.Platform) {

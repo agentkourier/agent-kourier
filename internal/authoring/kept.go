@@ -534,10 +534,10 @@ func (s *Session) rekeepBuiltin(ctx context.Context, name string) ([]keptFile, e
 // recipeExamples are the examples files and kept events of the set when the recipe called recipe takes its place over kept, the kept
 // events the directory has, read from s.examplesSaved: those, and after them a copy of each built-in sample of the recipe, in the
 // index's order, under the sample's own name, with its body, headers and expectation, so that the recipe's examples are the person's
-// from then on, follow a move, and are saved with the set. A sample whose name a kept event has, in any case, or whose file the
-// directory already holds, is not copied: the kept one stays as it is. While the kept events of the directory do not read the session
-// holds none, and nothing is copied. Copies that would pass the bounds of kept events (keptBound, samples.MaxKept), or would not read
-// back as they were written, are an error that wraps ErrRefused, and nothing is copied.
+// from then on, follow a move, and are saved with the set. A sample whose name a kept event has, in any case, is not copied: the kept
+// one stays as it is. While the kept events of the directory do not read the session holds none, and nothing is copied. Copies that
+// would pass the bounds of kept events (keptBound, samples.MaxKept), or would not read back as they were written (readsBack), are an
+// error that wraps ErrRefused, and nothing is copied.
 func (s *Session) recipeExamples(recipe string, kept []tryout.BuiltinSample) ([]keptFile, []tryout.BuiltinSample, error) {
 	if len(s.examplesProblems) > 0 {
 		return s.examplesSaved, kept, nil
@@ -545,8 +545,7 @@ func (s *Session) recipeExamples(recipe string, kept []tryout.BuiltinSample) ([]
 	var copies []tryout.BuiltinSample
 	var expects []*keptExpect
 	for _, b := range s.samples {
-		taken := slices.ContainsFunc(kept, func(k tryout.BuiltinSample) bool { return strings.EqualFold(k.Name, b.Name) }) ||
-			slices.ContainsFunc(s.examplesSaved, func(f keptFile) bool { return strings.EqualFold(f.Name, caseFile(b.Name, b.Case != nil)) })
+		taken := slices.ContainsFunc(kept, func(k tryout.BuiltinSample) bool { return strings.EqualFold(k.Name, b.Name) })
 		if b.Recipe != recipe || taken {
 			continue
 		}
@@ -564,9 +563,8 @@ func (s *Session) recipeExamples(recipe string, kept []tryout.BuiltinSample) ([]
 		return nil, nil, fmt.Errorf("%w: the recipe's example events cannot be kept: %s", ErrRefused, problemsText(problemsOf(err)))
 	}
 	for i, b := range copies {
-		j := slices.IndexFunc(all, func(k tryout.BuiltinSample) bool { return k.Name == b.Name })
-		if j < 0 || all[j].Event != b.Event || !reflect.DeepEqual(expectOf(all[j].Expect), expects[i]) {
-			return nil, nil, fmt.Errorf("%w: the recipe's example events cannot be kept: %s would not read back as it was written", ErrRefused, b.Name)
+		if err := readsBack(files, b.Name, b.Event, expects[i]); err != nil {
+			return nil, nil, fmt.Errorf("the recipe's example event %s: %w", b.Name, err)
 		}
 	}
 	return files, all, nil

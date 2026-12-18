@@ -264,8 +264,8 @@ func conflictWarning(name, reason string) string {
 }
 
 // checkWarnings are the warnings of a preview about the set files: each problem the engine finds, each built-in sample for a Binding
-// of the set that does not come to what the Binding expects, as State counts a miss (none whose name a kept event has, which State
-// does not list), and each kept example event, kept, that does not come to what it was kept with, or whose Binding is not in the
+// of the set that does not come to what the Binding expects, as State counts a miss (none whose name a kept event of its Binding has,
+// which State does not list), and each kept example event, kept, that does not come to what it was kept with, or whose Binding is not in the
 // set; or, when the kept example events did not read, problems, that they did not. While the set does not load, no event runs, and
 // the first warning says so.
 func (s *Session) checkWarnings(ctx context.Context, files []config.File, kept []tryout.BuiltinSample, problems []tryout.Problem) ([]string, error) {
@@ -319,8 +319,10 @@ func (s *Session) setWarnings(ctx context.Context, files []config.File, kept []t
 		}
 	}
 	for _, sample := range s.samples {
-		if !bindings[sample.Binding] || slices.ContainsFunc(kept, func(k tryout.BuiltinSample) bool { return k.Name == sample.Name }) {
-			continue // a sample whose name a kept event has is not listed (openBinding): the kept event is checked above
+		if !bindings[sample.Binding] || slices.ContainsFunc(kept, func(k tryout.BuiltinSample) bool {
+			return k.Name == sample.Name && k.Binding == sample.Binding
+		}) {
+			continue // a sample whose name a kept event of its Binding has is not listed (openBinding): that event is checked above
 		}
 		r, err := tryout.Run(ctx, tryout.RunRequest{Config: files, Binding: sample.Binding, Input: sample.Input()})
 		switch {

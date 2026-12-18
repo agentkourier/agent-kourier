@@ -154,6 +154,39 @@ func TestWebhookGitHubKeepsItsThreeExamples(t *testing.T) {
 	}
 }
 
+// A recipe's kept copies are listed on their own Binding alone: a second Binding on the recipe's connection, on another channel, still
+// lists the recipe's built-in samples, each once, while the recipe's Binding lists each once, as kept.
+func TestARecipesCopiesHideTheSamplesOnTheirBindingAlone(t *testing.T) {
+	s := newSession(t, nil)
+	useRecipe(t, s, "webhook-github")
+	binding := setText(t, s, "binding.yaml")
+	other := strings.NewReplacer("name: github-reviews,", "name: other,", "channel: acme/widgets", "channel: acme/gadgets").Replace(binding)
+	if other == binding {
+		t.Fatal("the recipe's Binding has no name or channel to replace")
+	}
+	change(t, s, "binding.yaml", binding+"---\n"+other)
+	for _, tc := range []struct {
+		id     string
+		source string
+	}{{githubBindingID, SourceKept}, {"Binding/acme-webhooks/other", SourceSample}} {
+		st := stateOf(t, s, tc.id, "")
+		if len(st.Problems) != 0 {
+			t.Fatalf("problems %+v; want both Bindings served", st.Problems)
+		}
+		for _, name := range []string{"github/pull_request.opened", "github/pull_request.draft", "github/issue_comment.mention"} {
+			var sources []string
+			for _, e := range st.Open.Events {
+				if e.Name == name {
+					sources = append(sources, e.Source)
+				}
+			}
+			if !slices.Equal(sources, []string{tc.source}) {
+				t.Errorf("%s on %s is listed as %q; want once, as %s", name, tc.id, sources, tc.source)
+			}
+		}
+	}
+}
+
 // A trigger moved after a recipe was used takes the recipe's kept copies with it: the comment example names its trigger's new place
 // and still holds, and no built-in sample is left to miss.
 func TestAMoveTakesARecipesExamplesWithIt(t *testing.T) {

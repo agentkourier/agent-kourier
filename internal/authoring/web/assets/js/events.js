@@ -146,7 +146,9 @@ function body(st, open, ui, act) {
   const listed = open.events.filter((e) => e.source !== 'kept');
   const first = listed.filter(listedFirst);
   const others = listed.filter((e) => !listedFirst(e));
-  const report = shown === null ? null : shownPart(shown, isConnection, ui, act);
+  // While the kept events of the directory do not read, the server keeps no event again, so the page offers none.
+  const keptRead = !st.problems.some((p) => p.part === 'examples');
+  const report = shown === null ? null : shownPart(shown, isConnection, keptRead, ui, act);
   // The kept events are listed first too: with them, the others stay behind their disclosure though no other event comes first, as
   // on a Binding whose recipe examples are all kept.
   if ((first.length === 0 && kept.length === 0) || others.length === 0) {
@@ -257,8 +259,9 @@ export function place(p) {
 }
 
 // shownPart is the report of e, the event shown, under the list: its title, which takes the focus from the control on e's entry, and the
-// report's parts, with the event itself after what was read from it; or, before e has a report, that it is running.
-function shownPart(e, decodeOnly, ui, act) {
+// report's parts, with the event itself after what was read from it; or, before e has a report, that it is running. keptRead says the
+// kept events of the directory read, so that the server takes a built-in example event kept again.
+function shownPart(e, decodeOnly, keptRead, ui, act) {
   const isOpen = (fold) => ui.folds.has(foldKey(e.name, fold));
   const bodyOpen = isOpen('event');
   const toggle = el('button', {
@@ -288,7 +291,8 @@ function shownPart(e, decodeOnly, ui, act) {
     ? renderReport(e.report, {
       decodeOnly, showMiss: decodeOnly ? null : (m) => act.showMiss(e.name, m), event, fold, key: (part) => 'report:' + part + ':' + e.name,
       // For a kept event, and for a built-in example event expected for the Binding, which the server then keeps as a kept event.
-      rekeep: (e.source === 'kept' || (e.source === 'sample' && e.expected)) && ui.kept.sending === null ? () => act.rekeep(e.name) : null,
+      rekeep: (e.source === 'kept' || (e.source === 'sample' && e.expected && keptRead)) && ui.kept.sending === null
+        ? () => act.rekeep(e.name) : null,
     })
     : [e.ran ? null : el('p', { className: 'muted', text: ui.waiting ? 'Running it…' : 'Not run in this check.' }), event]);
 }
