@@ -927,7 +927,8 @@
           }
         },
         "ran": true,
-        "input": null
+        "input": null,
+        "keepAs": null
       },
       {
         "name": "github/pull_request.draft",
@@ -1163,7 +1164,8 @@
           }
         },
         "ran": true,
-        "input": null
+        "input": null,
+        "keepAs": null
       },
       {
         "name": "github/issue_comment.mention",
@@ -1393,7 +1395,8 @@
           }
         },
         "ran": true,
-        "input": null
+        "input": null,
+        "keepAs": null
       },
       {
         "name": "bitbucket/pullrequest.created",
@@ -1405,7 +1408,8 @@
         "report": null,
         "way": null,
         "ran": false,
-        "input": null
+        "input": null,
+        "keepAs": null
       },
       {
         "name": "bitbucket/pullrequest.draft",
@@ -1417,7 +1421,8 @@
         "report": null,
         "way": null,
         "ran": false,
-        "input": null
+        "input": null,
+        "keepAs": null
       },
       {
         "name": "bitbucket/pullrequest.comment_created",
@@ -1429,7 +1434,8 @@
         "report": null,
         "way": null,
         "ran": false,
-        "input": null
+        "input": null,
+        "keepAs": null
       },
       {
         "name": "jira/issue_created",
@@ -1441,7 +1447,8 @@
         "report": null,
         "way": null,
         "ran": false,
-        "input": null
+        "input": null,
+        "keepAs": null
       },
       {
         "name": "jira/issue_updated.summary",
@@ -1453,7 +1460,8 @@
         "report": null,
         "way": null,
         "ran": false,
-        "input": null
+        "input": null,
+        "keepAs": null
       },
       {
         "name": "jira/issue_updated.other",
@@ -1465,7 +1473,8 @@
         "report": null,
         "way": null,
         "ran": false,
-        "input": null
+        "input": null,
+        "keepAs": null
       },
       {
         "name": "linear/issue.create",
@@ -1477,7 +1486,8 @@
         "report": null,
         "way": null,
         "ran": false,
-        "input": null
+        "input": null,
+        "keepAs": null
       },
       {
         "name": "linear/issue.update.description",
@@ -1489,7 +1499,8 @@
         "report": null,
         "way": null,
         "ran": false,
-        "input": null
+        "input": null,
+        "keepAs": null
       },
       {
         "name": "linear/issue.update.title",
@@ -1501,7 +1512,8 @@
         "report": null,
         "way": null,
         "ran": false,
-        "input": null
+        "input": null,
+        "keepAs": null
       },
       {
         "name": "linear/comment.create",
@@ -1513,7 +1525,8 @@
         "report": null,
         "way": null,
         "ran": false,
-        "input": null
+        "input": null,
+        "keepAs": null
       }
     ],
     "notes": [],
@@ -1653,5 +1666,6 @@
     "eventsExpected": 3,
     "eventsMissed": 0
   },
-  "keptNote": ""
+  "keptNote": "",
+  "keptEvent": ""
 }

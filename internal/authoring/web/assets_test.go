@@ -987,6 +987,7 @@ func TestStyleContrast(t *testing.T) {
 			{"ok", []string{"ok-bg", "surface"}, "a result as expected, and what took the event"},
 			{"bad", []string{"bad-bg", "surface", "pane", "ground", "hover"}, "a result not as expected, a problem, no verdict and its button hovered, a file changed on disk, a turn-away not as expected"},
 			{"warn", []string{"warn-bg", "surface", "pane", "ground", "hover"}, "a warning: in the list, in the gutter, under its field, and a trigger's pill"},
+			{"neutral", []string{"neutral-bg"}, "a kept event that holds and starts no run: its pill and its expectation's box"},
 		} {
 			for _, g := range p.grounds {
 				if c := contrast(token(p.text), token(g)); c < 4.5 {

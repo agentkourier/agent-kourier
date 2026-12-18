@@ -73,6 +73,9 @@ type State struct {
 	// KeptNote is what the last change said besides making it, until the next change: the headers Keep left out of the event it
 	// kept. Empty for none.
 	KeptNote string `json:"keptNote"`
+	// KeptEvent is the name of the kept example event the last change made of the person's own event (Keep), until the next change:
+	// the own event is gone once kept, and the page chooses this one in its place. Empty for none.
+	KeptEvent string `json:"keptEvent"`
 }
 
 // FileState is one file of the set.
@@ -225,6 +228,21 @@ type EventState struct {
 	// Input is what the event is, for the page to show beside its report, and to copy into the form of an event of the person's own:
 	// set for the event chosen (State's event), whether or not it ran, and null for every other.
 	Input *EventInput `json:"input"`
+	// KeepAs is what Keep would record of the person's own event on the open Binding, read from its report: set while it is chosen
+	// there and its run came to an outcome, and null for every other event, for one tried on a ChatConnection, and for a request the
+	// engine did not run.
+	KeepAs *KeepAs `json:"keepAs"`
+}
+
+// KeepAs is what Keep would record of the person's own event: the expectation its report gives (the one Keep writes), in a kept
+// event's summary words.
+type KeepAs struct {
+	// Summary says what the event comes to, as a kept event's summary does (samples.Summary), with the own event's kind for what it is:
+	// "your webhook event, which trigger 0 matches".
+	Summary string `json:"summary"`
+	// StartsRun says a trigger takes the event (samples.Outcome.TriggerTook: matched, closed or refused); false for a drop
+	// (unmapped, malformed, ignored, self) and for no trigger (unmatched, excluded, other_channel, other_bot).
+	StartsRun bool `json:"startsRun"`
 }
 
 // EventInput is an event as it is given to the engine: a webhook sample's body and headers, a message sample's case, or the person's
@@ -268,8 +286,9 @@ type check struct {
 	examples         []keptFile
 	examplesSaved    []keptFile
 	examplesProblems []tryout.Problem
-	// keptNote is Session.keptNote as the check began.
-	keptNote string
+	// keptNote and keptEvent are Session.keptNote and Session.keptEvent as the check began.
+	keptNote  string
+	keptEvent string
 
 	// docs are the documents of each file, by its name, each parsed once.
 	docs map[string][]parsedDocument
@@ -283,7 +302,7 @@ type check struct {
 func (c *check) state(ctx context.Context, open, event string) (*State, error) {
 	st := &State{Revision: c.revision, Empty: len(c.files) == 0, Experimental: true, AgentCheck: c.opts.Agent != nil,
 		PauseMS: CheckPause.Milliseconds(), Files: make([]FileState, 0, len(c.files)), Problems: []Problem{}, Warnings: []Problem{},
-		Replaceable: replaceable(c.files, c.disk), Start: c.start, KeptNote: c.keptNote}
+		Replaceable: replaceable(c.files, c.disk), Start: c.start, KeptNote: c.keptNote, KeptEvent: c.keptEvent}
 	c.docs = map[string][]parsedDocument{}
 	c.objects = []ObjectState{}
 	for _, f := range c.files {

@@ -10,6 +10,7 @@
 import { el, plural, soft } from './dom.js';
 import { icon } from './icons.js';
 import { apartOf, kindIcon, pill, stateOf, title } from './objects.js';
+import { keptNoRun } from './report.js';
 
 // The stops of a way's end, in the order a message meets them: way.end names one.
 const stops = ['connection', 'binding', 'agent'];
@@ -74,16 +75,20 @@ export function agentSays(end) {
   return end === 'agent' ? 'would get the first turn' : 'not called';
 }
 
-// toneOf is how the stop where an event ended is marked, by its report's expectation: ok, bad, or plain with none.
+// toneOf is how the stop where an event ended is marked, by its report's expectation: ok, bad, plain with none, and neutral for a kept
+// event's that holds and expects no run (keptNoRun).
 function toneOf(report) {
   if (report.expect === null) {
     return 'plain';
   }
+  if (keptNoRun(report.expect) !== '') {
+    return 'neutral';
+  }
   return report.expect.held ? 'ok' : 'bad';
 }
 
-const endIcon = { ok: 'check-circle-outline', bad: 'alert-circle-outline' };
-const endWords = { ok: 'it ended here, as expected', bad: 'it ended here, not as expected', plain: 'it ended here' };
+const endIcon = { ok: 'check-circle-outline', bad: 'alert-circle-outline', neutral: 'minus-circle-outline' };
+const endWords = { ok: 'it ended here, as expected', bad: 'it ended here, not as expected', neutral: 'it ended here, as kept', plain: 'it ended here' };
 
 const keyOf = (o) => o.file + '#' + o.document;
 

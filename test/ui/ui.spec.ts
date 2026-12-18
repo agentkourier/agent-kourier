@@ -1508,7 +1508,11 @@ test('an event of your own kept on the page is saved, read again at the next sta
   await expect(page.getByRole('heading', { name: 'Your example events' })).toBeVisible();
   await expect(page.getByRole('status').filter({ hasText: 'Kept without' })).toHaveText('Kept without X-Api-Key: a kept event keeps only ' +
     'the headers its connection reads for a field or the delivery, and never the signature.');
-  await expect(description).toHaveValue('');
+  // Kept, the event is listed once, as the kept event, and the form of an event of one's own is empty.
+  await expect(page.locator('[data-key="event:own"]')).toHaveCount(0);
+  await expect(keep).toBeHidden();
+  await expect(form.getByLabel('The body')).toHaveValue('');
+  await expect(page.locator('#keep-description')).toHaveValue('');
   await expect(headState(page, 'No problem, 4 example events as expected')).toBeVisible();
 
   await page.locator('[data-key="save-open"]').click();
@@ -1555,6 +1559,86 @@ test('an event of your own kept on the page is saved, read again at the next sta
   }
 });
 
+test('an event of your own that no trigger takes says so before it is kept, and is kept with a neutral mark, listed once', async ({ page }) => {
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  const form = await ownForm(page);
+  await form.getByRole('button', { name: 'Copy this event to edit' }).click();
+  const body = form.getByLabel('The body');
+  await body.fill((await body.inputValue()).replace('"action":"opened"', '"action":"closed"'));
+  await form.getByRole('button', { name: 'Try it', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Report of your event' }).locator('.outcome')).toHaveText('Outcome: unmatched');
+
+  // Keep says what it will record, that the event starts no run first, and its button says so too.
+  const keep = page.getByRole('form', { name: 'Keep it as an example event' });
+  const noRun = 'This event does not start a run.';
+  const keptAs = 'It will be kept as: your webhook event, which no trigger matches.';
+  await expect(keep.getByText(noRun, { exact: true })).toBeVisible();
+  await expect(keep.getByText(keptAs, { exact: true })).toBeVisible();
+  await expect(keep.getByRole('button', { name: 'Keep this event' })).toHaveCount(0);
+  const button = keep.getByRole('button', { name: 'Keep it as an event that should not start a run' });
+  await expect(button).toHaveAccessibleDescription(noRun + ' ' + keptAs);
+  await keep.getByLabel('What is this event?').fill('a pull request closed');
+  await button.click();
+
+  // Kept, it is listed once, as the kept event, chosen and with the focus; its mark is neutral, with no check, and so is its expectation.
+  const name = 'github-reviews/a-pull-request-closed';
+  const entry = page.locator(`[data-key="event:${name}"]`);
+  await expect(entry).toContainText('a pull request closed, which no trigger matches · kept in examples/');
+  await expect(page.locator('[data-key="event:own"]')).toHaveCount(0);
+  await expect(entry).toHaveAttribute('aria-expanded', 'true');
+  await expect(entry).toBeFocused();
+  const mark = entry.locator('.pill');
+  await expect(mark).toHaveText('unmatched, no trigger, as kept');
+  await expect(mark).toHaveClass(/\bneutral\b/);
+  await expect(mark).not.toHaveClass(/\bok\b/);
+  const report = page.getByRole('region', { name: 'Report of ' + name });
+  const expectation = report.locator('.expect');
+  await expect(expectation).toHaveText(/^As your kept event expects: unmatched.*\. It starts no run: no trigger, as kept\.$/);
+  await expect(expectation).toHaveClass(/\bneutral\b/);
+  await expect(headState(page, 'No problem, 4 example events as expected')).toBeVisible();
+  // The form of an event of one's own is empty, and the event kept is the one Copy this event to edit copies.
+  await expect(body).toHaveValue('');
+  await expect(form.getByLabel('Headers, one "Name: value" a line')).toHaveValue('');
+  await expect(keep).toBeHidden();
+  await expect(form.getByRole('button', { name: 'Copy this event to edit' })).toHaveAccessibleDescription(name + ' Fills Headers and Body below. ' +
+    'Nothing runs until you press Try it.');
+  // Its way ends at the Binding, marked as kept, not as expected.
+  await expect(routeOf(page)).toHaveAccessibleName('The way of ' + name);
+  expect((await stopsOf(page))[2]).toBe('Open Binding github-reviews, 2 triggers did not match (it ended here, as kept), no problem');
+  expect(await endOf(page)).toEqual({ end: 1, tone: 'neutral', reached: 2, beyond: 1 });
+
+  // Once a trigger takes it, it no longer comes out as kept: red, as any miss.
+  await actionOf(page).fill('^(opened|closed)$');
+  await expect(headState(page, '1 of 4 example events not as expected')).toBeVisible();
+  await expect(mark).toHaveClass(/\bbad\b/);
+  await expect(mark).not.toHaveClass(/\bneutral\b/);
+  await expect(mark).toHaveText(/not as expected$/);
+  await expect(report.getByText('Not as your kept event expects:', { exact: true })).toBeVisible();
+  expect(await endOf(page)).toEqual({ end: 2, tone: 'bad', reached: 3, beyond: 0 });
+});
+
+test('an event of your own that a trigger takes says what it will be kept as, and is kept with the green mark', async ({ page }) => {
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  const form = await ownForm(page);
+  await form.getByRole('button', { name: 'Copy this event to edit' }).click();
+  await form.getByRole('button', { name: 'Try it', exact: true }).click();
+  const keep = page.getByRole('form', { name: 'Keep it as an example event' });
+  const keptAs = 'It will be kept as: your webhook event, which trigger 0 matches.';
+  await expect(keep.getByText(keptAs, { exact: true })).toBeVisible();
+  await expect(keep.getByText('This event does not start a run.', { exact: true })).toBeHidden();
+  const button = keep.getByRole('button', { name: 'Keep this event' });
+  await expect(button).toHaveAccessibleDescription(keptAs);
+  await keep.getByLabel('What is this event?').fill('a pull request opened by hand');
+  await button.click();
+  const entry = page.locator('[data-key="event:github-reviews/a-pull-request-opened-by-hand"]');
+  const mark = entry.locator('.pill');
+  await expect(mark).toHaveText('matched by trigger 0, as expected');
+  await expect(mark).toHaveClass(/\bok\b/);
+  await expect(page.locator('[data-key="event:own"]')).toHaveCount(0);
+});
+
 test('a trigger moved up takes its place in the YAML, the route and a kept event, with what the form kept of it and the focus', async ({ page }) => {
   await openRecipe(page, 'webhook-github');
   await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
@@ -1592,7 +1676,8 @@ test('a trigger moved up takes its place in the YAML, the route and a kept event
   // The kept event follows its trigger and holds; the recipe's own expectations do not follow, and miss.
   await expect(entry).toContainText('a pull request opened by hand, which trigger 1 matches');
   await expect(headState(page, '2 of 4 example events not as expected')).toBeVisible();
-  await entry.click();
+  // Chosen since it was kept, in place of the event of one's own.
+  await expect(entry).toHaveAttribute('aria-expanded', 'true');
   await expect(routeOf(page)).toHaveAccessibleName('The way of ' + name);
   expect((await stopsOf(page))[2]).toBe('Open Binding github-reviews, trigger 1 matches it, no problem');
   await expect(page.getByRole('region', { name: 'Report of ' + name }).getByText(/^As your kept event expects: matched/)).toBeVisible();
@@ -2030,7 +2115,7 @@ async function endOf(page: Page): Promise<{ end: number; tone: string; reached: 
     const stops = [...ol.querySelectorAll(':scope > li:not(.event-stop)')];
     const end = stops.findIndex((li) => li.classList.contains('end'));
     const says = end < 0 ? null : stops[end].querySelector('.stop-says.end');
-    const tone = says === null ? '' : ['ok', 'bad'].find((t) => says.classList.contains(t)) ?? 'plain';
+    const tone = says === null ? '' : ['ok', 'bad', 'neutral'].find((t) => says.classList.contains(t)) ?? 'plain';
     const count = (c: string) => stops.filter((li) => li.classList.contains(c)).length;
     return { end, tone, reached: count('reached'), beyond: count('beyond') };
   });
