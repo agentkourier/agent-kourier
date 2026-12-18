@@ -152,6 +152,14 @@ triggers:
 --8<-- "08-other-repository.txt"
 ```
 
+An event that the connection's thread does not fit, here a release on a connection whose thread is a pull request's number, is
+taken as a thread of its own when the thread's `whenMissing` is `keep`, as the recipe's is. It reaches the triggers, and none of
+the recipe's matches it. A trigger that matches it gets the event's own ID as its thread, which `try` names:
+
+```text
+--8<-- "19-release-no-trigger.txt"
+```
+
 An `id` field that fails the id check has no value: a trigger that reads it misses at that field, and a template that
 reads it refuses the first turn:
 

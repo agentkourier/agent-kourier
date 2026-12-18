@@ -317,8 +317,8 @@ These are the counts for the issue created and the edit, as the run had them; yo
 at least, not exactly:
 
 - `decision="started"` is the turns that started: the plan and the revised plan.
-- `accepted` is every signed event of the project with a channel and a thread that the broker took, whether a trigger matched it or
-  not.
+- `accepted` is every signed event of the project that the broker took, whether a trigger matched it or not. The recipe keeps an
+  event with no issue key as a thread of its own (`thread.whenMissing: keep`).
 - `self` is the agent's two comments: their author in `/comment/author/accountId` is the service account.
 - Yours also show `outcome="unverified",reason="unsigned"` for the unsigned check of step 5, which the run did not make.
 

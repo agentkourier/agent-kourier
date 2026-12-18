@@ -467,7 +467,7 @@ The connection counts each response once on `agentkourier_webhook_requests_total
 | Actor | An actor pointer that resolves equals `identity`, ASCII letters compared without case. | `200`, `self`, `none` |
 | | No actor pointer resolves, and `actor.whenMissing` is `drop`, the default. | `200`, `ignored`, `no_actor` |
 | Fields and thread | The thread's field resolves only to values that are not identifiers (below), or its value, after `thread.prefix`, holds a `:`. | `200`, `unmapped`, `bad_id` |
-| | The thread's field does not resolve, or is empty. | `200`, `unmapped`, `no_thread` |
+| | The thread's field does not resolve, or is empty, and `thread.whenMissing` is `drop`, the default. With `keep`, the event goes on as a thread of its own. | `200`, `unmapped`, `no_thread` |
 | Hand to the broker | The connection's run is not taking requests, as before it starts or between two runs. | `503` with `Retry-After: 1`, `not_running` |
 | | The broker could not take the event. | `503` with `Retry-After: 1`, `withheld` |
 | | The broker had not taken it within `2s` of when the connection's handler was called, which is after the chat listener has read the body. | `503` with `Retry-After: 1`, `timeout` |
@@ -607,6 +607,13 @@ from it. For each thing the connection needs, find the pointer to it in the deli
     instead of dropping it.
 
 - **`thread`**: an `id` field, and a `prefix` such as `pr-`. Left out, every event is a thread and a session of its own.
+
+    An event whose thread field does not resolve or is empty is dropped (`no_thread`), or, with `whenMissing: keep`, is a thread
+    and a session of its own, as when `thread` is left out. With `keep`, the kinds of event that the thread does not fit reach the
+    triggers too, such as a GitHub release on a connection whose thread is a pull request's number: a trigger with no `match`
+    takes them all (`agent-kourier try` warns of one), and the triggers' `limits` bound the turns they start. A value that is not
+    an identifier, or a thread that holds a `:`, is still dropped (`bad_id`).
+
 - **`fields`**: what the triggers match and the agent needs, at most 32. A field is `text` by default, or `id`. A field may not read
   the verify header, `Authorization`, `Proxy-Authorization` or `Cookie`.
 - **`delivery`**: the header of the service's delivery ID, such as `X-GitHub-Delivery`. It may not be a header a field may not read.
@@ -720,7 +727,7 @@ it, or each trigger's rule that turned it away ([Try your own delivery](try-a-sa
 | `400` | `malformed`, `schema` | The body is not one JSON object: a service set to send a form instead of JSON, or one that sends no body. | Set the service to send JSON. |
 | `400` | `malformed`, `depth` or `duplicate_key` | The body is nested deeper than 64, or has a key twice on the way to a value the connection reads. | |
 | `200` | `unmapped`, `no_channel` | No channel pointer resolved, or the value is not a channel. A service's ping or setup events, such as GitHub's `ping` and `installation`, are this too. | Fix `channel.from` if a real event has it. |
-| `200` | `unmapped`, `bad_id` or `no_thread` | The thread's field is not an identifier, holds a `:`, or is missing: an event the connection's thread does not fit, such as a comment on a plain issue where the thread is a pull request's number. | Add a pointer to the thread's field that such events have, or leave them be. |
+| `200` | `unmapped`, `bad_id` or `no_thread` | The thread's field is not an identifier, holds a `:`, or is missing: an event the connection's thread does not fit, such as a release where the thread is a pull request's number. | For `no_thread`, set `thread.whenMissing: keep` to take such events, each as a thread of its own, or add a pointer to the thread's field that such events have; or leave them be. |
 | `200` | `self` | An actor pointer resolved to `identity`. For a person's event: `identity` is a person's, or one of `actor.from` names someone other than who caused the event. | Fix `identity` or `actor.from`. |
 | `200` | `ignored`, `no_actor` | No actor pointer resolved. | Add the pointer such events have, or `whenMissing: keep`. |
 | `200`, and no turn | `accepted` | `agentkourier_intake_total{connection="<namespace>/<name>"}` says what the intake did. `ignored`: no Binding of the connection has the event's channel as its `chat.channel`, exactly. `trigger_unmatched`: no trigger matched (`agentkourier_trigger_unmatched_total` of the Binding counts it too, and the DEBUG line names it). `duplicate`: a body whose start was already decided (a turn started, or the start was refused). `agentkourier_trigger_limited_total` rising: a trigger's limits stopped it, and the WARN line names the delivery. `agentkourier_trigger_refused_total`: a refused prompt. | Fix the channel or the trigger, or wait for room in the limits, then send the delivery again from the service's log: a body that matched no trigger, or that a limit stopped, is decided again ([What a taken event does](#what-a-taken-event-does)). |
