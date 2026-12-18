@@ -38,7 +38,7 @@ const (
 	// WebhookKindID is a field of an identifier: the thread and the prompt template may read it.
 	WebhookKindID WebhookFieldKind = "id"
 
-	// WebhookMissingDrop drops an event that lacks the value: for the actor, as the agent's own may be one. It is the default.
+	// WebhookMissingDrop drops such an event (for the actor, since the agent's own may be one). It is the default.
 	WebhookMissingDrop WebhookWhenMissing = "drop"
 	// WebhookMissingKeep keeps such an event: with no actor, or, for the thread, as a thread of its own.
 	WebhookMissingKeep WebhookWhenMissing = "keep"
