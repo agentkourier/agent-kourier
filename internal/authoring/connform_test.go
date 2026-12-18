@@ -36,7 +36,8 @@ func fieldRow(t *testing.T, f *ConnectionForm, name string) FieldRow {
 }
 
 // The form of each webhook recipe's connection holds its fields as the loader reads them, in the file's order, with no value while
-// no event is chosen; every path in it, given to Locate, is the line it gives. The forms are the golden ones: go test -run
+// no event is chosen, and its thread: the field, the prefix, what happens to an event without it, and the id fields it may be;
+// every path in it, given to Locate, is the line it gives. The forms are the golden ones: go test -run
 // TestTheConnectionFormOfEveryWebhookRecipe -update rewrites the golden file.
 func TestTheConnectionFormOfEveryWebhookRecipe(t *testing.T) {
 	got := map[string]*ConnectionForm{}
@@ -73,6 +74,24 @@ func TestTheConnectionFormOfEveryWebhookRecipe(t *testing.T) {
 			f.DefaultKind != string(v1alpha1.WebhookKindText) ||
 			f.Limits != (FieldLimits{Fields: v1alpha1.MaxWebhookFields, From: v1alpha1.MaxWebhookFrom}) {
 			t.Errorf("%s: kinds %q, default %q, limits %+v; want the API's", r.Name, f.Kinds, f.DefaultKind, f.Limits)
+		}
+		thread := set.ChatConnections[0].Spec.Webhook.Thread
+		var ids []string
+		for _, fd := range fields {
+			if fd.Kind == v1alpha1.WebhookKindID {
+				ids = append(ids, fd.Name)
+			}
+		}
+		if th := f.Thread; th.Path != "spec.webhook.thread" || !th.Set || th.Field.Text != thread.Field || th.Prefix.Text != thread.Prefix ||
+			th.Prefix.Set != (thread.Prefix != "") || th.WhenMissing.Text != string(thread.WhenMissing) || !slices.Equal(th.IDFields, ids) {
+			t.Errorf("%s: thread %+v; want %+v with the id fields %q", r.Name, th, thread, ids)
+		}
+		if !slices.Equal(f.WhenMissings, []string{string(v1alpha1.WebhookMissingDrop), string(v1alpha1.WebhookMissingKeep)}) ||
+			f.DefaultWhenMissing != string(v1alpha1.WebhookMissingDrop) {
+			t.Errorf("%s: whenMissings %q, default %q; want the API's", r.Name, f.WhenMissings, f.DefaultWhenMissing)
+		}
+		if f.Channel.Path != "spec.webhook.channel" || !f.Channel.Set {
+			t.Errorf("%s: channel %+v; want spec.webhook.channel, set", r.Name, f.Channel)
 		}
 		placed(t, f, func(path string, line int) {
 			if at := Locate(text, o.Document, path); at != line {
@@ -233,8 +252,8 @@ func TestConnectionFieldEdits(t *testing.T) {
 	}
 }
 
-// An edit of a ChatConnection outside its spec.webhook.fields is refused as before, and so is any edit of a Slack connection; a
-// fields list the connection does not have yet is added to its spec.webhook.
+// An edit of a ChatConnection outside its spec.webhook.fields and spec.webhook.thread is refused as before, and so is any edit of a
+// Slack connection; a fields list the connection does not have yet is added to its spec.webhook.
 func TestConnectionEditsOutsideTheFields(t *testing.T) {
 	s := newSession(t, recipeFiles(t, "webhook-github"))
 	before := asJSON(t, stateOf(t, s, githubConnection, ""))
@@ -246,7 +265,12 @@ func TestConnectionEditsOutsideTheFields(t *testing.T) {
 		{"the platform", Edit{Op: SetScalar, Path: "spec.platform", Value: "slack"}},
 		{"a key beside the fields", Edit{Op: AddEntry, Path: "spec.webhook", Key: "fieldsX", Value: "x"}},
 		{"a path that only starts as the fields'", Edit{Op: SetScalar, Path: "spec.webhook.fieldsX", Value: "x"}},
-		{"the thread", Edit{Op: SetScalar, Path: "spec.webhook.thread.field", Value: "action"}},
+		{"a key beside the thread", Edit{Op: AddEntry, Path: "spec.webhook", Key: "threadX", Value: "x"}},
+		{"a path that only starts as the thread's", Edit{Op: SetScalar, Path: "spec.webhook.threadX", Value: "x"}},
+		{"the thread renamed", Edit{Op: RenameEntry, Path: "spec.webhook.thread", Key: "threadz"}},
+		{"the thread set whole", Edit{Op: SetScalar, Path: "spec.webhook.thread", Value: "x"}},
+		{"the channel", Edit{Op: SetScalar, Path: "spec.webhook.channel.from[0]", Value: "/x"}},
+		{"the actor", Edit{Op: AddEntry, Path: "spec.webhook.actor", Key: "whenMissing", Value: "keep"}},
 		{"a dotted key whose joined path is the fields'", Edit{Op: AddEntry, Path: "spec", Key: "webhook.fields", Value: "x"}},
 		{"the fields renamed", Edit{Op: RenameEntry, Path: "spec.webhook.fields", Key: "fieldz"}},
 		{"the fields removed", Edit{Op: RemoveEntry, Path: "spec.webhook.fields"}},
@@ -254,7 +278,7 @@ func TestConnectionEditsOutsideTheFields(t *testing.T) {
 		{"a key under the list", Edit{Op: SetScalar, Path: "spec.webhook.fields.x", Value: "x"}},
 	} {
 		_, err := s.Apply(t.Context(), 1, editOf(githubConnection, tc.e))
-		if !errors.Is(err, ErrBadEdit) || !strings.Contains(err.Error(), "only a Binding and a webhook connection's fields have a form") {
+		if !errors.Is(err, ErrBadEdit) || !strings.Contains(err.Error(), "only a Binding and a webhook connection's fields and thread have a form") {
 			t.Errorf("%s: %v; want ErrBadEdit saying what has a form", tc.name, err)
 		}
 	}
@@ -265,7 +289,7 @@ func TestConnectionEditsOutsideTheFields(t *testing.T) {
 	slack := newSession(t, recipeFiles(t, "prompt-agent"))
 	id := idOf(t, stateOf(t, slack, "", ""), kindChatConnection)
 	if _, err := slack.Apply(t.Context(), 1, editOf(id, Edit{Op: AddEntry, Path: "spec", Key: "webhook", Value: Map{{"fields", []any{}}}})); !errors.Is(err, ErrBadEdit) ||
-		!strings.Contains(err.Error(), "only a Binding and a webhook connection's fields have a form") {
+		!strings.Contains(err.Error(), "only a Binding and a webhook connection's fields and thread have a form") {
 		t.Errorf("an edit of a Slack connection: %v; want ErrBadEdit saying what has a form", err)
 	}
 
@@ -280,7 +304,7 @@ func TestConnectionEditsOutsideTheFields(t *testing.T) {
 		files[i] = config.File{Name: "chatconnection.yaml", Data: []byte(replace(t, files, "chatconnection.yaml", tc.from, tc.to))}
 		other := newSession(t, files)
 		_, err := other.Apply(t.Context(), 1, editOf(githubConnection, Edit{Op: SetScalar, Path: "spec.webhook.fields[0].name", Value: "kind"}))
-		if !errors.Is(err, ErrBadEdit) || !strings.Contains(err.Error(), "only a Binding and a webhook connection's fields have a form") {
+		if !errors.Is(err, ErrBadEdit) || !strings.Contains(err.Error(), "only a Binding and a webhook connection's fields and thread have a form") {
 			t.Errorf("a field's name on a connection %s: %v; want ErrBadEdit saying what has a form", tc.name, err)
 		}
 	}
@@ -314,4 +338,80 @@ func TestAFieldAddedIsOffered(t *testing.T) {
 	if len(f.Choices.Types) != 1 || !slices.Contains(f.Choices.Types[0].RuleFields, "release") {
 		t.Errorf("the Binding's offers %+v; want release among the rule fields", f.Choices.Types)
 	}
+}
+
+// Each edit the connection's form makes of the thread is made in place and proven: its field, its prefix and what happens to an event
+// without it set on the recipe's one-line flow mapping, an entry added to it and one removed; the thread removed, which keeps its
+// comment as a line of its own; and a thread the connection does not have yet added to spec.webhook in block style, then given a
+// prefix. Each file after the edits loads.
+func TestConnectionThreadEdits(t *testing.T) {
+	const (
+		thread = "spec.webhook.thread"
+		line   = "    thread: {field: number, prefix: pr-, whenMissing: keep}   # a session per pull request (pr-42), or per event without one\n"
+		last   = "      - {name: comment, from: [/comment/body]}\n"
+	)
+	for _, tc := range []struct {
+		name     string
+		edits    []Edit
+		from, to string // the file's text before and after, as a replacement in the recipe's
+	}{
+		{"set the field", []Edit{{Op: SetScalar, Path: thread + ".field", Value: "prNumber"}},
+			"{field: number, prefix", "{field: prNumber, prefix"},
+		{"set the prefix", []Edit{{Op: SetScalar, Path: thread + ".prefix", Value: "pull-"}}, "prefix: pr-,", "prefix: pull-,"},
+		{"set what happens to an event without it", []Edit{{Op: SetScalar, Path: thread + ".whenMissing", Value: "drop"}},
+			"whenMissing: keep}", "whenMissing: drop}"},
+		{"remove what happens to an event without it", []Edit{{Op: RemoveEntry, Path: thread + ".whenMissing"}},
+			"prefix: pr-, whenMissing: keep}", "prefix: pr-}"},
+		{"remove the prefix", []Edit{{Op: RemoveEntry, Path: thread + ".prefix"}}, "number, prefix: pr-, whenMissing", "number, whenMissing"},
+		{"remove the thread", []Edit{{Op: RemoveEntry, Path: thread}},
+			line, "    # a session per pull request (pr-42), or per event without one\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			files := recipeFiles(t, "webhook-github")
+			s := newSession(t, files)
+			rev := int64(1)
+			for _, e := range tc.edits {
+				var err error
+				if rev, err = s.Apply(t.Context(), rev, editOf(githubConnection, e)); err != nil {
+					t.Fatalf("%s at %s: %v", e.Op, e.Path, err)
+				}
+			}
+			st := stateOf(t, s, githubConnection, "")
+			if want := replace(t, files, "chatconnection.yaml", tc.from, tc.to); connectionText(t, st) != want {
+				t.Errorf("the file after the edit:\n%s\nwant:\n%s", connectionText(t, st), want)
+			}
+			if _, err := config.LoadFiles(t.Context(), []config.File{{Name: "c.yaml", Data: []byte(connectionText(t, st))}}); err != nil {
+				t.Errorf("the loader does not read the connection after the edit: %v", err)
+			}
+		})
+	}
+
+	t.Run("add a thread", func(t *testing.T) {
+		files := slices.Clone(recipeFiles(t, "webhook-github"))
+		i := slices.IndexFunc(files, func(f config.File) bool { return f.Name == "chatconnection.yaml" })
+		files[i] = config.File{Name: "chatconnection.yaml", Data: []byte(replace(t, files, "chatconnection.yaml", line, ""))}
+		s := newSession(t, files)
+		if th := connectionFormOf(t, stateOf(t, s, githubConnection, "")).Thread; th.Set || th.Field.Set || th.Path != thread {
+			t.Fatalf("a connection with no thread: %+v", th)
+		}
+		rev, err := s.Apply(t.Context(), 1, editOf(githubConnection, Edit{Op: AddEntry, Path: "spec.webhook", Key: "thread",
+			Value: Map{{"field", "number"}}}))
+		if err != nil {
+			t.Fatalf("adding the thread: %v", err)
+		}
+		if _, err := s.Apply(t.Context(), rev, editOf(githubConnection, Edit{Op: AddEntry, Path: thread, Key: "prefix", Value: "pr-"})); err != nil {
+			t.Fatalf("adding its prefix: %v", err)
+		}
+		st := stateOf(t, s, githubConnection, "")
+		if want := replace(t, files, "chatconnection.yaml", last, last+"    thread:\n      field: number\n      prefix: pr-\n"); connectionText(t, st) != want {
+			t.Errorf("the file after the thread was added:\n%s\nwant:\n%s", connectionText(t, st), want)
+		}
+		if _, err := config.LoadFiles(t.Context(), []config.File{{Name: "c.yaml", Data: []byte(connectionText(t, st))}}); err != nil {
+			t.Errorf("the loader does not read the connection after the thread was added: %v", err)
+		}
+		th := connectionFormOf(t, st).Thread
+		if !th.Set || th.Field.Text != "number" || th.Prefix.Text != "pr-" || th.WhenMissing.Set {
+			t.Errorf("the thread after it was added: %+v", th)
+		}
+	})
 }

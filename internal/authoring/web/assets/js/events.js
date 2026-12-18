@@ -66,7 +66,8 @@ export function parseHeaders(text) {
 // in it keeps its undo history and its scroll, and a standing error in it is announced once; the rest is drawn anew from each State.
 // act holds what to call on the person's acts:
 //   choose(name), toReport(), toggleFold(name, fold), toggleOthers(), showProblem(problem), showMiss(name, miss), toggleOwn(),
-//   ownKind(kind), ownStart(kind), sendOwn(kind, headers, body), keep(object, description), unkeep(name), rekeep(name)
+//   ownKind(kind), ownStart(kind), sendOwn(kind, headers, body), keep(object, description), unkeep(name), rekeep(name),
+//   openConnectionThread(id, at), openConnectionChannel(id)
 // and draw(st, open, ui) draws the pane for open, the open object of st, or says the page is waiting when open is null. ui holds
 // the page's choices: chosen, closed, othersOpen, waiting, folds, own: {open, kind, error}, kept: {sending, error}. folds holds the
 // folds of a report the person opened, each by foldKey: the event itself ('event'), and what was read from it ('decode', 'message').
@@ -148,7 +149,7 @@ function body(st, open, ui, act) {
   const others = listed.filter((e) => !listedFirst(e));
   // While the kept events of the directory do not read, the server keeps no event again, so the page offers none.
   const keptRead = !st.problems.some((p) => p.part === 'examples');
-  const report = shown === null ? null : shownPart(shown, isConnection, keptRead, ui, act);
+  const report = shown === null ? null : shownPart(shown, isConnection, connectionOf(st, open), keptRead, ui, act);
   // The kept events are listed first too: with them, the others stay behind their disclosure though no other event comes first, as
   // on a Binding whose recipe examples are all kept.
   if ((first.length === 0 && kept.length === 0) || others.length === 0) {
@@ -181,6 +182,16 @@ function body(st, open, ui, act) {
   }
   out.push(report);
   return out;
+}
+
+// connectionOf is the ID of the ChatConnection whose decode the reports of open's events give: open's own, or its Binding's by the
+// route the server read; '' when there is none.
+function connectionOf(st, open) {
+  if (open.summary.kind === 'ChatConnection') {
+    return open.object;
+  }
+  const b = st.objects.find((x) => x.id === open.object && x.kind === 'Binding');
+  return b === undefined || b.route === null ? '' : b.route.connection;
 }
 
 // lead is the line under the pane's title: how the events are tried, or, for a connection with none, why (an AgentBackend has no
@@ -259,9 +270,10 @@ export function place(p) {
 }
 
 // shownPart is the report of e, the event shown, under the list: its title, which takes the focus from the control on e's entry, and the
-// report's parts, with the event itself after what was read from it; or, before e has a report, that it is running. keptRead says the
-// kept events of the directory read, so that the server takes a built-in example event kept again.
-function shownPart(e, decodeOnly, keptRead, ui, act) {
+// report's parts, with the event itself after what was read from it; or, before e has a report, that it is running. connection is the
+// ID of the connection that decoded it, whose thread or channel a drop leads to ('' for none). keptRead says the kept events of the
+// directory read, so that the server takes a built-in example event kept again.
+function shownPart(e, decodeOnly, connection, keptRead, ui, act) {
   const isOpen = (fold) => ui.folds.has(foldKey(e.name, fold));
   const bodyOpen = isOpen('event');
   const toggle = el('button', {
@@ -293,6 +305,8 @@ function shownPart(e, decodeOnly, keptRead, ui, act) {
       // For a kept event, and for a built-in example event expected for the Binding, which the server then keeps as a kept event.
       rekeep: (e.source === 'kept' || (e.source === 'sample' && e.expected && keptRead)) && ui.kept.sending === null
         ? () => act.rekeep(e.name) : null,
+      thread: connection === '' ? null : (at) => act.openConnectionThread(connection, at),
+      channel: connection === '' ? null : () => act.openConnectionChannel(connection),
     })
     : [e.ran ? null : el('p', { className: 'muted', text: ui.waiting ? 'Running it…' : 'Not run in this check.' }), event]);
 }

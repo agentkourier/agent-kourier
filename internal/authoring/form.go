@@ -419,12 +419,22 @@ func (r formReader) member(m *yaml.Node, key string, line int) Scalar {
 	return Scalar{Section: Section{Line: r.d.Line - 1 + at, Set: true}, Text: scalarText(deref(v))}
 }
 
-// ConnectionForm is the form of a webhook ChatConnection's fields, spec.webhook.fields: each field's name, where it is read from (a
-// header, or JSON Pointers into the body, tried in order) and its kind, read from the document's YAML as a Binding's form is, so that
-// it keeps the file's order and is there while another object of the set has a problem. Beside each field it shows what the engine's
-// decode of the chosen event read for it. Its other settings are edited as YAML. What it offers is the API's: the kinds, and the
-// bounds on the fields and their pointers; the broker's own check of the set says what is wrong with a value.
+// ConnectionForm is the form of a webhook ChatConnection's thread and fields, spec.webhook.thread and spec.webhook.fields: the
+// thread's field, prefix and what happens to an event without it; each field's name, where it is read from (a header, or JSON
+// Pointers into the body, tried in order) and its kind. It is read from the document's YAML as a Binding's form is, so that it keeps
+// the file's order and is there while another object of the set has a problem. Beside each field it shows what the engine's decode
+// of the chosen event read for it. Its other settings are edited as YAML. What it offers is the API's: the kinds, what happens to an
+// event without the thread, and the bounds on the fields and their pointers; the broker's own check of the set says what is wrong
+// with a value.
 type ConnectionForm struct {
+	// Thread is spec.webhook.thread: an Edit sets its values, adds it to spec.webhook when it is not set, or removes it.
+	Thread ThreadRow `json:"thread"`
+	// WhenMissings are what may happen to an event without the thread, and DefaultWhenMissing what happens when the thread names
+	// none.
+	WhenMissings       []string `json:"whenMissings"`
+	DefaultWhenMissing string   `json:"defaultWhenMissing"`
+	// Channel is spec.webhook.channel, which the form does not edit: the page shows the YAML view at its line.
+	Channel Section `json:"channel"`
 	// Fields is spec.webhook.fields: an Edit appends a field to it, or adds it to spec.webhook when it is not set.
 	Fields Section `json:"fields"`
 	// Items are its fields, in the file's order.
@@ -435,6 +445,18 @@ type ConnectionForm struct {
 	Limits      FieldLimits `json:"limits"`
 	// ReadOnly is as a Binding's form's (Form.ReadOnly), for the connection's document.
 	ReadOnly string `json:"readOnly"`
+}
+
+// ThreadRow is spec.webhook.thread: the field whose value, after the prefix, is an event's thread, and what happens to an event whose
+// field does not resolve or is empty. Not Set, every event is a thread of its own.
+type ThreadRow struct {
+	Section
+	Field       Scalar `json:"field"`
+	Prefix      Scalar `json:"prefix"`
+	WhenMissing Scalar `json:"whenMissing"`
+	// IDFields are the names of the connection's fields whose kind is id, in the file's order: the API takes only one of them as the
+	// thread's field.
+	IDFields []string `json:"idFields"`
 }
 
 // FieldLimits are the API's bounds on a webhook connection's fields: how many fields it names, and how many pointers a field's from
@@ -469,15 +491,22 @@ type Pointers struct {
 	Items []Scalar `json:"items"`
 }
 
-// connectionForm returns the form of the fields of the webhook ChatConnection o, with what the report chosen, of the event chosen,
-// read for each; nil when o's document does not parse.
+// connectionForm returns the form of the thread and the fields of the webhook ChatConnection o, with what the report chosen, of the
+// event chosen, read for each field; nil when o's document does not parse.
 func (c *check) connectionForm(o *ObjectState, chosen *tryout.Report) *ConnectionForm {
 	r := formReader{d: c.document(o)}
 	if r.d.root == nil {
 		return nil
 	}
 	f := &ConnectionForm{
-		Fields: r.section(fieldsPath), Items: []FieldRow{},
+		Thread: ThreadRow{
+			Section: r.section(threadPath), IDFields: []string{},
+			Field: r.scalar(threadPath + ".field"), Prefix: r.scalar(threadPath + ".prefix"), WhenMissing: r.scalar(threadPath + ".whenMissing"),
+		},
+		WhenMissings:       []string{string(v1alpha1.WebhookMissingDrop), string(v1alpha1.WebhookMissingKeep)},
+		DefaultWhenMissing: string(v1alpha1.WebhookMissingDrop),
+		Channel:            r.section(webhookPath + ".channel"),
+		Fields:             r.section(fieldsPath), Items: []FieldRow{},
 		Kinds:       []string{string(v1alpha1.WebhookKindID), string(v1alpha1.WebhookKindText)},
 		DefaultKind: string(v1alpha1.WebhookKindText),
 		Limits:      FieldLimits{Fields: v1alpha1.MaxWebhookFields, From: v1alpha1.MaxWebhookFrom},
@@ -485,7 +514,11 @@ func (c *check) connectionForm(o *ObjectState, chosen *tryout.Report) *Connectio
 	}
 	if seq := r.lookup(fieldsPath); seq != nil && seq.Kind == yaml.SequenceNode {
 		for i := range seq.Content {
-			f.Items = append(f.Items, r.field(fmt.Sprintf("%s[%d]", fieldsPath, i)))
+			row := r.field(fmt.Sprintf("%s[%d]", fieldsPath, i))
+			if row.Kind.Text == string(v1alpha1.WebhookKindID) && row.Name.Text != "" {
+				f.Thread.IDFields = append(f.Thread.IDFields, row.Name.Text)
+			}
+			f.Items = append(f.Items, row)
 		}
 	}
 	if chosen == nil || chosen.Decode == nil || chosen.Decode.Fields == nil {
@@ -503,12 +536,14 @@ func (c *check) connectionForm(o *ObjectState, chosen *tryout.Report) *Connectio
 	return f
 }
 
-// webhookPath, fieldsKey and fieldsPath are the path of a webhook connection's spec.webhook, the key of its fields in it, and the path
-// of the fields, the one part of a ChatConnection that has a form.
+// webhookPath is the path of a webhook connection's spec.webhook; fieldsKey and threadKey are the keys in it of its fields and its
+// thread, the parts of a ChatConnection that have a form, and fieldsPath and threadPath their paths.
 const (
 	webhookPath = "spec.webhook"
 	fieldsKey   = "fields"
 	fieldsPath  = webhookPath + "." + fieldsKey
+	threadKey   = "thread"
+	threadPath  = webhookPath + "." + threadKey
 )
 
 // field returns the FieldRow at path, an item of spec.webhook.fields, with no value.
