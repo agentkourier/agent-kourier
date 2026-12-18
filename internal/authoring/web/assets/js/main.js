@@ -637,6 +637,18 @@ function draw(st) {
       view.othersOpen = false;
     }
     view.recalled = false;
+    // An event of one's own that was kept is listed once, as the kept event (State.keptEvent): that one is chosen in its place, and
+    // asked for, so that its input comes with it. When the State no longer names it (another change came first), none is chosen, as
+    // on a first visit.
+    if (view.chosen === 'own' && !st.open.events.some((e) => e.name === 'own')) {
+      const kept = st.keptEvent !== '' && st.open.events.some((e) => e.name === st.keptEvent);
+      view.chosen = kept ? st.keptEvent : '';
+      view.closed = false;
+      if (kept) {
+        view.waiting = true;
+        api.ask();
+      }
+    }
     // With none chosen the events pane shows the first event that ran: for a Binding, that event becomes the one chosen, and is asked
     // for, so that the server marks its form for the event whose report the pane shows. Another kind has no form: it is not asked.
     const isBinding = st.objects.some((x) => keyOf(x) === view.key && x.kind === 'Binding');
@@ -1204,7 +1216,7 @@ function keepChange(what, change, anchor) {
 const keepWords = { keep: 'Not kept: ', unkeep: 'Not removed: ', rekeep: 'Not kept again: ' };
 
 // keepingDone ends k, a change of the kept example events that was sent, once its answer came: applied says it was made. A Keep this
-// event that was made empties what the event is.
+// event that was made empties the form of an event of one's own: the server holds none now, and lists it as the kept event.
 function keepingDone(k, applied) {
   view.keeping.sending = null;
   if (applied && k.what === 'keep' && eventsPane !== null) {
@@ -1459,13 +1471,15 @@ api.connect({
     }
     view.waiting = false;
     const added = finishAdd(st);
+    const kept = req.kept !== undefined && req.kept.what === 'keep' ? st.keptEvent : '';
     if (req.kept !== undefined) {
       keepingDone(req.kept, true);
     }
     draw(st);
-    const node = added === '' ? null : byKey('object:' + added);
+    // The added object, open now; or the event just kept, chosen now in place of one's own, whose Keep is gone with it.
+    const node = added !== '' ? byKey('object:' + added) : kept !== '' ? byKey('event:' + kept) : null;
     if (node !== null) {
-      node.focus(); // the added object, open now
+      node.focus();
     }
     view.anchor = '';
   },

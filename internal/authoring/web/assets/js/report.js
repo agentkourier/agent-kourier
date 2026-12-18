@@ -20,7 +20,23 @@ export function outcomeText(o) {
   return o.trigger === null || o.trigger === undefined ? o.word : o.word + ' by trigger ' + o.trigger;
 }
 
-// eventStatus is what an event's row says of its report: a tone (ok, bad, plain, dim), an icon and a text.
+// The outcomes of an input a trigger takes (samples.Outcome.TriggerTook): one that starts a run, or would and closes its thread or has its
+// first turn refused. Any other is a drop or no trigger.
+const takenOutcomes = ['matched', 'closed', 'refused'];
+// The outcomes of an input the connection drops before a trigger sees it.
+const dropOutcomes = ['unmapped', 'malformed', 'ignored', 'self'];
+
+// keptNoRun is what is said of e, a report's expect, when it is a kept example event's that holds and expects no run: 'dropped, as kept'
+// for a drop, 'no trigger, as kept' for an event no trigger takes; '' for any other expect, null included. Such an event is marked
+// neutral, not green: it records what the event came to when it was kept, which says nothing of whether that is what was meant.
+export function keptNoRun(e) {
+  if (e === null || !e.held || e.from !== 'example' || takenOutcomes.includes(e.want.outcome)) {
+    return '';
+  }
+  return dropOutcomes.includes(e.want.outcome) ? 'dropped, as kept' : 'no trigger, as kept';
+}
+
+// eventStatus is what an event's row says of its report: a tone (ok, bad, neutral, plain, dim), an icon and a text.
 export function eventStatus(ev) {
   const r = ev.report;
   if (!ev.ran || r === null) {
@@ -31,6 +47,10 @@ export function eventStatus(ev) {
   }
   if (r.expect === null) {
     return { tone: 'plain', icon: 'play-circle-outline', text: outcomeText(r.outcome) };
+  }
+  const noRun = keptNoRun(r.expect);
+  if (noRun !== '') {
+    return { tone: 'neutral', icon: 'minus-circle-outline', text: outcomeText(r.outcome) + ', ' + noRun };
   }
   if (r.expect.held) {
     return { tone: 'ok', icon: 'check-circle-outline', text: outcomeText(r.outcome) + ', as expected' };
@@ -427,6 +447,7 @@ function refusedText(f) {
 }
 
 // expect is the expectation e and how it came out; one that does not hold has a Keep what it comes to now button when rekeep is given.
+// A kept event's that holds and expects no run is neutral (keptNoRun), not green.
 function expect(e, rekeep) {
   const from = {
     sample: 'the example event',
@@ -443,8 +464,12 @@ function expect(e, rekeep) {
     if (fields.length > 0) {
       want.push('fields ' + fields.sort().join(', '));
     }
-    return el('p', { className: 'expect ok-text' }, icon('check-circle-outline', 16),
-      el('span', { text: 'As ' + from + ' expects: ' + want.join(', ') + '.' }));
+    const noRun = keptNoRun(e);
+    return noRun !== ''
+      ? el('p', { className: 'expect neutral' }, icon('minus-circle-outline', 16),
+        el('span', { text: 'As ' + from + ' expects: ' + want.join(', ') + '. It starts no run: ' + noRun + '.' }))
+      : el('p', { className: 'expect ok-text' }, icon('check-circle-outline', 16),
+        el('span', { text: 'As ' + from + ' expects: ' + want.join(', ') + '.' }));
   }
   return el('div', { className: 'expect bad-text' }, icon('alert-circle-outline', 16),
     el('div', {}, el('p', { text: 'Not as ' + from + ' expects:' }),

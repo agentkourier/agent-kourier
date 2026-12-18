@@ -84,8 +84,10 @@ type Session struct {
 	// examplesProblems are why the kept example events did not read at start (Options.Examples): while there are any, the session holds
 	// no kept event, takes no change of them, and a save writes nothing under ExamplesDir.
 	examplesProblems []tryout.Problem
-	// keptNote is what the last change said besides making it (State.KeptNote): set by a Keep, and emptied by every change.
-	keptNote string
+	// keptNote is what the last change said besides making it (State.KeptNote), and keptEvent the name of the event it kept
+	// (State.KeptEvent): set by a Keep, and emptied by every change.
+	keptNote  string
+	keptEvent string
 	// check is the check in flight, nil when there is none.
 	check *inFlight
 	// agentChecks are the AgentBackends, by ID, whose agent is being checked: at most MaxAgentChecks.
@@ -195,7 +197,7 @@ func (s *Session) Apply(ctx context.Context, revision int64, c Change) (int64, e
 	if revision != s.revision {
 		return 0, fmt.Errorf("apply a change against revision %d, the set is at %d: %w", revision, s.revision, ErrStale)
 	}
-	s.keptNote = ""
+	s.keptNote, s.keptEvent = "", ""
 	if countSet(c) == 1 && (c.Keep != nil || c.Unkeep != nil || c.Rekeep != nil) {
 		if err := s.applyKept(ctx, c); err != nil {
 			return 0, fmt.Errorf("apply a change: %w", err)
@@ -473,7 +475,7 @@ func (s *Session) State(ctx context.Context, open, event string) (*State, error)
 	s.mu.Lock()
 	c := &check{opts: s.opts, samples: s.samples, files: s.files, revision: s.revision, disk: s.disk, start: s.start, own: s.own,
 		added: s.added, kept: s.kept, examples: s.examples, examplesSaved: s.examplesSaved, examplesProblems: s.examplesProblems,
-		keptNote: s.keptNote}
+		keptNote: s.keptNote, keptEvent: s.keptEvent}
 	s.mu.Unlock()
 	st, err := c.state(ctx, open, event)
 	return answer(ctx, st, err)
