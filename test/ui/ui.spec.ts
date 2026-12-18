@@ -1440,11 +1440,15 @@ test('a drop of the thread says which field it comes from, and Change the thread
   const own = page.locator('[data-key="event:own"] .pill');
   const sample = page.locator('[data-key="event:github/pull_request.opened"] .pill');
   await expect(own).toHaveText('dropped (unmapped)');
+  const size = page.viewportSize()!;
   for (const width of [1440, 1100]) {
     await page.setViewportSize({ width, height: 900 });
     const [a, b] = [await own.boundingBox(), await sample.boundingBox()];
+    const line = await sample.evaluate((n) => parseFloat(getComputedStyle(n).lineHeight));
+    expect(b!.height, `${await sample.textContent()} at ${width}px is one line`).toBeLessThan(2 * line);
     expect(a!.height, `the row's mark at ${width}px, against ${await sample.textContent()}`).toBe(b!.height);
   }
+  await page.setViewportSize(size);
   await expect(report.getByText('Its thread comes from the field number (/pull_request/number, /issue/number), which this event does not' +
     ' have, and the connection keeps no event without it.', { exact: true })).toBeVisible();
   await expect(routeOf(page).getByRole('button', { name: /^Open ChatConnection github, dropped: no thread in it / })).toBeVisible();
@@ -1538,8 +1542,35 @@ test('a message the Slack adapter drops shows the message open', async ({ page }
   await expect(headState(page, '2 warnings, 2 placeholders to fill, 2 example events as expected')).toBeVisible();
   const report = await tryOwn(page, 'slackJSON', '{"type":"message","subtype":"channel_join","user":"U1","text":"joined","ts":"1700000000.000200"}');
   await expect(report.locator('.outcome')).toHaveText('Outcome: dropped by the connection (ignored)');
+  await expect(page.locator('[data-key="event:own"] .pill')).toHaveText('dropped (ignored)');
   await expect(report.getByRole('heading', { name: 'Message, as the Slack adapter hands it on' })).toBeVisible();
   await expect(report.getByRole('button', { name: /^Message, as the Slack adapter hands it on/ })).toHaveCount(0);
+});
+
+// A bot's reply in a thread is ignored by the triggers, not dropped by the connection: its outcome and its row keep the word, and,
+// kept, it is one that no trigger takes.
+test("a bot's reply in a thread is ignored, not dropped, and kept as no trigger", async ({ page }) => {
+  await openRecipe(page, 'custom-bot-trigger');
+  await expect(headState(page, '2 warnings, 2 placeholders to fill, 2 example events as expected')).toBeVisible();
+  const report = await tryOwn(page, 'slackJSON', '{"type":"message","subtype":"bot_message","bot_id":"B0REPLACEME","text":"retrying",' +
+    '"ts":"1700000000.000300","thread_ts":"1700000000.000200"}');
+  await expect(report.locator('.outcome')).toHaveText('Outcome: ignored');
+  await expect(report.getByText('A bot\'s reply in a thread, on which no botMessage trigger is tried.', { exact: true })).toBeVisible();
+  await expect(page.locator('[data-key="event:own"] .pill')).toHaveText('ignored');
+
+  // A Slack message's JSON is not kept: the same reply, as a message case, is.
+  const own = page.locator('#own-form');
+  await own.getByLabel('Kind', { exact: true }).selectOption('case');
+  await own.getByLabel('The case').fill('name: a bot reply in a thread\nbinding: agent-kourier/ci-failures\nmessage:\n  bot: B0REPLACEME\n' +
+    '  title: Retrying\n  inThread: true\n');
+  await own.getByRole('button', { name: 'Try it', exact: true }).click();
+  const keep = page.getByRole('form', { name: 'Keep it as an example event' });
+  await expect(keep.getByText(/^It will be kept as: your message case/)).toBeVisible();
+  await expect(report.locator('.outcome')).toHaveText('Outcome: ignored');
+  await keep.getByLabel('What is this event?').fill('a bot reply in a thread');
+  await keep.getByRole('button', { name: /^Keep / }).click();
+  const entry = page.locator('[data-key^="event:ci-failures/"]');
+  await expect(entry.locator('.pill')).toHaveText('ignored, no trigger, as kept');
 });
 
 // ownForm opens the form of an event of the person's own, and returns it.

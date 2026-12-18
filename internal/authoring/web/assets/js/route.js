@@ -81,7 +81,7 @@ function toneOf(report) {
   if (report.expect === null) {
     return 'plain';
   }
-  if (keptNoRun(report.expect) !== '') {
+  if (keptNoRun(report) !== '') {
     return 'neutral';
   }
   return report.expect.held ? 'ok' : 'bad';

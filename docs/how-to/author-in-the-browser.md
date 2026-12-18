@@ -346,7 +346,9 @@ does not have the Binding's connection, and while the connection's document cann
 An event the connection drops (`unmapped`, `malformed`, `ignored` or `self`) says so first, the outcome's word in
 brackets: its report's outcome reads "Outcome: dropped by the connection (unmapped)", and, with no expectation, such as
 an event of your own, its row in the list reads "dropped (unmapped)". The row of an event with an expectation reads as
-the others do, such as "unmapped, as expected". What the connection read then starts, for a webhook event, with
+the others do, such as "unmapped, as expected". `ignored` leads with the drop only when the webhook connection or the
+Slack adapter drops the event; a bot's reply in a thread, which no `botMessage` trigger is tried on, keeps the word
+`ignored`, and kept, it is marked "no trigger, as kept". What the connection read then starts, for a webhook event, with
 "Dropped by the connection", the outcome and its reason as `try` gives them, such as "(unmapped: no_thread)", then why,
 in the words of the connection's spec:
 

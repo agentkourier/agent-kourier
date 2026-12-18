@@ -23,23 +23,28 @@ export function outcomeText(o) {
 // The outcomes of an input a trigger takes (samples.Outcome.TriggerTook): one that starts a run, or would and closes its thread or has its
 // first turn refused. Any other is a drop or no trigger.
 const takenOutcomes = ['matched', 'closed', 'refused'];
-// The outcomes of an input the connection drops before a trigger sees it.
+// The outcomes of an input the connection drops before a trigger sees it. ignored is also a bot's reply in a thread, which the
+// triggers leave alone (isDrop).
 const dropOutcomes = ['unmapped', 'malformed', 'ignored', 'self'];
 
-// keptNoRun is what is said of e, a report's expect, when it is a kept example event's that holds and expects no run: 'dropped, as kept'
-// for a drop, 'no trigger, as kept' for an event no trigger takes; '' for any other expect, null included. Such an event is marked
-// neutral, not green: it records what the event came to when it was kept, which says nothing of whether that is what was meant.
-export function keptNoRun(e) {
+// isDrop says whether the report r is of an input the connection dropped, by the report's shape, as decodeIsTheAnswer reads it: an
+// outcome of dropOutcomes with no verdict (a webhook connection's drop) or with the verdict of a message the Slack adapter drops. A
+// bot's reply in a thread is ignored by the triggers, with a verdict of its own, and is no drop. The page leads a drop with the
+// drop, and keeps the engine's word.
+function isDrop(r) {
+  return r.outcome !== null && dropOutcomes.includes(r.outcome.word) && (r.verdict === null || r.verdict.reason === 'dropped');
+}
+
+// keptNoRun is what is said of r, a report, when its expect is a kept example event's that holds and expects no run: 'dropped, as
+// kept' for a drop (isDrop: the expect holds, so the outcome is the one it names), 'no trigger, as kept' for an event no trigger
+// takes; '' for any other expect, none included. Such an event is marked neutral, not green: it records what the event came to when
+// it was kept, which says nothing of whether that is what was meant.
+export function keptNoRun(r) {
+  const e = r.expect;
   if (e === null || !e.held || e.from !== 'example' || takenOutcomes.includes(e.want.outcome)) {
     return '';
   }
-  return dropOutcomes.includes(e.want.outcome) ? 'dropped, as kept' : 'no trigger, as kept';
-}
-
-// isDrop says whether the outcome o is a drop of the connection's (dropOutcomes): the page leads with the drop, and keeps the
-// engine's word.
-function isDrop(o) {
-  return dropOutcomes.includes(o.word);
+  return isDrop(r) ? 'dropped, as kept' : 'no trigger, as kept';
 }
 
 // eventStatus is what an event's row says of its report: a tone (ok, bad, neutral, plain, dim), an icon and a text. An event with no
@@ -53,10 +58,10 @@ export function eventStatus(ev) {
     return { tone: 'bad', icon: 'alert-circle-outline', text: plural(r.problems.length, 'problem', 'problems') + ' with the input' };
   }
   if (r.expect === null) {
-    const text = isDrop(r.outcome) ? 'dropped (' + r.outcome.word + ')' : outcomeText(r.outcome);
+    const text = isDrop(r) ? 'dropped (' + r.outcome.word + ')' : outcomeText(r.outcome);
     return { tone: 'plain', icon: 'play-circle-outline', text };
   }
-  const noRun = keptNoRun(r.expect);
+  const noRun = keptNoRun(r);
   if (noRun !== '') {
     return { tone: 'neutral', icon: 'minus-circle-outline', text: outcomeText(r.outcome) + ', ' + noRun };
   }
@@ -133,9 +138,9 @@ function result(r, opts) {
   }
   const e = r.expect;
   const saysOutcome = e !== null && (e.held || e.want.outcome !== r.outcome.word);
-  return [e === null ? null : expect(e, opts.rekeep || null),
+  return [e === null ? null : expect(r, opts.rekeep || null),
     saysOutcome ? null : el('p', { className: 'outcome' }, 'Outcome: ',
-      isDrop(r.outcome) ? ['dropped by the connection (', mono(r.outcome.word), ')'] : mono(outcomeText(r.outcome)))];
+      isDrop(r) ? ['dropped by the connection (', mono(r.outcome.word), ')'] : mono(outcomeText(r.outcome)))];
 }
 
 // decodeIsTheAnswer says whether what the connection read is the answer, and so is drawn open where the cause goes: for a
@@ -483,9 +488,10 @@ function refusedText(f) {
   return 'The first turn is refused: the template reads .' + f.ref + ', which ' + what + '. No turn starts.';
 }
 
-// expect is the expectation e and how it came out; one that does not hold has a Keep what it comes to now button when rekeep is given.
-// A kept event's that holds and expects no run is neutral (keptNoRun), not green.
-function expect(e, rekeep) {
+// expect is the expectation of the report r and how it came out; one that does not hold has a Keep what it comes to now button when
+// rekeep is given. A kept event's that holds and expects no run is neutral (keptNoRun), not green.
+function expect(r, rekeep) {
+  const e = r.expect;
   const from = {
     sample: 'the example event',
     example: 'your kept event',
@@ -501,7 +507,7 @@ function expect(e, rekeep) {
     if (fields.length > 0) {
       want.push('fields ' + fields.sort().join(', '));
     }
-    const noRun = keptNoRun(e);
+    const noRun = keptNoRun(r);
     return noRun !== ''
       ? el('p', { className: 'expect neutral' }, icon('minus-circle-outline', 16),
         el('span', { text: 'As ' + from + ' expects: ' + want.join(', ') + '. It starts no run: ' + noRun + '.' }))
