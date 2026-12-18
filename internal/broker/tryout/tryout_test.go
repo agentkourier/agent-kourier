@@ -345,20 +345,33 @@ func TestAnEventWithoutItsThread(t *testing.T) {
 			t.Errorf("outcome %+v, verdict %+v; want unmatched", r.Outcome, r.Verdict)
 		}
 	})
-	t.Run("kept, a trigger written for it matches it as a thread of its own", func(t *testing.T) {
-		files := replaced(t, github, "binding.yaml", "    triggers:\n", "    triggers:\n"+
+	// withRelease is files with a trigger for releases first.
+	withRelease := func(t *testing.T, files []config.File) []config.File {
+		t.Helper()
+		return replaced(t, files, "binding.yaml", "    triggers:\n", "    triggers:\n"+
 			"      - type: webhookEvent\n"+
 			"        match: {event: '^release$'}\n"+
 			"        promptTemplate: A release was published in {{ .Fields.repo }}.\n"+
 			"        limits: {rateLimit: {maxRuns: 10, per: 1h, maxConcurrent: 1}, maxRunsPerDay: 40}\n")
+	}
+	sum := sha256.Sum256(release.Body)
+
+	t.Run("kept, a trigger written for it matches it as a thread of its own", func(t *testing.T) {
+		files := withRelease(t, github)
 		r := run(t, files, release)
-		sum := sha256.Sum256(release.Body)
 		want := tryout.ThreadReport{By: "connection", Prefix: "pr-", Field: "number", Value: hex.EncodeToString(sum[:]), Missing: true}
 		if r.Outcome.Word != "matched" || r.Verdict.Thread == nil || !reflect.DeepEqual(*r.Verdict.Thread, want) {
 			t.Errorf("outcome %+v, thread %+v; want matched, thread %+v", r.Outcome, r.Verdict.Thread, want)
 		}
 		if pr := run(t, files, body(t, "pr.json", eventHeader...)); pr.Verdict.Thread == nil || pr.Verdict.Thread.Missing || pr.Verdict.Thread.Value != "pr-42" {
 			t.Errorf("a pull request's thread = %+v; want pr-42, not missing", pr.Verdict.Thread)
+		}
+	})
+	t.Run("with no thread named, the event is a thread of its own and its thread is not missing", func(t *testing.T) {
+		r := run(t, withRelease(t, replaced(t, github, conn, keep, "")), release)
+		want := tryout.ThreadReport{By: "connection", Value: hex.EncodeToString(sum[:])}
+		if r.Outcome.Word != "matched" || r.Verdict.Thread == nil || !reflect.DeepEqual(*r.Verdict.Thread, want) {
+			t.Errorf("outcome %+v, thread %+v; want matched, thread %+v", r.Outcome, r.Verdict.Thread, want)
 		}
 	})
 	t.Run("dropped, the report names the field's pointers", func(t *testing.T) {
