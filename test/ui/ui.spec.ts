@@ -1472,7 +1472,7 @@ test('a thread that fails the id check says so, and Change the thread leads to i
 });
 
 // The form of a webhook connection edits its thread: the field, of the connection's id fields, and the prefix; none removes the thread,
-// and choosing a field again writes it back in block style.
+// and choosing a field again writes it back in block style. A problem of the thread opens the form at its field.
 test("a webhook connection's form edits its thread, and none removes it", async ({ page }) => {
   await openRecipe(page, 'webhook-github');
   await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
@@ -1500,6 +1500,16 @@ test("a webhook connection's form edits its thread, and none removes it", async 
   await expect(yaml).toHaveValue(recipe
     .replace(/^ {4}thread: .*\n/m, '    # a session per pull request (pr-42), or per event without one\n')
     .replace('      - {name: comment, from: [/comment/body]}\n', '      - {name: comment, from: [/comment/body]}\n    thread:\n      field: number\n'));
+
+  // A thread whose field is not an id field is a problem, shown as it is, and choosing the problem opens the form at the field.
+  await yaml.fill((await yaml.inputValue()).replace('      field: number\n', '      field: title\n'));
+  await expect(headState(page, 'No result: 1 problem stops the files loading')).toBeVisible();
+  await objectView(page, 'ChatConnection', 'Form');
+  await expect(field.locator('option:checked')).toHaveText('title (not an id field)');
+  const problem = page.locator('[data-key="problem:0"]');
+  await expect(problem).toContainText('spec.webhook.thread.field');
+  await problem.click();
+  await expect(field).toBeFocused();
 });
 
 test('a ChatConnection shows what the connection read open, with no fold', async ({ page }) => {
