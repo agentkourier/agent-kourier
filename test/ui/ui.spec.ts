@@ -1368,14 +1368,24 @@ async function tryOwn(page: Page, kind: string, body: string, headers = '') {
   return page.getByRole('region', { name: 'Report of your event' });
 }
 
-test('an event the connection drops says its outcome, with what the connection read open in the cause\'s place', async ({ page }) => {
+test('an event the connection drops says its outcome, with what the connection read open in the cause\'s place, and the way to its channel', async ({ page }) => {
   await openRecipe(page, 'webhook-github');
   await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
   const report = await tryOwn(page, 'webhook', '{"action":"opened"}', 'X-GitHub-Event: pull_request');
-  await expect(report.locator('.outcome')).toHaveText('Outcome: unmapped');
+  await expect(report.locator('.outcome')).toHaveText('Outcome: dropped by the connection (unmapped)');
   await expect(report.getByRole('heading', { name: 'Decode: what the connection read from the event' })).toBeVisible();
-  await expect(report.getByText(/^unmapped \(no_channel\): the connection drops the event/)).toBeVisible();
+  await expect(report.getByText('Dropped by the connection (unmapped: no_channel).', { exact: true })).toBeVisible();
+  await expect(report.getByText('Its channel comes from /repository/full_name: this event has no channel there.', { exact: true })).toBeVisible();
   await expect(report.getByRole('button', { name: /^What the connection read/ })).toHaveCount(0);
+
+  // The channel has no form: its button opens the connection's YAML view, the caret at the start of the channel's line.
+  await report.getByRole('button', { name: 'Open the channel\'s line', exact: true }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'ChatConnection github' })).toBeVisible();
+  const yaml = yamlOf(page, 'chatconnection.yaml');
+  await expect(yaml).toBeFocused();
+  const text = await yaml.inputValue();
+  expect(await yaml.evaluate((n: HTMLTextAreaElement) => n.selectionStart), 'the caret at the channel\'s line')
+    .toBe(text.indexOf('    channel: '));
 });
 
 test('an event with no expectation that a trigger takes says its outcome, and folds what the connection read', async ({ page }) => {
@@ -1404,6 +1414,118 @@ test("an event kept without its thread says it is the event's own thread", async
     .toBeVisible();
 });
 
+// A release on a GitHub connection that drops an event without its thread is dropped: the report says so first, which field the thread
+// comes from and that the event does not have it, and Change the thread opens the connection's form at what happens to such an event.
+// Kept there, the event reaches the triggers.
+test('a drop of the thread says which field it comes from, and Change the thread keeps such an event', async ({ page }) => {
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  await page.locator('[data-key="object:chatconnection.yaml#1"]').click();
+  await objectView(page, 'ChatConnection', 'YAML');
+  const yaml = yamlOf(page, 'chatconnection.yaml');
+  const text = await yaml.inputValue();
+  await yaml.fill(text.replace('prefix: pr-, whenMissing: keep}', 'prefix: pr-}'));
+  await objectView(page, 'ChatConnection', 'Form');
+  const form = connectionForm(page, 'github');
+  const missing = form.getByRole('combobox', { name: 'An event without it', exact: true });
+  await expect(missing.locator('option:checked')).toHaveText('drop it (the default)');
+  await page.locator('[data-key="object:binding.yaml#1"]').click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Binding github-reviews' })).toBeVisible();
+
+  const report = await tryOwn(page, 'webhook', '{"action":"published","release":{"tag_name":"v1.2.0"},"repository":{"full_name":"acme/widgets"},' +
+    '"sender":{"login":"octocat"}}', 'X-GitHub-Event: release');
+  await expect(report.locator('.outcome')).toHaveText('Outcome: dropped by the connection (unmapped)');
+  await expect(report.getByText('Dropped by the connection (unmapped: no_thread).', { exact: true })).toBeVisible();
+  // The event's row leads with the drop too, on one line as a sample's longer words are, at both widths the page is laid out for.
+  const own = page.locator('[data-key="event:own"] .pill');
+  const sample = page.locator('[data-key="event:github/pull_request.opened"] .pill');
+  await expect(own).toHaveText('dropped (unmapped)');
+  const size = page.viewportSize()!;
+  for (const width of [1440, 1100]) {
+    await page.setViewportSize({ width, height: 900 });
+    const [a, b] = [await own.boundingBox(), await sample.boundingBox()];
+    const line = await sample.evaluate((n) => parseFloat(getComputedStyle(n).lineHeight));
+    expect(b!.height, `${await sample.textContent()} at ${width}px is one line`).toBeLessThan(2 * line);
+    expect(a!.height, `the row's mark at ${width}px, against ${await sample.textContent()}`).toBe(b!.height);
+  }
+  await page.setViewportSize(size);
+  await expect(report.getByText('Its thread comes from the field number (/pull_request/number, /issue/number), which this event does not' +
+    ' have, and the connection keeps no event without it.', { exact: true })).toBeVisible();
+  await expect(routeOf(page).getByRole('button', { name: /^Open ChatConnection github, dropped: no thread in it / })).toBeVisible();
+
+  await report.getByRole('button', { name: 'Change the thread', exact: true }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'ChatConnection github' })).toBeVisible();
+  await expect(missing).toBeFocused();
+  await expect(form.getByRole('combobox', { name: 'Field', exact: true }).locator('option:checked')).toHaveText('number');
+  await expect(form.getByRole('textbox', { name: 'Prefix', exact: true })).toHaveValue('pr-');
+  await missing.selectOption({ label: 'keep it as a thread of its own' });
+  await expect(missing.locator('option:checked')).toHaveText('keep it as a thread of its own');
+  await objectView(page, 'ChatConnection', 'YAML');
+  await expect(yaml).toHaveValue(text);
+  await objectView(page, 'ChatConnection', 'Form');
+
+  await page.locator('[data-key="object:binding.yaml#1"]').click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Binding github-reviews' })).toBeVisible();
+  await expect(report.locator('.outcome')).toHaveText('Outcome: unmatched');
+  await expect(routeOf(page).getByRole('button', { name: /^Open Binding github-reviews, 2 triggers did not match / })).toBeVisible();
+});
+
+// A thread whose value fails the id check is dropped whatever happens to an event without the thread: Change the thread leads to the
+// field it comes from.
+test('a thread that fails the id check says so, and Change the thread leads to its field', async ({ page }) => {
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  const report = await tryOwn(page, 'webhook', '{"action":"opened","repository":{"full_name":"acme/widgets"},"sender":{"login":"octocat"},' +
+    '"pull_request":{"number":"a b"}}', 'X-GitHub-Event: pull_request');
+  await expect(report.getByText('Dropped by the connection (unmapped: bad_id).', { exact: true })).toBeVisible();
+  await expect(report.getByText('Its thread comes from the field number (/pull_request/number, /issue/number), whose value in this event' +
+    ' fails the id check or holds a colon.', { exact: true })).toBeVisible();
+  await report.getByRole('button', { name: 'Change the thread', exact: true }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'ChatConnection github' })).toBeVisible();
+  await expect(connectionForm(page, 'github').getByRole('combobox', { name: 'Field', exact: true })).toBeFocused();
+});
+
+// The form of a webhook connection edits its thread: the field, of the connection's id fields, and the prefix; none removes the thread,
+// and choosing a field again writes it back in block style. A problem of the thread opens the form at its field.
+test("a webhook connection's form edits its thread, and none removes it", async ({ page }) => {
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  await page.locator('[data-key="object:chatconnection.yaml#1"]').click();
+  const form = connectionForm(page, 'github');
+  const field = form.getByRole('combobox', { name: 'Field', exact: true });
+  await expect(field.locator('option')).toHaveText(['none: every event is a thread of its own', 'event', 'action', 'number', 'prNumber',
+    'draft', 'repo', 'headSHA', 'baseSHA']);
+  await field.selectOption({ label: 'prNumber' });
+  await expect(field.locator('option:checked')).toHaveText('prNumber');
+  const prefix = form.getByRole('textbox', { name: 'Prefix', exact: true });
+  await prefix.fill('pull-');
+  await objectView(page, 'ChatConnection', 'YAML');
+  const yaml = yamlOf(page, 'chatconnection.yaml');
+  const recipe = await recipeText('webhook-github', 'chatconnection.yaml');
+  await expect(yaml).toHaveValue(recipe.replace('{field: number, prefix: pr-,', '{field: prNumber, prefix: pull-,'));
+  await objectView(page, 'ChatConnection', 'Form');
+
+  await field.selectOption({ label: 'none: every event is a thread of its own' });
+  await expect(form.getByRole('textbox', { name: 'Prefix', exact: true })).toHaveCount(0);
+  await expect(field).toBeFocused();
+  await field.selectOption({ label: 'number' });
+  await expect(prefix).toHaveValue('');
+  await objectView(page, 'ChatConnection', 'YAML');
+  await expect(yaml).toHaveValue(recipe
+    .replace(/^ {4}thread: .*\n/m, '    # a session per pull request (pr-42), or per event without one\n')
+    .replace('      - {name: comment, from: [/comment/body]}\n', '      - {name: comment, from: [/comment/body]}\n    thread:\n      field: number\n'));
+
+  // A thread whose field is not an id field is a problem, shown as it is, and choosing the problem opens the form at the field.
+  await yaml.fill((await yaml.inputValue()).replace('      field: number\n', '      field: title\n'));
+  await expect(headState(page, 'No result: 1 problem stops the files loading')).toBeVisible();
+  await objectView(page, 'ChatConnection', 'Form');
+  await expect(field.locator('option:checked')).toHaveText('title (not an id field)');
+  const problem = page.locator('[data-key="problem:0"]');
+  await expect(problem).toContainText('spec.webhook.thread.field');
+  await problem.click();
+  await expect(field).toBeFocused();
+});
+
 test('a ChatConnection shows what the connection read open, with no fold', async ({ page }) => {
   await openRecipe(page, 'webhook-github');
   await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
@@ -1419,9 +1541,36 @@ test('a message the Slack adapter drops shows the message open', async ({ page }
   await openRecipe(page, 'custom-bot-trigger');
   await expect(headState(page, '2 warnings, 2 placeholders to fill, 2 example events as expected')).toBeVisible();
   const report = await tryOwn(page, 'slackJSON', '{"type":"message","subtype":"channel_join","user":"U1","text":"joined","ts":"1700000000.000200"}');
-  await expect(report.locator('.outcome')).toHaveText('Outcome: ignored');
+  await expect(report.locator('.outcome')).toHaveText('Outcome: dropped by the connection (ignored)');
+  await expect(page.locator('[data-key="event:own"] .pill')).toHaveText('dropped (ignored)');
   await expect(report.getByRole('heading', { name: 'Message, as the Slack adapter hands it on' })).toBeVisible();
   await expect(report.getByRole('button', { name: /^Message, as the Slack adapter hands it on/ })).toHaveCount(0);
+});
+
+// A bot's reply in a thread is ignored by the triggers, not dropped by the connection: its outcome and its row keep the word, and,
+// kept, it is one that no trigger takes.
+test("a bot's reply in a thread is ignored, not dropped, and kept as no trigger", async ({ page }) => {
+  await openRecipe(page, 'custom-bot-trigger');
+  await expect(headState(page, '2 warnings, 2 placeholders to fill, 2 example events as expected')).toBeVisible();
+  const report = await tryOwn(page, 'slackJSON', '{"type":"message","subtype":"bot_message","bot_id":"B0REPLACEME","text":"retrying",' +
+    '"ts":"1700000000.000300","thread_ts":"1700000000.000200"}');
+  await expect(report.locator('.outcome')).toHaveText('Outcome: ignored');
+  await expect(report.getByText('A bot\'s reply in a thread, on which no botMessage trigger is tried.', { exact: true })).toBeVisible();
+  await expect(page.locator('[data-key="event:own"] .pill')).toHaveText('ignored');
+
+  // A Slack message's JSON is not kept: the same reply, as a message case, is.
+  const own = page.locator('#own-form');
+  await own.getByLabel('Kind', { exact: true }).selectOption('case');
+  await own.getByLabel('The case').fill('name: a bot reply in a thread\nbinding: agent-kourier/ci-failures\nmessage:\n  bot: B0REPLACEME\n' +
+    '  title: Retrying\n  inThread: true\n');
+  await own.getByRole('button', { name: 'Try it', exact: true }).click();
+  const keep = page.getByRole('form', { name: 'Keep it as an example event' });
+  await expect(keep.getByText(/^It will be kept as: your message case/)).toBeVisible();
+  await expect(report.locator('.outcome')).toHaveText('Outcome: ignored');
+  await keep.getByLabel('What is this event?').fill('a bot reply in a thread');
+  await keep.getByRole('button', { name: /^Keep / }).click();
+  const entry = page.locator('[data-key^="event:ci-failures/"]');
+  await expect(entry.locator('.pill')).toHaveText('ignored, no trigger, as kept');
 });
 
 // ownForm opens the form of an event of the person's own, and returns it.

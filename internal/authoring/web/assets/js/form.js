@@ -1,6 +1,6 @@
 // The Binding form: what the server's form of a Binding (State.open.form) shows and offers, drawn in the editor where the summary
-// is, with a switch between it and the YAML view. The form of a webhook connection's fields (State.open.connectionForm, connform.js)
-// is drawn here too, with the same switch, builders and queue: what is said below of the Binding form is said of it. Every value, path, line, choice and mark is the server's: the page decides no rule,
+// is, with a switch between it and the YAML view. The form of a webhook connection's thread and fields (State.open.connectionForm,
+// connform.js) is drawn here too, with the same switch, builders and queue: what is said below of the Binding form is said of it. Every value, path, line, choice and mark is the server's: the page decides no rule,
 // field, type or template, and offers only what the form's choices hold. An edit is one edit change, {edit: {object, op, path, key,
 // value, quoted}}, that main.js sends through the page's one request path (build), so that it carries the newest revision, a 409
 // draws the current State, and only the newest answer is drawn.
@@ -1321,6 +1321,17 @@ export function create(act) {
         setOpen(ctx.objectKey, ctx.form.triggers.items, g.trigger, true);
       }
       focus = g.addField ? [connform.addNameKey(kit, ctx)] : g.keys;
+    } else if (goal !== null && goal.part !== undefined) {
+      const g = goal;
+      goal = null;
+      const at = ctx.conn && ctx.form !== null ? connform.openAt(kit, ctx, g.part) : { key: '', line: ctx.o.line };
+      if (at.key !== '' && ctx.lock === null) {
+        modes.set(ctx.kind, 'form');
+        focus = [at.key];
+      } else {
+        modes.set(ctx.kind, 'yaml');
+        act.showLine(at.line, true);
+      }
     } else if (goal !== null) {
       const g = goal;
       goal = null;
@@ -1382,7 +1393,7 @@ export function create(act) {
       }, icon('code-braces', 18), 'YAML'));
   }
 
-  // kit is what connform.js draws the form of a connection's fields with: this form's builders, paths and queue.
+  // kit is what connform.js draws the form of a connection's thread and fields with: this form's builders, paths and queue.
   const kit = {
     key, nextId, scalarField, choiceField, enqueue, pressable, pending, note, heads, backButton, added, place, addTo, pathSet, drafts,
   };
@@ -1581,6 +1592,13 @@ export function create(act) {
     goTo(problem, o) {
       const formed = o.kind === 'Binding' || o.kind === 'ChatConnection';
       goal = problem.path === '' || !formed ? null : { path: problem.path, line: problem.line, objectKey: o.file + '#' + o.document };
+    },
+
+    // openConnection notes the connection o opened from a drop in a report, at part: 'threadField' or 'whenMissing', its form with
+    // the focus on the field the thread comes from or on what happens to an event without it, or 'channel', its YAML view at the
+    // channel's line. A connection whose form cannot be drawn, or takes no edit, shows its YAML view at the part's line.
+    openConnection(o, part) {
+      goal = { objectKey: o.file + '#' + o.document, part };
     },
 
     // follow notes a miss chosen in a report: the form opens at its trigger, and at the rule, sender or entry the form marks there.

@@ -66,7 +66,8 @@ export function parseHeaders(text) {
 // in it keeps its undo history and its scroll, and a standing error in it is announced once; the rest is drawn anew from each State.
 // act holds what to call on the person's acts:
 //   choose(name), toReport(), toggleFold(name, fold), toggleOthers(), showProblem(problem), showMiss(name, miss), toggleOwn(),
-//   ownKind(kind), ownStart(kind), sendOwn(kind, headers, body), keep(object, description), unkeep(name), rekeep(name)
+//   ownKind(kind), ownStart(kind), sendOwn(kind, headers, body), keep(object, description), unkeep(name), rekeep(name),
+//   openConnectionThread(id, at), openConnectionChannel(id)
 // and draw(st, open, ui) draws the pane for open, the open object of st, or says the page is waiting when open is null. ui holds
 // the page's choices: chosen, closed, othersOpen, waiting, folds, own: {open, kind, error}, kept: {sending, error}. folds holds the
 // folds of a report the person opened, each by foldKey: the event itself ('event'), and what was read from it ('decode', 'message').
@@ -146,7 +147,7 @@ function body(st, open, ui, act) {
   const listed = open.events.filter((e) => e.source !== 'kept');
   const first = listed.filter(listedFirst);
   const others = listed.filter((e) => !listedFirst(e));
-  const report = shown === null ? null : shownPart(shown, isConnection, ui, act);
+  const report = shown === null ? null : shownPart(shown, isConnection, connectionOf(st, open), ui, act);
   if (first.length === 0 || others.length === 0) {
     if (listed.length > 0) {
       // A long list (a connection's) scrolls in a box of its own, so that the report under it stays near the event chosen.
@@ -175,6 +176,16 @@ function body(st, open, ui, act) {
   }
   out.push(report);
   return out;
+}
+
+// connectionOf is the ID of the ChatConnection whose decode the reports of open's events give: open's own, or its Binding's by the
+// route the server read; '' when there is none.
+function connectionOf(st, open) {
+  if (open.summary.kind === 'ChatConnection') {
+    return open.object;
+  }
+  const b = st.objects.find((x) => x.id === open.object && x.kind === 'Binding');
+  return b === undefined || b.route === null ? '' : b.route.connection;
 }
 
 // lead is the line under the pane's title: how the events are tried, or, for a connection with none, why (an AgentBackend has no
@@ -252,8 +263,9 @@ export function place(p) {
 }
 
 // shownPart is the report of e, the event shown, under the list: its title, which takes the focus from the control on e's entry, and the
-// report's parts, with the event itself after what was read from it; or, before e has a report, that it is running.
-function shownPart(e, decodeOnly, ui, act) {
+// report's parts, with the event itself after what was read from it; or, before e has a report, that it is running. connection is the
+// ID of the connection that decoded it, whose thread or channel a drop leads to ('' for none).
+function shownPart(e, decodeOnly, connection, ui, act) {
   const isOpen = (fold) => ui.folds.has(foldKey(e.name, fold));
   const bodyOpen = isOpen('event');
   const toggle = el('button', {
@@ -283,6 +295,8 @@ function shownPart(e, decodeOnly, ui, act) {
     ? renderReport(e.report, {
       decodeOnly, showMiss: decodeOnly ? null : (m) => act.showMiss(e.name, m), event, fold, key: (part) => 'report:' + part + ':' + e.name,
       rekeep: e.source === 'kept' && ui.kept.sending === null ? () => act.rekeep(e.name) : null,
+      thread: connection === '' ? null : (at) => act.openConnectionThread(connection, at),
+      channel: connection === '' ? null : () => act.openConnectionChannel(connection),
     })
     : [e.ran ? null : el('p', { className: 'muted', text: ui.waiting ? 'Running it…' : 'Not run in this check.' }), event]);
 }

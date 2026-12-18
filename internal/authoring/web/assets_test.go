@@ -524,7 +524,6 @@ func TestReportWordsEveryCode(t *testing.T) {
 		"schema":        "shown as the code after the outcome, as try shows it",
 		"depth":         "shown as the code after the outcome, as try shows it",
 		"duplicate_key": "shown as the code after the outcome, as try shows it",
-		"no_thread":     "worded by the thread line that follows every drop of the thread's field, as try words it",
 	}
 	codes := map[string]string{
 		"tryout.ReasonThreadReply":     tryout.ReasonThreadReply,

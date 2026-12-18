@@ -2143,6 +2143,16 @@ button.problem:hover {
 .outcome {
   font-size: 13px;
 }
+/* A drop: what the connection dropped and why, then the button that leads to what would change it. */
+.drop {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+.drop > .button {
+  margin-top: 4px;
+}
 .table-wrap {
   overflow-x: auto;
 }

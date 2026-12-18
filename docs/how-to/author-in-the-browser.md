@@ -293,7 +293,8 @@ order of its own, which puts the result and its cause first:
 4. **What the connection read** for a webhook event, or **Message, as the Slack adapter hands it on** for a message,
    each with its number of fields, folded: open it to see the decode, or the message. When no trigger saw the event, because
    the connection dropped it or it is of another channel, what the connection read is the answer, and is shown open in
-   the triggers' place. A message that the Slack adapter drops is shown open too.
+   the triggers' place. A message that the Slack adapter drops is shown open too. A webhook event the connection drops
+   says so first, with what dropped it in brackets in `try`'s words, then why ([A dropped event](#a-dropped-event)).
 5. **Show the event**, which shows the event: a webhook event's headers and body, or a message case.
 6. In small text, what was not checked or not evaluated, such as the signature and rate limits.
 
@@ -339,6 +340,30 @@ as the connection's spec writes it: each field, with the header it reads or the 
 in order; where the channel comes from; the actor pointers; the thread's field and prefix; and the headers of the
 delivery's ID and of the signature, which is not checked here. The list is left out for Slack and Teams, when the set
 does not have the Binding's connection, and while the connection's document cannot be decoded.
+
+### A dropped event
+
+An event the connection drops (`unmapped`, `malformed`, `ignored` or `self`) says so first, the outcome's word in
+brackets: its report's outcome reads "Outcome: dropped by the connection (unmapped)", and, with no expectation, such as
+an event of your own, its row in the list reads "dropped (unmapped)". The row of an event with an expectation reads as
+the others do, such as "unmapped, as expected". `ignored` leads with the drop only when the webhook connection or the
+Slack adapter drops the event; a bot's reply in a thread, which no `botMessage` trigger is tried on, keeps the word
+`ignored`, and kept, it is marked "no trigger, as kept". What the connection read then starts, for a webhook event, with
+"Dropped by the connection", the outcome and its reason as `try` gives them, such as "(unmapped: no_thread)", then why,
+in the words of the connection's spec:
+
+| Reason | What the report says, and the way to change it |
+|---|---|
+| `no_thread` | The field the thread comes from and where that field reads its value, and that the event does not have it: "Its thread comes from the field number (/pull_request/number, /issue/number), which this event does not have, and the connection keeps no event without it." **Change the thread** opens the connection's form with the focus on **An event without it**, where **keep it as a thread of its own** lets such an event go on to the triggers ([Set the thread](#set-the-thread)). |
+| `bad_id` | The same field, and that its value in this event fails the id check or holds a colon. Keeping an event without the thread does not keep this one, so **Change the thread** opens the form with the focus on the thread's **Field**. |
+| `no_channel` | The pointers the channel comes from, and that the event has no channel there. The channel has no form: **Open the channel's line** opens the connection's YAML view with the cursor at the start of its `channel` line. |
+| `no_actor` | The pointers the actor comes from, and that the event has none there, which the connection drops. |
+| `self` | That the actor is the connection's identity, so the event is the agent's own. |
+| `schema`, `depth`, `duplicate_key` | Only the outcome and the reason, which say the body is not one JSON object, is nested too deep, or holds a key it reads twice. |
+
+A button opens the connection of the report: the open connection, or the connection of the open Binding. When the
+connection's form takes no edit, **Change the thread** opens its YAML view at the thread's line instead. On the route
+the connection's stop keeps its shorter words, such as "dropped: no thread in it".
 
 ### Keep an event as an example
 
@@ -502,8 +527,9 @@ to add", and **Add the rule** is disabled. The connection opens in its form, wit
 Once the field is added, **Back to Binding `<name>`**, above the fields, opens the Binding again at that row, with the
 new field chosen.
 
-The form shows the connection's platform and the Bindings that use it, then its fields under **Fields**, with how many
-it has of the 32 the API allows, in a table:
+The form shows the connection's platform and the Bindings that use it, then its thread under **Thread**
+([Set the thread](#set-the-thread)), then its fields under **Fields**, with how many it has of the 32 the API allows, in
+a table:
 
 - **Name**, the name the rules and the template read.
 - **Reads from**: **A header**, with the header's name, or **JSON Pointers into the body**, one a line, tried in order.
@@ -522,16 +548,35 @@ one-line `{name: …, from: […]}`. A kind that is the default is left out of t
 added: the row says "Give the field a name." With 32 fields the row is not there, and the form says to remove one to add
 another.
 
-The connection's identity, verify, channel, actor, thread and delivery are edited in the YAML view, and the form says
-so. Its edits are made and checked as the Binding form's are: each changes only the lines it sets, and is refused when
-the edited file does not read as the old one with that one change. Of a ChatConnection, the server takes an edit only
-when its document says `platform: webhook`, and then only an edit inside one field of `spec.webhook.fields`, a field
-removed from the list or appended to it, or the list added to `spec.webhook` as its `fields` key. It refuses any other edit of a
-ChatConnection, renaming, removing or replacing the list included, and says that only a Binding and a webhook
-connection's fields have a form. It refuses a field moved up or down in the list too, and says that only a Binding's
-triggers move. What a field may be, its name, its pointers, its header and its kind, is the broker's own check of the
-files: a problem of a field is in the list of problems, and choosing it opens the form at that field's control. A
-problem elsewhere in the connection opens its YAML view at its line. A warning about a field shows under its row.
+The connection's identity, verify, channel, actor and delivery are edited in the YAML view, and the form says so. Its
+edits are made and checked as the Binding form's are: each changes only the lines it sets, and is refused when the
+edited file does not read as the old one with that one change. Of a ChatConnection, the server takes an edit only when
+its document says `platform: webhook`, and then only an edit inside one field of `spec.webhook.fields`, a field removed
+from the list or appended to it, or the list added to `spec.webhook` as its `fields` key; or an edit inside
+`spec.webhook.thread`, an entry added to it, the thread removed, or the thread added to `spec.webhook` as its `thread`
+key. It refuses any other edit of a ChatConnection, renaming, removing or replacing the list included, and renaming or
+replacing the thread, and says that only a Binding and a webhook connection's fields and thread have a form. It refuses
+a field moved up or down in the list too, and says that only a Binding's triggers move. What a field may be, its name,
+its pointers, its header and its kind, is the broker's own check of the files: a problem of a field is in the list of
+problems, and choosing it opens the form at that field's control. A problem of the thread opens the form at its control
+too. A problem elsewhere in the connection opens its YAML view at its line. A warning about a field shows under its row.
+
+### Set the thread
+
+Events of one thread go to one session. Under **Thread**, above the fields:
+
+- **Field**, the field the thread comes from: one of the connection's fields whose kind is `id`, in the file's order,
+  or **none: every event is a thread of its own**, which removes `thread` from the file. A field written there that is
+  not an `id` field is shown with "(not an id field)". With no `id` field, the form says to give a field the kind `id`
+  to offer it. Choosing a field on a connection that has no thread adds `thread`, with that `field`, as the last entry
+  of `spec.webhook`.
+- **Prefix**, which comes before the field's value in the thread, such as `pr-`.
+- **An event without it**, what happens to an event whose thread field does not resolve or is empty: **drop it**, or
+  **keep it as a thread of its own**, which sends it on to the triggers. A thread that names none drops it, which the
+  list says as "drop it (the default)". An event whose thread value fails the id check is dropped either way.
+
+The prefix and **An event without it** are there once the connection has a thread. Removing the thread keeps a comment
+that ended its line, as a line of its own.
 
 ## Add a connection, a backend or a Binding
 
