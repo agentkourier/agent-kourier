@@ -147,7 +147,9 @@ function body(st, open, ui, act) {
   const first = listed.filter(listedFirst);
   const others = listed.filter((e) => !listedFirst(e));
   const report = shown === null ? null : shownPart(shown, isConnection, ui, act);
-  if (first.length === 0 || others.length === 0) {
+  // The kept events are listed first too: with them, the others stay behind their disclosure though no other event comes first, as
+  // on a Binding whose recipe examples are all kept.
+  if ((first.length === 0 && kept.length === 0) || others.length === 0) {
     if (listed.length > 0) {
       // A long list (a connection's) scrolls in a box of its own, so that the report under it stays near the event chosen.
       const long = listed.length > longList;
@@ -159,10 +161,12 @@ function body(st, open, ui, act) {
     out.push(report);
     return out;
   }
-  if (kept.length > 0) {
-    out.push(el('h3', { className: 'events-group', text: 'Example events' }));
+  if (first.length > 0) {
+    if (kept.length > 0) {
+      out.push(el('h3', { className: 'events-group', text: 'Example events' }));
+    }
+    out.push(el('ul', { className: 'event-list' }, first.map(entry)));
   }
-  out.push(el('ul', { className: 'event-list' }, first.map(entry)));
   const othersOpen = ui.othersOpen || others.some((e) => shown !== null && e.name === shown.name);
   out.push(el('button', {
     type: 'button',
@@ -236,13 +240,14 @@ function eventEntry(e, object, from, isShown, act, on) {
     attrs: { 'aria-label': 'Remove the kept event ' + e.name, 'data-key': 'unkeep:' + e.name },
     on: { click: () => act.unkeep(e.name) },
   }, icon('minus-circle-outline', 18), 'Remove');
-  return el('li', { className: 'event-item' }, button, remove, isShown ? el('button', {
+  // Go to its report comes next after the event in the order of the keyboard, before Remove on a kept event.
+  return el('li', { className: 'event-item' }, button, isShown ? el('button', {
     type: 'button',
     className: 'link-button to-report',
     text: 'Go to its report',
     attrs: { 'data-key': 'to-report' },
     on: { click: () => act.toReport() },
-  }) : null);
+  }) : null, remove);
 }
 
 // place is a problem's place: file, line and path.
@@ -282,7 +287,8 @@ function shownPart(e, decodeOnly, ui, act) {
   e.report !== null
     ? renderReport(e.report, {
       decodeOnly, showMiss: decodeOnly ? null : (m) => act.showMiss(e.name, m), event, fold, key: (part) => 'report:' + part + ':' + e.name,
-      rekeep: e.source === 'kept' && ui.kept.sending === null ? () => act.rekeep(e.name) : null,
+      // For a kept event, and for a built-in example event expected for the Binding, which the server then keeps as a kept event.
+      rekeep: (e.source === 'kept' || (e.source === 'sample' && e.expected)) && ui.kept.sending === null ? () => act.rekeep(e.name) : null,
     })
     : [e.ran ? null : el('p', { className: 'muted', text: ui.waiting ? 'Running it…' : 'Not run in this check.' }), event]);
 }

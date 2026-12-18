@@ -81,8 +81,9 @@ function orDash(s) {
 //   fold        the page's state of the report's folds, which every draw makes anew: isOpen(name), toggle(name), and key(name), the
 //               data-key of the fold's button;
 //   key         key(part) is the data-key of a part that takes the focus, the first turn's box, by which the page finds it again;
-//   rekeep      with it, an expectation of a kept example event that does not hold has a button, Keep what it comes to now, that calls
-//               rekeep(): the server writes what the event comes to now in its place, as its report says it.
+//   rekeep      with it, an expectation of a kept example event, or of a built-in example event expected for the open Binding, that does not
+//               hold has a button, Keep what it comes to now, that calls rekeep(): the server writes what the event comes to now in its
+//               place, as its report says it, keeping a built-in one as a kept event of the set.
 // The parts come in this order: the problems with the input, the result, the cause, the turn, what was read from the input (folded
 // unless it is the answer), the event, and what was not checked or evaluated.
 export function render(r, opts) {
