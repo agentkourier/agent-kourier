@@ -284,6 +284,9 @@ func TestDecodeOfflineOfEachShapeOfConnection(t *testing.T) {
 			func(c *webhook.Config) { c.Actor, c.Identity = webhook.Actor{None: true}, "" }, "acme/widgets", "pr-5", "", ""},
 		{"no actor, kept", body, func(c *webhook.Config) { c.Actor.KeepMissing = true }, "acme/widgets", "pr-5", "", ""},
 		{"no thread", body, func(c *webhook.Config) { c.Thread, c.Actor.KeepMissing = nil, true }, "acme/widgets", "", "", ""},
+		{"no thread field, kept", `{"repository":{"full_name":"acme/widgets"},"sender":{"login":"octocat"}}`, func(c *webhook.Config) {
+			c.Thread = &webhook.Thread{Field: "number", Prefix: "pr-", KeepMissing: true}
+		}, "acme/widgets", "", "octocat", "/sender/login"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := config(nil, nil)

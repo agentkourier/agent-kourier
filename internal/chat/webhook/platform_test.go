@@ -57,6 +57,7 @@ func TestNewRefusesAConfigItCannotRunWith(t *testing.T) {
 		{"a thread of no field", func(c *webhook.Config) { c.Thread.Field = "missing" }},
 		{"a thread of a text field", func(c *webhook.Config) { c.Thread.Field = "body" }},
 		{"a thread prefix with a colon", func(c *webhook.Config) { c.Thread.Prefix = "pr:" }},
+		{"a thread prefix with a colon, keeping an event without it", func(c *webhook.Config) { c.Thread.Prefix, c.Thread.KeepMissing = "pr:", true }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := config(nil, nil)
@@ -76,6 +77,7 @@ func TestNewRefusesAConfigItCannotRunWith(t *testing.T) {
 		{"a fixed channel", func(c *webhook.Config) { c.Channel = webhook.Channel{Value: "OPS"} }},
 		{"no actors", func(c *webhook.Config) { c.Actor, c.Identity = webhook.Actor{None: true}, "" }},
 		{"no thread and no delivery header", func(c *webhook.Config) { c.Thread, c.DeliveryHeader = nil, "" }},
+		{"a thread that keeps an event without it", func(c *webhook.Config) { c.Thread.KeepMissing = true }},
 		{"the token scheme", func(c *webhook.Config) {
 			c.Verify.Scheme, c.Verify.Secret.Value = webhook.SchemeToken, secret.New(fakeToken)
 		}},

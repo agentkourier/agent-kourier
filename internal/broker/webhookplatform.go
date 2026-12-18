@@ -86,7 +86,7 @@ func WebhookConfig(conn Connection) (webhook.Config, error) {
 		cfg.Fields = append(cfg.Fields, webhook.Field{Name: f.Name, From: f.From, Header: f.Header, ID: f.IsID()})
 	}
 	if th := spec.Thread; th != nil {
-		cfg.Thread = &webhook.Thread{Field: th.Field, Prefix: th.Prefix}
+		cfg.Thread = &webhook.Thread{Field: th.Field, Prefix: th.Prefix, KeepMissing: th.WhenMissing == v1alpha1.WebhookMissingKeep}
 	}
 	if d := spec.Delivery; d != nil {
 		cfg.DeliveryHeader = d.Header

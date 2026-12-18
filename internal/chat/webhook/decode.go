@@ -170,13 +170,16 @@ func (p *Platform) decodeInto(h http.Header, body []byte, id, delivery string, d
 		switch {
 		case f.Invalid:
 			return chat.Inbound{}, result{outcomeUnmapped, reasonBadID}
+		case f.Value == "" && p.keepThreadless:
+			// A thread of its own, as when the connection names no thread: the session is keyed by the event's ID.
 		case f.Value == "":
 			return chat.Inbound{}, result{outcomeUnmapped, reasonNoThread}
-		}
 		// chat.MessageID and the session's notice keys join the channel and the thread with ':', so that a thread with one could
 		// collide with another event's key.
-		if thread = p.prefix + f.Value; strings.Contains(thread, ":") {
+		case strings.Contains(p.prefix+f.Value, ":"):
 			return chat.Inbound{}, result{outcomeUnmapped, reasonBadID}
+		default:
+			thread = p.prefix + f.Value
 		}
 	}
 	return chat.Inbound{At: p.RefAt(channel, thread, id), User: actor, Webhook: ev}, result{}

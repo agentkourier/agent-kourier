@@ -18,7 +18,8 @@ type (
 	// WebhookFieldKind says what a field of a webhook event may be used for. The platform that decodes an event and the trigger
 	// intake that renders its prompt share it.
 	WebhookFieldKind string
-	// WebhookWhenMissing says what happens to an event in which no actor pointer resolves.
+	// WebhookWhenMissing says what happens to an event that lacks a value the connection reads: one in which no actor pointer resolves,
+	// for the actor, or whose thread field does not resolve or is empty, for the thread.
 	WebhookWhenMissing string
 	// WebhookTimeUnit is the unit of a timestamp in a webhook's body.
 	WebhookTimeUnit string
@@ -37,9 +38,9 @@ const (
 	// WebhookKindID is a field of an identifier: the thread and the prompt template may read it.
 	WebhookKindID WebhookFieldKind = "id"
 
-	// WebhookMissingDrop drops an event in which no actor pointer resolves, as the agent's own may be one. It is the default.
+	// WebhookMissingDrop drops an event that lacks the value: for the actor, as the agent's own may be one. It is the default.
 	WebhookMissingDrop WebhookWhenMissing = "drop"
-	// WebhookMissingKeep keeps such an event.
+	// WebhookMissingKeep keeps such an event: with no actor, or, for the thread, as a thread of its own.
 	WebhookMissingKeep WebhookWhenMissing = "keep"
 
 	// WebhookUnitMillis reads a body timestamp as milliseconds since the Unix epoch.
@@ -132,7 +133,8 @@ type WebhookSpec struct {
 	Channel WebhookChannel `json:"channel"`
 	// Actor is who caused an event, by which the agent's own events are dropped.
 	Actor WebhookActor `json:"actor"`
-	// Thread names the field whose value, after prefix, is the event's thread. Left out, every event is a thread of its own.
+	// Thread names the field whose value, after prefix, is the event's thread, and what happens to an event without one. Left out,
+	// every event is a thread of its own.
 	// +optional
 	Thread *WebhookThread `json:"thread,omitempty"`
 	// Fields are the event's named values, in the order the agent reads them. At most 32, each named once.
@@ -242,6 +244,12 @@ type WebhookThread struct {
 	// +kubebuilder:validation:Pattern=`^[A-Za-z0-9._-]*$`
 	// +optional
 	Prefix string `json:"prefix,omitempty"`
+	// WhenMissing says what happens to an event whose thread field does not resolve or is empty: drop (the default) or keep, as a
+	// thread of its own.
+	// +kubebuilder:validation:Enum=drop;keep;""
+	// +doc:default=drop
+	// +optional
+	WhenMissing WebhookWhenMissing `json:"whenMissing,omitempty"`
 }
 
 // WebhookField is one named value of an event: from a first-of list of pointers into the body, or from a header. Set one of from and
@@ -390,6 +398,9 @@ func (p *problems) webhook(h *WebhookSpec) {
 			p.maxBytes(at+".thread.prefix", th.Prefix, MaxWebhookPrefixLen)
 		case !webhookThreadPrefix.MatchString(th.Prefix):
 			p.add(at+".thread.prefix", "invalid prefix %q: letters, digits, '.', '_' and '-'", th.Prefix)
+		}
+		if th.WhenMissing != "" {
+			p.oneOf(at+".thread.whenMissing", string(th.WhenMissing), string(WebhookMissingDrop), string(WebhookMissingKeep))
 		}
 	}
 
