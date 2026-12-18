@@ -358,6 +358,10 @@ function missText(m) {
 function thread(t) {
   switch (t.by) {
     case 'connection':
+      if (t.missing) {
+        return el('span', {}, mono(t.value), ' (the event\'s own: it has no value in the thread\'s field ' + t.field +
+          ', and the connection keeps such an event)');
+      }
       if (t.field === '') {
         return el('span', {}, mono(t.value), ' (the event\'s own: the connection names no thread)');
       }

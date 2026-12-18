@@ -1389,6 +1389,21 @@ test('an event with no expectation that a trigger takes says its outcome, and fo
   await expect(report.getByRole('button', { name: /^What the connection read \(\d+ fields\)$/ })).toHaveAttribute('aria-expanded', 'false');
 });
 
+// An event with no value in the thread's field, on a connection that keeps such an event, is a thread of its own: its thread is the
+// event's own ID, and the report says why.
+test("an event kept without its thread says it is the event's own thread", async ({ page }) => {
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  const report = await tryOwn(page, 'webhook',
+    '{"action":"created","repository":{"full_name":"acme/widgets"},"sender":{"login":"octocat"},' +
+    '"issue":{"pull_request":{"html_url":"https://github.com/acme/widgets/pull/7"}},' +
+    '"comment":{"body":"@acme-review-agent please look","user":{"login":"octocat"}}}',
+    'X-GitHub-Event: issue_comment');
+  await expect(report.locator('.outcome')).toHaveText('Outcome: matched by trigger 1');
+  await expect(report.getByText(/^[0-9a-f]{64} \(the event's own: it has no value in the thread's field number, and the connection keeps such an event\)$/))
+    .toBeVisible();
+});
+
 test('a ChatConnection shows what the connection read open, with no fold', async ({ page }) => {
   await openRecipe(page, 'webhook-github');
   await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
