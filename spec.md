@@ -2650,3 +2650,4 @@ What changed in this document:
 | D55 | `thread.whenMissing`: `drop`, the default, or `keep`, a thread of its own; `bad_id` unchanged; the four webhook recipes keep |
 | 8.2 | "Webhook events": an event without the thread's field, dropped or, with `keep`, a thread of its own |
 | D59 | `try/v1` gains `decode.droppedFrom` and `verdict.thread.missing` |
+| D61 | The thread's field, prefix and `whenMissing` in the webhook connection's form; a dropped event leads with "Dropped by the connection" and leads to the thread or the channel's line; the keep preview and the neutral mark for a kept event that starts no run |
