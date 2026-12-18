@@ -467,11 +467,12 @@ func (s *Session) unkeep(name string) ([]keptFile, error) {
 	return withoutFile(withFile(s.examples, newKeptFile(ExamplesIndex, index)), caseFile(name, s.kept[i].Case != nil)), nil
 }
 
-// rekeep is the examples files with the expectation of the kept event called name written from what it comes to now.
+// rekeep is the examples files with the expectation of the kept event called name written from what it comes to now. A name that
+// no kept event has but a built-in sample for a Binding of the set does is kept as a new kept event (rekeepBuiltin).
 func (s *Session) rekeep(ctx context.Context, name string) ([]keptFile, error) {
 	i := slices.IndexFunc(s.kept, func(k tryout.BuiltinSample) bool { return k.Name == name })
 	if i < 0 {
-		return nil, fmt.Errorf("%w: there is no kept example event %s", ErrRefused, name)
+		return s.rekeepBuiltin(ctx, name)
 	}
 	k := s.kept[i]
 	r, err := s.runKept(ctx, k.Binding, k.Input())
@@ -502,6 +503,112 @@ func (s *Session) rekeep(ctx context.Context, name string) ([]keptFile, error) {
 	return out, nil
 }
 
+// rekeepBuiltin is the examples files with the built-in sample called name kept, under its own name, with its body and headers and
+// the expectation of what it comes to now, as Keep writes one (reportExpect): the way a set that holds no copy of its recipe's samples
+// (recipeExamples) keeps one that misses. Only a sample for a Binding of the set is kept, and only while the set holds fewer than
+// samples.MaxKept kept events; another name is refused, as no kept event.
+func (s *Session) rekeepBuiltin(ctx context.Context, name string) ([]keptFile, error) {
+	i := slices.IndexFunc(s.samples, func(b tryout.BuiltinSample) bool { return b.Name == name })
+	if i < 0 || !hasBinding(s.files, s.samples[i].Binding) {
+		return nil, fmt.Errorf("%w: there is no kept example event %s", ErrRefused, name)
+	}
+	if len(s.kept) >= samples.MaxKept {
+		return nil, fmt.Errorf("%w: at most %d kept example events", ErrRefused, samples.MaxKept)
+	}
+	b := s.samples[i]
+	r, err := s.runKept(ctx, b.Binding, b.Input())
+	if err != nil {
+		return nil, err
+	}
+	expect := reportExpect(r, b.Case != nil)
+	files, err := withCopies(s.examples, keptEntries(s.kept), []tryout.BuiltinSample{b}, []*keptExpect{expect})
+	if err != nil {
+		return nil, err
+	}
+	if err := readsBack(files, name, b.Event, expect); err != nil {
+		return nil, err
+	}
+	return files, nil
+}
+
+// recipeExamples are the examples files and kept events of the set when the recipe called recipe takes its place over kept, the kept
+// events the directory has, read from s.examplesSaved: those, and after them a copy of each built-in sample of the recipe, in the
+// index's order, under the sample's own name, with its body, headers and expectation, so that the recipe's examples are the person's
+// from then on, follow a move, and are saved with the set. A sample whose name a kept event has, in any case, or whose file the
+// directory already holds, is not copied: the kept one stays as it is. While the kept events of the directory do not read the session
+// holds none, and nothing is copied. Copies that would pass the bounds of kept events (keptBound, samples.MaxKept), or would not read
+// back as they were written, are an error that wraps ErrRefused, and nothing is copied.
+func (s *Session) recipeExamples(recipe string, kept []tryout.BuiltinSample) ([]keptFile, []tryout.BuiltinSample, error) {
+	if len(s.examplesProblems) > 0 {
+		return s.examplesSaved, kept, nil
+	}
+	var copies []tryout.BuiltinSample
+	var expects []*keptExpect
+	for _, b := range s.samples {
+		taken := slices.ContainsFunc(kept, func(k tryout.BuiltinSample) bool { return strings.EqualFold(k.Name, b.Name) }) ||
+			slices.ContainsFunc(s.examplesSaved, func(f keptFile) bool { return strings.EqualFold(f.Name, caseFile(b.Name, b.Case != nil)) })
+		if b.Recipe != recipe || taken {
+			continue
+		}
+		copies, expects = append(copies, b), append(expects, expectOf(b.Expect))
+	}
+	if len(copies) == 0 {
+		return s.examplesSaved, kept, nil
+	}
+	files, err := withCopies(s.examplesSaved, keptEntries(kept), copies, expects)
+	if err != nil {
+		return nil, nil, fmt.Errorf("the recipe's example events cannot be kept: %w", err)
+	}
+	all, err := loadKept(files)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%w: the recipe's example events cannot be kept: %s", ErrRefused, problemsText(problemsOf(err)))
+	}
+	for i, b := range copies {
+		j := slices.IndexFunc(all, func(k tryout.BuiltinSample) bool { return k.Name == b.Name })
+		if j < 0 || all[j].Event != b.Event || !reflect.DeepEqual(expectOf(all[j].Expect), expects[i]) {
+			return nil, nil, fmt.Errorf("%w: the recipe's example events cannot be kept: %s would not read back as it was written", ErrRefused, b.Name)
+		}
+	}
+	return files, all, nil
+}
+
+// withCopies is files, the examples files whose index lists entries, with each built-in sample of copies added after them as a kept
+// event, under its own name, with its body or case, its headers, and the expectation of the same place in expects; the index is
+// written anew, and the files are held to the bounds try --examples reads them to (keptBound).
+func withCopies(files []keptFile, entries []keptEntry, copies []tryout.BuiltinSample, expects []*keptExpect) ([]keptFile, error) {
+	for i, b := range copies {
+		e := entryOf(b)
+		message := b.Case != nil
+		data := b.Input().Body
+		if message {
+			var err error
+			if data, err = caseText(b, expects[i]); err != nil {
+				return nil, err
+			}
+		} else {
+			e.Expect = expects[i]
+		}
+		entries = append(entries, e)
+		files = withFile(files, newKeptFile(caseFile(b.Name, message), data))
+	}
+	index, err := indexText(entries)
+	if err != nil {
+		return nil, err
+	}
+	files = withFile(files, newKeptFile(ExamplesIndex, index))
+	if err := keptBound(files); err != nil {
+		return nil, err
+	}
+	return files, nil
+}
+
+// hasBinding says whether the objects of files hold a Binding called name, "namespace/name".
+func hasBinding(files []config.File, name string) bool {
+	return slices.ContainsFunc(Objects(files), func(o Object) bool {
+		return o.Kind == kindBinding && v1alpha1.NamespacedName(o.Namespace, o.Name) == name
+	})
+}
+
 // caseText is the text of the case file of the kept message case k with the expectation expect.
 func caseText(k tryout.BuiltinSample, expect *keptExpect) ([]byte, error) {
 	data, err := yamlText(keptCase{Name: k.Case.Name, Binding: k.Case.Binding, Message: k.Case.Message, Expect: expect})
@@ -515,8 +622,9 @@ func caseText(k tryout.BuiltinSample, expect *keptExpect) ([]byte, error) {
 // session, unless e moves a trigger of a Binding (a MoveItem of its spec.chat.triggers[i]) and changes the Binding's file. Then each kept
 // event of that Binding whose expectation names one of the two triggers names the other, and the files are written anew, as a rekeep
 // writes them (in the index, or a message case's own file), and held to the same bounds; nothing else of them changes, and no event
-// is run. A recipe's built-in samples are not the person's and do not follow. A move made while the kept events do not read, whose
-// expectations could not follow it, is refused, and so is one whose files would not read back with the new expectations.
+// is run. A built-in sample is not the person's and does not follow; the copy of it a recipe keeps (recipeExamples) does. A move made
+// while the kept events do not read, whose expectations could not follow it, is refused, and so is one whose files would not read back
+// with the new expectations.
 func (s *Session) followMove(e EditChange, after []config.File) ([]keptFile, []tryout.BuiltinSample, error) {
 	binding, from, to, ok := movedTrigger(s.files, e)
 	if !ok || slices.EqualFunc(s.files, after, func(a, b config.File) bool { return a.Name == b.Name && bytes.Equal(a.Data, b.Data) }) {

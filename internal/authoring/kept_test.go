@@ -337,7 +337,8 @@ func TestKeptEventsReadAtStart(t *testing.T) {
 	}
 }
 
-// A recipe that takes the set's place puts back the kept events as the directory has them: those kept since are of the set replaced.
+// A recipe that takes the set's place puts back the kept events as the directory has them, with copies of its own samples: those kept
+// since are of the set replaced.
 func TestReplacementDropsEventsKeptSince(t *testing.T) {
 	s, err := New(nil, Options{})
 	if err != nil {
@@ -350,8 +351,8 @@ func TestReplacementDropsEventsKeptSince(t *testing.T) {
 	if _, err := s.Apply(t.Context(), revisionOf(t, s), Change{UseRecipe: "sre-triage"}); err != nil {
 		t.Fatal(err)
 	}
-	if got := examplesOf(s); len(got) != 0 {
-		t.Errorf("after a replacement the kept files are %q", slices.Sorted(mapKeysOf(got)))
+	if got := keptEventNames(s); !slices.Equal(got, []string{"alertmanager/firing", "alertmanager/resolved", "alertmanager/watchdog"}) {
+		t.Errorf("after a replacement the kept events are %q; want the second recipe's copies alone", got)
 	}
 	if stateOf(t, s, "", "").Dirty != true { // the recipe itself is not saved
 		t.Error("the set is not dirty")

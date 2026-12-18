@@ -316,7 +316,8 @@ func previewNames(p *Preview) []string {
 	return out
 }
 
-// The preview of a recipe started in a directory that does not exist yet shows each file new, and whole.
+// The preview of a recipe started in a directory that does not exist yet shows each file new, and whole: the recipe's, and those of
+// its kept copies of its samples.
 func TestPreviewOfNewFiles(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "not", "yet")
 	s, err := New(nil, Options{Dir: dir, Create: true})
@@ -331,10 +332,15 @@ func TestPreviewOfNewFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	files := recipeFiles(t, "webhook-github")
-	if len(p.Files) != len(files) {
-		t.Fatalf("%d files in the preview, want %d", len(p.Files), len(files))
+	if len(p.Files) != len(files)+4 { // the index and the three samples' bodies
+		t.Fatalf("%d files in the preview, want %d", len(p.Files), len(files)+4)
 	}
-	for i, f := range p.Files {
+	for _, f := range p.Files[len(files):] {
+		if !strings.HasPrefix(f.Name, ExamplesDir+"/") || !f.New {
+			t.Errorf("%s: new %v; want a new file under %s/", f.Name, f.New, ExamplesDir)
+		}
+	}
+	for i, f := range p.Files[:len(files)] {
 		lines := strings.Count(string(files[i].Data), "\n")
 		if f.Name != files[i].Name || !f.New || strings.Count(f.Diff, "\n+") != lines {
 			t.Errorf("%s: new %v, %d lines added; want new, and its %d lines", f.Name, f.New, strings.Count(f.Diff, "\n+"), lines)
@@ -711,7 +717,9 @@ func TestSaveIntoADirectoryThatDidNotExist(t *testing.T) {
 		t.Fatal(err)
 	}
 	written, err := s.Save(t.Context(), 2)
-	if err != nil || !slices.Equal(written, []string{"agentbackend.yaml", "binding.yaml", "chatconnection.yaml"}) {
+	if err != nil || !slices.Equal(written, []string{"agentbackend.yaml", "binding.yaml", "chatconnection.yaml",
+		"examples/cases/github/issue_comment.mention.json", "examples/cases/github/pull_request.draft.json",
+		"examples/cases/github/pull_request.opened.json", ExamplesIndex}) {
 		t.Fatalf("Save = %q, %v", written, err)
 	}
 	fi, err := os.Stat(dir)
