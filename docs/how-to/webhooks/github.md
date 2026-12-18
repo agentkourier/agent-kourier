@@ -347,8 +347,9 @@ The line says the signature checked out, and the ping starts nothing. Its `outco
 
 GitHub's documentation lists only `hook`, `hook_id` and `zen` in a ping's
 body: with no `repository`, the connection answers it `unmapped`, `no_channel`, as it did the App's ping in the run. A ping that
-carries the repository and a `sender` gets past the channel and the actor and has no pull request or issue number, so it is
-`unmapped`, `no_thread` (or `self`, if the machine user added the webhook):
+carries the repository and a `sender` gets past the channel and the actor and has no pull request or issue number, which the
+recipe's connection keeps as a thread of its own (`thread.whenMissing: keep`), so it is `accepted` and reaches the triggers, and no
+trigger matches it (or it is `self`, if the machine user added the webhook):
 
 ```text
 {"time":"…","level":"INFO","msg":"webhook: delivery answered","connection":"acme-webhooks/github","outcome":"unmapped","reason":"no_channel","delivery":"<X-GitHub-Delivery>",…}
@@ -405,8 +406,9 @@ These are the counts that one pull request opened and one comment gave in the ru
 else GitHub sends, so read them as at least, not exactly:
 
 - `decision="started"` is the turns that started: the review and the reply.
-- `accepted` is every signed event with a channel and a thread that the broker took, whether a trigger matched it or not. In the run
-  the pull request also sent `review_requested`, and a review was edited: four in all, two of which started a turn.
+- `accepted` is every signed event with a channel that the broker took, whether a trigger matched it or not: the recipe keeps an
+  event with no pull request or issue number as a thread of its own (`thread.whenMissing: keep`). In the run the pull request also
+  sent `review_requested`, and a review was edited: four in all, two of which started a turn.
 - `self` is the agent's review and its comment: GitHub sends each back as an event whose sender is the agent's account (in the run,
   `acme-review-agent[bot]`; here, the machine user's login), and the connection drops it. Its `webhook: delivery answered` line says
   `"outcome":"self"`.
@@ -465,7 +467,7 @@ fine-grained token has one). An event of a repository that no Binding names star
 | A delivery failed, and nothing sent it again | GitHub's documentation says it does not send a failed delivery again, and that deliveries of the past three days can be sent again: in the repository's **Settings**, **Webhooks**, choose the webhook, then **Recent Deliveries**, the delivery by the ID that the broker's `delivery` names, and **Redeliver**. The body is the same, so a delivery whose start was decided (a turn started, or the start was refused) is a duplicate while the broker remembers it, and one that matched no trigger is tried against the triggers again, and starts a turn if a trigger now matches it ([Start agents from webhooks](../receive-webhooks.md#what-a-taken-event-does)). |
 | `unverified`, `bad_signature`, on every delivery | The webhook's **Secret** is not the Secret's `webhookSecret`. Set it on the webhook again from the file of step 3. |
 | `malformed`, `schema` | The webhook's **Content type** is `application/x-www-form-urlencoded`, which GitHub's REST documentation gives as the default for a repository's webhook. Set it to `application/json`. |
-| `unmapped` only | `no_channel`: events with no repository (the App's `ping` and `installation` in the run). `no_thread`: an event with neither `/pull_request/number` nor `/issue/number`, such as a ping that carries the repository (step 6). |
+| `unmapped` only | `no_channel`: events with no repository (the App's `ping` and `installation` in the run). An event with neither `/pull_request/number` nor `/issue/number`, such as a release or a ping that carries the repository, is not `unmapped`: the recipe keeps it as a thread of its own, it is `accepted`, and no trigger of the recipe matches it (step 6). A trigger with no `match` would take it, and every other kind the webhook sends. |
 | `200` in GitHub's log, and no turn | `200` is not a match: see step 6. Read the delivery's `webhook: delivery answered` line by its `delivery`, then the rows below. |
 | `accepted`, and no review | The pull request is a draft (the first trigger excludes it), or `agentkourier_trigger_limited_total{binding="acme-webhooks/github-reviews"}` rose: with `maxConcurrent: 1`, a second pull request opened while a review runs is stopped, the broker's response was `200`, and GitHub does not send it again. The WARN line names its delivery: redeliver it once the first review is done, or raise `maxConcurrent`. |
 | A comment that mentions the machine user starts nothing | The regex wants `@` and the login, compared as written but for case. A comment on a plain issue is turned away by `url: '/pull/'`. A comment the machine user posted is the agent's own (`self`). |

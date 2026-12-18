@@ -149,6 +149,12 @@ func TestWebhookConnectionValidate(t *testing.T) {
 		{"a thread prefix over the cap", hook(func(w *WebhookSpec) { w.Thread.Prefix = strings.Repeat("p", MaxWebhookPrefixLen+1) }),
 			at + ".thread.prefix: is 33 bytes, longer than the 32 byte limit"},
 		{"a thread with no prefix ok", hook(func(w *WebhookSpec) { w.Thread.Prefix = "" }), ""},
+		{"keep an event without its thread ok", hook(func(w *WebhookSpec) { w.Thread.WhenMissing = WebhookMissingKeep }), ""},
+		{"drop an event without its thread ok", hook(func(w *WebhookSpec) { w.Thread.WhenMissing = WebhookMissingDrop }), ""},
+		{"an unknown thread whenMissing", hook(func(w *WebhookSpec) { w.Thread.WhenMissing = "skip" }),
+			at + `.thread.whenMissing: unsupported value "skip", must be one of drop, keep`},
+		{"a thread whenMissing in the wrong case", hook(func(w *WebhookSpec) { w.Thread.WhenMissing = "Keep" }),
+			at + `.thread.whenMissing: unsupported value "Keep", must be one of drop, keep`},
 
 		{"no delivery header", hook(func(w *WebhookSpec) { w.Delivery.Header = "" }), at + ".delivery.header: required"},
 		{"a delivery header that is no header", hook(func(w *WebhookSpec) { w.Delivery.Header = "X Delivery" }),

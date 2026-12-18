@@ -73,6 +73,8 @@ func withoutReport(t *testing.T) []config.File {
 // where the event ended, what its connection did and what the Binding did.
 func TestWay(t *testing.T) {
 	sre, github, jira := recipeFiles(t, "sre-triage"), recipeFiles(t, "webhook-github"), recipeFiles(t, "webhook-jira")
+	// The GitHub recipe with its thread's whenMissing at drop, which drops an event without its thread.
+	githubDrop := withText(github, "chatconnection.yaml", replace(t, github, "chatconnection.yaml", "whenMissing: keep", "whenMissing: drop"))
 	firing, opened := sampleText(t, "alertmanager/firing"), sampleText(t, "github/pull_request.opened")
 	handed, read := ConnectionStop{Did: ConnectionHandedOn}, readFields(t, github)
 	pushed := []samples.Header{{Name: "X-GitHub-Event", Value: "push"}}
@@ -126,8 +128,10 @@ func TestWay(t *testing.T) {
 		{"malformed", github, githubBindingID, OwnEvent, ownBody("[]"), dropped("malformed", "schema")},
 		{"unmapped: no channel", github, githubBindingID, OwnEvent, ownBody(swap(t, opened, `"full_name"`, `"gone"`)),
 			dropped("unmapped", "no_channel")},
-		{"unmapped: no thread", github, githubBindingID, OwnEvent, ownBody(swap(t, opened, `"number"`, `"gone"`)),
+		{"unmapped: no thread", githubDrop, githubBindingID, OwnEvent, ownBody(swap(t, opened, `"number"`, `"gone"`)),
 			dropped("unmapped", "no_thread")},
+		{"no thread, kept as a thread of its own", github, githubBindingID, OwnEvent, ownBody(swap(t, opened, `"number"`, `"gone"`)),
+			away(read, BindingUnmatched, 0, 1)},
 		{"the agent's own event", github, githubBindingID, OwnEvent,
 			ownBody(swap(t, opened, `"sender":{"login":"octocat"`, `"sender":{"login":"acme-review-agent"`)), dropped("self", "")},
 		{"no actor", github, githubBindingID, OwnEvent, ownBody(swap(t, opened, `"login"`, `"gone"`)), dropped("ignored", "no_actor")},

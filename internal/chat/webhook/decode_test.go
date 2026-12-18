@@ -1,6 +1,8 @@
 package webhook_test
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"net/http"
 	"slices"
 	"strconv"
@@ -372,6 +374,44 @@ func TestTheChannel(t *testing.T) {
 			}
 			if tc.channel != "" && (len(got) != 1 || got[0].At.Channel != tc.channel) {
 				t.Errorf("the sink got %+v, want one event in %q", got, tc.channel)
+			}
+		})
+	}
+}
+
+// A connection that keeps an event without its thread takes one whose thread field does not resolve or is empty as a thread of its own,
+// as with no thread set: no thread, and the event's ID as its key. A thread field that resolves only to values that fail the id check,
+// or to one that holds ':' with the prefix, still unmaps the event, and so does one without its thread when the connection drops them.
+func TestAnEventWithoutItsThread(t *testing.T) {
+	const repo = `"repository":{"full_name":"acme/widgets"},"sender":{"login":"octocat"}`
+	for _, tc := range []struct {
+		name, body string
+		keep       bool
+		series     string
+		thread     string
+	}{
+		{"no thread field, kept", `{` + repo + `}`, true, "accepted none", ""},
+		{"an empty thread, kept", `{` + repo + `,"issue":{"number":""}}`, true, "accepted none", ""},
+		{"a thread of null, kept", `{` + repo + `,"issue":{"number":null}}`, true, "accepted none", ""},
+		{"a thread, kept as it is", `{` + repo + `,"issue":{"number":7}}`, true, "accepted none", "pr-7"},
+		{"a thread of bad values alone, with keep", `{` + repo + `,"issue":{"number":"8;"}}`, true, "unmapped bad_id", ""},
+		{"a thread with a colon, with keep", `{` + repo + `,"issue":{"number":"a:b"}}`, true, "unmapped bad_id", ""},
+		{"no thread field, dropped", `{` + repo + `}`, false, "unmapped no_thread", ""},
+		{"an empty thread, dropped", `{` + repo + `,"issue":{"number":""}}`, false, "unmapped no_thread", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config(nil, nil)
+			cfg.Thread = &webhook.Thread{Field: "number", Prefix: "pr-", KeepMissing: tc.keep}
+			series, _, got := outcome(t, cfg, request(tc.body, true))
+			if series != tc.series {
+				t.Fatalf("counted %q, want %q", series, tc.series)
+			}
+			if tc.series != "accepted none" {
+				return
+			}
+			sum := sha256.Sum256([]byte(tc.body))
+			if len(got) != 1 || got[0].At.Thread != tc.thread || got[0].At.ID != hex.EncodeToString(sum[:]) {
+				t.Errorf("the sink got %+v; want one event with the thread %q and the body's SHA-256 as its ID", got, tc.thread)
 			}
 		})
 	}

@@ -88,10 +88,11 @@ What the webhook connection made of the body and its headers: its steps after th
 | `outcome` | `accepted`, or the step that dropped the event: `malformed`, `unmapped`, `self` or `ignored`. |
 | `reason` | The drop's reason: `schema`, `depth`, `duplicate_key`, `no_channel`, `no_actor`, `bad_id` or `no_thread`. Empty for `accepted` and `self`. |
 | `droppedOn` | What the step that dropped the event reads, as the connection names it: the JSON Pointers of `channel.from` (`no_channel`) or `actor.from` (`no_actor`), in order, or the name of the thread's field (`no_thread` and `bad_id`). `null` for any other reason, and when the event was not dropped. |
+| `droppedFrom` | For `no_thread` and `bad_id`, where the thread's field reads its value: its JSON Pointers, in order, or `header` and the header's name, such as `header X-GitHub-Event`. `null` for any other reason, and when the event was not dropped. |
 | `channel` | The event's channel, once the connection found one. |
 | `bindingChannel` | The Binding's `chat.channel`. |
 | `channelMatched` | `channel` is `bindingChannel`, so the Binding's triggers see the event. |
-| `thread` | The thread the connection derived. Empty when the event was dropped or the connection names no thread. |
+| `thread` | The thread the connection derived. Empty when the event was dropped, when the connection names no thread, and when the event has no value in the thread's field and the connection's `thread.whenMissing` is `keep`. |
 | `actor` | Who caused the event. |
 | `actorFrom` | The JSON Pointer the actor came from. On `self`, the one whose value is the identity. |
 | `identity` | The connection's `spec.webhook.identity`. |
@@ -145,7 +146,8 @@ report's [`outcome`](#outcome).
 | `prefix` | The connection's thread prefix, for `connection`. |
 | `field` | The connection's thread field, for `connection`. |
 | `key` | The key the trigger extracted, for `key`. |
-| `value` | The thread: the connection's prefix and the field's value (the event's own ID when the connection names no thread), the key, or the message's `ts`. |
+| `value` | The thread: the connection's prefix and the field's value (the event's own ID when the connection names no thread, or when `missing`), the key, or the message's `ts`. |
+| `missing` | For `connection`: the event has no value in the connection's thread field, and the connection's `thread.whenMissing` is `keep`, so the event is a thread of its own. `false` otherwise. |
 | `closeWhen` | The trigger's `thread.closeWhen`, for `key`; `null` otherwise, and when it has none. |
 | `closes` | The message is a close: its extracted fields satisfy `closeWhen`. The broker starts no turn for it, whatever the state of the key's thread. If that thread is open and its turn started, the broker posts "Resolved at `<time>`." in it and closes it; otherwise, and for an empty key, it posts nothing. `try` cannot know which. Always `false` for a webhook event. |
 

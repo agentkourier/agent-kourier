@@ -12,7 +12,7 @@ func SchemaSHA256(crdName string) (string, bool) {
 	case "bindings.agentkourier.dev":
 		return "dd1255768e5e145f891f27878fdfdcf157713aaef651385ddb5dcf23b04414f4", true
 	case "chatconnections.agentkourier.dev":
-		return "e8a46cfdf2da1b5b2f0d001f4a49b772910ce472bf9996de7a58a4b9db59b85e", true
+		return "6d892aa5065457f1d4c0bdf14b93cfadf1e358d9177aa84c1e4d6bb590962914", true
 	}
 	return "", false
 }

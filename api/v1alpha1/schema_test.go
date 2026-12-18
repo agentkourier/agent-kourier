@@ -296,6 +296,7 @@ func TestSchemaEnumsListTheEmptyValueExactlyWhereTheBrokerAcceptsIt(t *testing.T
 			w.Verify.Timestamp = &WebhookTimestamp{From: "/t", Window: metav1.Duration{Duration: time.Minute}}
 		})},
 		{conns.at(t, "spec.webhook.actor.whenMissing"), "webhook actor whenMissing", hookConn(func(w *WebhookSpec) { w.Actor.WhenMissing = "" })},
+		{conns.at(t, "spec.webhook.thread.whenMissing"), "webhook thread whenMissing", hookConn(func(w *WebhookSpec) { w.Thread.WhenMissing = "" })},
 		{conns.at(t, "spec.webhook.fields[].kind"), "webhook field kind", hookConn(func(w *WebhookSpec) { w.Fields[3].Kind = "" })},
 		{bindings.at(t, trigger+".extract.{}.field"), "extract field", binding(func(o *Binding) {
 			e := bot(o).Extract["state"]

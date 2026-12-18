@@ -14,7 +14,7 @@ spec:
     verify: {scheme: hmac-sha256, header: X-Hub-Signature-256, prefix: "sha256="}
     channel: {from: [/repository/full_name]}
     actor: {from: [/sender/login, /comment/user/login, /review/user/login]}
-    thread: {field: number, prefix: pr-}      # one session for each pull request: pr-42
+    thread: {field: number, prefix: pr-, whenMissing: keep}   # a session per pull request (pr-42), or per event without one
     delivery: {header: X-GitHub-Delivery}
     fields:
       - {name: event, header: X-GitHub-Event, kind: id}

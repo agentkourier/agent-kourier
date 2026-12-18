@@ -2,6 +2,8 @@ package tryout_test
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -290,6 +292,115 @@ func TestRunExamples(t *testing.T) {
 		}
 		if r.Outcome.Word != "matched" || *r.FirstTurn != *run["05-firing"].FirstTurn {
 			t.Errorf("verdict %+v, first turn %+v; want the firing alert's", r.Verdict, r.FirstTurn)
+		}
+	})
+}
+
+// replaced is files with each old of the pairs (old, new) replaced by its new in the file named name; each old must be in it.
+func replaced(t *testing.T, files []config.File, name string, pairs ...string) []config.File {
+	t.Helper()
+	out := slices.Clone(files)
+	i := slices.IndexFunc(out, func(f config.File) bool { return f.Name == name })
+	if i < 0 {
+		t.Fatalf("no file %s", name)
+	}
+	text := string(out[i].Data)
+	for j := 0; j < len(pairs); j += 2 {
+		if !strings.Contains(text, pairs[j]) {
+			t.Fatalf("%s does not hold %q", name, pairs[j])
+		}
+		text = strings.ReplaceAll(text, pairs[j], pairs[j+1])
+	}
+	out[i].Data = []byte(text)
+	return out
+}
+
+// An event without the thread's field, a release, on the GitHub recipe, which keeps such an event: it reaches the triggers, none of
+// which matches it until one is written for it, and then it is a thread of its own, keyed by its ID, with the thread reported missing.
+// With the thread's whenMissing left at drop it is dropped no_thread, and the report names the field's pointers; a value that fails
+// the id check is still dropped bad_id with keep, and a header field's drop names its header.
+func TestAnEventWithoutItsThread(t *testing.T) {
+	const (
+		binding = "acme-webhooks/github-reviews"
+		conn    = "chatconnection.yaml"
+		keep    = "thread: {field: number, prefix: pr-, whenMissing: keep}"
+	)
+	github := configFiles(t, githubRecipe)
+	release := body(t, "release.json", samples.Header{Name: "X-GitHub-Event", Value: "release"})
+	run := func(t *testing.T, files []config.File, in tryout.Input) *tryout.Report {
+		t.Helper()
+		r, err := tryout.Run(t.Context(), tryout.RunRequest{Config: files, Binding: binding, Input: in})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+
+	t.Run("kept, it reaches the triggers and none matches it", func(t *testing.T) {
+		r := run(t, github, release)
+		if d := r.Decode; d.Outcome != "accepted" || d.Thread != "" || d.DroppedOn != nil || d.DroppedFrom != nil {
+			t.Errorf("decode = %+v; want accepted with no thread", d)
+		}
+		if r.Outcome.Word != "unmatched" || r.Verdict == nil || r.Verdict.Thread != nil || r.FirstTurn != nil {
+			t.Errorf("outcome %+v, verdict %+v; want unmatched", r.Outcome, r.Verdict)
+		}
+	})
+	// withRelease is files with a trigger for releases first.
+	withRelease := func(t *testing.T, files []config.File) []config.File {
+		t.Helper()
+		return replaced(t, files, "binding.yaml", "    triggers:\n", "    triggers:\n"+
+			"      - type: webhookEvent\n"+
+			"        match: {event: '^release$'}\n"+
+			"        promptTemplate: A release was published in {{ .Fields.repo }}.\n"+
+			"        limits: {rateLimit: {maxRuns: 10, per: 1h, maxConcurrent: 1}, maxRunsPerDay: 40}\n")
+	}
+	sum := sha256.Sum256(release.Body)
+
+	t.Run("kept, a trigger written for it matches it as a thread of its own", func(t *testing.T) {
+		files := withRelease(t, github)
+		r := run(t, files, release)
+		want := tryout.ThreadReport{By: "connection", Prefix: "pr-", Field: "number", Value: hex.EncodeToString(sum[:]), Missing: true}
+		if r.Outcome.Word != "matched" || r.Verdict.Thread == nil || !reflect.DeepEqual(*r.Verdict.Thread, want) {
+			t.Errorf("outcome %+v, thread %+v; want matched, thread %+v", r.Outcome, r.Verdict.Thread, want)
+		}
+		if pr := run(t, files, body(t, "pr.json", eventHeader...)); pr.Verdict.Thread == nil || pr.Verdict.Thread.Missing || pr.Verdict.Thread.Value != "pr-42" {
+			t.Errorf("a pull request's thread = %+v; want pr-42, not missing", pr.Verdict.Thread)
+		}
+	})
+	t.Run("with no thread named, the event is a thread of its own and its thread is not missing", func(t *testing.T) {
+		r := run(t, withRelease(t, replaced(t, github, conn, keep, "")), release)
+		want := tryout.ThreadReport{By: "connection", Value: hex.EncodeToString(sum[:])}
+		if r.Outcome.Word != "matched" || r.Verdict.Thread == nil || !reflect.DeepEqual(*r.Verdict.Thread, want) {
+			t.Errorf("outcome %+v, thread %+v; want matched, thread %+v", r.Outcome, r.Verdict.Thread, want)
+		}
+	})
+	t.Run("dropped, the report names the field's pointers", func(t *testing.T) {
+		r := run(t, replaced(t, github, conn, keep, "thread: {field: number, prefix: pr-}"), release)
+		d := r.Decode
+		if r.Outcome.Word != "unmapped" || d.Reason != "no_thread" || !slices.Equal(d.DroppedOn, []string{"number"}) ||
+			!slices.Equal(d.DroppedFrom, []string{"/pull_request/number", "/issue/number"}) || r.Verdict != nil {
+			t.Errorf("outcome %+v, decode %+v; want unmapped no_thread from the field number's pointers", r.Outcome, d)
+		}
+	})
+	t.Run("a value that fails the id check is dropped with keep", func(t *testing.T) {
+		pr := body(t, "pr.json", eventHeader...)
+		pr.Body = []byte(strings.ReplaceAll(string(pr.Body), `"number":42`, `"number":"4:2"`))
+		d := run(t, github, pr).Decode
+		if d.Reason != "bad_id" || !slices.Equal(d.DroppedFrom, []string{"/pull_request/number", "/issue/number"}) {
+			t.Errorf("decode = %+v; want bad_id from the field number's pointers", d)
+		}
+	})
+	t.Run("a header field's drop names its header", func(t *testing.T) {
+		files := replaced(t, github, conn, keep, "thread: {field: event}")
+		d := run(t, files, body(t, "release.json")).Decode
+		if d.Reason != "no_thread" || !slices.Equal(d.DroppedOn, []string{"event"}) || !slices.Equal(d.DroppedFrom, []string{"header X-GitHub-Event"}) {
+			t.Errorf("decode = %+v; want no_thread from the header X-GitHub-Event", d)
+		}
+	})
+	t.Run("a drop for anything else names no pointers of a thread", func(t *testing.T) {
+		d := run(t, github, body(t, "own.json", eventHeader...)).Decode
+		if d.Outcome != "self" || d.DroppedFrom != nil {
+			t.Errorf("decode = %+v; want self, with no droppedFrom", d)
 		}
 	})
 }

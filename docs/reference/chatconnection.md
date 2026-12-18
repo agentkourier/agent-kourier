@@ -65,7 +65,7 @@ WebhookSpec maps a signed JSON webhook onto an event: the account the agent work
 | `verify` | [WebhookVerify](#webhookverify) | Yes | None | Verify is how a delivery is checked, on its raw bytes, before anything of it is read. |
 | `channel` | [WebhookChannel](#webhookchannel) | Yes | None | Channel is where an event belongs: the Binding of the connection whose spec.chat.channel is the value takes it. |
 | `actor` | [WebhookActor](#webhookactor) | Yes | None | Actor is who caused an event, by which the agent's own events are dropped. |
-| `thread` | [WebhookThread](#webhookthread) | No | None | Thread names the field whose value, after prefix, is the event's thread. Left out, every event is a thread of its own. |
+| `thread` | [WebhookThread](#webhookthread) | No | None | Thread names the field whose value, after prefix, is the event's thread, and what happens to an event without one. Left out, every event is a thread of its own. |
 | `fields` | [][WebhookField](#webhookfield) | No | None | Fields are the event's named values, in the order the agent reads them. At most 32, each named once. |
 | `delivery` | [WebhookDelivery](#webhookdelivery) | No | None | Delivery names the header that carries the source's ID of a delivery, which the log line of each answered delivery shows. Left out, the line shows none. |
 
@@ -117,6 +117,7 @@ WebhookThread names the field of an event's thread.
 |---|---|---|---|---|
 | `field` | string | Yes | None | Field is the name of an id field. At least 1 character. At most 63 characters. |
 | `prefix` | string | No | None | Prefix comes before the field's value in the thread, such as pr-: letters, digits, '.', '_' and '-', at most 32 bytes. Pattern `^[A-Za-z0-9._-]*$`. At most 32 characters. |
+| `whenMissing` | string | No | drop | WhenMissing says what happens to an event whose thread field does not resolve or is empty: drop (the default) or keep, as a thread of its own. One of `drop`, `keep`. |
 
 ## WebhookField
 

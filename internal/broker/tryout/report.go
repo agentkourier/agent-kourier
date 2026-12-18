@@ -102,6 +102,9 @@ type DecodeReport struct {
 	// (no_channel) or actor.from (no_actor), in order, or the name of the thread's field (no_thread, bad_id). Null for any other
 	// outcome and reason.
 	DroppedOn []string `json:"droppedOn"`
+	// DroppedFrom is, for no_thread and bad_id, where the thread's field reads its value: its JSON Pointers, in order, or "header" and
+	// its header's name. Null for any other outcome and reason.
+	DroppedFrom []string `json:"droppedFrom"`
 	// Channel is the event's channel, once the connection found one, and BindingChannel the Binding's chat.channel. ChannelMatched
 	// says they are the same, so that the Binding's triggers see the event.
 	Channel        string `json:"channel"`
@@ -195,9 +198,12 @@ type ThreadReport struct {
 	Field  string `json:"field"`
 	// Key is the key the trigger extracted, for By key.
 	Key string `json:"key"`
-	// Value is the thread: the connection's prefix and field value (or the event's own ID when the connection names no thread), the
-	// key, or the message's ts.
+	// Value is the thread: the connection's prefix and field value (or the event's own ID when the connection names no thread, or
+	// when Missing), the key, or the message's ts.
 	Value string `json:"value"`
+	// Missing says, for By connection, that the event has no value in the connection's thread field, and the connection keeps such
+	// an event (thread.whenMissing keep) as a thread of its own.
+	Missing bool `json:"missing"`
 	// CloseWhen is the trigger's thread.closeWhen, for By key; null otherwise.
 	CloseWhen map[string]string `json:"closeWhen"`
 	// Closes says the message's fields satisfy CloseWhen: the broker starts no turn for it, whatever the state of the key's thread, and

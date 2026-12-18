@@ -18,7 +18,7 @@
     },
     {
       "name": "chatconnection.yaml",
-      "text": "# GitHub: a repository's webhook (pull requests, issue comments, pull request reviews and review comments). The\n# webhook's URL is https://\u003chost\u003e/chat/webhook/acme-webhooks/github. The Secret github-webhook, in namespace\n# acme-webhooks, holds the key webhookSecret, the webhook's secret; you make it, and no secret belongs in this file.\n# Replace acme-review-agent with the login of the machine user whose token the agent posts with, so that its own\n# reviews and comments are dropped.\napiVersion: agentkourier.dev/v1alpha1\nkind: ChatConnection\nmetadata: {name: github, namespace: acme-webhooks}\nspec:\n  platform: webhook\n  credentialsSecretRef: {name: github-webhook}\n  webhook:\n    identity: acme-review-agent               # the machine user's login\n    verify: {scheme: hmac-sha256, header: X-Hub-Signature-256, prefix: \"sha256=\"}\n    channel: {from: [/repository/full_name]}\n    actor: {from: [/sender/login, /comment/user/login, /review/user/login]}\n    thread: {field: number, prefix: pr-}      # one session for each pull request: pr-42\n    delivery: {header: X-GitHub-Delivery}\n    fields:\n      - {name: event, header: X-GitHub-Event, kind: id}\n      - {name: action, from: [/action], kind: id}\n      - {name: number, from: [/pull_request/number, /issue/number], kind: id}\n      - {name: prNumber, from: [/pull_request/number], kind: id}\n      - {name: draft, from: [/pull_request/draft], kind: id}\n      - {name: repo, from: [/repository/full_name], kind: id}\n      - {name: headSHA, from: [/pull_request/head/sha], kind: id}\n      - {name: baseSHA, from: [/pull_request/base/sha], kind: id}\n      - {name: title, from: [/pull_request/title, /issue/title]}\n      - {name: body, from: [/pull_request/body]}\n      - {name: headRef, from: [/pull_request/head/ref]}\n      - {name: url, from: [/pull_request/html_url, /issue/pull_request/html_url]}\n      - {name: comment, from: [/comment/body]}\n",
+      "text": "# GitHub: a repository's webhook (pull requests, issue comments, pull request reviews and review comments). The\n# webhook's URL is https://\u003chost\u003e/chat/webhook/acme-webhooks/github. The Secret github-webhook, in namespace\n# acme-webhooks, holds the key webhookSecret, the webhook's secret; you make it, and no secret belongs in this file.\n# Replace acme-review-agent with the login of the machine user whose token the agent posts with, so that its own\n# reviews and comments are dropped.\napiVersion: agentkourier.dev/v1alpha1\nkind: ChatConnection\nmetadata: {name: github, namespace: acme-webhooks}\nspec:\n  platform: webhook\n  credentialsSecretRef: {name: github-webhook}\n  webhook:\n    identity: acme-review-agent               # the machine user's login\n    verify: {scheme: hmac-sha256, header: X-Hub-Signature-256, prefix: \"sha256=\"}\n    channel: {from: [/repository/full_name]}\n    actor: {from: [/sender/login, /comment/user/login, /review/user/login]}\n    thread: {field: number, prefix: pr-, whenMissing: keep}   # a session per pull request (pr-42), or per event without one\n    delivery: {header: X-GitHub-Delivery}\n    fields:\n      - {name: event, header: X-GitHub-Event, kind: id}\n      - {name: action, from: [/action], kind: id}\n      - {name: number, from: [/pull_request/number, /issue/number], kind: id}\n      - {name: prNumber, from: [/pull_request/number], kind: id}\n      - {name: draft, from: [/pull_request/draft], kind: id}\n      - {name: repo, from: [/repository/full_name], kind: id}\n      - {name: headSHA, from: [/pull_request/head/sha], kind: id}\n      - {name: baseSHA, from: [/pull_request/base/sha], kind: id}\n      - {name: title, from: [/pull_request/title, /issue/title]}\n      - {name: body, from: [/pull_request/body]}\n      - {name: headRef, from: [/pull_request/head/ref]}\n      - {name: url, from: [/pull_request/html_url, /issue/pull_request/html_url]}\n      - {name: comment, from: [/comment/body]}\n",
       "changed": false
     }
   ],
@@ -719,6 +719,7 @@
             "outcome": "accepted",
             "reason": "",
             "droppedOn": null,
+            "droppedFrom": null,
             "channel": "acme/widgets",
             "bindingChannel": "acme/widgets",
             "channelMatched": true,
@@ -862,6 +863,7 @@
               "field": "number",
               "key": "",
               "value": "pr-42",
+              "missing": false,
               "closeWhen": null,
               "closes": false
             },
@@ -953,6 +955,7 @@
             "outcome": "accepted",
             "reason": "",
             "droppedOn": null,
+            "droppedFrom": null,
             "channel": "acme/widgets",
             "bindingChannel": "acme/widgets",
             "channelMatched": true,
@@ -1189,6 +1192,7 @@
             "outcome": "accepted",
             "reason": "",
             "droppedOn": null,
+            "droppedFrom": null,
             "channel": "acme/widgets",
             "bindingChannel": "acme/widgets",
             "channelMatched": true,
@@ -1332,6 +1336,7 @@
               "field": "number",
               "key": "",
               "value": "pr-42",
+              "missing": false,
               "closeWhen": null,
               "closes": false
             },

@@ -13,7 +13,7 @@ spec:
     verify: {scheme: hmac-sha256, header: X-Hub-Signature, prefix: "sha256="}
     channel: {from: [/issue/fields/project/key]}
     actor: {from: [/comment/author/accountId, /user/accountId]}   # a comment's delivery has no /user
-    thread: {field: issue}                                         # one session for each issue: OPS-7
+    thread: {field: issue, whenMissing: keep}                      # a session per issue (OPS-7), or per event without one
     delivery: {header: X-Atlassian-Webhook-Identifier}
     fields:
       - {name: event, from: [/webhookEvent], kind: id}

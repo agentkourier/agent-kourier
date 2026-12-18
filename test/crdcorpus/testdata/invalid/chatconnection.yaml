@@ -1253,6 +1253,23 @@ spec:
     thread: {field: number, prefix: "pr:"}
     fields: [{name: number, from: [/number], kind: id}]
 ---
+# rule: chatconnection/spec.webhook.thread.whenMissing: unsupported
+# want: spec.webhook.thread.whenMissing: unsupported value "Keep"
+# schema: refuses
+apiVersion: agentkourier.dev/v1alpha1
+kind: ChatConnection
+metadata: {name: github, namespace: sre}
+spec:
+  platform: webhook
+  credentialsSecretRef: {name: github-webhook}
+  webhook:
+    identity: pr-reviewer[bot]
+    verify: {scheme: token, header: X-Token}
+    channel: {from: [/repository/full_name]}
+    actor: {from: [/sender/login]}
+    thread: {field: number, whenMissing: Keep}
+    fields: [{name: number, from: [/number], kind: id}]
+---
 # rule: chatconnection/spec.webhook.delivery.header: the verifier's header
 # want: spec.webhook.delivery.header: reads a credential header
 # schema: refuses

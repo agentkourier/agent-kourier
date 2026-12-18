@@ -199,9 +199,10 @@ func TestMismatchesShowTheValuesOfFields(t *testing.T) {
 }
 
 // An event the connection drops names where the step that dropped it looked: the pointers of the channel or the actor, or the field
-// of the thread.
+// of the thread and its pointers. The connection is the GitHub recipe's with the thread's whenMissing left at drop.
 func TestRunADropNamesWhatItRead(t *testing.T) {
-	github := configFiles(t, githubRecipe)
+	github := replaced(t, configFiles(t, githubRecipe), "chatconnection.yaml", "whenMissing: keep", "whenMissing: drop")
+	numberFrom := []string{"/pull_request/number", "/issue/number"}
 	pr := string(input(t, "pr.json"))
 	without := func(old string) string {
 		t.Helper()
@@ -212,23 +213,24 @@ func TestRunADropNamesWhatItRead(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name, body, outcome, reason string
-		want                        []string
+		want, from                  []string
 	}{
-		{"no channel", without(`"full_name"`), "unmapped", "no_channel", []string{"/repository/full_name"}},
-		{"no actor", without(`"login"`), "ignored", "no_actor", []string{"/sender/login", "/comment/user/login", "/review/user/login"}},
-		{"no thread", without(`"number"`), "unmapped", "no_thread", []string{"number"}},
-		{"a thread that fails the id check", strings.ReplaceAll(pr, `"number":42`, `"number":"4 2"`), "unmapped", "bad_id", []string{"number"}},
-		{"a body that is no object", "[]", "malformed", "schema", nil},
-		{"the agent's own event", string(input(t, "own.json")), "self", "", nil},
-		{"an accepted event", pr, "accepted", "", nil},
+		{"no channel", without(`"full_name"`), "unmapped", "no_channel", []string{"/repository/full_name"}, nil},
+		{"no actor", without(`"login"`), "ignored", "no_actor", []string{"/sender/login", "/comment/user/login", "/review/user/login"}, nil},
+		{"no thread", without(`"number"`), "unmapped", "no_thread", []string{"number"}, numberFrom},
+		{"a thread that fails the id check", strings.ReplaceAll(pr, `"number":42`, `"number":"4 2"`), "unmapped", "bad_id", []string{"number"}, numberFrom},
+		{"a body that is no object", "[]", "malformed", "schema", nil, nil},
+		{"the agent's own event", string(input(t, "own.json")), "self", "", nil, nil},
+		{"an accepted event", pr, "accepted", "", nil, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r, err := tryout.Run(t.Context(), tryout.RunRequest{Config: github, Input: tryout.Input{Body: []byte(tc.body), Headers: eventHeader}})
 			if err != nil {
 				t.Fatal(err)
 			}
-			if d := r.Decode; d.Outcome != tc.outcome || d.Reason != tc.reason || !reflect.DeepEqual(d.DroppedOn, tc.want) {
-				t.Errorf("decode %s (%s), dropped on %q; want %s (%s), %q", d.Outcome, d.Reason, d.DroppedOn, tc.outcome, tc.reason, tc.want)
+			if d := r.Decode; d.Outcome != tc.outcome || d.Reason != tc.reason || !reflect.DeepEqual(d.DroppedOn, tc.want) || !reflect.DeepEqual(d.DroppedFrom, tc.from) {
+				t.Errorf("decode %s (%s), dropped on %q from %q; want %s (%s), %q from %q", d.Outcome, d.Reason, d.DroppedOn, d.DroppedFrom,
+					tc.outcome, tc.reason, tc.want, tc.from)
 			}
 		})
 	}

@@ -302,7 +302,8 @@ These are the run's counts for one pull request and one comment; yours depend on
 least, not exactly:
 
 - `decision="started"` is the turns that started: the review and the reply.
-- `accepted` is every signed event with a channel and a thread that the broker took, whether a trigger matched it or not.
+- `accepted` is every signed event with a channel that the broker took, whether a trigger matched it or not. The recipe keeps an
+  event with no pull request as a thread of its own (`thread.whenMissing: keep`).
 - `self` is the agent's two comments: their actor in `/actor/account_id` is the token's bot user. A push made with the token to the
   pull request's branch counts as `self` too.
 - Yours also show `outcome="unverified",reason="unsigned"` for the unsigned check of step 5, which the run did not make.

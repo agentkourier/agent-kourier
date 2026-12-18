@@ -27,6 +27,7 @@ $ agent-kourier try --config kept-miss --examples --json
           "outcome": "accepted",
           "reason": "",
           "droppedOn": null,
+          "droppedFrom": null,
           "channel": "OPS",
           "bindingChannel": "OPS",
           "channelMatched": true,
@@ -71,6 +72,7 @@ $ agent-kourier try --config kept-miss --examples --json
             "field": "issue",
             "key": "",
             "value": "OPS-7",
+            "missing": false,
             "closeWhen": null,
             "closes": false
           },
@@ -133,6 +135,7 @@ $ agent-kourier try --config kept-miss --examples --json
           "outcome": "accepted",
           "reason": "",
           "droppedOn": null,
+          "droppedFrom": null,
           "channel": "OPS",
           "bindingChannel": "OPS",
           "channelMatched": true,

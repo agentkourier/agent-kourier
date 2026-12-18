@@ -320,7 +320,8 @@ agentkourier_webhook_requests_total{connection="acme-webhooks/linear",outcome="s
 These are the run's counts for your three actions; yours depend on what else Linear sends, so read them as at least, not exactly:
 
 - `decision="started"` is the turns that started: the plan, the revised plan and the reply.
-- `accepted` is every signed event with a channel and a thread that the broker took, whether a trigger matched it or not.
+- `accepted` is every signed event with a channel that the broker took, whether a trigger matched it or not. The recipe keeps an
+  event with no issue identifier as a thread of its own (`thread.whenMissing: keep`).
 - `self` is the application's three comments and one update of the issue: when the application first comments on an issue, Linear
   also sends an update that subscribes it to the issue, and its actor is the application too. Each `self` delivery has its
   `webhook: delivery answered` line, with `"outcome":"self"`.

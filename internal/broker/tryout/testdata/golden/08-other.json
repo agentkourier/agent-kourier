@@ -16,6 +16,7 @@
     "outcome": "accepted",
     "reason": "",
     "droppedOn": null,
+    "droppedFrom": null,
     "channel": "acme/other",
     "bindingChannel": "acme/widgets",
     "channelMatched": false,

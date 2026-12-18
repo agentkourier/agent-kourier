@@ -35,7 +35,7 @@ func webhookSpec() *v1alpha1.WebhookSpec {
 			Timestamp: &v1alpha1.WebhookTimestamp{From: "/ts", Unit: v1alpha1.WebhookUnitMillis, Window: metav1.Duration{Duration: time.Minute}}},
 		Channel:  v1alpha1.WebhookChannel{From: []string{"/repository/full_name"}},
 		Actor:    v1alpha1.WebhookActor{From: []string{"/sender/login"}, WhenMissing: v1alpha1.WebhookMissingKeep},
-		Thread:   &v1alpha1.WebhookThread{Field: "number", Prefix: "pr-"},
+		Thread:   &v1alpha1.WebhookThread{Field: "number", Prefix: "pr-", WhenMissing: v1alpha1.WebhookMissingKeep},
 		Fields:   []v1alpha1.WebhookField{{Name: "number", From: []string{"/number"}, Kind: v1alpha1.WebhookKindID}, {Name: "event", Header: "X-GitHub-Event"}},
 		Delivery: &v1alpha1.WebhookDelivery{Header: "X-GitHub-Delivery"},
 	}
@@ -127,8 +127,8 @@ func TestAWebhookCredentialThePlatformRefusesIsAWiringErrorThatNamesTheSecretAnd
 }
 
 // The API's spec.webhook maps onto the platform's Config field for field: the scheme's key of the credentials Secret, with the Secret and
-// key an error names; the timestamp's unit, s or ms, as a duration; whenMissing keep; id fields; the thread and the delivery header; and the
-// API's channel shape.
+// key an error names; the timestamp's unit, s or ms, as a duration; the actor's and the thread's whenMissing keep; id fields; the thread and
+// the delivery header; and the API's channel shape.
 func TestWebhookConfigMapsTheAPIOntoThePlatform(t *testing.T) {
 	cfg, err := WebhookConfig(webhookConn("github", webhookSpec(), fakeWebhookSecret))
 	if err != nil {
@@ -146,7 +146,7 @@ func TestWebhookConfigMapsTheAPIOntoThePlatform(t *testing.T) {
 		Channel:        webhook.Channel{From: []string{"/repository/full_name"}},
 		Actor:          webhook.Actor{From: []string{"/sender/login"}, KeepMissing: true},
 		Fields:         []webhook.Field{{Name: "number", From: []string{"/number"}, ID: true}, {Name: "event", Header: "X-GitHub-Event"}},
-		Thread:         &webhook.Thread{Field: "number", Prefix: "pr-"},
+		Thread:         &webhook.Thread{Field: "number", Prefix: "pr-", KeepMissing: true},
 		DeliveryHeader: "X-GitHub-Delivery",
 	}
 	if !reflect.DeepEqual(cfg, want) {
@@ -166,6 +166,14 @@ func TestWebhookConfigMapsTheAPIOntoThePlatform(t *testing.T) {
 	}
 	if !cfg.Actor.None || cfg.Actor.KeepMissing || cfg.Thread != nil || cfg.DeliveryHeader != "" {
 		t.Errorf("actor none, no thread and no delivery map to %+v", cfg)
+	}
+
+	for _, wm := range []v1alpha1.WebhookWhenMissing{"", v1alpha1.WebhookMissingDrop} {
+		drop := webhookSpec()
+		drop.Thread.WhenMissing = wm
+		if cfg, err := WebhookConfig(webhookConn("drop", drop, fakeWebhookSecret)); err != nil || cfg.Thread.KeepMissing {
+			t.Errorf("a thread whose whenMissing is %q maps to %+v, %v; want one that drops an event without it", wm, cfg.Thread, err)
+		}
 	}
 
 	seconds := webhookSpec()

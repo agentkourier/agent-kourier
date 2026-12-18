@@ -17,7 +17,7 @@ spec:
       timestamp: {from: /webhookTimestamp, unit: ms, window: 1m}
     channel: {from: [/data/team/key, /data/issue/team/key]}   # an issue's team, or a comment's issue's team
     actor: {from: [/actor/id, /data/userId, /data/user/id]}
-    thread: {field: issue}                             # one session for each issue: ENG-7
+    thread: {field: issue, whenMissing: keep}          # a session per issue (ENG-7), or per event without one
     delivery: {header: Linear-Delivery}
     fields:
       - {name: type, from: [/type], kind: id}
