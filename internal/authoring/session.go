@@ -336,7 +336,7 @@ func edited(files []config.File, e EditChange) ([]config.File, error) {
 	o := objects[i]
 	f := slices.IndexFunc(files, func(f config.File) bool { return f.Name == o.File })
 	if !hasForm(o, files[f].Data, e.Edit) {
-		which := "only a Binding and a webhook connection's fields have a form"
+		which := "only a Binding and a webhook connection's fields and thread have a form"
 		if e.Edit.Op == MoveItem {
 			which = "only a Binding's triggers move"
 		}
@@ -356,8 +356,9 @@ func edited(files []config.File, e EditChange) ([]config.File, error) {
 // hasForm says whether the edit e, of the object o in the file whose text is data, is one that a form makes: a move (MoveItem) of a
 // Binding's trigger, and no other move; any other edit of a Binding; and, of a ChatConnection whose document writes
 // spec.platform: webhook, an edit inside an item of spec.webhook.fields, a field removed from that list (a RemoveItem at an item's
-// own path), a field appended to it, or the list added to spec.webhook as its fields key. Nothing renames, removes, moves or replaces
-// the list itself or its fields.
+// own path), a field appended to it, or the list added to spec.webhook as its fields key; and an edit inside spec.webhook.thread, an
+// entry added to it, the thread removed, or added to spec.webhook as its thread key. Nothing renames, removes, moves or replaces the
+// list itself or its fields, and nothing renames or replaces the thread.
 func hasForm(o Object, data []byte, e Edit) bool {
 	if e.Op == MoveItem {
 		_, ok := triggerItem(e.Path)
@@ -375,12 +376,14 @@ func hasForm(o Object, data []byte, e Edit) bool {
 		return false
 	}
 	switch {
-	case strings.HasPrefix(e.Path, fieldsPath+"["):
+	case strings.HasPrefix(e.Path, fieldsPath+"["), strings.HasPrefix(e.Path, threadPath+"."):
 		return true
 	case e.Path == fieldsPath:
 		return e.Op == AppendItem
+	case e.Path == threadPath:
+		return e.Op == AddEntry || e.Op == RemoveEntry
 	default:
-		return e.Op == AddEntry && e.Path == webhookPath && e.Key == fieldsKey
+		return e.Op == AddEntry && e.Path == webhookPath && (e.Key == fieldsKey || e.Key == threadKey)
 	}
 }
 

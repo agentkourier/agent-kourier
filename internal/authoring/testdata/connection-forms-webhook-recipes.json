@@ -1,5 +1,44 @@
 {
   "webhook-bitbucket": {
+    "thread": {
+      "path": "spec.webhook.thread",
+      "line": 17,
+      "set": true,
+      "field": {
+        "path": "spec.webhook.thread.field",
+        "line": 17,
+        "set": true,
+        "text": "pr"
+      },
+      "prefix": {
+        "path": "spec.webhook.thread.prefix",
+        "line": 17,
+        "set": true,
+        "text": "pr-"
+      },
+      "whenMissing": {
+        "path": "spec.webhook.thread.whenMissing",
+        "line": 17,
+        "set": true,
+        "text": "keep"
+      },
+      "idFields": [
+        "event",
+        "pr",
+        "draft",
+        "commit"
+      ]
+    },
+    "whenMissings": [
+      "drop",
+      "keep"
+    ],
+    "defaultWhenMissing": "drop",
+    "channel": {
+      "path": "spec.webhook.channel",
+      "line": 15,
+      "set": true
+    },
     "fields": {
       "path": "spec.webhook.fields",
       "line": 19,
@@ -271,6 +310,49 @@
     "readOnly": ""
   },
   "webhook-github": {
+    "thread": {
+      "path": "spec.webhook.thread",
+      "line": 17,
+      "set": true,
+      "field": {
+        "path": "spec.webhook.thread.field",
+        "line": 17,
+        "set": true,
+        "text": "number"
+      },
+      "prefix": {
+        "path": "spec.webhook.thread.prefix",
+        "line": 17,
+        "set": true,
+        "text": "pr-"
+      },
+      "whenMissing": {
+        "path": "spec.webhook.thread.whenMissing",
+        "line": 17,
+        "set": true,
+        "text": "keep"
+      },
+      "idFields": [
+        "event",
+        "action",
+        "number",
+        "prNumber",
+        "draft",
+        "repo",
+        "headSHA",
+        "baseSHA"
+      ]
+    },
+    "whenMissings": [
+      "drop",
+      "keep"
+    ],
+    "defaultWhenMissing": "drop",
+    "channel": {
+      "path": "spec.webhook.channel",
+      "line": 15,
+      "set": true
+    },
     "fields": {
       "path": "spec.webhook.fields",
       "line": 19,
@@ -782,6 +864,44 @@
     "readOnly": ""
   },
   "webhook-jira": {
+    "thread": {
+      "path": "spec.webhook.thread",
+      "line": 16,
+      "set": true,
+      "field": {
+        "path": "spec.webhook.thread.field",
+        "line": 16,
+        "set": true,
+        "text": "issue"
+      },
+      "prefix": {
+        "path": "spec.webhook.thread.prefix",
+        "line": 16,
+        "set": false,
+        "text": ""
+      },
+      "whenMissing": {
+        "path": "spec.webhook.thread.whenMissing",
+        "line": 16,
+        "set": true,
+        "text": "keep"
+      },
+      "idFields": [
+        "event",
+        "issue",
+        "changed"
+      ]
+    },
+    "whenMissings": [
+      "drop",
+      "keep"
+    ],
+    "defaultWhenMissing": "drop",
+    "channel": {
+      "path": "spec.webhook.channel",
+      "line": 14,
+      "set": true
+    },
     "fields": {
       "path": "spec.webhook.fields",
       "line": 18,
@@ -1060,6 +1180,44 @@
     "readOnly": ""
   },
   "webhook-linear": {
+    "thread": {
+      "path": "spec.webhook.thread",
+      "line": 20,
+      "set": true,
+      "field": {
+        "path": "spec.webhook.thread.field",
+        "line": 20,
+        "set": true,
+        "text": "issue"
+      },
+      "prefix": {
+        "path": "spec.webhook.thread.prefix",
+        "line": 20,
+        "set": false,
+        "text": ""
+      },
+      "whenMissing": {
+        "path": "spec.webhook.thread.whenMissing",
+        "line": 20,
+        "set": true,
+        "text": "keep"
+      },
+      "idFields": [
+        "type",
+        "action",
+        "issue"
+      ]
+    },
+    "whenMissings": [
+      "drop",
+      "keep"
+    ],
+    "defaultWhenMissing": "drop",
+    "channel": {
+      "path": "spec.webhook.channel",
+      "line": 18,
+      "set": true
+    },
     "fields": {
       "path": "spec.webhook.fields",
       "line": 22,
