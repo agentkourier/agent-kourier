@@ -1098,6 +1098,17 @@ function problemList(st) {
     box);
 }
 
+// openConnectionAt opens the ChatConnection whose ID is id at part, from a drop in a report: 'threadField', 'whenMissing' or 'channel'
+// (bindingForm.openConnection).
+function openConnectionAt(id, part) {
+  const o = view.st.objects.find((x) => x.id === id && x.kind === 'ChatConnection');
+  if (o === undefined) {
+    return;
+  }
+  bindingForm.openConnection(o, part);
+  openObject(o, o.line, part === 'channel');
+}
+
 // eventActs is what the events pane calls on the person's acts.
 const eventActs = {
   choose(name) {
@@ -1150,6 +1161,12 @@ const eventActs = {
     drawMain(view.st);
   },
   showProblem,
+  openConnectionThread(id, at) {
+    openConnectionAt(id, at === 'threadField' ? 'threadField' : 'whenMissing');
+  },
+  openConnectionChannel(id) {
+    openConnectionAt(id, 'channel');
+  },
   showMiss(name, miss) {
     bindingForm.follow(miss, view.chosen === name);
     view.waiting = view.waiting || view.chosen !== name;

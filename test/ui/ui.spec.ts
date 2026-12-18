@@ -1368,14 +1368,24 @@ async function tryOwn(page: Page, kind: string, body: string, headers = '') {
   return page.getByRole('region', { name: 'Report of your event' });
 }
 
-test('an event the connection drops says its outcome, with what the connection read open in the cause\'s place', async ({ page }) => {
+test('an event the connection drops says its outcome, with what the connection read open in the cause\'s place, and the way to its channel', async ({ page }) => {
   await openRecipe(page, 'webhook-github');
   await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
   const report = await tryOwn(page, 'webhook', '{"action":"opened"}', 'X-GitHub-Event: pull_request');
   await expect(report.locator('.outcome')).toHaveText('Outcome: unmapped');
   await expect(report.getByRole('heading', { name: 'Decode: what the connection read from the event' })).toBeVisible();
-  await expect(report.getByText(/^unmapped \(no_channel\): the connection drops the event/)).toBeVisible();
+  await expect(report.getByText('Dropped by the connection (unmapped: no_channel).', { exact: true })).toBeVisible();
+  await expect(report.getByText('Its channel comes from /repository/full_name: this event has no channel there.', { exact: true })).toBeVisible();
   await expect(report.getByRole('button', { name: /^What the connection read/ })).toHaveCount(0);
+
+  // The channel has no form: its button opens the connection's YAML view, the caret at the start of the channel's line.
+  await report.getByRole('button', { name: 'Open the channel\'s line', exact: true }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'ChatConnection github' })).toBeVisible();
+  const yaml = yamlOf(page, 'chatconnection.yaml');
+  await expect(yaml).toBeFocused();
+  const text = await yaml.inputValue();
+  expect(await yaml.evaluate((n: HTMLTextAreaElement) => n.selectionStart), 'the caret at the channel\'s line')
+    .toBe(text.indexOf('    channel: '));
 });
 
 test('an event with no expectation that a trigger takes says its outcome, and folds what the connection read', async ({ page }) => {
@@ -1402,6 +1412,94 @@ test("an event kept without its thread says it is the event's own thread", async
   await expect(report.locator('.outcome')).toHaveText('Outcome: matched by trigger 1');
   await expect(report.getByText(/^[0-9a-f]{64} \(the event's own: it has no value in the thread's field number, and the connection keeps such an event\)$/))
     .toBeVisible();
+});
+
+// A release on a GitHub connection that drops an event without its thread is dropped: the report says so first, which field the thread
+// comes from and that the event does not have it, and Change the thread opens the connection's form at what happens to such an event.
+// Kept there, the event reaches the triggers.
+test('a drop of the thread says which field it comes from, and Change the thread keeps such an event', async ({ page }) => {
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  await page.locator('[data-key="object:chatconnection.yaml#1"]').click();
+  await objectView(page, 'ChatConnection', 'YAML');
+  const yaml = yamlOf(page, 'chatconnection.yaml');
+  const text = await yaml.inputValue();
+  await yaml.fill(text.replace('prefix: pr-, whenMissing: keep}', 'prefix: pr-}'));
+  await objectView(page, 'ChatConnection', 'Form');
+  const form = connectionForm(page, 'github');
+  const missing = form.getByRole('combobox', { name: 'An event without it', exact: true });
+  await expect(missing.locator('option:checked')).toHaveText('drop it (the default)');
+  await page.locator('[data-key="object:binding.yaml#1"]').click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Binding github-reviews' })).toBeVisible();
+
+  const report = await tryOwn(page, 'webhook', '{"action":"published","release":{"tag_name":"v1.2.0"},"repository":{"full_name":"acme/widgets"},' +
+    '"sender":{"login":"octocat"}}', 'X-GitHub-Event: release');
+  await expect(report.getByText('Dropped by the connection (unmapped: no_thread).', { exact: true })).toBeVisible();
+  await expect(report.getByText('Its thread comes from the field number (/pull_request/number, /issue/number), which this event does not' +
+    ' have, and the connection keeps no event without it.', { exact: true })).toBeVisible();
+  await expect(routeOf(page).getByRole('button', { name: /^Open ChatConnection github, dropped: no thread in it / })).toBeVisible();
+
+  await report.getByRole('button', { name: 'Change the thread', exact: true }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'ChatConnection github' })).toBeVisible();
+  await expect(missing).toBeFocused();
+  await expect(form.getByRole('combobox', { name: 'Field', exact: true }).locator('option:checked')).toHaveText('number');
+  await expect(form.getByRole('textbox', { name: 'Prefix', exact: true })).toHaveValue('pr-');
+  await missing.selectOption({ label: 'keep it as a thread of its own' });
+  await expect(missing.locator('option:checked')).toHaveText('keep it as a thread of its own');
+  await objectView(page, 'ChatConnection', 'YAML');
+  await expect(yaml).toHaveValue(text);
+  await objectView(page, 'ChatConnection', 'Form');
+
+  await page.locator('[data-key="object:binding.yaml#1"]').click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Binding github-reviews' })).toBeVisible();
+  await expect(report.locator('.outcome')).toHaveText('Outcome: unmatched');
+  await expect(routeOf(page).getByRole('button', { name: /^Open Binding github-reviews, 2 triggers did not match / })).toBeVisible();
+});
+
+// A thread whose value fails the id check is dropped whatever happens to an event without the thread: Change the thread leads to the
+// field it comes from.
+test('a thread that fails the id check says so, and Change the thread leads to its field', async ({ page }) => {
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  const report = await tryOwn(page, 'webhook', '{"action":"opened","repository":{"full_name":"acme/widgets"},"sender":{"login":"octocat"},' +
+    '"pull_request":{"number":"a b"}}', 'X-GitHub-Event: pull_request');
+  await expect(report.getByText('Dropped by the connection (unmapped: bad_id).', { exact: true })).toBeVisible();
+  await expect(report.getByText('Its thread comes from the field number (/pull_request/number, /issue/number), whose value in this event' +
+    ' fails the id check or holds a colon.', { exact: true })).toBeVisible();
+  await report.getByRole('button', { name: 'Change the thread', exact: true }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'ChatConnection github' })).toBeVisible();
+  await expect(connectionForm(page, 'github').getByRole('combobox', { name: 'Field', exact: true })).toBeFocused();
+});
+
+// The form of a webhook connection edits its thread: the field, of the connection's id fields, and the prefix; none removes the thread,
+// and choosing a field again writes it back in block style.
+test("a webhook connection's form edits its thread, and none removes it", async ({ page }) => {
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  await page.locator('[data-key="object:chatconnection.yaml#1"]').click();
+  const form = connectionForm(page, 'github');
+  const field = form.getByRole('combobox', { name: 'Field', exact: true });
+  await expect(field.locator('option')).toHaveText(['none: every event is a thread of its own', 'event', 'action', 'number', 'prNumber',
+    'draft', 'repo', 'headSHA', 'baseSHA']);
+  await field.selectOption({ label: 'prNumber' });
+  await expect(field.locator('option:checked')).toHaveText('prNumber');
+  const prefix = form.getByRole('textbox', { name: 'Prefix', exact: true });
+  await prefix.fill('pull-');
+  await objectView(page, 'ChatConnection', 'YAML');
+  const yaml = yamlOf(page, 'chatconnection.yaml');
+  const recipe = await recipeText('webhook-github', 'chatconnection.yaml');
+  await expect(yaml).toHaveValue(recipe.replace('{field: number, prefix: pr-,', '{field: prNumber, prefix: pull-,'));
+  await objectView(page, 'ChatConnection', 'Form');
+
+  await field.selectOption({ label: 'none: every event is a thread of its own' });
+  await expect(form.getByRole('textbox', { name: 'Prefix', exact: true })).toHaveCount(0);
+  await expect(field).toBeFocused();
+  await field.selectOption({ label: 'number' });
+  await expect(prefix).toHaveValue('');
+  await objectView(page, 'ChatConnection', 'YAML');
+  await expect(yaml).toHaveValue(recipe
+    .replace(/^ {4}thread: .*\n/m, '    # a session per pull request (pr-42), or per event without one\n')
+    .replace('      - {name: comment, from: [/comment/body]}\n', '      - {name: comment, from: [/comment/body]}\n    thread:\n      field: number\n'));
 });
 
 test('a ChatConnection shows what the connection read open, with no fold', async ({ page }) => {

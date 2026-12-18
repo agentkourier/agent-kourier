@@ -1,8 +1,8 @@
-// The form of a webhook connection's fields: what the server's form of them (State.open.connectionForm) shows and offers, drawn as the
-// Binding form is, in the editor where the summary is, with the same switch to the YAML view. Its controls are form.js's builders and
-// its edits go through form.js's one queue (the kit form.js hands it), so that they wait, are stale, are refused and are answered as
-// a Binding form's are. Every value, path, kind, limit and field value is the server's: the page decides none. The connection's other
-// settings are edited in the YAML view.
+// The form of a webhook connection's thread and fields: what the server's form of them (State.open.connectionForm) shows and offers,
+// drawn as the Binding form is, in the editor where the summary is, with the same switch to the YAML view. Its controls are form.js's
+// builders and its edits go through form.js's one queue (the kit form.js hands it), so that they wait, are stale, are refused and are
+// answered as a Binding form's are. Every value, path, kind, choice, limit and field value is the server's: the page decides none. The
+// connection's other settings are edited in the YAML view.
 
 import { code, el, plural, setText } from './dom.js';
 import { icon } from './icons.js';
@@ -11,10 +11,11 @@ import { summary as objectSummary } from './objects.js';
 // The sources a field is read from, as the source select lists them.
 const sources = [{ entry: 'header', label: 'A header' }, { entry: 'from', label: 'JSON Pointers into the body' }];
 
-// knownPaths is every path the document of cf, the form of a connection's fields, has.
+// knownPaths is every path the document of cf, the form of a connection's thread and fields, has.
 export function knownPaths(kit, cf) {
   const known = kit.pathSet();
-  known.section(cf.fields);
+  const th = cf.thread;
+  [cf.channel, th, th.field, th.prefix, th.whenMissing, cf.fields].forEach(known.section);
   for (const r of cf.items) {
     known.add(r.path);
     [r.name, r.header, r.from, r.kind].concat(r.from.items).forEach(known.section);
@@ -32,11 +33,42 @@ export function addNameKey(kit, ctx) {
   return addKey(kit, ctx, 'name');
 }
 
+// threadFieldKey and missingKey are the data-keys of the thread's field and of what happens to an event without it.
+function threadFieldKey(kit, ctx) {
+  return kit.key(ctx, 'thread-field', ctx.form.thread.path);
+}
+
+function missingKey(kit, ctx) {
+  return kit.key(ctx, 'thread-missing', ctx.form.thread.whenMissing.path);
+}
+
+// openAt is where the form ctx draws opens for part, the part of the connection that a drop in a report leads to, as {key, line}: the
+// control to focus and the line the YAML view opens at when the form takes no edit. 'threadField' is the field the thread comes from
+// and 'whenMissing' what happens to an event without it; 'channel' has no control, and opens the YAML view at its line.
+export function openAt(kit, ctx, part) {
+  const cf = ctx.form;
+  switch (part) {
+    case 'threadField':
+      return { key: threadFieldKey(kit, ctx), line: cf.thread.line };
+    case 'whenMissing':
+      return { key: missingKey(kit, ctx), line: cf.thread.line };
+  }
+  return { key: '', line: cf.channel.line };
+}
+
 // controlOf is the control of the form for path, as {key, trigger: ''}; null when the form has none for it.
 export function controlOf(kit, ctx, path) {
   const cf = ctx.form;
   if (path === cf.fields.path) {
     return { key: addNameKey(kit, ctx), trigger: '' };
+  }
+  const th = cf.thread;
+  const thread = [[th.path, threadFieldKey(kit, ctx)], [th.field.path, threadFieldKey(kit, ctx)],
+    [th.prefix.path, kit.key(ctx, 'thread-prefix', th.prefix.path)], [th.whenMissing.path, missingKey(kit, ctx)]];
+  for (const [p, key] of thread) {
+    if (p === path) {
+      return { key, trigger: '' };
+    }
   }
   for (const r of cf.items) {
     const pairs = [[r.path, 'field-name', r.name.path], [r.name.path, 'field-name'], [r.header.path, 'field-header'],
@@ -158,6 +190,77 @@ function kindField(kit, ctx, r, name) {
     });
 }
 
+// The words of what happens to an event without the thread, by the server's choices.
+const missingWords = { drop: 'drop it', keep: 'keep it as a thread of its own' };
+
+// threadFieldSelect is the select of the field the thread comes from: one of the connection's id fields, or none, which removes the
+// thread, so that every event is a thread of its own. A field that is not an id field is shown as it is, with why.
+function threadFieldSelect(kit, ctx) {
+  const th = ctx.form.thread;
+  const k = threadFieldKey(kit, ctx);
+  const choices = [{ label: 'none: every event is a thread of its own' }].concat(th.idFields.map((name) => ({ label: name })));
+  const at = th.idFields.indexOf(th.field.text);
+  const current = !th.set ? 0 : at >= 0 ? at + 1 : -1;
+  const missing = th.field.text === '' ? '(no field)' : th.field.text + ' (not an id field)';
+  return kit.choiceField(ctx, k, 'Field', null, choices, current, missing, false, (i) => {
+    if (i === current || i < 0 || i >= choices.length) {
+      return;
+    }
+    if (i === 0) {
+      kit.enqueue(ctx, {
+        make: () => ({ op: 'removeEntry', path: th.path }), control: k, shown: '0', select: true, focusAfter: k, line: th.line,
+      }, true);
+      return;
+    }
+    const name = th.idFields[i - 1];
+    kit.enqueue(ctx, {
+      make: (paths) => kit.place(paths, th.field.path, name, false), control: k, shown: String(i), select: true, line: th.line,
+    }, true);
+  });
+}
+
+// missingSelect is the select of what happens to an event without the thread: the server's choices, the one a thread that names none
+// has said as the default.
+function missingSelect(kit, ctx) {
+  const cf = ctx.form;
+  const w = cf.thread.whenMissing;
+  const k = missingKey(kit, ctx);
+  const opts = !w.set || cf.whenMissings.includes(w.text) ? cf.whenMissings : [w.text].concat(cf.whenMissings);
+  const now = w.set ? w.text : cf.defaultWhenMissing;
+  const note = (x) => (x === cf.defaultWhenMissing && !w.set ? ' (the default)' : cf.whenMissings.includes(x) ? '' : ' (not offered)');
+  const choices = opts.map((x) => ({ label: (missingWords[x] || x) + note(x) }));
+  return kit.choiceField(ctx, k, 'An event without it', null, choices, opts.indexOf(now), now, w.path === '', (i) => {
+    const to = opts[i];
+    if (to !== undefined && to !== now) {
+      kit.enqueue(ctx, {
+        make: (paths) => kit.place(paths, w.path, to, false), control: k, shown: String(i), select: true, line: cf.thread.line,
+      }, true);
+    }
+  });
+}
+
+// threadPart is the thread: the field it comes from, and, once the connection has one, its prefix and what happens to an event that
+// does not have the field.
+function threadPart(kit, ctx) {
+  const th = ctx.form.thread;
+  const parts = [el('h2', { className: 'form-heading' }, 'Thread'),
+    el('p', {
+      className: 'muted',
+      text: 'Events of one thread go to one session. The thread is the field\'s value after the prefix; with no thread, each event is' +
+        ' a thread of its own.',
+    })];
+  const row = [el('div', { className: 'form-field' }, threadFieldSelect(kit, ctx))];
+  if (th.set) {
+    row.push(kit.scalarField(ctx, 'thread-prefix', 'Prefix', th.prefix, {}),
+      el('div', { className: 'form-field' }, missingSelect(kit, ctx)));
+  }
+  parts.push(el('div', { className: 'form-row', attrs: { role: 'group', 'aria-label': 'Thread' } }, row));
+  if (th.idFields.length === 0) {
+    parts.push(el('p', { className: 'muted', text: 'A thread comes from an id field: give a field the kind id to offer it here.' }));
+  }
+  return parts;
+}
+
 // row draws the field r: its name, where it is read from, its kind, what the event shown has for it, and Remove; with the engine's
 // warnings about it on a line of their own under it.
 function row(kit, ctx, r) {
@@ -257,14 +360,15 @@ function addField(kit, ctx) {
     said);
 }
 
-// body draws the form of ctx: what the summary says of the connection, its fields, and the row that adds one, under the lines that
-// say why the form takes no edit now, or why an edit was not made (kit.heads).
+// body draws the form of ctx: what the summary says of the connection, its thread, its fields, and the row that adds one, under the
+// lines that say why the form takes no edit now, or why an edit was not made (kit.heads).
 export function body(kit, ctx) {
   const cf = ctx.form;
   const parts = kit.heads(ctx);
   parts.push(objectSummary(ctx.open), kit.backButton(ctx));
-  parts.push(kit.note(ctx, 'The form edits the connection\'s fields. Its identity, verify, channel, actor, thread and delivery are' +
+  parts.push(kit.note(ctx, 'The form edits the connection\'s thread and fields. Its identity, verify, channel, actor and delivery are' +
     ' edited in the YAML view.', ctx.o.line, 'other', false));
+  parts.push(threadPart(kit, ctx));
   parts.push(el('h2', { className: 'form-heading' }, 'Fields',
     el('span', { className: 'form-heading-note', text: plural(cf.items.length, 'field', 'fields') + ' of at most ' + cf.limits.fields })));
   if (cf.items.length === 0) {

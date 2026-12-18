@@ -82,7 +82,12 @@ function orDash(s) {
 //               data-key of the fold's button;
 //   key         key(part) is the data-key of a part that takes the focus, the first turn's box, by which the page finds it again;
 //   rekeep      with it, an expectation of a kept example event that does not hold has a button, Keep what it comes to now, that calls
-//               rekeep(): the server writes what the event comes to now in its place, as its report says it.
+//               rekeep(): the server writes what the event comes to now in its place, as its report says it;
+//   thread      with it, a drop of the event's thread has a button, Change the thread, that calls thread(at): the connection's form
+//               opens at its thread, at 'whenMissing', what happens to an event without it (no_thread), or 'threadField', the field
+//               it comes from (bad_id: keeping an event without it does not keep this one);
+//   channel     with it, a drop for want of a channel (no_channel) has a button, Open the channel's line, that calls channel(): the
+//               connection's YAML view opens at its channel.
 // The parts come in this order: the problems with the input, the result, the cause, the turn, what was read from the input (folded
 // unless it is the answer), the event, and what was not checked or evaluated.
 export function render(r, opts) {
@@ -132,7 +137,8 @@ function decodeIsTheAnswer(r, opts) {
 // cause is what each trigger did; or, for an event that no trigger saw, the decode or the message, open.
 function cause(r, opts) {
   if (decodeIsTheAnswer(r, opts)) {
-    return [r.message !== null && !opts.decodeOnly ? message(r.message, null) : null, r.decode !== null ? decode(r.decode, null) : null];
+    return [r.message !== null && !opts.decodeOnly ? message(r.message, null) : null,
+      r.decode !== null ? decode(r.decode, null, opts) : null];
   }
   if (!ran(r, opts)) {
     return null;
@@ -147,7 +153,8 @@ function folded(r, opts) {
   }
   // A message the Slack adapter drops is the answer too: no trigger saw it.
   const dropped = r.verdict.reason === 'dropped';
-  return [r.message !== null ? message(r.message, dropped ? null : opts.fold) : null, r.decode !== null ? decode(r.decode, opts.fold) : null];
+  return [r.message !== null ? message(r.message, dropped ? null : opts.fold) : null,
+    r.decode !== null ? decode(r.decode, opts.fold, opts) : null];
 }
 
 // foot is what the report says was not checked (its notes) or not evaluated, last and muted.
@@ -198,19 +205,9 @@ function message(m, fold) {
     'Message, as the Slack adapter hands it on (' + plural(count, 'field', 'fields') + ')', fold, rows(items));
 }
 
-// decode is what the connection read from the event, behind a disclosure unless fold is null.
-function decode(d, fold) {
-  let head;
-  switch (d.outcome) {
-    case 'accepted':
-      head = 'Accepted.';
-      break;
-    case 'self':
-      head = 'Self: the actor is the connection\'s identity, so the connection drops the event.';
-      break;
-    default:
-      head = d.outcome + ' (' + d.reason + '): the connection drops the event' + droppedOn(d) + '.';
-  }
+// decode is what the connection read from the event, behind a disclosure unless fold is null; a drop says why first, with the way to
+// what would change it that opts gives (render).
+function decode(d, fold, opts) {
   const items = [];
   if (d.channel !== '') {
     items.push(['channel', d.channelMatched
@@ -226,7 +223,7 @@ function decode(d, fold) {
   if (d.outcome === 'accepted') {
     items.push(['delivery', delivery(d)]);
   }
-  const children = [el('p', { text: head }), rows(items)];
+  const children = [headOf(d, opts), rows(items)];
   if (d.fields === null) {
     children.push(el('p', { className: 'muted', text: 'Fields not read: the event was dropped at the ' + droppedAt(d) + ' step.' }));
   } else {
@@ -242,19 +239,45 @@ function decode(d, fold) {
   return foldPart('decode', 'Decode: what the connection read from the event', 'What the connection read' + fields, fold, children);
 }
 
-function droppedOn(d) {
-  const on = (d.droppedOn || []).join(', ');
-  switch (true) {
-    case on === '':
-      return '';
-    case d.reason === 'no_channel':
-      return '; it reads the channel from ' + on;
-    case d.reason === 'no_actor':
-      return '; it reads the actor from ' + on;
-    case d.reason === 'bad_id':
-      return '; it reads the thread from the field ' + on + ', whose value must pass the id check and hold no colon';
+// headOf is what the decode d says first: Accepted, or that the connection dropped the event, with the engine's outcome and reason in
+// parentheses, then what dropped it in plain words and, for the thread and the channel, the button that leads to what would change
+// it, when opts gives one.
+function headOf(d, opts) {
+  if (d.outcome === 'accepted') {
+    return el('p', { text: 'Accepted.' });
   }
-  return '; it reads the thread from the field ' + on;
+  const head = 'Dropped by the connection (' + (d.reason === '' ? d.outcome : d.outcome + ': ' + d.reason) + ')';
+  const on = (d.droppedOn || []).join(', ');
+  const from = (d.droppedFrom || []).join(', ');
+  const thread = on + (from === '' ? '' : ' (' + from + ')');
+  let why = '';
+  let button = null;
+  const go = (text, key, fn) => (fn ? el('button', { type: 'button', className: 'button', text, attrs: { 'data-key': key }, on: { click: fn } })
+    : null);
+  switch (d.outcome === 'self' ? 'self' : d.reason) {
+    case 'self':
+      return el('p', { text: head + ': the actor is the connection\'s identity, so the event is the agent\'s own.' });
+    case 'no_channel':
+      why = 'Its channel comes from ' + on + ': this event has no channel there.';
+      button = go('Open the channel\'s line', 'drop-channel', opts.channel);
+      break;
+    case 'no_actor':
+      why = 'Its actor comes from ' + on + ': this event has none there, and the connection keeps no event without an actor.';
+      break;
+    case 'no_thread':
+      why = 'Its thread comes from the field ' + thread + ', which this event does not have, and the connection keeps no event' +
+        ' without it.';
+      button = go('Change the thread', 'drop-thread', opts.thread && (() => opts.thread('whenMissing')));
+      break;
+    case 'bad_id':
+      why = 'Its thread comes from the field ' + thread + ', whose value in this event fails the id check or holds a colon.';
+      button = go('Change the thread', 'drop-thread', opts.thread && (() => opts.thread('threadField')));
+      break;
+  }
+  if (why === '' || on === '') {
+    return el('p', { text: head + '.' });
+  }
+  return el('div', { className: 'drop' }, el('p', { text: head + '.' }), el('p', { text: why }), button);
 }
 
 // droppedAt is the step of the webhook platform that dropped an event before its fields were read.
