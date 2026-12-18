@@ -146,7 +146,7 @@ func (c *check) openBinding(ctx context.Context, out *OpenState, o *ObjectState,
 	}
 	// Appended to out.Events, which is never nil, so that a Binding that lists none sends a list: slices.Concat of empty slices is nil.
 	out.Events = append(out.Events, slices.Concat(kept, expected, first, others)...)
-	return c.ownEvent(ctx, out, name, info != nil, event)
+	return c.ownEvent(ctx, out, name, info != nil, true, event)
 }
 
 // hasUnreadTrigger says whether spec, a Binding's, has a trigger of a type that try runs no input against: mention or personMessage.
@@ -217,7 +217,7 @@ func (c *check) openConnection(ctx context.Context, out *OpenState, o *ObjectSta
 		}
 	}
 	out.Events = append(append(out.Events, first...), others...)
-	return c.ownEvent(ctx, out, binding, binding != "", event)
+	return c.ownEvent(ctx, out, binding, binding != "", false, event)
 }
 
 // ofConnection says whether the sample s is of the webhook connection that reads reads, that the add form added in this run from the
@@ -256,8 +256,9 @@ func (c *check) addedFrom(conn *ObjectState) string {
 }
 
 // ownEvent adds the person's own event, when there is one, to out's events, and runs it against binding when it is chosen and runs
-// is true.
-func (c *check) ownEvent(ctx context.Context, out *OpenState, binding string, runs bool, event string) error {
+// is true. keeps says binding is the open Binding, on which Keep keeps the event: then a run that comes to an outcome says what Keep
+// would record (KeepAs).
+func (c *check) ownEvent(ctx context.Context, out *OpenState, binding string, runs, keeps bool, event string) error {
 	if c.own == nil {
 		return nil
 	}
@@ -268,6 +269,9 @@ func (c *check) ownEvent(ctx context.Context, out *OpenState, binding string, ru
 	if runs && event == OwnEvent {
 		if err := c.run(ctx, &ev, binding, c.own.input()); err != nil {
 			return err
+		}
+		if keeps && ev.Report.Outcome != nil {
+			ev.KeepAs = c.own.keepAs(ev.Report)
 		}
 	}
 	out.Events = append(out.Events, ev)
@@ -285,6 +289,13 @@ func sampleInput(s tryout.BuiltinSample) *EventInput {
 		in.Headers = []samples.Header{}
 	}
 	return &EventInput{Kind: EventWebhook, Body: string(in.Body), Headers: in.Headers}
+}
+
+// keepAs is what Keep would record of e, whose report on the open Binding is r, an outcome's: the expectation Keep writes
+// (reportExpect), in a kept event's summary words.
+func (e Event) keepAs(r *tryout.Report) *KeepAs {
+	x := reportExpect(r, e.Kind == EventCase)
+	return &KeepAs{Summary: samples.Summary(e.summary(), samples.Expect{Outcome: x.Outcome, Trigger: x.Trigger}), StartsRun: x.Outcome.TriggerTook()}
 }
 
 // summary says in one line what the person's own event is.

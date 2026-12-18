@@ -213,6 +213,9 @@ func TestKeepAtMostMaxKept(t *testing.T) {
 	for i := range samples.MaxKept {
 		keep(t, s, openedEvent(t), githubBindingID, fmt.Sprintf("event %d", i))
 	}
+	if err := s.SetEvent(openedEvent(t)); err != nil { // a keep clears the own event
+		t.Fatal(err)
+	}
 	_, err := s.Apply(t.Context(), revisionOf(t, s), Change{Keep: &Keep{Object: githubBindingID, Description: "one more"}})
 	if !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "at most 64 kept example events") {
 		t.Fatalf("the 65th keep: %v", err)
@@ -518,5 +521,84 @@ func TestKeptFileNamesReadAtStart(t *testing.T) {
 		if !errors.Is(err, ErrRefused) {
 			t.Errorf("New with a kept file %q: %v; want it refused", name, err)
 		}
+	}
+}
+
+// The own event chosen on a Binding says what Keep would record of it (KeepAs), from its report, in a kept event's summary words:
+// whether it starts a run (a trigger took it) or not, a drop and no trigger alike. An own event that did not run, one tried on a
+// ChatConnection, and every other event say nothing.
+func TestKeepAs(t *testing.T) {
+	opened := openedEvent(t)
+	closed := opened
+	closed.Body = strings.Replace(opened.Body, `"action":"opened"`, `"action":"closed"`, 1)
+	noChannel := opened
+	noChannel.Body = `{"action": "opened", "number": 42, "pull_request": {"number": 42}}`
+	for _, tc := range []struct {
+		name  string
+		event Event
+		want  KeepAs
+	}{
+		{"matched", opened, KeepAs{Summary: "your webhook event, which trigger 0 matches", StartsRun: true}},
+		{"unmatched", closed, KeepAs{Summary: "your webhook event, which no trigger matches"}},
+		{"unmapped", noChannel, KeepAs{Summary: "your webhook event, which has no channel or thread the connection can use"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newSession(t, recipeFiles(t, "webhook-github"))
+			if err := s.SetEvent(tc.event); err != nil {
+				t.Fatal(err)
+			}
+			st := stateOf(t, s, githubBindingID, OwnEvent)
+			own := eventOf(t, st, OwnEvent)
+			if own.KeepAs == nil || *own.KeepAs != tc.want {
+				t.Fatalf("keepAs %+v, outcome %+v; want %+v", own.KeepAs, own.Report.Outcome, tc.want)
+			}
+			for _, e := range st.Open.Events {
+				if e.Name != OwnEvent && e.KeepAs != nil {
+					t.Errorf("%s says what Keep would record: %+v", e.Name, e.KeepAs)
+				}
+			}
+			if own := eventOf(t, stateOf(t, s, githubBindingID, ""), OwnEvent); own.KeepAs != nil {
+				t.Errorf("the own event not chosen says what Keep would record: %+v", own.KeepAs)
+			}
+			if own := eventOf(t, stateOf(t, s, "ChatConnection/acme-webhooks/github", OwnEvent), OwnEvent); !own.Ran || own.KeepAs != nil {
+				t.Errorf("the own event tried on the connection: ran %v, keepAs %+v; want it run, and no keepAs", own.Ran, own.KeepAs)
+			}
+		})
+	}
+}
+
+// Once kept, the own event is gone: it is listed once, as the kept event, which the State names (KeptEvent) until the next change,
+// for the page to choose it. It is kept with the expectation its report gave, a drop or no trigger as well as a match.
+func TestKeepClearsTheOwnEvent(t *testing.T) {
+	closed := openedEvent(t)
+	closed.Body = strings.Replace(closed.Body, `"action":"opened"`, `"action":"closed"`, 1)
+	s := newSession(t, recipeFiles(t, "webhook-github"))
+	keep(t, s, closed, githubBindingID, "a pull request closed")
+	const name = "github-reviews/a-pull-request-closed"
+	st := stateOf(t, s, githubBindingID, OwnEvent)
+	if st.KeptEvent != name {
+		t.Errorf("KeptEvent %q; want %q", st.KeptEvent, name)
+	}
+	var names []string
+	for _, e := range st.Open.Events {
+		if e.Source != SourceSample {
+			names = append(names, e.Name)
+		}
+	}
+	if !slices.Equal(names, []string{name}) {
+		t.Errorf("the events not built in: %q; want the kept event alone", names)
+	}
+	if ev := eventOf(t, st, name); ev.Summary != "a pull request closed, which no trigger matches" || ev.Report.Expect == nil || !ev.Report.Expect.Held {
+		t.Errorf("the kept event: %q, expect %+v", ev.Summary, ev.Report.Expect)
+	}
+	if _, err := s.Apply(t.Context(), revisionOf(t, s), Change{Keep: &Keep{Object: githubBindingID, Description: "again"}}); !errors.Is(err, ErrRefused) ||
+		!strings.Contains(err.Error(), "there is no event of your own to keep") {
+		t.Errorf("a second keep of the same event: %v", err)
+	}
+	if _, err := s.Apply(t.Context(), revisionOf(t, s), Change{Unkeep: &Unkeep{Name: name}}); err != nil {
+		t.Fatal(err)
+	}
+	if st := stateOf(t, s, githubBindingID, ""); st.KeptEvent != "" {
+		t.Errorf("KeptEvent after the next change: %q", st.KeptEvent)
 	}
 }

@@ -82,6 +82,10 @@
   --warn: light-dark(#764c05, #f59e0b);
   --signal: #e5484d;
   --dim-bg: light-dark(#eef1f8, #1b2335);
+  /* Neutral: a kept event that holds and starts no run, apart from the green of one that works and the dim of one not run. A slate
+     of the brand's navy, hue 222. */
+  --neutral-bg: light-dark(#e8ecf4, #242d40);
+  --neutral: light-dark(#36415a, #cdd4e1);
   /* The navy, a disc on it, and the mark's body: drawn under color-scheme: dark, so one colour each. */
   --stage: #0d1a3c;
   --stage-panel: #122650;
@@ -489,6 +493,10 @@ a {
 /* A state with no words beside an object's name: the icon alone. */
 .pill.mark-only {
   padding: 2px 4px;
+}
+.pill.neutral {
+  background: var(--neutral-bg);
+  color: var(--neutral);
 }
 .pill.dim,
 .pill.plain {
@@ -1948,6 +1956,10 @@ button.problem:hover {
 .keep-form .form-input {
   font-family: inherit;
 }
+/* What Keep will record, above its button: the line that says the event starts no run comes first, in bold. */
+.keep-no-run {
+  font-weight: 600;
+}
 /* The heading of the person's kept example events, and of the other examples after them. */
 .events-group {
   margin-top: 4px;
@@ -2123,6 +2135,10 @@ button.problem:hover {
 }
 .expect.bad-text {
   background: var(--bad-bg);
+}
+.expect.neutral {
+  background: var(--neutral-bg);
+  color: var(--neutral);
 }
 .outcome {
   font-size: 13px;

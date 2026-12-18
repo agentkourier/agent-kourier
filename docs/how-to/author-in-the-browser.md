@@ -225,8 +225,9 @@ the event's report:
 | AgentBackend | "would get the first turn", or "not called". The preview calls no agent. |
 
 Only the stop where the event ended is marked: with a tick when the event came out as its expectation says, with a
-warning when it did not, and with no mark for an event that has no expectation, such as one of your own. A code the
-page has no words for is shown as the code.
+warning when it did not, and with no mark for an event that has no expectation, such as one of your own. A kept event
+that came out as kept, and was kept as one that starts no run, is marked with a minus, not a tick: "it ended here, as
+kept". A code the page has no words for is shown as the code.
 
 The stops keep their places, and the route its height, whatever the event did: a check moves the line and the words,
 not the stops. In a window at least 1100px wide each stop's words are beside it, and from 720px under it; in a narrower
@@ -348,6 +349,22 @@ webhook event, or the values a trigger extracted from a message it matched. The 
 event, and the page sends none of them. The event is then one of
 [your kept example events](try-a-sample.md#check-your-kept-example-events), the ones `try --examples` checks: listed
 first on its Binding, under **Your example events**, run on every change, and counted in the header.
+
+Above the button, the form says what the event will be kept as, in the words of a kept event's summary, from the
+server's run of it: "It will be kept as: your webhook event, which trigger 0 matches." When no trigger takes the event,
+because the connection drops it (`unmapped`, `malformed`, `ignored`, `self`) or no trigger matches it (`unmatched`,
+`excluded`, `other_channel`, `other_bot`), the form first says "This event does not start a run.", and the button reads
+**Keep it as an event that should not start a run**. What is kept is the same either way: what the event comes to now.
+To keep an event that should start a run, write or fix the trigger first, try the event again, and keep it once the
+form says a trigger matches it.
+
+Once kept, your event is listed once, as the kept event, which is chosen in its place, and the form of your own event
+is emptied. **Copy this event to edit** on the kept event fills the form with it again.
+
+A kept event that comes out as kept is marked with a green tick when a trigger takes it, and with a neutral mark, with
+no tick, when it was kept as one that starts no run: "dropped, as kept" for an event the connection drops, and "no
+trigger, as kept" for one that no trigger takes. Its report's expectation is neutral too. A kept event that no longer
+comes out as kept is red, whichever it was kept as.
 
 Its name is the Binding's name and what the event is, in lower case, such as
 `github-reviews/a-release-published`, with `-2`, `-3` and so on added when the set already has that name in any case. A

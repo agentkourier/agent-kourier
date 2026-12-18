@@ -82,7 +82,7 @@ export function create(act) {
   const element = el('aside', { className: 'events', attrs: { 'aria-labelledby': 'events-title' } }, head, own.element);
   return {
     element,
-    // clearKept empties what the event is in Keep this event, once the event was kept.
+    // clearKept empties the form of an event of one's own, what it is included, once the event was kept.
     clearKept: own.clearKept,
     draw(st, open, ui) {
       if (open === null) {
@@ -294,7 +294,7 @@ function shownPart(e, decodeOnly, ui, act) {
 // says why. Under the fields, the form lists what the open
 // webhook connection, or the open Binding's, reads from a request, as the server read it from the connection's spec. Once the
 // person's event has run on the open Binding, Keep this event, after what the event is, keeps it as an example event of the set with
-// what it came to, which the server reads from its report.
+// what it came to, which the server reads from its report; above it, what it will be kept as, in the server's words.
 function ownForm(act) {
   const toggle = el('button', {
     type: 'button',
@@ -384,8 +384,12 @@ function ownForm(act) {
   blockedNote, el('div', {}, submit));
 
   // Keep this event: a form of its own, after the event's form, so that Enter in what the event is keeps it rather than tries it.
+  // Above its button, what it will record, in the server's words (the event's keepAs); and, for an event that does not start a run, a
+  // line that says so first, and the button says it too.
   let keepObject = '';
   const keepButton = el('button', { type: 'submit', className: 'button', text: 'Keep this event', attrs: { 'data-key': 'keep' } });
+  const keepNoRun = el('p', { id: 'keep-no-run', className: 'keep-no-run', hidden: true, text: 'This event does not start a run.' });
+  const keepAs = el('p', { id: 'keep-as', className: 'keep-as', hidden: true });
   const keepError = el('p', { className: 'bad-text', hidden: true, attrs: { role: 'alert' } });
   const keepForm = el('form', {
     className: 'own-form keep-form',
@@ -404,11 +408,13 @@ function ownForm(act) {
   el('label', { htmlFor: 'keep-description', text: 'What is this event?' }), description, keepError,
   el('p', { className: 'muted', text: keptNote + ' A webhook event keeps only the headers its connection reads for a field or the ' +
     'delivery. It is kept with what it comes to now, and runs on every change.' }),
-  el('div', {}, keepButton));
+  keepNoRun, keepAs, el('div', {}, keepButton));
   return {
     element: el('div', { className: 'own' }, toggle, form, keepForm),
-    // clearKept empties what the event is, once it was kept.
+    // clearKept empties the form, once the event was kept: the server lists it as the kept event, and holds no event of one's own.
     clearKept() {
+      headers.value = '';
+      bodyText.value = '';
       description.value = '';
     },
     // update shows the form for open, the open object, own, the page's choices: {open, kind, error}, shown, the event whose report
@@ -432,6 +438,13 @@ function ownForm(act) {
       const keepable = own.open && !blocked && open.summary.kind === 'Binding' && shown !== null && shown.source === 'own' && shown.ran;
       keepObject = keepable ? open.object : '';
       keepForm.hidden = !keepable;
+      const as = keepable ? shown.keepAs : null;
+      const noRun = as !== null && !as.startsRun;
+      keepNoRun.hidden = !noRun;
+      keepAs.hidden = as === null;
+      setText(keepAs, as === null ? '' : 'It will be kept as: ' + as.summary + '.');
+      setText(keepButton, noRun ? 'Keep it as an event that should not start a run' : 'Keep this event');
+      setAttr(keepButton, 'aria-describedby', as === null ? false : noRun ? 'keep-no-run keep-as' : 'keep-as');
       keepButton.disabled = kept.sending !== null;
       setText(keepError, kept.error);
       keepError.hidden = kept.error === '';

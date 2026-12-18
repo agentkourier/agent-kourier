@@ -287,11 +287,11 @@ func (s *Session) applyKept(ctx context.Context, c Change) error {
 			"fixed: %s", ErrRefused, ExamplesDir, problemsText(s.examplesProblems))
 	}
 	var files []keptFile
-	var note string
+	var note, name string
 	var err error
 	switch {
 	case c.Keep != nil:
-		files, note, err = s.keep(ctx, *c.Keep)
+		files, name, note, err = s.keep(ctx, *c.Keep)
 	case c.Unkeep != nil:
 		files, err = s.unkeep(c.Unkeep.Name)
 	default:
@@ -307,7 +307,11 @@ func (s *Session) applyKept(ctx context.Context, c Change) error {
 	if err != nil {
 		return fmt.Errorf("%w: the event cannot be kept: %s", ErrRefused, problemsText(problemsOf(err)))
 	}
-	s.examples, s.kept, s.keptNote = files, kept, note
+	s.examples, s.kept, s.keptNote, s.keptEvent = files, kept, note, name
+	if c.Keep != nil {
+		// The own event is the kept one now: listed once, as kept, and the page chooses it (State.KeptEvent).
+		s.own = nil
+	}
 	return nil
 }
 
@@ -326,28 +330,28 @@ func rewrittenIndexProblem(kept []tryout.BuiltinSample) (tryout.Problem, bool) {
 		tryout.MaxKeptIndex>>20)}, false
 }
 
-// keep is the examples files with the person's own event kept on the Binding k.Object as k says, and the note that says which headers
-// it left out (State.KeptNote).
-func (s *Session) keep(ctx context.Context, k Keep) ([]keptFile, string, error) {
+// keep is the examples files with the person's own event kept on the Binding k.Object as k says, the name of the kept event, and the
+// note that says which headers it left out (State.KeptNote).
+func (s *Session) keep(ctx context.Context, k Keep) ([]keptFile, string, string, error) {
 	description := strings.TrimSpace(k.Description)
 	switch {
 	case s.own == nil:
-		return nil, "", fmt.Errorf("%w: there is no event of your own to keep: try one first", ErrRefused)
+		return nil, "", "", fmt.Errorf("%w: there is no event of your own to keep: try one first", ErrRefused)
 	case s.own.Kind == EventSlackJSON:
-		return nil, "", fmt.Errorf("%w: a Slack message's JSON is not kept: write it as a message case to keep it", ErrRefused)
+		return nil, "", "", fmt.Errorf("%w: a Slack message's JSON is not kept: write it as a message case to keep it", ErrRefused)
 	case len(s.kept) >= samples.MaxKept:
-		return nil, "", fmt.Errorf("%w: at most %d kept example events", ErrRefused, samples.MaxKept)
+		return nil, "", "", fmt.Errorf("%w: at most %d kept example events", ErrRefused, samples.MaxKept)
 	}
 	if err := samples.KeptEventProblem(description); err != nil {
-		return nil, "", fmt.Errorf("%w: what the event is: %w", ErrRefused, err)
+		return nil, "", "", fmt.Errorf("%w: what the event is: %w", ErrRefused, err)
 	}
 	binding, ok := bindingOf(s.files, k.Object)
 	if !ok {
-		return nil, "", fmt.Errorf("%w: the set has no Binding %s", ErrRefused, k.Object)
+		return nil, "", "", fmt.Errorf("%w: the set has no Binding %s", ErrRefused, k.Object)
 	}
 	for _, h := range s.own.Headers {
 		if samples.CredentialHeader(h.Name) {
-			return nil, "", fmt.Errorf("%w: %s is a credential header, which a kept event may not carry (%s): take it out of the event", ErrRefused,
+			return nil, "", "", fmt.Errorf("%w: %s is a credential header, which a kept event may not carry (%s): take it out of the event", ErrRefused,
 				h.Name, strings.Join(samples.CredentialHeaders(), ", "))
 		}
 	}
@@ -358,13 +362,13 @@ func (s *Session) keep(ctx context.Context, k Keep) ([]keptFile, string, error) 
 	} else {
 		var body bytes.Buffer
 		if err := json.Compact(&body, []byte(s.own.Body)); err != nil || !jsonObject(body.Bytes()) {
-			return nil, "", fmt.Errorf("%w: the body is not one JSON object, which a kept webhook event's body must be", ErrRefused)
+			return nil, "", "", fmt.Errorf("%w: the body is not one JSON object, which a kept webhook event's body must be", ErrRefused)
 		}
 		in.Body, in.Headers, in.Webhook = body.Bytes(), slices.Clone(s.own.Headers), true
 	}
 	r, err := s.runKept(ctx, binding, in)
 	if err != nil {
-		return nil, "", err
+		return nil, "", "", err
 	}
 	note := ""
 	if !message {
@@ -386,10 +390,10 @@ func (s *Session) keep(ctx context.Context, k Keep) ([]keptFile, string, error) 
 			before := reportExpect(r, false)
 			in.Headers = kept
 			if r, err = s.runKept(ctx, binding, in); err != nil {
-				return nil, "", err
+				return nil, "", "", err
 			}
 			if after := reportExpect(r, false); !reflect.DeepEqual(before, after) {
-				return nil, "", fmt.Errorf("%w: a kept event keeps only the headers its connection reads for a field or the delivery, never "+
+				return nil, "", "", fmt.Errorf("%w: a kept event keeps only the headers its connection reads for a field or the delivery, never "+
 					"the signature, and without %s the event does not come to what it comes to with %s: %s", ErrRefused,
 					strings.Join(dropped, ", "), them(dropped), expectChange(before, after))
 			}
@@ -404,11 +408,11 @@ func (s *Session) keep(ctx context.Context, k Keep) ([]keptFile, string, error) 
 	if message {
 		c, err := samples.ParseCase(in.Case)
 		if err != nil { // the run parsed it
-			return nil, "", fmt.Errorf("%w: the case does not parse: %w", ErrRefused, err)
+			return nil, "", "", fmt.Errorf("%w: the case does not parse: %w", ErrRefused, err)
 		}
 		data, err := yamlText(keptCase{Name: c.Name, Binding: binding, Message: c.Message, Expect: expect})
 		if err != nil {
-			return nil, "", fmt.Errorf("write the case of %s: %w", name, err)
+			return nil, "", "", fmt.Errorf("write the case of %s: %w", name, err)
 		}
 		file = newKeptFile(caseFile(name, true), data)
 		entries = append(entries, keptEntry{Name: name, Kind: samples.KindMessage, Event: description})
@@ -422,13 +426,13 @@ func (s *Session) keep(ctx context.Context, k Keep) ([]keptFile, string, error) 
 	}
 	index, err := indexText(entries)
 	if err != nil {
-		return nil, "", err
+		return nil, "", "", err
 	}
 	out := withFile(withFile(s.examples, newKeptFile(ExamplesIndex, index)), file)
 	if err := readsBack(out, name, description, expect); err != nil {
-		return nil, "", err
+		return nil, "", "", err
 	}
-	return out, note, nil
+	return out, name, note, nil
 }
 
 // unkeep is the examples files without the kept event called name.
