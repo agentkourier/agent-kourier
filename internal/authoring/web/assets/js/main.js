@@ -638,13 +638,16 @@ function draw(st) {
     }
     view.recalled = false;
     // An event of one's own that was kept is listed once, as the kept event (State.keptEvent): that one is chosen in its place, and
-    // asked for, so that its input comes with it.
-    if (view.chosen === 'own' && st.keptEvent !== '' && !st.open.events.some((e) => e.name === 'own') &&
-      st.open.events.some((e) => e.name === st.keptEvent)) {
-      view.chosen = st.keptEvent;
+    // asked for, so that its input comes with it. When the State no longer names it (another change came first), none is chosen, as
+    // on a first visit.
+    if (view.chosen === 'own' && !st.open.events.some((e) => e.name === 'own')) {
+      const kept = st.keptEvent !== '' && st.open.events.some((e) => e.name === st.keptEvent);
+      view.chosen = kept ? st.keptEvent : '';
       view.closed = false;
-      view.waiting = true;
-      api.ask();
+      if (kept) {
+        view.waiting = true;
+        api.ask();
+      }
     }
     // With none chosen the events pane shows the first event that ran: for a Binding, that event becomes the one chosen, and is asked
     // for, so that the server marks its form for the event whose report the pane shows. Another kind has no form: it is not asked.

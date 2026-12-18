@@ -525,42 +525,60 @@ func TestKeptFileNamesReadAtStart(t *testing.T) {
 }
 
 // The own event chosen on a Binding says what Keep would record of it (KeepAs), from its report, in a kept event's summary words:
-// whether it starts a run (a trigger took it) or not, a drop and no trigger alike. An own event that did not run, one tried on a
-// ChatConnection, and every other event say nothing.
+// whether it starts a run (a trigger took it) or not, a drop and no trigger alike. An own event Keep refuses whatever it comes to (a
+// body that is not one JSON object, a Slack message's JSON), an own event that did not run, one tried on a ChatConnection, and every
+// other event say nothing.
 func TestKeepAs(t *testing.T) {
 	opened := openedEvent(t)
 	closed := opened
 	closed.Body = strings.Replace(opened.Body, `"action":"opened"`, `"action":"closed"`, 1)
 	noChannel := opened
 	noChannel.Body = `{"action": "opened", "number": 42, "pull_request": {"number": 42}}`
+	array := opened
+	array.Body = "[" + opened.Body + "]"
+	slackJSON := Event{Kind: EventSlackJSON, Body: `{"type":"message","subtype":"channel_join","user":"U1","text":"joined","ts":"1700000000.000200"}`}
 	for _, tc := range []struct {
 		name  string
 		event Event
-		want  KeepAs
+		want  *KeepAs // nil: Keep refuses the event, so nothing is said of what it would record
 	}{
-		{"matched", opened, KeepAs{Summary: "your webhook event, which trigger 0 matches", StartsRun: true}},
-		{"unmatched", closed, KeepAs{Summary: "your webhook event, which no trigger matches"}},
-		{"unmapped", noChannel, KeepAs{Summary: "your webhook event, which has no channel or thread the connection can use"}},
+		{"matched", opened, &KeepAs{Summary: "your webhook event, which trigger 0 matches", StartsRun: true}},
+		{"unmatched", closed, &KeepAs{Summary: "your webhook event, which no trigger matches"}},
+		{"unmapped", noChannel, &KeepAs{Summary: "your webhook event, which has no channel or thread the connection can use"}},
+		{"a body that is not one object", array, nil},
+		{"a Slack message's JSON", slackJSON, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s := newSession(t, recipeFiles(t, "webhook-github"))
+			recipe, binding, connection := "webhook-github", githubBindingID, "ChatConnection/acme-webhooks/github"
+			if tc.event.Kind == EventSlackJSON {
+				recipe, binding, connection = "sre-triage", slackBindingID, ""
+			}
+			s := newSession(t, recipeFiles(t, recipe))
 			if err := s.SetEvent(tc.event); err != nil {
 				t.Fatal(err)
 			}
-			st := stateOf(t, s, githubBindingID, OwnEvent)
+			st := stateOf(t, s, binding, OwnEvent)
 			own := eventOf(t, st, OwnEvent)
-			if own.KeepAs == nil || *own.KeepAs != tc.want {
-				t.Fatalf("keepAs %+v, outcome %+v; want %+v", own.KeepAs, own.Report.Outcome, tc.want)
+			if !own.Ran || own.Report.Outcome == nil || (own.KeepAs == nil) != (tc.want == nil) || tc.want != nil && *own.KeepAs != *tc.want {
+				t.Fatalf("ran %v, keepAs %+v, outcome %+v; want a run to an outcome, and keepAs %+v", own.Ran, own.KeepAs, own.Report.Outcome, tc.want)
+			}
+			if tc.want == nil {
+				if _, err := s.Apply(t.Context(), revisionOf(t, s), Change{Keep: &Keep{Object: binding, Description: "x"}}); !errors.Is(err, ErrRefused) {
+					t.Errorf("Keep of an event it says nothing of: %v", err)
+				}
 			}
 			for _, e := range st.Open.Events {
 				if e.Name != OwnEvent && e.KeepAs != nil {
 					t.Errorf("%s says what Keep would record: %+v", e.Name, e.KeepAs)
 				}
 			}
-			if own := eventOf(t, stateOf(t, s, githubBindingID, ""), OwnEvent); own.KeepAs != nil {
+			if own := eventOf(t, stateOf(t, s, binding, ""), OwnEvent); own.KeepAs != nil {
 				t.Errorf("the own event not chosen says what Keep would record: %+v", own.KeepAs)
 			}
-			if own := eventOf(t, stateOf(t, s, "ChatConnection/acme-webhooks/github", OwnEvent), OwnEvent); !own.Ran || own.KeepAs != nil {
+			if connection == "" {
+				return // a Slack connection runs no event of one's own
+			}
+			if own := eventOf(t, stateOf(t, s, connection, OwnEvent), OwnEvent); !own.Ran || own.KeepAs != nil {
 				t.Errorf("the own event tried on the connection: ran %v, keepAs %+v; want it run, and no keepAs", own.Ran, own.KeepAs)
 			}
 		})

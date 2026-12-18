@@ -337,10 +337,11 @@ func (s *Session) keep(ctx context.Context, k Keep) ([]keptFile, string, string,
 	switch {
 	case s.own == nil:
 		return nil, "", "", fmt.Errorf("%w: there is no event of your own to keep: try one first", ErrRefused)
-	case s.own.Kind == EventSlackJSON:
-		return nil, "", "", fmt.Errorf("%w: a Slack message's JSON is not kept: write it as a message case to keep it", ErrRefused)
 	case len(s.kept) >= samples.MaxKept:
 		return nil, "", "", fmt.Errorf("%w: at most %d kept example events", ErrRefused, samples.MaxKept)
+	}
+	if err := s.own.keepRefusal(); err != nil {
+		return nil, "", "", err
 	}
 	if err := samples.KeptEventProblem(description); err != nil {
 		return nil, "", "", fmt.Errorf("%w: what the event is: %w", ErrRefused, err)
@@ -349,22 +350,13 @@ func (s *Session) keep(ctx context.Context, k Keep) ([]keptFile, string, string,
 	if !ok {
 		return nil, "", "", fmt.Errorf("%w: the set has no Binding %s", ErrRefused, k.Object)
 	}
-	for _, h := range s.own.Headers {
-		if samples.CredentialHeader(h.Name) {
-			return nil, "", "", fmt.Errorf("%w: %s is a credential header, which a kept event may not carry (%s): take it out of the event", ErrRefused,
-				h.Name, strings.Join(samples.CredentialHeaders(), ", "))
-		}
-	}
 	message := s.own.Kind == EventCase
 	in := tryout.Input{Source: OwnEvent}
 	if message {
 		in.Case = []byte(s.own.Body)
 	} else {
-		var body bytes.Buffer
-		if err := json.Compact(&body, []byte(s.own.Body)); err != nil || !jsonObject(body.Bytes()) {
-			return nil, "", "", fmt.Errorf("%w: the body is not one JSON object, which a kept webhook event's body must be", ErrRefused)
-		}
-		in.Body, in.Headers, in.Webhook = body.Bytes(), slices.Clone(s.own.Headers), true
+		body, _ := compactObject(s.own.Body) // keepRefusal held it to one JSON object
+		in.Body, in.Headers, in.Webhook = body, slices.Clone(s.own.Headers), true
 	}
 	r, err := s.runKept(ctx, binding, in)
 	if err != nil {
@@ -433,6 +425,33 @@ func (s *Session) keep(ctx context.Context, k Keep) ([]keptFile, string, string,
 		return nil, "", "", err
 	}
 	return out, name, note, nil
+}
+
+// keepRefusal is why Keep never keeps e, whatever the set: an error that wraps ErrRefused for a Slack message's JSON, a credential
+// header, or a webhook body that is not one JSON object; nil for an event Keep may keep.
+func (e Event) keepRefusal() error {
+	if e.Kind == EventSlackJSON {
+		return fmt.Errorf("%w: a Slack message's JSON is not kept: write it as a message case to keep it", ErrRefused)
+	}
+	for _, h := range e.Headers {
+		if samples.CredentialHeader(h.Name) {
+			return fmt.Errorf("%w: %s is a credential header, which a kept event may not carry (%s): take it out of the event", ErrRefused,
+				h.Name, strings.Join(samples.CredentialHeaders(), ", "))
+		}
+	}
+	if _, ok := compactObject(e.Body); e.Kind != EventCase && !ok {
+		return fmt.Errorf("%w: the body is not one JSON object, which a kept webhook event's body must be", ErrRefused)
+	}
+	return nil
+}
+
+// compactObject is body written compact, and true, when it is one JSON object; false otherwise.
+func compactObject(body string) ([]byte, bool) {
+	var b bytes.Buffer
+	if err := json.Compact(&b, []byte(body)); err != nil || !jsonObject(b.Bytes()) {
+		return nil, false
+	}
+	return b.Bytes(), true
 }
 
 // unkeep is the examples files without the kept event called name.

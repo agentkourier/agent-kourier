@@ -257,7 +257,7 @@ func (c *check) addedFrom(conn *ObjectState) string {
 
 // ownEvent adds the person's own event, when there is one, to out's events, and runs it against binding when it is chosen and runs
 // is true. keeps says binding is the open Binding, on which Keep keeps the event: then a run that comes to an outcome says what Keep
-// would record (KeepAs).
+// would record (KeepAs), unless Keep never keeps the event (keepRefusal).
 func (c *check) ownEvent(ctx context.Context, out *OpenState, binding string, runs, keeps bool, event string) error {
 	if c.own == nil {
 		return nil
@@ -270,7 +270,7 @@ func (c *check) ownEvent(ctx context.Context, out *OpenState, binding string, ru
 		if err := c.run(ctx, &ev, binding, c.own.input()); err != nil {
 			return err
 		}
-		if keeps && ev.Report.Outcome != nil {
+		if keeps && ev.Report.Outcome != nil && c.own.keepRefusal() == nil {
 			ev.KeepAs = c.own.keepAs(ev.Report)
 		}
 	}

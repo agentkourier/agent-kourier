@@ -1588,6 +1588,19 @@ test('an event of your own that no trigger takes says so before it is kept, and 
   await expect(keep).toBeHidden();
   await expect(form.getByRole('button', { name: 'Copy this event to edit' })).toHaveAccessibleDescription(name + ' Fills Headers and Body below. ' +
     'Nothing runs until you press Try it.');
+  // Its way ends at the Binding, marked as kept, not as expected.
+  await expect(routeOf(page)).toHaveAccessibleName('The way of ' + name);
+  expect((await stopsOf(page))[2]).toBe('Open Binding github-reviews, 2 triggers did not match (it ended here, as kept), no problem');
+  expect(await endOf(page)).toEqual({ end: 1, tone: 'neutral', reached: 2, beyond: 1 });
+
+  // Once a trigger takes it, it no longer comes out as kept: red, as any miss.
+  await actionOf(page).fill('^(opened|closed)$');
+  await expect(headState(page, '1 of 4 example events not as expected')).toBeVisible();
+  await expect(mark).toHaveClass(/\bbad\b/);
+  await expect(mark).not.toHaveClass(/\bneutral\b/);
+  await expect(mark).toHaveText(/not as expected$/);
+  await expect(report.getByText('Not as your kept event expects:', { exact: true })).toBeVisible();
+  expect(await endOf(page)).toEqual({ end: 2, tone: 'bad', reached: 3, beyond: 0 });
 });
 
 test('an event of your own that a trigger takes says what it will be kept as, and is kept with the green mark', async ({ page }) => {
@@ -2087,7 +2100,7 @@ async function endOf(page: Page): Promise<{ end: number; tone: string; reached: 
     const stops = [...ol.querySelectorAll(':scope > li:not(.event-stop)')];
     const end = stops.findIndex((li) => li.classList.contains('end'));
     const says = end < 0 ? null : stops[end].querySelector('.stop-says.end');
-    const tone = says === null ? '' : ['ok', 'bad'].find((t) => says.classList.contains(t)) ?? 'plain';
+    const tone = says === null ? '' : ['ok', 'bad', 'neutral'].find((t) => says.classList.contains(t)) ?? 'plain';
     const count = (c: string) => stops.filter((li) => li.classList.contains(c)).length;
     return { end, tone, reached: count('reached'), beyond: count('beyond') };
   });

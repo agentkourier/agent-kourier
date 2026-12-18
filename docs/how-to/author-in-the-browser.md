@@ -356,7 +356,8 @@ because the connection drops it (`unmapped`, `malformed`, `ignored`, `self`) or 
 `excluded`, `other_channel`, `other_bot`), the form first says "This event does not start a run.", and the button reads
 **Keep it as an event that should not start a run**. What is kept is the same either way: what the event comes to now.
 To keep an event that should start a run, write or fix the trigger first, try the event again, and keep it once the
-form says a trigger matches it.
+form says a trigger matches it. For a Slack message's JSON, an event with a credential header, or a webhook body that is
+not one JSON object, which Keep refuses whatever they come to (see below), the form says nothing of what it would keep.
 
 Once kept, your event is listed once, as the kept event, which is chosen in its place, and the form of your own event
 is emptied. **Copy this event to edit** on the kept event fills the form with it again.
