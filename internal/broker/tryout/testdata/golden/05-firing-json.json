@@ -15,8 +15,17 @@
       "part": "config",
       "file": "binding.yaml",
       "document": 1,
+      "path": "spec.chat.channel",
+      "message": "holds the placeholder REPLACE; Agent Kourier takes it as written, so put your own value in its place",
+      "reason": "placeholder",
+      "secretFile": ""
+    },
+    {
+      "part": "config",
+      "file": "binding.yaml",
+      "document": 1,
       "path": "spec.chat.triggers[0].from.id",
-      "message": "holds the placeholder REPLACEME; Agent Kourier takes it as written, so put your own value in its place",
+      "message": "holds the placeholder REPLACE; Agent Kourier takes it as written, so put your own value in its place",
       "reason": "placeholder",
       "secretFile": ""
     }

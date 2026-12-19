@@ -131,6 +131,23 @@ func (d parsedDocument) line(path string) int {
 	return line
 }
 
+// scalar is the text of the scalar at path in the document d, or "" when path names no scalar of it.
+func (d parsedDocument) scalar(path string) string {
+	if d.root == nil || path == "" {
+		return ""
+	}
+	n := d.root
+	for _, s := range steps(path) {
+		if n, _ = child(n, s); n == nil {
+			return ""
+		}
+	}
+	if n = deref(n); n.Kind != yaml.ScalarNode {
+		return ""
+	}
+	return n.Value
+}
+
 // at returns the file's line of line n of the document, from 1, kept within the document: a parser can name the line past
 // a document's last. It is the document's first line when n is not a line (0).
 func (d parsedDocument) at(n int) int {

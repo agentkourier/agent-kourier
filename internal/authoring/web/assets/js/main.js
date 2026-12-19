@@ -16,6 +16,7 @@ import * as api from './api.js';
 import * as edits from './edits.js';
 import { code, el, fill, plural, setText, soft } from './dom.js';
 import * as events from './events.js';
+import * as toFill from './fill.js';
 import * as formView from './form.js';
 import * as home from './home.js';
 import { icon } from './icons.js';
@@ -512,11 +513,17 @@ function headline(st) {
   if (parts.length > 0) {
     return { tone: 'bad', icon: 'alert-circle-outline', text: parts.join(', ') }; // a problem or a miss outranks a warning
   }
-  // A warning is what the broker accepts and is not finished: the header names them first, in the warning colour, never in green,
-  // and the placeholders among them that are left to fill, when there are any, in the place of "no problem".
-  const left = c.placeholders > 0 ? plural(c.placeholders, 'placeholder', 'placeholders') + ' to fill' : 'no problem';
-  const said = c.warnings > 0
-    ? { tone: 'warn', icon: 'alert-outline', text: plural(c.warnings, 'warning', 'warnings') + ', ' + left }
+  // A placeholder is a value of the person's own left to fill: a set whose only warnings are placeholders works, and is not theirs
+  // yet, so the header says both in a neutral tone, neither the warning colour nor green.
+  const toFillText = plural(c.placeholders, 'value', 'values') + ' to fill';
+  const others = c.warnings - c.placeholders;
+  if (others === 0 && c.placeholders > 0) {
+    return { tone: 'fill', icon: 'pencil-outline', text: (c.eventsExpected > 0 ? 'Works with its example events · ' : '') + toFillText };
+  }
+  // Another warning is what the broker accepts and is not finished: the header names them first, in the warning colour, never in
+  // green, and the values left to fill, when there are any, in the place of "no problem".
+  const said = others > 0
+    ? { tone: 'warn', icon: 'alert-outline', text: plural(others, 'warning', 'warnings') + ', ' + (c.placeholders > 0 ? toFillText : 'no problem') }
     : { tone: 'ok', icon: 'check-circle-outline', text: 'No problem' };
   if (c.eventsExpected > 0) {
     said.text += ', ' + plural(c.eventsExpected, 'example event', 'example events') + ' as expected';
@@ -532,7 +539,10 @@ function drawHeader(st) {
   }
   const h = headline(st);
   let mark = null;
-  if (st.dirty) {
+  if (st.dirty && !st.onDisk) {
+    mark = el('span', { className: 'tag', title: 'No file of the set was read from the directory or saved to it: nothing is written to it until you save.' },
+      icon('pencil-outline', 14), 'Not saved yet');
+  } else if (st.dirty) {
     mark = el('span', { className: 'tag', title: 'The files differ from the directory as it was read or last saved: nothing is written to it until you save.' },
       icon('pencil-outline', 14), 'Changed, not saved');
   } else if (view.saved !== null) {
@@ -788,9 +798,11 @@ function replaceWith(r) {
   });
 }
 
-// filesSummary says what the files of st are, in a few words: how many, and whether they are saved.
+// filesSummary says what the files of st are, in a few words: how many, and whether they are saved: a set no file of which is in the
+// directory yet is not saved yet, as the header says.
 function filesSummary(st) {
-  return plural(st.files.length, 'file', 'files') + ', ' + (unsaved(st) ? 'changed, not saved' : view.saved !== null ? 'saved' : 'as in the directory');
+  const unsavedText = st.onDisk ? 'changed, not saved' : 'not saved yet';
+  return plural(st.files.length, 'file', 'files') + ', ' + (unsaved(st) ? unsavedText : view.saved !== null ? 'saved' : 'as in the directory');
 }
 
 // newSet notes the start of the set st is of (State.start). When it is not the one drawn, a recipe or an empty start took the set's
@@ -962,12 +974,13 @@ function drawMain(st) {
         where.length === 0 ? null : el('span', { className: 'editor-where' }, soft(where.join(' · '))),
         file && file.changed ? el('span', { className: 'tag', text: 'changed' }) : null)),
     skeleton.viewSwitch);
-    const box = byKey('problems');
-    const scrolled = box === null ? 0 : box.scrollTop;
+    const scrolled = ['problems', 'fills'].map((k) => [k, byKey(k) === null ? 0 : byKey(k).scrollTop]);
     fill(skeleton.problems, problemList(st));
-    const again = byKey('problems');
-    if (again !== null) {
-      again.scrollTop = scrolled; // set once the box is in the page, where its height is known
+    for (const [k, top] of scrolled) {
+      const again = byKey(k);
+      if (again !== null) {
+        again.scrollTop = top; // set once the box is in the page, where its height is known
+      }
     }
     fill(skeleton.summary, open !== null ? objects.summary(open) : null);
     agentCheck.draw(st, open);
@@ -1051,51 +1064,99 @@ function drawYAML(st, file, formShown) {
   yaml.setReadOnly(bindingForm.busy(file.name)
     ? 'The form\'s change to ' + file.name + ' is not answered by the server yet: this view takes typing once it is.'
     : '');
-  yaml.setMarks(st.problems.filter((p) => p.file === file.name), st.warnings.filter((w) => w.file === file.name));
+  const here = st.warnings.filter((w) => w.file === file.name);
+  yaml.setMarks(st.problems.filter((p) => p.file === file.name), here.filter((w) => !toFill.isPlaceholder(w)),
+    here.filter(toFill.isPlaceholder).map((w) => ({ line: w.line, message: 'To fill: ' + toFill.whatItIs(w.path, platformOf(st, w)) })));
   if (view.line > 0) {
     yaml.moveTo(view.line, view.focusLine);
     view.line = 0;
   }
 }
 
-// problemList is the problems of st and then its warnings, in a box of its own that scrolls; null for none, which the header says. A
-// warning is drawn as a problem is, in the warning colour, and leads to its line or its field as a problem does. Each names its
+// platformOf is the platform of the object of the problem or warning p of st: a Binding's connection's, or a ChatConnection's; '' when
+// it is not known.
+function platformOf(st, p) {
+  const o = p.object === '' ? undefined : st.objects.find((x) => x.id === p.object && x.file === p.file && x.document === p.document);
+  return o === undefined ? '' : o.platform;
+}
+
+// shownValueLength is the most characters of a value left to fill that the list shows, as agent-kourier try's text cuts a value: its
+// first line, and a longer one cut with an ellipsis that counts among them, so that a long prompt left with its placeholder does not
+// fill the list. The server's value is whole.
+const shownValueLength = 80;
+
+// shownValue is the value v as the list of values to fill shows it: its first line, cut to shownValueLength, with an ellipsis when
+// anything of v is left out.
+function shownValue(v) {
+  const line = [...v.split('\n')[0]];
+  if (line.length > shownValueLength || (line.length === shownValueLength && line.length < [...v].length)) {
+    return line.slice(0, shownValueLength - 1).join('') + '…';
+  }
+  return line.join('') + (line.length < [...v].length ? '…' : '');
+}
+
+// problemList is the problems of st and then its warnings, in a box of its own that scrolls, and after them the values left to fill
+// (the warnings that are placeholders), under "To fill before you deploy", in a box of their own; null for none, which the header says.
+// A warning is drawn as a problem is, in the warning colour, and leads to its line or its field as a problem does. Each names its
 // object first, its kind and name, underlined as a link's words are, then its place and its message. A problem's reason, the
 // broker's for refusing a Binding, follows its message; a warning's is the engine's word for the header to count, and is not shown.
+// A value to fill is drawn in a neutral tone, and says its object, what the value is in plain words and the value it holds now.
 function problemList(st) {
+  const warnings = st.warnings.filter((w) => !toFill.isPlaceholder(w));
+  const fills = st.warnings.filter(toFill.isPlaceholder);
   if (st.problems.length === 0 && st.warnings.length === 0) {
     return null;
   }
+  const objectOf = (p) => (p.object === '' ? undefined : st.objects.find((x) => x.id === p.object && x.file === p.file && x.document === p.document));
+  const entry = (p, key, className, mark, said) => el('li', {}, p.file === ''
+    ? el('span', { className }, mark, said)
+    : el('button', { type: 'button', className, attrs: { 'data-key': key }, on: { click: () => showProblem(p) } }, mark, said));
   const item = (p, i, kind) => {
     const isProblem = kind === 'problem';
-    const o = p.object === '' ? undefined : st.objects.find((x) => x.id === p.object && x.file === p.file && x.document === p.document);
+    const o = objectOf(p);
     const text = [o === undefined ? null : [el('span', { className: 'problem-object' }, soft(objects.title(o))), ' '],
       code(events.place(p)), ' ', el('span', { className: 'problem-message', text: p.message }),
       isProblem && p.reason ? el('span', { className: 'muted', text: ' (' + p.reason + ')' }) : null];
-    const className = isProblem ? 'problem' : 'problem warning';
     const mark = icon(isProblem ? 'alert-circle-outline' : 'alert-outline', 16);
     const said = el('span', {}, isProblem ? null : el('span', { className: 'sr-only', text: 'Warning: ' }), text);
-    return el('li', {}, p.file === ''
-      ? el('span', { className }, mark, said)
-      : el('button', { type: 'button', className, attrs: { 'data-key': kind + ':' + i }, on: { click: () => showProblem(p) } }, mark, said));
+    return entry(p, kind + ':' + i, isProblem ? 'problem' : 'problem warning', mark, said);
   };
-  const items = st.problems.map((p, i) => item(p, i, 'problem')).concat(st.warnings.map((w, i) => item(w, i, 'warning')));
-  const box = el('div', {
-    className: 'problem-scroll', tabIndex: 0, attrs: { role: 'region', 'aria-labelledby': 'problems-title', 'data-key': 'problems' },
-  }, el('ul', { className: 'problem-list' }, items));
-  const counts = [];
-  if (st.problems.length > 0) {
-    counts.push(plural(st.problems.length, 'problem', 'problems'));
+  // A value to fill: "<Kind> <name>: <what it is>, now <value>".
+  const fillItem = (p, i) => {
+    const o = objectOf(p);
+    const what = toFill.whatItIs(p.path, platformOf(st, p));
+    const said = el('span', {}, el('span', { className: 'sr-only', text: 'To fill: ' }),
+      o === undefined ? null : [el('span', { className: 'problem-object' }, soft(objects.title(o))), ': '],
+      what, p.value === '' ? null : [', now ', code(shownValue(p.value))]);
+    return entry(p, 'fill:' + i, 'problem fill', icon('pencil-outline', 16), said);
+  };
+  const out = [];
+  if (st.problems.length > 0 || warnings.length > 0) {
+    const items = st.problems.map((p, i) => item(p, i, 'problem')).concat(warnings.map((w, i) => item(w, i, 'warning')));
+    const counts = [];
+    if (st.problems.length > 0) {
+      counts.push(plural(st.problems.length, 'problem', 'problems'));
+    }
+    if (warnings.length > 0) {
+      counts.push(plural(warnings.length, 'warning', 'warnings'));
+    }
+    out.push(el('section', { className: 'problems' },
+      el('h2', {
+        id: 'problems-title', className: st.problems.length > 0 ? 'eyebrow bad-text' : 'eyebrow warn-text',
+        text: counts.join(', ') + (st.blocked ? ': the files do not load' : ''),
+      }),
+      el('div', {
+        className: 'problem-scroll', tabIndex: 0, attrs: { role: 'region', 'aria-labelledby': 'problems-title', 'data-key': 'problems' },
+      }, el('ul', { className: 'problem-list' }, items))));
   }
-  if (st.warnings.length > 0) {
-    counts.push(plural(st.warnings.length, 'warning', 'warnings'));
+  if (fills.length > 0) {
+    out.push(el('section', { className: 'problems' },
+      el('h2', { id: 'fill-title', className: 'eyebrow fill-text', text: 'To fill before you deploy' }),
+      el('div', {
+        className: 'problem-scroll', tabIndex: 0, attrs: { role: 'region', 'aria-labelledby': 'fill-title', 'data-key': 'fills' },
+      }, el('ul', { className: 'problem-list' }, fills.map(fillItem)))));
   }
-  return el('section', { className: 'problems' },
-    el('h2', {
-      id: 'problems-title', className: st.problems.length > 0 ? 'eyebrow bad-text' : 'eyebrow warn-text',
-      text: counts.join(', ') + (st.blocked ? ': the files do not load' : ''),
-    }),
-    box);
+  return out;
 }
 
 // openConnectionAt opens the ChatConnection whose ID is id at part, from a drop in a report: 'threadField', 'whenMissing' or 'channel'

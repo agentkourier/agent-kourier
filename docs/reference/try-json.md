@@ -45,8 +45,9 @@ flag given before `--json` is text on standard error instead, since `--json` was
 
 A warning is one of two things, each in a config file, at the field's `path`, and its `reason` says which:
 
-- `placeholder`: a string value that holds `REPLACE-ME` or `REPLACEME`, the placeholders of the recipes and of the
-  starting texts of `agent-kourier ui`, such as `spec.url` of an AgentBackend;
+- `placeholder`: a string value that holds `REPLACE` in upper case, anywhere in it, as the placeholders of the recipes
+  and of the starting texts of `agent-kourier ui` do (`CREPLACESRE`, `B0REPLACEME`, `REPLACE-ME`), such as `spec.url`
+  of an AgentBackend;
 - `catchAll`: a trigger of type `webhookEvent` with no `match` (its `path` is `spec.chat.triggers[<i>].match`): it
   matches every event on its Binding's channel, but for those its `exclude` turns away.
 

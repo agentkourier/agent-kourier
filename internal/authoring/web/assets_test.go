@@ -693,6 +693,19 @@ func TestFormSentenceCapIsOnTheLimitsPage(t *testing.T) {
 	limitsdoc.Count(t, "uiFormSentence", n)
 }
 
+// The list of values to fill cuts a value to the length the limits page states.
+func TestFillValueCutIsOnTheLimitsPage(t *testing.T) {
+	m := regexp.MustCompile(`(?m)^const shownValueLength = ([0-9]+);$`).FindStringSubmatch(string(embedded(t)["js/main.js"]))
+	if m == nil {
+		t.Fatal("js/main.js has no const shownValueLength")
+	}
+	n, err := strconv.Atoi(m[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	limitsdoc.Count(t, "uiFillValue", n)
+}
+
 // After a 204 the page asks again from the pause before a check, which the limits page states, doubling up to the bound it states.
 func TestRecheckPausesAreOnTheLimitsPage(t *testing.T) {
 	api := string(embedded(t)["js/api.js"])
@@ -987,6 +1000,8 @@ func TestStyleContrast(t *testing.T) {
 			{"bad", []string{"bad-bg", "surface", "pane", "ground", "hover"}, "a result not as expected, a problem, no verdict and its button hovered, a file changed on disk, a turn-away not as expected"},
 			{"warn", []string{"warn-bg", "surface", "pane", "ground", "hover"}, "a warning: in the list, in the gutter, under its field, and a trigger's pill"},
 			{"neutral", []string{"neutral-bg"}, "a kept event that holds and starts no run: its pill and its expectation's box"},
+			{"neutral", []string{"neutral-bg", "surface", "pane", "ground", "hover"}, "a value left to fill: in its list, its heading, under its field, a trigger's pill and its line's mark in the gutter"},
+			{"text", []string{"neutral-bg"}, "the text of a line of the YAML view marked as a value to fill, on its band"},
 		} {
 			for _, g := range p.grounds {
 				if c := contrast(token(p.text), token(g)); c < 4.5 {
@@ -1039,7 +1054,8 @@ func TestStyleContrast(t *testing.T) {
 			{"on-primary", []string{"primary", "primary-hover"}, "Save and Back to your files, and each hovered"},
 			{"ok", []string{"ok-bg"}, "the state when the check found no problem"},
 			{"bad", []string{"bad-bg"}, "the state when it found one"},
-			{"warn", []string{"warn-bg"}, "the state when it found no problem and a warning"},
+			{"warn", []string{"warn-bg"}, "the state when it found no problem and a warning, and a stop's mark of a warning"},
+			{"neutral", []string{"neutral-bg"}, "the state when it found no problem and values left to fill, and a stop's mark of them"},
 		} {
 			for _, g := range p.grounds {
 				if c := contrast(onNavy(p.text), onNavy(g)); c < 4.5 {
@@ -1202,7 +1218,7 @@ func TestHeaderHeightIsMeasured(t *testing.T) {
 }
 
 // colourClasses are the rules of the style sheet that only colour text, which a part of the page takes as a second class.
-var colourClasses = []string{".muted", ".ok-text", ".bad-text", ".warn-text"}
+var colourClasses = []string{".muted", ".ok-text", ".bad-text", ".warn-text", ".fill-text"}
 
 // The colour classes are the style sheet's last rules: a rule of one class that comes after them and sets a colour beats them, as
 // .eyebrow and .tag did, and a heading or tag meant to be red is not.

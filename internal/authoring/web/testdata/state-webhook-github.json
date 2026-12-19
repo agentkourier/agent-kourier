@@ -1,6 +1,7 @@
 {
   "revision": 1,
   "dirty": false,
+  "onDisk": true,
   "empty": false,
   "experimental": true,
   "agentCheck": false,
@@ -36,6 +37,7 @@
       "state": "ok",
       "problems": 0,
       "warnings": 0,
+      "placeholders": 0,
       "route": null
     },
     {
@@ -51,6 +53,7 @@
       "state": "ok",
       "problems": 0,
       "warnings": 0,
+      "placeholders": 0,
       "route": {
         "connection": "ChatConnection/acme-webhooks/github",
         "binding": "Binding/acme-webhooks/github-reviews",
@@ -70,6 +73,7 @@
       "state": "ok",
       "problems": 0,
       "warnings": 0,
+      "placeholders": 0,
       "route": null
     }
   ],

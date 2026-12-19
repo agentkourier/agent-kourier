@@ -18,7 +18,8 @@ export function kindIcon(kind, platform) {
 }
 
 // stateOf is what an object's pill says: a tone, an icon and a text. A problem outranks a warning, and an object with a warning
-// and no problem is not said to have no problem: it has the warning's tone, and its text counts them.
+// and no problem is not said to have no problem: it has the warning's tone, and its text counts them and the values left to fill
+// (its placeholders). An object whose only warnings are values left to fill has a neutral tone, and its text counts them.
 export function stateOf(o) {
   switch (o.state) {
     case 'problem':
@@ -26,8 +27,13 @@ export function stateOf(o) {
     case 'unused':
       return { tone: 'dim', icon: 'minus-circle-outline', text: 'unused' };
   }
-  if (o.warnings > 0) {
-    return { tone: 'warn', icon: 'alert-outline', text: plural(o.warnings, 'warning', 'warnings') };
+  const toFill = o.placeholders > 0 ? plural(o.placeholders, 'value', 'values') + ' to fill' : '';
+  if (o.warnings > o.placeholders) {
+    const warned = plural(o.warnings - o.placeholders, 'warning', 'warnings');
+    return { tone: 'warn', icon: 'alert-outline', text: toFill === '' ? warned : warned + ', ' + toFill };
+  }
+  if (toFill !== '') {
+    return { tone: 'fill', icon: 'pencil-outline', text: toFill };
   }
   return { tone: 'ok', icon: 'check-circle-outline', text: 'no problem' };
 }

@@ -28,6 +28,9 @@ type State struct {
 	// Dirty says a file of the set differs from the directory as it was read or last saved: changed, or not in it; or that the files of
 	// its kept example events do (a save writes or removes one under ExamplesDir).
 	Dirty bool `json:"dirty"`
+	// OnDisk says a file of the set was read from the directory or saved to it: false for a recipe or an empty start that no save has
+	// written yet, so that the page says such a set is not saved yet, rather than changed.
+	OnDisk bool `json:"onDisk"`
 	// Empty says the set has no file.
 	Empty bool `json:"empty"`
 	// Experimental is always true: the page is.
@@ -107,9 +110,11 @@ type ObjectState struct {
 	Platform string `json:"platform"`
 	// State is ObjectOK, ObjectProblem or ObjectUnused.
 	State string `json:"state"`
-	// Problems is how many of State.Problems are about the object, and Warnings how many of State.Warnings.
-	Problems int `json:"problems"`
-	Warnings int `json:"warnings"`
+	// Problems is how many of State.Problems are about the object, Warnings how many of State.Warnings, and Placeholders how many of
+	// those warnings are placeholders left to fill (reason tryout.WarningPlaceholder).
+	Problems     int `json:"problems"`
+	Warnings     int `json:"warnings"`
+	Placeholders int `json:"placeholders"`
 	// Route is a Binding's route, its connection, itself and its backend, for the page to draw the way of an event along. Null for
 	// another kind, while the set does not load, when the Binding's connection or backend is not in the set, and when the connection
 	// or backend is no object of State.Objects by its ID: one whose identity comes through a merge key ("<<"), which the node tree is
@@ -127,6 +132,10 @@ type Problem struct {
 	Line int `json:"line"`
 	// Object is the ID of the object of the problem's document (Object.ID), empty for a problem of no document.
 	Object string `json:"object"`
+	// Value is, for a placeholder (reason tryout.WarningPlaceholder), the text of the string at Path that holds it, for the page to
+	// show what is to be replaced. Empty for any other problem or warning, and when the text has no string at Path: one that comes
+	// through a merge key ("<<"), which the node tree is not read through.
+	Value string `json:"value"`
 }
 
 // RecipeState is a recipe to start from, with the built-in samples for its Binding.
@@ -302,7 +311,7 @@ type check struct {
 func (c *check) state(ctx context.Context, open, event string) (*State, error) {
 	st := &State{Revision: c.revision, Empty: len(c.files) == 0, Experimental: true, AgentCheck: c.opts.Agent != nil,
 		PauseMS: CheckPause.Milliseconds(), Files: make([]FileState, 0, len(c.files)), Problems: []Problem{}, Warnings: []Problem{},
-		Replaceable: replaceable(c.files, c.disk), Start: c.start, KeptNote: c.keptNote, KeptEvent: c.keptEvent}
+		Replaceable: replaceable(c.files, c.disk), OnDisk: len(c.disk) > 0, Start: c.start, KeptNote: c.keptNote, KeptEvent: c.keptEvent}
 	c.docs = map[string][]parsedDocument{}
 	c.objects = []ObjectState{}
 	for _, f := range c.files {
@@ -354,8 +363,14 @@ func (c *check) state(ctx context.Context, open, event string) (*State, error) {
 	if c.inspection != nil {
 		for _, w := range c.inspection.Warnings {
 			placed, o := c.place(w)
+			if w.Reason == tryout.WarningPlaceholder {
+				placed.Value = c.scalar(w.File, w.Document, w.Path)
+			}
 			if o != nil {
 				o.Warnings++
+				if w.Reason == tryout.WarningPlaceholder {
+					o.Placeholders++
+				}
 			}
 			st.Warnings = append(st.Warnings, placed)
 		}
@@ -436,6 +451,15 @@ func (c *check) place(p tryout.Problem) (Problem, *ObjectState) {
 		}
 	}
 	return out, of
+}
+
+// scalar is the text of the scalar at path in the document of the file name numbered document, or "" when it has none there.
+func (c *check) scalar(name string, document int, path string) string {
+	docs := c.docs[name]
+	if document < 1 || document > len(docs) {
+		return ""
+	}
+	return docs[document-1].scalar(path)
 }
 
 // states sets the state of each object: a problem when one is about it, else unused when it is a ChatConnection or AgentBackend that

@@ -44,10 +44,10 @@ func TestInspectWarns(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []tryout.Problem{
-		{Part: tryout.PartConfig, File: "agentbackend-a2a.yaml", Document: 1, Path: "spec.url", Message: placeholderMessage("REPLACE-ME"), Reason: tryout.WarningPlaceholder},
-		{Part: tryout.PartConfig, File: "binding-webhook.yaml", Document: 1, Path: "spec.chat.channel", Message: placeholderMessage("REPLACE-ME"), Reason: tryout.WarningPlaceholder},
+		{Part: tryout.PartConfig, File: "agentbackend-a2a.yaml", Document: 1, Path: "spec.url", Message: placeholderMessage("REPLACE"), Reason: tryout.WarningPlaceholder},
+		{Part: tryout.PartConfig, File: "binding-webhook.yaml", Document: 1, Path: "spec.chat.channel", Message: placeholderMessage("REPLACE"), Reason: tryout.WarningPlaceholder},
 		{Part: tryout.PartConfig, File: "binding-webhook.yaml", Document: 1, Path: "spec.chat.triggers[0].match", Message: noMatchMessage, Reason: tryout.WarningCatchAll},
-		{Part: tryout.PartConfig, File: "chatconnection-webhook.yaml", Document: 1, Path: "spec.webhook.identity", Message: placeholderMessage("REPLACE-ME"), Reason: tryout.WarningPlaceholder},
+		{Part: tryout.PartConfig, File: "chatconnection-webhook.yaml", Document: 1, Path: "spec.webhook.identity", Message: placeholderMessage("REPLACE"), Reason: tryout.WarningPlaceholder},
 	}
 	if !reflect.DeepEqual(got.Warnings, want) {
 		t.Errorf("warnings of the starters = %+v;\nwant %+v", got.Warnings, want)
@@ -57,9 +57,10 @@ func TestInspectWarns(t *testing.T) {
 	}
 }
 
-// A placeholder is found in any string of any object (a list's item, a mapping's value), in either spelling, and named by the
-// document it is in; a trigger with a match, or of another type, and a string that holds no placeholder, warn of nothing. An exclude
-// does not take the place of a match, and the warning says what it turns away.
+// A placeholder is found in any string of any object (a list's item, a mapping's value), wherever REPLACE is in it, and named by the
+// document it is in; replace in another case (replace-me, Replace) is no placeholder; a trigger with a match, or of another type, and a
+// string that holds no placeholder, warn of nothing. An exclude does not take the place of a match, and the warning says what it turns
+// away.
 func TestWarningKinds(t *testing.T) {
 	files := starterFiles(t)
 	for i, f := range files {
@@ -76,13 +77,15 @@ spec:
   headers:
     - name: X-Team
       value: team-REPLACEME
+    - name: X-Note
+      value: replace-me or Replace it
 `
 		case "binding-webhook.yaml": // a channel of its own, the first trigger with a match, and a second with only an exclude
 			text = strings.Replace(text, "channel: REPLACE-ME", "channel: acme/widgets", 1)
 			text = strings.Replace(text, "      - type: webhookEvent\n", "      - type: webhookEvent\n        match: {event: '^push$'}\n", 1) +
 				`      - type: webhookEvent
         exclude: {event: '^ping$'}
-        promptTemplate: Another event arrived.
+        promptTemplate: Another event arrived. Replace-me later, or replace this line.
         limits: {rateLimit: {maxRuns: 10, per: 1h, maxConcurrent: 1}, maxRunsPerDay: 40}
 `
 		case "chatconnection-webhook.yaml":
@@ -95,7 +98,7 @@ spec:
 		t.Fatal(err)
 	}
 	want := []tryout.Problem{
-		{Part: tryout.PartConfig, File: "agentbackend-a2a.yaml", Document: 2, Path: "spec.headers[0].value", Message: placeholderMessage("REPLACEME"), Reason: tryout.WarningPlaceholder},
+		{Part: tryout.PartConfig, File: "agentbackend-a2a.yaml", Document: 2, Path: "spec.headers[0].value", Message: placeholderMessage("REPLACE"), Reason: tryout.WarningPlaceholder},
 		{Part: tryout.PartConfig, File: "binding-webhook.yaml", Document: 1, Path: "spec.chat.triggers[1].match",
 			Message: noMatchMessage + " but those an exclude rule turns away", Reason: tryout.WarningCatchAll},
 	}
@@ -104,16 +107,18 @@ spec:
 	}
 }
 
-// Every recipe warns only of the placeholders it holds, which its README tells the person to replace; a recipe with none, such as
-// webhook-github, has no warning. No recipe has a webhookEvent trigger with no match.
+// Every recipe warns only of the placeholders it holds, which its README tells the person to replace: each string that holds REPLACE,
+// such as a Slack channel CREPLACE..., a bot B0REPLACEME, an agent's url at REPLACE-ME and a Teams channel 19:REPLACE-...; a recipe with
+// none, such as webhook-github, has no warning. The example values that hold no REPLACE, as webhook-github's acme/widgets and the
+// Teams recipe's GUIDs, are not placeholders. No recipe has a webhookEvent trigger with no match.
 func TestRecipesWarnOfTheirPlaceholders(t *testing.T) {
 	want := map[string][]string{
-		"custom-bot-trigger": {"agentbackend.yaml#1 spec.url", "binding.yaml#1 spec.chat.triggers[0].from.id"},
-		"docs-agent":         nil,
-		"echo-agent":         nil,
-		"prompt-agent":       nil,
-		"prompt-agent-teams": nil,
-		"sre-triage":         {"binding.yaml#1 spec.chat.triggers[0].from.id"},
+		"custom-bot-trigger": {"agentbackend.yaml#1 spec.url", "binding.yaml#1 spec.chat.channel", "binding.yaml#1 spec.chat.triggers[0].from.id"},
+		"docs-agent":         {"binding.yaml#1 spec.chat.channel"},
+		"echo-agent":         {"binding.yaml#1 spec.chat.channel"},
+		"prompt-agent":       {"binding.yaml#1 spec.chat.channel"},
+		"prompt-agent-teams": {"binding.yaml#1 spec.chat.channel"},
+		"sre-triage":         {"binding.yaml#1 spec.chat.channel", "binding.yaml#1 spec.chat.triggers[0].from.id"},
 		"webhook-bitbucket":  {"agentbackend.yaml#1 spec.url"},
 		"webhook-github":     nil,
 		"webhook-jira":       {"agentbackend.yaml#1 spec.url"},
@@ -171,7 +176,7 @@ func TestRunReportsWarnings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []tryout.Problem{{Part: tryout.PartConfig, File: "agentbackend.yaml", Document: 1, Path: "spec.url", Message: placeholderMessage("REPLACE-ME"),
+	want := []tryout.Problem{{Part: tryout.PartConfig, File: "agentbackend.yaml", Document: 1, Path: "spec.url", Message: placeholderMessage("REPLACE"),
 		Reason: tryout.WarningPlaceholder}}
 	if !reflect.DeepEqual(r.Warnings, want) || r.Expect == nil || !r.Expect.Held || !r.TurnStarts() {
 		t.Errorf("report = warnings %+v, expect %+v; want the placeholder's warning, and the sample as expected", r.Warnings, r.Expect)

@@ -20,6 +20,7 @@
 
 import * as connform from './connform.js';
 import { clean, code, el, fill, plural, setAttr, setText } from './dom.js';
+import * as toFill from './fill.js';
 import { icon } from './icons.js';
 import { marked } from './motion.js';
 import { summary as objectSummary } from './objects.js';
@@ -468,26 +469,30 @@ export function create(act) {
       el('div', { className: 'form-note-body' }, el('p', { text }), line > 0 ? yamlButton(ctx, line, role) : null));
   }
 
-  // warningsAt are the messages of the engine's warnings of the object ctx draws whose path is path, or, with within, at path or
-  // under it.
+  // warningsAt are the engine's warnings of the object ctx draws whose path is path, or, with within, at path or under it.
   function warningsAt(ctx, path, within) {
     if (path === '') {
       return [];
     }
     return ctx.st.warnings
-      .filter((w) => w.file + '#' + w.document === ctx.objectKey && (w.path === path || (within && w.path.startsWith(path + '.'))))
-      .map((w) => w.message);
+      .filter((w) => w.file + '#' + w.document === ctx.objectKey && (w.path === path || (within && w.path.startsWith(path + '.'))));
   }
 
-  // warnNote says the warnings of the engine at path, under the field they are about, in the warning colour; null for none. id, when
-  // given, is the note's, for the field's aria-describedby.
+  // warnNote says the warnings of the engine at path, under the field they are about; null for none. A value left to fill (a
+  // placeholder, and no other warning) says what it is, "To fill: the channel's ID.", in a neutral tone; any other warning is said
+  // in the warning colour. id, when given, is the note's, for the field's aria-describedby.
   function warnNote(ctx, path, id) {
     const said = warningsAt(ctx, path, false);
     if (said.length === 0) {
       return null;
     }
+    if (said.every(toFill.isPlaceholder)) {
+      const o = ctx.st.objects.find((x) => x.file + '#' + x.document === ctx.objectKey);
+      return el('p', { id, className: 'field-note warn-note fill-text' }, icon('pencil-outline', 16),
+        el('span', { text: 'To fill: ' + toFill.whatItIs(path, o === undefined ? '' : o.platform) + '.' }));
+    }
     return el('p', { id, className: 'field-note warn-note warn-text' }, icon('alert-outline', 16),
-      el('span', {}, el('span', { className: 'sr-only', text: 'Warning: ' }), said.join(' ')));
+      el('span', {}, el('span', { className: 'sr-only', text: 'Warning: ' }), said.map((w) => w.message).join(' ')));
   }
 
   // problemsAt are the messages of the engine's problems of the object ctx draws, by the control the form has for each problem's path
@@ -1040,9 +1045,19 @@ export function create(act) {
     return ctx.chosen !== '' && marked;
   }
 
-  // warnedPill is the pill of a trigger's head that says how many of the engine's warnings are about the trigger; null for none.
-  function warnedPill(n) {
-    return n === 0 ? null : el('span', { className: 'pill warn' }, icon('alert-outline', 14), plural(n, 'warning', 'warnings'));
+  // warnedPills are the pills of a trigger's head for the engine's warnings about the trigger, warned: how many are not placeholders,
+  // in the warning colour, and "to fill" in a neutral tone when a value of the trigger is left to fill. Empty for none.
+  function warnedPills(warned) {
+    const others = warned.filter((w) => !toFill.isPlaceholder(w)).length;
+    return [
+      others === 0 ? null : el('span', { className: 'pill warn' }, icon('alert-outline', 14), plural(others, 'warning', 'warnings')),
+      others === warned.length ? null : el('span', { className: 'pill fill' }, icon('pencil-outline', 14), 'to fill'),
+    ].filter((p) => p !== null);
+  }
+
+  // headMarks holds the pills of a trigger's head, which share its end side by side; null for none.
+  function headMarks(pills) {
+    return pills.length === 0 ? null : el('span', { className: 'trigger-marks' }, pills);
   }
 
   // isOpen says whether the trigger at path is open: as the person left it, else the first trigger alone.
@@ -1108,9 +1123,10 @@ export function create(act) {
     },
     el('span', { className: 'trigger-title', text: 'Trigger ' + i }),
     el('span', { className: 'trigger-summary', text: summaryOf(t) }),
-    warnedPill(warningsAt(ctx, t.path, true).length),
-    missed ? el('span', { className: unexpected(ctx) ? 'pill bad' : 'pill plain' }, icon('alert-circle-outline', 14),
-      t.exclude.rules.some((r) => r.missed) ? 'turned the event away' : 'did not match the event') : null);
+    headMarks(warnedPills(warningsAt(ctx, t.path, true)).concat(missed
+      ? [el('span', { className: unexpected(ctx) ? 'pill bad' : 'pill plain' }, icon('alert-circle-outline', 14),
+        t.exclude.rules.some((r) => r.missed) ? 'turned the event away' : 'did not match the event')]
+      : [])));
     // The head holds the pill when the trigger missed the event shown: the pill comes in when it comes or changes.
     marked(head, 'holds', ctx.objectKey + '\n' + t.path, missed ? (unexpected(ctx) ? 'bad' : 'plain') : '');
     if (!open) {
