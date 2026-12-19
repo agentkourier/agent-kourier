@@ -1089,7 +1089,7 @@ const shownValueLength = 80;
 // anything of v is left out.
 function shownValue(v) {
   const line = [...v.split('\n')[0]];
-  if (line.length > shownValueLength) {
+  if (line.length > shownValueLength || (line.length === shownValueLength && line.length < [...v].length)) {
     return line.slice(0, shownValueLength - 1).join('') + '…';
   }
   return line.join('') + (line.length < [...v].length ? '…' : '');

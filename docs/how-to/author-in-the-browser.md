@@ -169,9 +169,9 @@ for text. The answer is the broker's own:
   apart, the file too, and the document in a file of several. An object with problems shows their number, and a
   ChatConnection or an AgentBackend that no Binding names says "unused". Any other object with warnings has a mark,
   whose tooltip, and a screen reader, say how many: amber when any of them is not a value to fill, with the values to
-  fill after, such as "1 warning, 1 value to fill", and neutral when all are, such as "2 values to fill". The open object is marked, and a screen reader hears
-  it as the current one. The editor's heading names the open object and its file, and its namespace and platform
-  when it has them.
+  fill after, such as "1 warning, 1 value to fill", and neutral when all are, such as "2 values to fill". The open
+  object is marked, and a screen reader hears it as the current one. The editor's heading names the open object and its
+  file, and its namespace and platform when it has them.
 - **Problems.** Every problem the broker's loader finds or, once the files load, every reason its reference check gives
   for refusing a Binding, listed at the top of the editor; with none, there is no list. Each problem of a file reads as
   a link: it names its object first, when it is of one, its kind and name underlined, then its file, line and path,

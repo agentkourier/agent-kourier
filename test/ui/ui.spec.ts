@@ -499,6 +499,31 @@ test('the list of values to fill shows the first line of a value, cut with an el
   const long = 'REPLACE-ME: ' + 'x'.repeat(100);
   await yaml.fill(text.replace(from, '          ' + long + '\n' + from));
   await expect(fills).toHaveText(['To fill: Binding github-reviews: the prompt the agent gets, now ' + long.slice(0, 79) + '…']);
+  // A first line of exactly 80 characters, with more after it, is cut too: the ellipsis counts among the 80.
+  const eighty = 'REPLACE-ME: ' + 'y'.repeat(68);
+  expect(eighty.length).toBe(80);
+  await yaml.fill(text.replace(from, '          ' + eighty + '\n' + from));
+  await expect(fills).toHaveText(['To fill: Binding github-reviews: the prompt the agent gets, now ' + eighty.slice(0, 79) + '…']);
+});
+
+// A line of the YAML view with a warning and a value to fill takes the warning's mark, and its title says both.
+test('a YAML line with a warning and a value to fill is marked as a warning, and its title says both', async ({ page }) => {
+  await addThree(page);
+  await expect(headState(page, '1 warning, 2 values to fill')).toBeVisible();
+  await bindingView(page, 'YAML');
+  const yaml = yamlOf(page, 'binding-github.yaml');
+  const text = await yaml.inputValue();
+  const start = text.indexOf('      - type: webhookEvent\n');
+  const end = text.indexOf('\n', text.indexOf('        limits: ', start)) + 1;
+  expect(start, 'the trigger in the YAML').toBeGreaterThan(0);
+  const line = "      - {type: webhookEvent, promptTemplate: 'REPLACE-ME: say what to do.', limits: {rateLimit: {maxRuns: 10, per: 1h, maxConcurrent: 1}, maxRunsPerDay: 40}}";
+  await yaml.fill(text.slice(0, start) + line + '\n' + text.slice(end));
+  await expect(headState(page, '1 warning, 3 values to fill')).toBeVisible();
+  const n = lineIn(await yaml.inputValue(), line);
+  await yaml.evaluate((node, top) => { node.scrollTop = top; }, (n - 1) * 20);
+  await expect(gutterMark(page, n)).toHaveClass(/\bmarked warn\b/);
+  await expect(gutterMark(page, n)).toHaveAttribute('title',
+    /^Warning: has no rule, so this webhookEvent trigger matches every event on the Binding's channel\nTo fill: the prompt the agent gets$/);
 });
 
 // kindLines is, for each object's stop of the route, its kind and whether the kind is one line: as tall as its line box.
