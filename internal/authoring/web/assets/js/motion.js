@@ -59,7 +59,7 @@ export function create() {
             run(node, 'arrive', [{ opacity: 0, transform: 'translateY(4px)' }, { opacity: 1, transform: 'none' }], arrive, 0, age);
             break;
           case 'holds':
-            for (const pill of node.querySelectorAll(':scope > .pill')) {
+            for (const pill of node.querySelectorAll(':scope > .trigger-marks > .pill')) {
               run(pill, 'arrive', [{ opacity: 0, transform: 'translateY(4px)' }, { opacity: 1, transform: 'none' }], arrive, 0, age);
             }
             break;

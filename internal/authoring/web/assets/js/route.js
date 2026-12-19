@@ -94,13 +94,14 @@ const keyOf = (o) => o.file + '#' + o.document;
 
 // stateMark is what an object's button shows of its state. No problem is said only to a screen reader. A warning is an amber
 // mark with no words, since a stop of the route has no room for a pill beside its name: the mark's title and a screen reader say
-// how many. A problem, or being unused, is a pill.
+// how many; values left to fill and no other warning, a neutral mark in the same way. A problem, or being unused, is a pill.
 function stateMark(state) {
   switch (state.tone) {
     case 'ok':
       return el('span', { className: 'sr-only', text: ', ' + state.text });
     case 'warn':
-      return el('span', { className: 'pill warn mark-only', title: state.text },
+    case 'fill':
+      return el('span', { className: 'pill ' + state.tone + ' mark-only', title: state.text },
         icon(state.icon, 14), el('span', { className: 'sr-only', text: ', ' + state.text }));
   }
   return [' ', pill(state)];

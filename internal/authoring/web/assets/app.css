@@ -82,8 +82,8 @@
   --warn: light-dark(#764c05, #f59e0b);
   --signal: #e5484d;
   --dim-bg: light-dark(#eef1f8, #1b2335);
-  /* Neutral: a kept event that holds and starts no run, apart from the green of one that works and the dim of one not run. A slate
-     of the brand's navy, hue 222. */
+  /* Neutral: a kept event that holds and starts no run, apart from the green of one that works and the dim of one not run; and a
+     value left to fill, apart from the warning colour. A slate of the brand's navy, hue 222. */
   --neutral-bg: light-dark(#e8ecf4, #242d40);
   --neutral: light-dark(#36415a, #cdd4e1);
   /* The navy, a disc on it, and the mark's body: drawn under color-scheme: dark, so one colour each. */
@@ -494,7 +494,9 @@ a {
 .pill.mark-only {
   padding: 2px 4px;
 }
-.pill.neutral {
+/* A kept event that holds and starts no run, and a value left to fill. */
+.pill.neutral,
+.pill.fill {
   background: var(--neutral-bg);
   color: var(--neutral);
 }
@@ -1690,6 +1692,14 @@ button.problem:hover {
 .problem.warning .muted {
   background: var(--warn-bg);
   color: var(--warn);
+}
+/* A value left to fill, in a list of its own after the problems and the warnings. */
+.problem.fill {
+  background: var(--neutral-bg);
+  color: var(--neutral);
+}
+.problems + .problems {
+  margin-top: 12px;
 }
 .pairs {
   margin: 0;
@@ -3007,9 +3017,15 @@ select.form-input,
   color: var(--muted);
   overflow-wrap: break-word;
 }
-.trigger-head .pill {
+/* The pills of a trigger's head, side by side at its end. */
+.trigger-marks {
   grid-area: mark;
   justify-self: end;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  min-width: 0;
 }
 .trigger-body {
   display: flex;
@@ -3182,4 +3198,7 @@ select.form-input,
 }
 .warn-text {
   color: var(--warn);
+}
+.fill-text {
+  color: var(--neutral);
 }
