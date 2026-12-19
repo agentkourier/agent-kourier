@@ -1047,7 +1047,7 @@ test('Add a trigger adds no second trigger with no rule, says why, and is offere
   await expect(type).toBeDisabled();
   await expect(type.locator('option')).toHaveText(['webhookEvent (trigger 2 of this type has no rule)']);
   const why = c.add.locator('.add-blocked');
-  await expect(why).toContainText('No trigger can be added: trigger 2 of this type has no rule, so a new one would never run. Give it a rule first.');
+  await expect(why).toContainText('No trigger can be added: trigger 2, a webhookEvent trigger, has no rule, so a new one would never run. Give trigger 2 a rule first.');
   await expect(c.button).toHaveAttribute('aria-describedby', (await why.getAttribute('id'))!);
   // It leads to the trigger, open, with the focus on its heading.
   await c.heads.nth(2).click();
@@ -1063,6 +1063,32 @@ test('Add a trigger adds no second trigger with no rule, says why, and is offere
   await expect(c.button).toBeEnabled();
   await expect(type.locator('option')).toHaveText(['webhookEvent']);
   await expect(why).toHaveCount(0);
+});
+
+// On Slack, with a mention trigger, a personMessage trigger with no rule and a botMessage trigger with no sender and no rule, no type
+// is offered: the row names each type's trigger, and leads to the first that an edit can change, not the mention trigger.
+test('on Slack, with every type taken, Add a trigger names each and leads to the first trigger an edit can change', async ({ page }) => {
+  await openRecipe(page, 'prompt-agent');
+  const c = triggerControls(page, 'prompt-chat');
+  const type = c.add.getByRole('combobox', { name: 'Type of a new trigger' });
+  await type.selectOption('personMessage');
+  await c.button.click();
+  await expect(c.heads).toHaveCount(2);
+  await expect(type).toHaveValue('botMessage'); // the only type left that is offered
+  await c.button.click();
+  await expect(c.heads).toHaveCount(3);
+  await expect(c.button).toBeDisabled();
+  await expect(type.locator('option')).toHaveText(['mention (trigger 0 is a mention trigger already)',
+    'botMessage (trigger 2 of this type has no sender and no rule)', 'personMessage (trigger 1 of this type has no rule)']);
+  const why = c.add.locator('.add-blocked');
+  await expect(why).toContainText('No trigger can be added: trigger 0 is a mention trigger already; trigger 2, a botMessage trigger, has no' +
+    ' sender and no rule; trigger 1, a personMessage trigger, has no rule, so a new one would never run. Give trigger 2 a sender or a rule' +
+    ' first.');
+  await c.heads.nth(2).click();
+  await expect(c.heads.nth(2)).toHaveAttribute('aria-expanded', 'false');
+  await why.getByRole('button', { name: 'Open trigger 2', exact: true }).click();
+  await expect(c.heads.nth(2)).toHaveAttribute('aria-expanded', 'true');
+  await expect(c.heads.nth(2)).toBeFocused();
 });
 
 // On Slack, a botMessage trigger added starts with a prompt to fill and limits, and needs its sender: "required" shows under the

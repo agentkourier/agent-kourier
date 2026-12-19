@@ -480,11 +480,15 @@ not load, and the form says "required" under that field.
 
 The broker refuses a trigger that has the same type, sender, `match`, `exclude` and `extract` as one before it, since it
 would never run. So the type list offers no type whose new trigger would be such a duplicate, and says why beside it:
-"mention (trigger 0 is a mention trigger already)", or, for a type with a trigger that has no sender and no rule,
-"webhookEvent (trigger 2 of this type has no rule)". The first type that is offered is chosen, unless you chose another. When no type is offered,
-**Add a trigger** is disabled, the row says why, such as "No trigger can be added: trigger 2 of this type has no rule, so
-a new one would never run. Give it a rule first.", and **Open trigger 2** opens that trigger with the focus on its
-heading. Once that trigger has a rule, or a `botMessage` trigger a sender, the type is offered again.
+"mention (trigger 0 is a mention trigger already)", or, for a type with a trigger that has no rule (and, for
+`botMessage`, no sender), "webhookEvent (trigger 2 of this type has no rule)" or "botMessage (trigger 2 of this type has
+no sender and no rule)". The first type that is offered is chosen, unless you chose another. When no type is offered,
+**Add a trigger** is disabled and the row says why, naming each type's trigger, such as "No trigger can be added:
+trigger 2, a webhookEvent trigger, has no rule, so a new one would never run. Give trigger 2 a rule first.", and
+**Open trigger 2** opens that trigger with the focus on its heading: the first such trigger that is not a mention
+trigger, which no edit makes another. Once that trigger has a rule, or a `botMessage` trigger a sender, its type is
+offered again.
+
 Under **Channel**, the form says where the connection takes the channel from: a webhook connection's `channel.from`
 pointers or its fixed `channel.value`, or, on Slack and Teams, what a channel ID looks like there. Each trigger opens
 and closes, the first open at the start. Its `match` and `exclude` rules are two tables, "Match, every rule must hold"

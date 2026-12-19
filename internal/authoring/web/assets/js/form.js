@@ -1184,11 +1184,21 @@ export function create(act) {
   }
 
   // duplicateOf says, for the type offer x whose new trigger the Binding's triggers would refuse as a duplicate of the one at
-  // x.newTriggerDuplicates (the server's finding), which trigger that is, by its number, and why, in short: {path, index, why}.
+  // x.newTriggerDuplicates (the server's finding), which trigger that is, by its number, and why: in short, for the type's own option
+  // (why), and naming the type, for a line of several (named); and what clears it, for a type other than mention: '' for mention, whose
+  // trigger no edit makes another, else a sender or a rule for botMessage, and a rule for the others.
   function duplicateOf(ctx, x) {
     const index = ctx.form.triggers.items.findIndex((t) => t.path === x.newTriggerDuplicates);
-    const why = x.type === 'mention' ? 'trigger ' + index + ' is a mention trigger already' : 'trigger ' + index + ' of this type has no rule';
-    return { path: x.newTriggerDuplicates, index, why };
+    const at = { path: x.newTriggerDuplicates, index };
+    if (x.type === 'mention') {
+      const why = 'trigger ' + index + ' is a mention trigger already';
+      return { ...at, why, named: why, clears: '' };
+    }
+    const lacks = x.type === 'botMessage' ? 'has no sender and no rule' : 'has no rule';
+    return {
+      ...at, why: 'trigger ' + index + ' of this type ' + lacks, named: 'trigger ' + index + ', a ' + x.type + ' trigger, ' + lacks,
+      clears: x.type === 'botMessage' ? 'a sender or a rule' : 'a rule',
+    };
   }
 
   // addTrigger is the row that appends a trigger of a type the connection's platform takes: the new trigger the server built for the
@@ -1233,18 +1243,19 @@ export function create(act) {
     };
     let blocked = null;
     if (none) {
-      const first = duplicateOf(ctx, offered[0]);
-      const whys = offered.map((x) => duplicateOf(ctx, x).why);
+      // The way out is the first trigger an edit can make another: a mention trigger stays one.
+      const dups = offered.map((x) => duplicateOf(ctx, x));
+      const fix = dups.find((d) => d.clears !== '');
       blocked = el('p', { id: blockedId, className: 'hint add-blocked' },
-        'No trigger can be added: ' + whys.join('; ') + ', so a new one would never run.' +
-        (offered[0].type === 'mention' ? ' ' : ' Give it a rule first. '),
-        el('button', {
-          type: 'button', className: 'link-button', text: 'Open trigger ' + first.index, attrs: { 'data-key': dk + ':open' },
+        'No trigger can be added: ' + dups.map((d) => d.named).join('; ') + ', so a new one would never run.' +
+        (fix === undefined ? '' : ' Give trigger ' + fix.index + ' ' + fix.clears + ' first. '),
+        fix === undefined ? null : el('button', {
+          type: 'button', className: 'link-button', text: 'Open trigger ' + fix.index, attrs: { 'data-key': dk + ':open' },
           on: {
             click: () => {
-              setOpen(ctx.objectKey, tr.items, first.path, true);
+              setOpen(ctx.objectKey, tr.items, fix.path, true);
               act.redraw();
-              focusLater([key(ctx, 'trigger', first.path)], false);
+              focusLater([key(ctx, 'trigger', fix.path)], false);
             },
           },
         }));
