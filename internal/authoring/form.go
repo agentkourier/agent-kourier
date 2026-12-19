@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"go.yaml.in/yaml/v3"
 	sigsyaml "sigs.k8s.io/yaml"
@@ -31,6 +32,8 @@ type Form struct {
 	// Triggers is spec.chat.triggers, with each of its items in the file's order.
 	Triggers Triggers `json:"triggers"`
 	Choices  Choices  `json:"choices"`
+	// PerBounds are the API's bounds on a trigger's limits.rateLimit.per, which the form says beside the window's field.
+	PerBounds DurationBounds `json:"perBounds"`
 	// FieldsForm is the ID of the Binding's connection when the set has it and it is a webhook connection, whose fields have a form of
 	// their own (ConnectionForm): the page offers, beside a rule's fields, to add one there. Empty otherwise.
 	FieldsForm string `json:"fieldsForm"`
@@ -162,6 +165,25 @@ type Limits struct {
 	MaxRunsPerDay Scalar  `json:"maxRunsPerDay"`
 }
 
+// DurationBounds are the shortest and the longest duration a field takes, written as the API's durations are (durationText). The
+// broker refuses a value past them.
+type DurationBounds struct {
+	Min string `json:"min"`
+	Max string `json:"max"`
+}
+
+// durationText writes d as a duration of the API is written, with no zero unit after the first: 10s, 24h, 1h30m.
+func durationText(d time.Duration) string {
+	s := d.String()
+	if strings.HasSuffix(s, "m0s") {
+		s = strings.TrimSuffix(s, "0s")
+	}
+	if strings.HasSuffix(s, "h0m") {
+		s = strings.TrimSuffix(s, "0m")
+	}
+	return s
+}
+
 // NewTrigger is a trigger that the form adds to a Binding: its type, and, for a type that takes them, a prompt to fill and limits.
 // Its fields are in the order an Edit writes them.
 type NewTrigger struct {
@@ -247,6 +269,7 @@ func (c *check) form(o *ObjectState, chosen *tryout.Report) *Form {
 		Connection: Ref{Name: r.scalar("spec.chat.connectionRef.name"), Namespace: r.scalar("spec.chat.connectionRef.namespace")},
 		Channel:    r.scalar("spec.chat.channel"),
 		Triggers:   Triggers{Section: r.section("spec.chat.triggers"), Items: []Trigger{}},
+		PerBounds:  DurationBounds{Min: durationText(v1alpha1.MinRateWindow), Max: durationText(v1alpha1.MaxLimitWindow)},
 	}
 	connObject := c.connectionObject(o, r.d)
 	conn := c.specOf(connObject)

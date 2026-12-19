@@ -2032,6 +2032,14 @@ button.problem:hover {
   background: var(--surface);
   box-shadow: var(--lift);
 }
+/* The report's title, and Close the report at the end of its line, or under it in a narrow pane. */
+.report-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0 10px;
+}
 .report-title {
   font-size: 13px;
   font-weight: 400;
@@ -2595,6 +2603,11 @@ html:has(.save-panel:not([hidden])) {
   font-size: 12px;
   color: var(--muted);
 }
+/* A field's name in the YAML, after the words of its label: smaller, in the code's face. */
+.form-label .yaml-name {
+  font-family: var(--mono);
+  font-size: 11px;
+}
 /* Every field of the page, in the Binding form, the add form and the form of an event of your own, has one size and one border; a
    text area keeps more padding. */
 .form-input,
@@ -2853,7 +2866,10 @@ select.form-input,
  * The form of a webhook connection's fields (js/connform.js) is a table of rules' kind, set by its own header: the name and the kind
  * have fixed widths, the event's value its share, and where the field is read from the rest, its pointers one a line, each with its
  * Remove beside it. The engine's warnings about a field have a line of their own under its row. The way back to the
- * Binding whose rule opened the connection starts its line.
+ * Binding whose rule opened the connection starts its line. The kind's column, and its select in the row that adds a field, are as wide
+ * as the select's longest choice, "text (the default)", needs in the select's font, with its padding, which holds the chevron, and the
+ * cell's; under the column's header, what each kind is for wraps in it, and the other headers sit on its last line. In a narrow form
+ * the name's column and Remove's give up room for it, so that where the field is read from keeps about 8rem.
  */
 .rules.fields th:first-child {
   width: 9rem;
@@ -2862,7 +2878,29 @@ select.form-input,
   width: auto;
 }
 .rules.fields th:nth-child(3) {
-  width: 8.5rem;
+  width: 12rem;
+}
+.rules.fields thead th {
+  vertical-align: bottom;
+}
+@container bform (width <= 45rem) {
+  .rules.fields th:first-child {
+    width: 6.5rem;
+  }
+  .rules.fields th:last-child {
+    width: 4.5rem;
+  }
+}
+.add-row .form-field.field-kind {
+  flex: 0 0 11.5rem;
+}
+.column-note {
+  display: flex;
+  flex-direction: column;
+  margin-top: 2px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--muted);
 }
 .rules.fields td {
   padding-right: 8px;
@@ -3139,6 +3177,23 @@ select.form-input,
     display: block;
     font-size: 12px;
     color: var(--muted);
+  }
+  /* A connection's fields keep, of their header, the Kind column's, which says what each kind is for, above the first field. */
+  .rules.fields thead {
+    display: block;
+  }
+  .rules.fields thead tr {
+    display: block;
+    padding: 0 0 6px;
+  }
+  .rules.fields thead th:not(:nth-child(3)) {
+    display: none;
+  }
+  .rules.fields thead th:nth-child(3) {
+    display: block;
+    width: auto;
+    padding: 0;
+    border: 0;
   }
 }
 

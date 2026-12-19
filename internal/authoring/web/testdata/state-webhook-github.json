@@ -706,6 +706,10 @@
           }
         ]
       },
+      "perBounds": {
+        "min": "10s",
+        "max": "24h"
+      },
       "fieldsForm": "ChatConnection/acme-webhooks/github",
       "readOnly": ""
     },

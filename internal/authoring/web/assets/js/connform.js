@@ -4,7 +4,7 @@
 // answered as a Binding form's are. Every value, path, kind, choice, limit and field value is the server's: the page decides none. The
 // connection's other settings are edited in the YAML view.
 
-import { code, el, plural, setText } from './dom.js';
+import { code, el, plural, setAttr, setText } from './dom.js';
 import { icon } from './icons.js';
 import { summary as objectSummary } from './objects.js';
 
@@ -174,20 +174,34 @@ function pointerList(kit, ctx, r, name) {
   return [n === 0 ? null : el('ol', { className: 'pointer-list', attrs: { 'aria-label': 'Pointers of the field ' + name } }, rows), add];
 }
 
-// kindField is the select of the field r's kind: the server's kinds, the one a field that names none has said as the default.
-function kindField(kit, ctx, r, name) {
+// What a field of each kind is for, as the API's kinds say it.
+const kindWords = { id: 'an identifier the thread and the prompt may read', text: 'free text, for rules only' };
+
+// kindHelp is what each of the server's kinds is for, one line each, the default said as such: under the Kind column's header, or,
+// with no field, after the line that says so. id is its own, which each kind select names in its aria-describedby.
+function kindHelp(ctx, tag, id) {
+  const cf = ctx.form;
+  return el(tag, { id, className: 'column-note' }, cf.kinds.map((x) =>
+    el('span', { text: x + (kindWords[x] ? ': ' + kindWords[x] : '') + (x === cf.defaultKind ? ' (the default)' : '') })));
+}
+
+// kindField is the select of the field r's kind: the server's kinds, the one a field that names none has said as the default. help is
+// the ID of what the kinds are for (kindHelp), which describes it.
+function kindField(kit, ctx, r, name, help) {
   const cf = ctx.form;
   const k = kit.key(ctx, 'field-kind', r.kind.path === '' ? 'line' + r.line : r.kind.path);
   const opts = !r.kind.set || cf.kinds.includes(r.kind.text) ? cf.kinds : [r.kind.text].concat(cf.kinds);
   const now = r.kind.set ? r.kind.text : cf.defaultKind;
   const label = (x) => (x === cf.defaultKind && !r.kind.set ? x + ' (the default)' : x + (cf.kinds.includes(x) ? '' : ' (not offered)'));
-  return kit.choiceField(ctx, k, '', 'Kind of the field ' + name, opts.map((x) => ({ label: label(x) })), opts.indexOf(now), now,
+  const parts = kit.choiceField(ctx, k, '', 'Kind of the field ' + name, opts.map((x) => ({ label: label(x) })), opts.indexOf(now), now,
     r.kind.path === '', (i) => {
       const to = opts[i];
       if (to !== undefined && to !== now) {
         kit.enqueue(ctx, { make: (paths) => kit.place(paths, r.kind.path, to, false), control: k, shown: String(i), select: true, line: r.line }, true);
       }
     });
+  setAttr(parts[1], 'aria-describedby', help);
+  return parts;
 }
 
 // The words of what happens to an event without the thread, by the server's choices.
@@ -262,8 +276,8 @@ function threadPart(kit, ctx) {
 }
 
 // row draws the field r: its name, where it is read from, its kind, what the event shown has for it, and Remove; with the engine's
-// warnings about it on a line of their own under it.
-function row(kit, ctx, r) {
+// warnings about it on a line of their own under it. help is the ID of what the kinds are for (kindHelp).
+function row(kit, ctx, r, help) {
   const name = r.name.text === '' ? '(no name)' : r.name.text;
   const source = [sourceField(kit, ctx, r, name)];
   if (r.header.set) {
@@ -287,7 +301,7 @@ function row(kit, ctx, r) {
     el('td', { className: 'field-name', attrs: { 'data-label': 'Name' } },
       kit.scalarField(ctx, 'field-name', '', r.name, { ariaLabel: 'Name of the field ' + name })),
     el('td', { className: 'field-source', attrs: { 'data-label': 'Reads from' } }, el('div', { className: 'form-field' }, source)),
-    el('td', { className: 'field-kind', attrs: { 'data-label': 'Kind' } }, el('div', { className: 'form-field' }, kindField(kit, ctx, r, name))),
+    el('td', { className: 'field-kind', attrs: { 'data-label': 'Kind' } }, el('div', { className: 'form-field' }, kindField(kit, ctx, r, name, help))),
     el('td', { className: 'rule-value', attrs: { 'data-label': 'In this event' } }, valueCell(ctx, r)),
     el('td', { className: 'rule-remove' }, remove))];
   if (said.length > 0) {
@@ -298,9 +312,10 @@ function row(kit, ctx, r) {
   return rows;
 }
 
-// addField is the row that adds a field: its name, where it is read from and the first header or pointer, and its kind. A kind that
-// is the default is left out of the file, as a field that names none has it.
-function addField(kit, ctx) {
+// addField is the row that adds a field: its name, where it is read from and the first header or pointer, and its kind, which help,
+// the ID of what the kinds are for (kindHelp), describes. A kind that is the default is left out of the file, as a field that names
+// none has it.
+function addField(kit, ctx, help) {
   const cf = ctx.form;
   const dk = kit.key(ctx, 'field-add', cf.fields.path);
   const draft = kit.drafts.get(dk) || { name: '', source: 'from', value: '', kind: cf.defaultKind };
@@ -323,7 +338,7 @@ function addField(kit, ctx) {
     },
   }, sources.map((s) => el('option', { value: s.entry, text: s.label, selected: s.entry === draft.source })));
   const kind = el('select', {
-    id: ids[3], className: 'form-input', disabled: ctx.lock !== null, attrs: { 'data-key': addKey(kit, ctx, 'kind') },
+    id: ids[3], className: 'form-input', disabled: ctx.lock !== null, attrs: { 'data-key': addKey(kit, ctx, 'kind'), 'aria-describedby': help },
     on: { change: () => { draft.kind = kind.value; } },
   }, cf.kinds.map((x) => el('option', { value: x, text: x === cf.defaultKind ? x + ' (the default)' : x, selected: x === draft.kind })));
   const n = cf.items.length;
@@ -355,7 +370,7 @@ function addField(kit, ctx) {
     el('div', { className: 'form-field' }, el('label', { htmlFor: ids[0], className: 'form-label', text: 'Name' }), input(0, 'name', 'name')),
     el('div', { className: 'form-field' }, el('label', { htmlFor: ids[1], className: 'form-label', text: 'Reads from' }), source),
     el('div', { className: 'form-field wide' }, valueText, input(2, 'value', 'value')),
-    el('div', { className: 'form-field' }, el('label', { htmlFor: ids[3], className: 'form-label', text: 'Kind' }), kind),
+    el('div', { className: 'form-field field-kind' }, el('label', { htmlFor: ids[3], className: 'form-label', text: 'Kind' }), kind),
     el('button', { type: 'button', className: 'button', text: 'Add the field', disabled: ctx.lock !== null, attrs: kit.pressable(addKey(kit, ctx, 'add')), on: { click: add } }),
     said);
 }
@@ -371,16 +386,20 @@ export function body(kit, ctx) {
   parts.push(threadPart(kit, ctx));
   parts.push(el('h2', { className: 'form-heading' }, 'Fields',
     el('span', { className: 'form-heading-note', text: plural(cf.items.length, 'field', 'fields') + ' of at most ' + cf.limits.fields })));
+  // What the kinds are for is said under the Kind column's header, which keeps the name Kind, and describes each kind select.
+  const help = kit.nextId(ctx) + '-kinds';
   if (cf.items.length === 0) {
-    parts.push(el('p', { className: 'muted', text: 'This connection names no field.' }));
+    parts.push(el('p', { className: 'muted', text: 'This connection names no field.' }), kindHelp(ctx, 'p', help));
   } else {
+    const head = (h) => el('th', { scope: 'col', text: h });
     parts.push(el('div', { className: 'table-wrap' }, el('table', { className: 'rules fields' },
       el('caption', { className: 'sr-only', text: 'Fields of the connection' }),
-      el('thead', {}, el('tr', {}, ['Name', 'Reads from', 'Kind', 'In this event'].map((h) => el('th', { scope: 'col', text: h })),
+      el('thead', {}, el('tr', {}, head('Name'), head('Reads from'),
+        el('th', { scope: 'col', attrs: { 'aria-label': 'Kind' } }, 'Kind', kindHelp(ctx, 'span', help)), head('In this event'),
         el('th', { scope: 'col' }, el('span', { className: 'sr-only', text: 'Remove' })))),
-      el('tbody', {}, cf.items.map((r) => row(kit, ctx, r))))));
+      el('tbody', {}, cf.items.map((r) => row(kit, ctx, r, help))))));
   }
-  parts.push(cf.items.length < cf.limits.fields ? addField(kit, ctx)
+  parts.push(cf.items.length < cf.limits.fields ? addField(kit, ctx, help)
     : el('p', { className: 'muted', text: 'A connection names at most ' + cf.limits.fields + ' fields: remove one to add another.' }));
   return parts;
 }

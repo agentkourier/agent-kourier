@@ -561,7 +561,8 @@ export function create(act) {
   }
 
   // scalarField is a labelled control for the scalar s: a text input, a text area (opts.area) or a whole number (opts.number). A new
-  // value is sent quoted with opts.quoted: a regular expression or a template.
+  // value is sent quoted with opts.quoted: a regular expression or a template. opts.yaml is the field's name in the YAML, which the
+  // label shows after its words, smaller.
   function scalarField(ctx, role, label, s, opts) {
     const k = key(ctx, role, s.path === '' ? 'line' + s.line : s.path);
     const value = shownValue(k, s.text);
@@ -581,7 +582,9 @@ export function create(act) {
       },
       on: { input: () => typedValue(ctx, s, k, control.value, opts, said) },
     });
-    const parts = [opts.ariaLabel ? null : el('label', { htmlFor: id, className: 'form-label', text: label }), control, said, warned];
+    const labelled = opts.ariaLabel ? null : el('label', { htmlFor: id, className: 'form-label' }, label,
+      opts.yaml ? [' ', el('code', { className: 'yaml-name', text: opts.yaml })] : null);
+    const parts = [labelled, control, said, warned];
     if (opts.extra) {
       parts.push(opts.extra(control));
     }
@@ -694,11 +697,24 @@ export function create(act) {
     return step === 'exclude' ? 'Turned it away' : 'Did not match';
   }
 
+  // ran says whether the event the form shows ran, so that its report says what it has for each field.
+  function ran(ctx) {
+    const e = ctx.open === null ? undefined : ctx.open.events.find((x) => x.name === ctx.chosen);
+    return e !== undefined && e.ran;
+  }
+
   // valueCell is what the chosen event has for a rule's or an entry's field, and, when the report names it as the miss, what it did
-  // at step: match, exclude or extract.
+  // at step: match, exclude or extract. While no event ran it says why, and not that the field is not in the event: "no result" when
+  // the files do not load, or the event chosen did not run, and "no event chosen" when none is.
   function valueCell(ctx, value, missed, step) {
+    if (ctx.st.blocked) {
+      return el('span', { className: 'muted', text: 'no result' });
+    }
     if (ctx.chosen === '') {
       return el('span', { className: 'muted', text: 'no event chosen' });
+    }
+    if (!ran(ctx)) {
+      return el('span', { className: 'muted', text: 'no result' });
     }
     const shown = value === null ? el('span', { className: 'muted', text: 'not in this event' }) : code(value === '' ? '""' : value);
     return [shown, missed ? missMark(ctx, 'span', 14, missWords(step)) : null];
@@ -1011,16 +1027,18 @@ export function create(act) {
     });
   }
 
-  // limitsGroup is a trigger's limits: its rate limit's three values and its cap for a day.
+  // limitsGroup is a trigger's limits: its rate limit's three values and its cap for a day, each labelled in words with its YAML name
+  // beside them, the window with the API's bounds on it (form.perBounds).
   function limitsGroup(ctx, t) {
     const l = t.limits;
+    const per = ctx.form.perBounds;
     return el('div', { className: 'form-group' },
       el('h4', { className: 'form-caption', text: 'Limits' }),
       el('div', { className: 'form-row' },
-        scalarField(ctx, 'max-runs', 'Runs (maxRuns)', l.maxRuns, { number: true }),
-        scalarField(ctx, 'per', 'In a window of (per)', l.per, {}),
-        scalarField(ctx, 'max-concurrent', 'At once (maxConcurrent)', l.maxConcurrent, { number: true }),
-        scalarField(ctx, 'max-day', 'Runs a day (maxRunsPerDay)', l.maxRunsPerDay, { number: true })));
+        scalarField(ctx, 'max-runs', 'Runs in a window', l.maxRuns, { number: true, yaml: 'maxRuns' }),
+        scalarField(ctx, 'per', 'Window (such as 1h; ' + per.min + ' to ' + per.max + ')', l.per, { yaml: 'per' }),
+        scalarField(ctx, 'max-concurrent', 'At once', l.maxConcurrent, { number: true, yaml: 'maxConcurrent' }),
+        scalarField(ctx, 'max-day', 'Runs a day (0: no cap)', l.maxRunsPerDay, { number: true, yaml: 'maxRunsPerDay' })));
   }
 
   // summaryOf is the line a trigger's button shows of it.

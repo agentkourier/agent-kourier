@@ -1426,6 +1426,116 @@ test("a webhook connection's form edits its fields in place, line by line", asyn
   await objectView(page, 'ChatConnection', 'Form');
 });
 
+// cutOptions are the options of select whose words do not fit in its box, in its own font, inside its padding (which holds the
+// chevron): a select shows the chosen option's words cut with an ellipsis when they do not fit.
+async function cutOptions(select: Locator): Promise<string[]> {
+  return select.evaluate((s: HTMLSelectElement) => {
+    const cs = getComputedStyle(s);
+    const measure = document.createElement('canvas').getContext('2d')!;
+    measure.font = cs.font;
+    const room = s.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+    return [...s.options].filter((o) => measure.measureText(o.text).width > room).map((o) => o.text);
+  });
+}
+
+// A field's kind reads in full, at a laptop's width, at a narrower one, and in a form too narrow for the table, where each field is a
+// block of lines: each kind select of the fields and of the row that adds one shows every option's words whole, and the Kind column's
+// header says what each kind is for, on lines of their own, none cut off.
+test("a webhook connection's field kinds read in full, with what each kind is for under the Kind header", async ({ page }) => {
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  await page.locator('[data-key="object:chatconnection.yaml#1"]').click();
+  const form = connectionForm(page, 'github');
+  const header = form.getByRole('columnheader', { name: 'Kind', exact: true });
+  const help = header.locator('.column-note');
+  for (const width of [1440, 1100, 900]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(help.locator('span')).toHaveText(['id: an identifier the thread and the prompt may read',
+      'text: free text, for rules only (the default)']);
+    await expect(help).toBeVisible();
+    // Not cut: the note is as wide as its words, and inside the table's scroll box.
+    expect(await help.evaluate((n) => n.scrollWidth <= n.clientWidth), `the help's words fit, at ${width}`).toBe(true);
+    const wrap = await box(form.locator('.table-wrap'));
+    const note = await box(help);
+    expect(note.x >= wrap.x && note.x + note.width <= wrap.x + wrap.width, `the help inside the table, at ${width}`).toBe(true);
+    const kinds = form.getByRole('combobox', { name: /^Kind of the field / });
+    await expect(kinds.first()).toBeVisible();
+    for (const kind of await kinds.all()) {
+      expect(await cutOptions(kind), `a field's kind cut, at ${width}`).toEqual([]);
+      await expect(kind).toHaveAttribute('aria-describedby', (await help.getAttribute('id'))!);
+    }
+    const title = form.getByRole('combobox', { name: 'Kind of the field title', exact: true });
+    await expect(title.locator('option')).toHaveText(['id', 'text (the default)']);
+    const add = form.getByRole('group', { name: 'Add a field' }).getByRole('combobox', { name: 'Kind', exact: true });
+    await expect(add.locator('option')).toHaveText(['id', 'text (the default)']);
+    expect(await cutOptions(add), `the new field's kind cut, at ${width}`).toEqual([]);
+  }
+});
+
+// While the files do not load no event runs, so a rule's value says there is no result, never that the field is not in the event,
+// whether an event is chosen or its report was closed, which leaves none chosen; once they load again, the values come back.
+test("while the files do not load, a rule's value says there is no result, not that the field is not in the event", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  await ranAndDrawn(page, 'github/pull_request.opened');
+  const form = bindingForm(page, 'github-reviews');
+  const c = triggerControls(page, 'github-reviews');
+  await c.heads.nth(1).click();
+  await expect(c.heads.nth(1)).toHaveAttribute('aria-expanded', 'true');
+  const valueOf = (field: string) => form.getByRole('row')
+    .filter({ has: page.getByRole('combobox', { name: 'Field of the rule on ' + field, exact: true }) }).locator('.rule-value');
+  const values = form.locator('.rule-value');
+  const template = form.locator('[data-key="form:binding.yaml#1|template|spec.chat.triggers[1].promptTemplate"]');
+  const text = await template.inputValue();
+  // blocked empties the template, which stops the files loading: every value says there is no result. The template put back, the
+  // files load again.
+  const blocked = async () => {
+    await template.fill('');
+    await expect(headState(page, 'No result: 1 problem stops the files loading')).toBeVisible();
+    await expect(valueOf('comment')).toHaveText('no result');
+    await expect(values.filter({ hasText: 'not in this event' })).toHaveCount(0);
+    await expect(values.filter({ hasNotText: /^no result$/ })).toHaveCount(0);
+    await template.fill(text);
+    await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  };
+  // The pull request opened has an empty comment, and its event field.
+  await expect(valueOf('comment')).toHaveText('""');
+  await expect(valueOf('event').first()).toHaveText('pull_request');
+  await blocked();
+  await expect(valueOf('comment')).toHaveText('""');
+  await expect(valueOf('event').first()).toHaveText('pull_request');
+  // With the report closed no event is chosen, which the values say, until the files do not load.
+  await page.getByRole('region', { name: 'Report of github/pull_request.opened' }).getByRole('button', { name: 'Close the report', exact: true }).click();
+  await expect(valueOf('comment')).toHaveText('no event chosen');
+  await expect(values.filter({ hasNotText: /^no event chosen$/ })).toHaveCount(0);
+  await blocked();
+  await expect(valueOf('comment')).toHaveText('no event chosen');
+});
+
+// A trigger's limits say in words what each is, with its name in the YAML beside the words, smaller, and the window's label says the
+// bounds the API holds it to.
+test("a trigger's limits are labelled in words, with each one's YAML name beside them and the window's bounds", async ({ page }) => {
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  const limits = bindingForm(page, 'github-reviews').locator('li.trigger').first().locator('.form-group')
+    .filter({ has: page.getByRole('heading', { name: 'Limits', exact: true }) });
+  await expect(limits.locator('.form-label')).toHaveText(['Runs in a window maxRuns', 'Window (such as 1h; 10s to 24h) per',
+    'At once maxConcurrent', 'Runs a day (0: no cap) maxRunsPerDay']);
+  await expect(limits.getByLabel('Runs in a window maxRuns', { exact: true })).toHaveValue('10');
+  await expect(limits.getByLabel('Window (such as 1h; 10s to 24h) per', { exact: true })).toHaveValue('1h');
+  await expect(limits.getByLabel('At once maxConcurrent', { exact: true })).toHaveValue('1');
+  await expect(limits.getByLabel('Runs a day (0: no cap) maxRunsPerDay', { exact: true })).toHaveValue('40');
+  for (const name of await limits.locator('.yaml-name').all()) {
+    const style = await name.evaluate((n) => {
+      const own = getComputedStyle(n);
+      return { size: parseFloat(own.fontSize), label: parseFloat(getComputedStyle(n.parentElement!).fontSize), mono: own.fontFamily };
+    });
+    expect(style.size, 'the YAML name smaller than the words').toBeLessThan(style.label);
+    expect(style.mono).toContain('JetBrains Mono');
+  }
+});
+
 // A problem of the open Binding whose path has a control in the form shows under that control, in red, with the engine's message, and
 // names it for a screen reader; the list at the top still has it. A problem in a trigger that is closed shows under the trigger's
 // heading. Choosing the problem opens the trigger, scrolls the control to the middle of the editor and focuses it.
@@ -2239,7 +2349,7 @@ test('a value typed in a trigger while its move is on its way is not sent, since
   const sent = page.waitForRequest((r) => r.url().endsWith('/api/change') && (r.postData() ?? '').includes('"moveItem"'));
   await binding.getByRole('button', { name: 'Move trigger 1 up' }).click();
   await sent;
-  await binding.locator('.trigger').nth(1).getByLabel('Runs a day (maxRunsPerDay)').fill('7');
+  await binding.locator('.trigger').nth(1).getByLabel('Runs a day (0: no cap) maxRunsPerDay', { exact: true }).fill('7');
   release();
   await expect(page.getByRole('alert')).toContainText('A change in the form was not sent: a trigger was moved,');
   await page.unroute('**/api/change');
@@ -4054,10 +4164,10 @@ test('a Binding and a connection each keep the event chosen on them, its report 
   await ranAndDrawn(page, 'jira/issue_created');
   expect(await eventLists(page)).toMatchObject({ othersOpen: 'true', shown: 'jira/issue_created' });
   await expect(routeOf(page)).toHaveAccessibleName('The way of jira/issue_created');
-  // Back on the connection: its own, which is then closed.
+  // Back on the connection: its own, whose report is then closed.
   await openFrom(page, 'chatconnection.yaml#1', 'ChatConnection linear');
   await ranAndDrawn(page, 'linear/issue.update.title');
-  await page.locator('[data-key="event:linear/issue.update.title"]').click();
+  await page.getByRole('region', { name: 'Report of linear/issue.update.title' }).getByRole('button', { name: 'Close the report', exact: true }).click();
   await expect(page.getByRole('region', { name: /^Report of / })).toHaveCount(0);
   await openFrom(page, 'binding.yaml#1', 'Binding linear-plans');
   await ranAndDrawn(page, 'jira/issue_created');
@@ -4078,6 +4188,30 @@ test('a Binding and a connection each keep the event chosen on them, its report 
     linearConnection + ' linear/issue.update.title',
     'AgentBackend/acme-webhooks/linear-agent ',
   ]);
+});
+
+// Choosing the event already shown keeps its report open: only the report's own Close the report closes it, and the focus goes back to
+// the event, which opens it again.
+test('choosing the event shown keeps its report open, and only Close the report closes it', async ({ page }) => {
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  const name = 'github/pull_request.draft';
+  const event = page.locator(`[data-key="event:${name}"]`);
+  const report = page.getByRole('region', { name: 'Report of ' + name });
+  await event.click();
+  await ranAndDrawn(page, name);
+  for (let i = 0; i < 2; i++) {
+    await event.click();
+    await expect(report).toBeVisible();
+    await expect(event).toHaveAttribute('aria-expanded', 'true');
+  }
+  await report.getByRole('button', { name: 'Close the report', exact: true }).click();
+  await expect(page.getByRole('region', { name: /^Report of / })).toHaveCount(0);
+  await expect(event).toHaveAttribute('aria-expanded', 'false');
+  await expect(event).toBeFocused();
+  await event.click();
+  await ranAndDrawn(page, name);
+  await expect(event).toHaveAttribute('aria-expanded', 'true');
 });
 
 test('a set that takes the place of another keeps none of the events chosen on it', async ({ page }) => {
