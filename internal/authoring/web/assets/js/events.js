@@ -65,18 +65,20 @@ export function parseHeaders(text) {
 // create makes the events pane. Its own-event form is made once and kept across draws, as the YAML view is, so that what is typed
 // in it keeps its undo history and its scroll, and a standing error in it is announced once; the rest is drawn anew from each State.
 // act holds what to call on the person's acts:
-//   choose(name), toReport(), toggleFold(name, fold), toggleOthers(), showProblem(problem), showMiss(name, miss), toggleOwn(),
-//   ownKind(kind), ownStart(kind), sendOwn(kind, headers, body), keep(object, description), unkeep(name), rekeep(name),
+//   choose(name), closeReport(name), toReport(), toggleFold(name, fold), toggleOthers(), showProblem(problem), showMiss(name, miss),
+//   toggleOwn(), ownKind(kind), ownStart(kind), sendOwn(kind, headers, body), keep(object, description), unkeep(name), rekeep(name),
 //   openConnectionThread(id, at), openConnectionChannel(id)
 // and draw(st, open, ui) draws the pane for open, the open object of st, or says the page is waiting when open is null. ui holds
 // the page's choices: chosen, closed, othersOpen, waiting, folds, own: {open, kind, error}, kept: {sending, error}. folds holds the
 // folds of a report the person opened, each by foldKey: the event itself ('event'), and what was read from it ('decode', 'message').
 //
 // The events are a list that stays as it is when one is chosen, and the report of the one shown comes under it. Each event is a
-// disclosure of that report; the one shown has, next in the keyboard's order, a control that takes the focus to the report. The events
-// listed first (listedFirst) come first; the samples of the other integrations follow behind a disclosure of their own, open while one
-// of them is shown, in a box that scrolls. A list of one kind (a connection's none of whose samples is listed first) scrolls too
-// when it is long. A list that scrolls keeps its scroll over a draw.
+// button that shows that report, and the one shown is marked current and names the report it controls; choosing it again keeps the
+// report open, and the report's own Close the report closes it. The one shown has, next in the keyboard's order, a control that takes
+// the focus to the report. The events listed first (listedFirst) come first; the
+// samples of the other integrations follow behind a disclosure of their own, open while one of them is shown, in a box that scrolls.
+// A list of one kind (a connection's none of whose samples is listed first) scrolls too when it is long. A list that scrolls keeps its
+// scroll over a draw.
 export function create(act) {
   const head = el('div', { className: 'events-body' });
   const own = ownForm(act);
@@ -218,7 +220,7 @@ function lead(kind, open) {
   return '';
 }
 
-// eventEntry is one event of the list of the object called object: a button that shows or hides its report, with the disc of from,
+// eventEntry is one event of the list of the object called object: a button that shows its report, with the disc of from,
 // the icon of the platform it comes in on; and, for the event shown, the control that takes the focus to its report, seen only when it
 // has the focus. Its state comes in when it changes for that object, not when another object is opened. on says what the list is of:
 // {binding, blocked, busy}, a Binding's events, a set that does not load, and a change of the kept events on its way. An example event
@@ -234,7 +236,7 @@ function eventEntry(e, object, from, isShown, act, on) {
   const button = el('button', {
     type: 'button',
     className: isShown ? 'event open' : 'event',
-    attrs: { 'aria-expanded': isShown ? 'true' : 'false', 'aria-controls': isShown ? 'event-report' : false, 'data-key': key },
+    attrs: { 'aria-current': isShown ? 'true' : false, 'aria-controls': isShown ? 'event-report' : false, 'data-key': key },
     on: { click: () => act.choose(e.name) },
   },
   el('span', { className: 'disc' }, icon(from, 18)),
@@ -269,10 +271,10 @@ export function place(p) {
   return at.length > 0 ? at.join(' ') : p.part;
 }
 
-// shownPart is the report of e, the event shown, under the list: its title, which takes the focus from the control on e's entry, and the
-// report's parts, with the event itself after what was read from it; or, before e has a report, that it is running. connection is the
-// ID of the connection that decoded it, whose thread or channel a drop leads to ('' for none). keptRead says the kept events of the
-// directory read, so that the server takes a built-in example event kept again.
+// shownPart is the report of e, the event shown, under the list: its title, which takes the focus from the control on e's entry, with
+// Close the report beside it, and the report's parts, with the event itself after what was read from it; or, before e has a report,
+// that it is running. connection is the ID of the connection that decoded it, whose thread or channel a drop leads to ('' for none).
+// keptRead says the kept events of the directory read, so that the server takes a built-in example event kept again.
 function shownPart(e, decodeOnly, connection, keptRead, ui, act) {
   const isOpen = (fold) => ui.folds.has(foldKey(e.name, fold));
   const bodyOpen = isOpen('event');
@@ -296,9 +298,17 @@ function shownPart(e, decodeOnly, connection, keptRead, ui, act) {
     toggle: (name) => act.toggleFold(e.name, name),
     key: (name) => foldButtonKey(e.name, name),
   };
+  const close = el('button', {
+    type: 'button',
+    className: 'link-button',
+    attrs: { 'data-key': 'close-report' },
+    on: { click: () => act.closeReport(e.name) },
+  }, icon('eye-off-outline', 18), 'Close the report');
   return el('section', { id: 'event-report', className: 'shown', attrs: { 'aria-labelledby': 'report-title' } },
-  el('h3', { id: 'report-title', className: 'report-title', tabIndex: -1, attrs: { 'data-key': 'report-title' } },
-    'Report of ', e.source === 'own' ? 'your event' : el('span', { className: 'event-name' }, soft(e.name))),
+  el('div', { className: 'report-head' },
+    el('h3', { id: 'report-title', className: 'report-title', tabIndex: -1, attrs: { 'data-key': 'report-title' } },
+      'Report of ', e.source === 'own' ? 'your event' : el('span', { className: 'event-name' }, soft(e.name))),
+    close),
   e.report !== null
     ? renderReport(e.report, {
       decodeOnly, showMiss: decodeOnly ? null : (m) => act.showMiss(e.name, m), event, fold, key: (part) => 'report:' + part + ':' + e.name,

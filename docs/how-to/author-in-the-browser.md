@@ -306,9 +306,10 @@ When the events are not split in two, because every event, or none, is listed fi
 first), they are one list, which scrolls in a box of its own when it has more than six. A box keeps its scroll when you
 choose an event in it, and the page does not move.
 
-The list stays as it is when you choose an event: the report of the event shown comes under it. With the keyboard, the
-next control after the event shown is **Go to its report**, which is seen only while it has the focus, and moves the
-focus to the report's title.
+The list stays as it is when you choose an event: the report of the event shown comes under it. Choosing the event
+shown again keeps its report open. **Close the report**, beside the report's title, closes it and puts the focus back on
+the event, which opens it again. With the keyboard, the next control after the event shown is **Go to its report**,
+which is seen only while it has the focus, and moves the focus to the report's title.
 
 A report has the parts and the words of `try`'s report ([Read the report](try-a-sample.md#read-the-report)), in an
 order of its own, which puts the result and its cause first:
@@ -511,6 +512,16 @@ even when the trigger has no rule and the connection names no field: see
 first table of a trigger, the form says that each pattern is a regular expression, which matches anywhere in the value:
 `^` anchors it to the start, and `$` to the end.
 
+**In this event** is the value of the rule's field in the event whose report the events pane shows, `""` for an empty
+one, or "not in this event" when its report has none for the field. While no event ran, it says why instead: "no
+result" while the files do not load, or while the event chosen has not run, and "no event chosen" when none is, as after
+**Close the report**.
+
+A trigger's **Limits** are four fields, each labelled in words with its name in the YAML beside them, smaller:
+**Runs in a window** (`maxRuns`), **Window (such as 1h; 10s to 24h)** (`per`, which the broker takes from 10 seconds
+to 24 hours: [Limits](../reference/limits.md#write-a-binding-an-agentbackend-or-a-chatconnection)), **At once**
+(`maxConcurrent`) and **Runs a day (0: no cap)** (`maxRunsPerDay`, where 0 sets no cap for a day).
+
 A trigger's `thread` is shown, and is edited in the YAML view. What the form offers comes from the broker's own lists:
 the trigger types of the connection's platform, the fields a rule may read, and the names a template may read.
 
@@ -587,7 +598,9 @@ a table:
   A field with more than one pointer has **Remove** beside each, and **Add a pointer** adds an empty one after the last,
   up to 8, with the focus on it. Choosing the other source adds it, empty, and removes the one the field had. Until you
   fill it, the broker reports the field as a problem.
-- **Kind**, `id` or `text`. A field that names no kind is `text`, which the list says as "text (the default)".
+- **Kind**, `id` or `text`. A field that names no kind is `text`, which the list says as "text (the default)". Under
+  the column's header, the form says what each is for: "id: an identifier the thread and the prompt may read" and
+  "text: free text: rules match it, and the agent gets it as untrusted text (the default)". The list is wide enough to show each choice whole.
 - **In this event**, with an event chosen on the connection: the value the connection's decode read from it, "reads
   nothing from this event" when the field read no value from it, or "the decode did not reach it" when the event did not
   run or the decode ended before the fields. With no event chosen it says so.

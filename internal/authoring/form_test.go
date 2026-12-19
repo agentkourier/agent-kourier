@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/agentkourier/agent-kourier/api/v1alpha1"
 	"github.com/agentkourier/agent-kourier/examples/recipes"
@@ -474,6 +475,40 @@ func TestLimitsPageNewTrigger(t *testing.T) {
 	limitsdoc.Text(t, "uiNewTriggerPer", newTriggerPer)
 	limitsdoc.Count(t, "uiNewTriggerConcurrent", newTriggerMaxConcurrent)
 	limitsdoc.Count(t, "uiNewTriggerDay", newTriggerMaxRunsPerDay)
+}
+
+// The form gives the API's bounds on a trigger's window, rateLimit.per, as a duration is written, so that the page says them beside the
+// window's field and holds no copy of them.
+func TestTheFormSaysTheBoundsOfAWindow(t *testing.T) {
+	f := formOf(t, stateOf(t, newSession(t, recipeFiles(t, "webhook-github")), kindBinding+"/acme-webhooks/github-reviews", ""))
+	if f.PerBounds != (DurationBounds{Min: "10s", Max: "24h"}) {
+		t.Errorf("perBounds %+v, want 10s and 24h", f.PerBounds)
+	}
+	for text, want := range map[string]time.Duration{f.PerBounds.Min: v1alpha1.MinRateWindow, f.PerBounds.Max: v1alpha1.MaxLimitWindow} {
+		if got, err := time.ParseDuration(text); err != nil || got != want {
+			t.Errorf("%q reads as %v (%v), want %v", text, got, err, want)
+		}
+	}
+}
+
+// durationText writes a duration as the API's fields are written: no zero unit after the first.
+func TestDurationText(t *testing.T) {
+	for _, tc := range []struct {
+		in   time.Duration
+		want string
+	}{
+		{10 * time.Second, "10s"},
+		{24 * time.Hour, "24h"},
+		{time.Hour, "1h"},
+		{90 * time.Minute, "1h30m"},
+		{90 * time.Second, "1m30s"},
+		{time.Hour + time.Second, "1h0m1s"},
+		{500 * time.Millisecond, "500ms"},
+	} {
+		if got := durationText(tc.in); got != tc.want {
+			t.Errorf("durationText(%v) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
 }
 
 // A type whose new trigger the Binding's triggers would refuse as a duplicate of one of theirs, by the API's own rule

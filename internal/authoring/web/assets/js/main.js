@@ -1176,16 +1176,25 @@ const eventActs = {
     view.anchor = 'event:' + name;
     const open = view.st.open;
     const shown = view.closed || open === null ? null : events.shownEvent(open, view.chosen);
-    if (shown !== null && shown.name === name) {
-      view.closed = true; // the report shown is closed: nothing to ask the server
-      drawMain(view.st);
-      return;
+    if (shown !== null && shown.name === name && view.chosen === name) {
+      return; // the event chosen stays shown: only its report's Close the report closes it
     }
     view.chosen = name;
     view.closed = false;
     view.waiting = true;
     drawMain(view.st);
     api.ask();
+  },
+  closeReport(name) {
+    view.anchor = 'event:' + name;
+    view.closed = true; // nothing to ask the server
+    drawMain(view.st);
+    // The focus goes back to the event, which opens the report again, or, when the event was in the other example events, which were
+    // open only because it was shown and close with its report, to their disclosure.
+    const entry = byKey('event:' + name) || byKey('toggle-others');
+    if (entry !== null) {
+      entry.focus();
+    }
   },
   toReport() {
     const title = byKey('report-title');
