@@ -58,8 +58,9 @@ func TestInspectWarns(t *testing.T) {
 }
 
 // A placeholder is found in any string of any object (a list's item, a mapping's value), wherever REPLACE is in it, and named by the
-// document it is in; a trigger with a match, or of another type, and a string that holds no placeholder, warn of nothing. An exclude
-// does not take the place of a match, and the warning says what it turns away.
+// document it is in; replace in another case (replace-me, Replace) is no placeholder; a trigger with a match, or of another type, and a
+// string that holds no placeholder, warn of nothing. An exclude does not take the place of a match, and the warning says what it turns
+// away.
 func TestWarningKinds(t *testing.T) {
 	files := starterFiles(t)
 	for i, f := range files {
@@ -76,13 +77,15 @@ spec:
   headers:
     - name: X-Team
       value: team-REPLACEME
+    - name: X-Note
+      value: replace-me or Replace it
 `
 		case "binding-webhook.yaml": // a channel of its own, the first trigger with a match, and a second with only an exclude
 			text = strings.Replace(text, "channel: REPLACE-ME", "channel: acme/widgets", 1)
 			text = strings.Replace(text, "      - type: webhookEvent\n", "      - type: webhookEvent\n        match: {event: '^push$'}\n", 1) +
 				`      - type: webhookEvent
         exclude: {event: '^ping$'}
-        promptTemplate: Another event arrived.
+        promptTemplate: Another event arrived. Replace-me later, or replace this line.
         limits: {rateLimit: {maxRuns: 10, per: 1h, maxConcurrent: 1}, maxRunsPerDay: 40}
 `
 		case "chatconnection-webhook.yaml":
