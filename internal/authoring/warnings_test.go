@@ -8,11 +8,11 @@ import (
 	"github.com/agentkourier/agent-kourier/internal/config"
 )
 
-// An empty start with a webhook-github connection, an a2a backend and a Binding added as the add form starts them loads with no
-// problem and with the engine's warnings: the backend's url and the Binding's channel are placeholders, and the Binding's trigger
-// has no match. Each is placed as a problem is, at the line of its path (a match that is not there marks its trigger), with the
-// engine's reason, and given its object, which counts it; the counts give their number, and how many are placeholders. The objects
-// with none count none.
+// An empty start with a webhook-github connection, an a2a backend and a Binding added as the add form starts them loads with no problem
+// and with the engine's warnings: the backend's url and the Binding's channel are placeholders, each with the value that holds it, and
+// the Binding's trigger has no match. Each is placed as a problem is, at the line of its path (a match that is not there marks its
+// trigger), with the engine's reason, and given its object, which counts it and how many of its own are placeholders; the counts give
+// their number, and how many are placeholders. The objects with none count none.
 func TestWarningsOfAHalfBuiltSet(t *testing.T) {
 	s := newSession(t, nil)
 	mustAdd(t, s, addOf(t, offer(t, stateOf(t, s, "", ""), kindChatConnection, "webhook-github"), nil), "the connection")
@@ -24,20 +24,20 @@ func TestWarningsOfAHalfBuiltSet(t *testing.T) {
 	backendText, bindingText := textOf(t, st, backend.File), textOf(t, st, bindingObject.File)
 
 	type at struct {
-		object, file, path, reason string
-		line                       int
+		object, file, path, reason, value string
+		line                              int
 	}
 	var got []at
 	for _, w := range st.Warnings {
-		got = append(got, at{w.Object, w.File, w.Path, w.Reason, w.Line})
+		got = append(got, at{w.Object, w.File, w.Path, w.Reason, w.Value, w.Line})
 		if w.Part != "config" || w.Document != 1 || w.Message == "" {
 			t.Errorf("warning %+v: want one of the config, in its file's first document, with a message", w)
 		}
 	}
 	want := []at{
-		{backend.ID, backend.File, "spec.url", tryout.WarningPlaceholder, lineHolding(t, backendText, "  url: ")},
-		{binding, bindingObject.File, "spec.chat.channel", tryout.WarningPlaceholder, lineHolding(t, bindingText, "    channel: ")},
-		{binding, bindingObject.File, "spec.chat.triggers[0].match", tryout.WarningCatchAll, lineHolding(t, bindingText, "- type: webhookEvent")},
+		{backend.ID, backend.File, "spec.url", tryout.WarningPlaceholder, "http://REPLACE-ME.agents.svc.cluster.local:8080", lineHolding(t, backendText, "  url: ")},
+		{binding, bindingObject.File, "spec.chat.channel", tryout.WarningPlaceholder, "REPLACE-ME", lineHolding(t, bindingText, "    channel: ")},
+		{binding, bindingObject.File, "spec.chat.triggers[0].match", tryout.WarningCatchAll, "", lineHolding(t, bindingText, "- type: webhookEvent")},
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("warnings at %+v;\nwant %+v", got, want)
@@ -47,8 +47,10 @@ func TestWarningsOfAHalfBuiltSet(t *testing.T) {
 	}
 	for _, o := range st.Objects {
 		want := map[string]int{backend.ID: 1, binding: 2}[o.ID]
-		if o.Warnings != want || o.Problems != 0 || o.State != ObjectOK {
-			t.Errorf("%s: %d warnings, %d problems, state %s; want %d warnings, none and %s", o.ID, o.Warnings, o.Problems, o.State, want, ObjectOK)
+		placeholders := map[string]int{backend.ID: 1, binding: 1}[o.ID]
+		if o.Warnings != want || o.Placeholders != placeholders || o.Problems != 0 || o.State != ObjectOK {
+			t.Errorf("%s: %d warnings, %d of them placeholders, %d problems, state %s; want %d warnings, %d placeholders, none and %s",
+				o.ID, o.Warnings, o.Placeholders, o.Problems, o.State, want, placeholders, ObjectOK)
 		}
 	}
 	for _, e := range st.Open.Events {
@@ -75,5 +77,30 @@ func TestNoWarnings(t *testing.T) {
 	st = stateOf(t, newSession(t, files), githubBindingID, "")
 	if !st.Blocked || st.Warnings == nil || len(st.Warnings) != 0 || st.Counts.Warnings != 0 || st.Counts.Placeholders != 0 {
 		t.Errorf("blocked %v, warnings %#v, counts %+v; want a blocked set with []", st.Blocked, st.Warnings, st.Counts)
+	}
+}
+
+// A recipe's placeholders are each value that holds REPLACE: custom-bot-trigger's agent url, its channel and the CI bot's ID are
+// three warnings, every one a placeholder with the value that holds it, while its Binding loads with no problem.
+func TestARecipesPlaceholdersAreCounted(t *testing.T) {
+	s := newSession(t, nil)
+	if _, err := s.Apply(t.Context(), 1, Change{UseRecipe: "custom-bot-trigger"}); err != nil {
+		t.Fatal(err)
+	}
+	st := stateOf(t, s, "", "")
+	var at []string
+	for _, w := range st.Warnings {
+		if w.Reason != tryout.WarningPlaceholder {
+			t.Errorf("warning %+v: want a placeholder", w)
+		}
+		at = append(at, w.File+" "+w.Path+" = "+w.Value)
+	}
+	want := []string{"agentbackend.yaml spec.url = http://REPLACE-ME.agents.svc.cluster.local:8080",
+		"binding.yaml spec.chat.channel = CREPLACECI", "binding.yaml spec.chat.triggers[0].from.id = B0REPLACEME"}
+	if !slices.Equal(at, want) {
+		t.Errorf("warnings at %q; want %q", at, want)
+	}
+	if st.Blocked || st.Counts.Problems != 0 || st.Counts.Warnings != 3 || st.Counts.Placeholders != 3 {
+		t.Errorf("blocked %v, counts %+v; want no problem and 3 warnings, all placeholders", st.Blocked, st.Counts)
 	}
 }

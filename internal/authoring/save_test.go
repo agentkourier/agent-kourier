@@ -1336,3 +1336,67 @@ func TestReplacementAndSaveExcludeEachOther(t *testing.T) {
 		}
 	}
 }
+
+// OnDisk says whether any file of the set was read from the directory or saved to it, so that the page tells a set not saved yet
+// from one changed since it was. A recipe or an empty start in a directory that does not exist yet is not on disk, and changed; a
+// save puts it there, and an edit after it changes a set on disk. A set read from the directory is on disk from the start.
+func TestOnDisk(t *testing.T) {
+	type says struct{ onDisk, dirty bool }
+	of := func(s *Session) says {
+		st := stateOf(t, s, "", "")
+		return says{st.OnDisk, st.Dirty}
+	}
+	t.Run("a recipe, then a save", func(t *testing.T) {
+		s, err := New(nil, Options{Dir: filepath.Join(t.TempDir(), "kourier"), Create: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := of(s); got != (says{false, false}) {
+			t.Errorf("an empty set in no directory: %+v; want not on disk, not changed", got)
+		}
+		if _, err := s.Apply(t.Context(), 1, Change{UseRecipe: "custom-bot-trigger"}); err != nil {
+			t.Fatal(err)
+		}
+		if got := of(s); got != (says{false, true}) {
+			t.Errorf("a recipe just used: %+v; want not on disk, changed", got)
+		}
+		if _, err := s.Save(t.Context(), revisionOf(t, s)); err != nil {
+			t.Fatal(err)
+		}
+		if got := of(s); got != (says{true, false}) {
+			t.Errorf("after a save: %+v; want on disk, not changed", got)
+		}
+		text := textOf(t, stateOf(t, s, "", ""), "binding.yaml")
+		change(t, s, "binding.yaml", strings.Replace(text, "CREPLACECI", "C0123ABCD", 1))
+		if got := of(s); got != (says{true, true}) {
+			t.Errorf("an edit after a save: %+v; want on disk, changed", got)
+		}
+	})
+	t.Run("an empty start", func(t *testing.T) {
+		s, err := New(nil, Options{Dir: filepath.Join(t.TempDir(), "kourier"), Create: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Apply(t.Context(), 1, Change{UseRecipe: "webhook-github"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Apply(t.Context(), revisionOf(t, s), Change{EmptySet: true}); err != nil {
+			t.Fatal(err)
+		}
+		mustAdd(t, s, addOf(t, offer(t, stateOf(t, s, "", ""), kindChatConnection, "webhook-github"), nil), "the connection")
+		if got := of(s); got != (says{false, true}) {
+			t.Errorf("an empty start with a connection added: %+v; want not on disk, changed", got)
+		}
+	})
+	t.Run("a directory read", func(t *testing.T) {
+		_, s := githubDir(t)
+		if got := of(s); got != (says{true, false}) {
+			t.Errorf("a set read from the directory: %+v; want on disk, not changed", got)
+		}
+		text := textOf(t, stateOf(t, s, "", ""), "binding.yaml")
+		change(t, s, "binding.yaml", strings.Replace(text, "'^created$'", "'^deleted$'", 1))
+		if got := of(s); got != (says{true, true}) {
+			t.Errorf("a set read and edited: %+v; want on disk, changed", got)
+		}
+	})
+}
