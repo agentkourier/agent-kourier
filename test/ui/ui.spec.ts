@@ -430,7 +430,9 @@ test('a recipe that works with values to fill says so in a neutral tone, lists t
   const head = headState(page, 'Works with its example events · 3 values to fill');
   await expect(head).toBeVisible();
   await expect(head).toHaveClass(/\bpill fill\b/);
-  const colour = await head.evaluate((n) => getComputedStyle(n).color);
+  // The header is drawn anew on every check: its colour is read once it is drawn.
+  let colour = '';
+  await expect.poll(async () => (colour = await head.evaluate((n) => getComputedStyle(n).color)), 'the header drawn').not.toBe('');
   expect(colour, 'the neutral tone').toBe(await pillColour(page, 'neutral'));
   expect(colour, 'not the warning colour').not.toBe(await pillColour(page, 'warn'));
   expect(colour, 'not the green of no problem').not.toBe(await pillColour(page, 'ok'));
@@ -1136,7 +1138,7 @@ test('Add a trigger stands beside the Triggers heading, in view at 1440x900 with
 });
 
 // A trigger added on a webhook connection loads: the server starts it with a prompt to fill and the last trigger's limits, so the
-// header names no problem, and the trigger shows its warnings, under its prompt and its empty Match.
+// header names no problem, and the trigger shows its value to fill under its prompt and its warning under its empty Match.
 test('a trigger added on a webhook connection loads, with a prompt to fill and the last trigger\'s limits', async ({ page }) => {
   await openRecipe(page, 'webhook-github');
   await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
@@ -1154,7 +1156,11 @@ test('a trigger added on a webhook connection loads, with a prompt to fill and t
   await expect(form.locator(`[data-key="form:binding.yaml#1|max-runs|${t}.limits.rateLimit.maxRuns"]`)).toHaveValue('20');
   await expect(form.locator(`[data-key="form:binding.yaml#1|max-day|${t}.limits.maxRunsPerDay"]`)).toHaveValue('60');
   await expect(form.locator('li.trigger').nth(2).locator('.warn-note')).toHaveCount(2);
-  await expect(page.locator('[data-key^="warning:"]')).toHaveCount(2);
+  await expect(form.locator('li.trigger').nth(2).locator('.warn-note.fill-text')).toHaveText('To fill: the prompt the agent gets.');
+  await expect(c.heads.nth(2).locator('.pill')).toHaveText(['1 warning', 'to fill']);
+  await expect(page.locator('[data-key^="warning:"]')).toHaveCount(1);
+  await expect(page.locator('[data-key^="fill:"]')).toHaveText(
+    ['To fill: Binding github-reviews: the prompt the agent gets, now REPLACE-ME: say what the agent should do with this event.']);
 });
 
 // A trigger with no rule takes every event a second one of its type would, so the broker refuses the second as a duplicate: once
