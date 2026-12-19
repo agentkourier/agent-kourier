@@ -526,9 +526,18 @@ export function create(act) {
         continue;
       }
       const id = nextId(ctx) + '-problem';
-      (node.classList.contains('trigger-head') ? node.parentElement : node).after(el('p', { id, className: 'field-note problem-note bad-text' },
-        icon('alert-circle-outline', 16), el('span', {}, el('span', { className: 'sr-only', text: 'Problem: ' }), at.messages.join(' '))));
+      const note = el('p', { id, className: 'field-note problem-note bad-text' }, icon('alert-circle-outline', 16),
+        el('span', {}, el('span', { className: 'sr-only', text: 'Problem: ' }), at.messages.join(' ')));
+      // Under a control, or after the notes already under the trigger's heading, so that they keep the order of the problems.
+      let after = node.classList.contains('trigger-head') ? node.parentElement : node;
+      while (after.nextElementSibling !== null && after.nextElementSibling.classList.contains('problem-note')) {
+        after = after.nextElementSibling;
+      }
+      after.after(note);
       setAttr(node, 'aria-describedby', [node.getAttribute('aria-describedby'), id].filter((x) => x).join(' '));
+      if (!node.classList.contains('trigger-head')) {
+        setAttr(node, 'aria-invalid', 'true');
+      }
     }
   }
 
@@ -1174,31 +1183,47 @@ export function create(act) {
       el('div', { id: bodyId, className: 'trigger-body' }, parts));
   }
 
+  // duplicateOf says, for the type offer x whose new trigger the Binding's triggers would refuse as a duplicate of the one at
+  // x.newTriggerDuplicates (the server's finding), which trigger that is, by its number, and why, in short: {path, index, why}.
+  function duplicateOf(ctx, x) {
+    const index = ctx.form.triggers.items.findIndex((t) => t.path === x.newTriggerDuplicates);
+    const why = x.type === 'mention' ? 'trigger ' + index + ' is a mention trigger already' : 'trigger ' + index + ' of this type has no rule';
+    return { path: x.newTriggerDuplicates, index, why };
+  }
+
   // addTrigger is the row that appends a trigger of a type the connection's platform takes: the new trigger the server built for the
-  // type chosen, sent whole.
+  // type chosen, sent whole. A type whose new trigger would duplicate one of the Binding's, which the server says, is offered
+  // disabled, with why; with none left, the row says why, and leads to the trigger a new one would duplicate.
   function addTrigger(ctx) {
-    const types = ctx.form.choices.types.map((x) => x.type);
+    const offered = ctx.form.choices.types;
     const tr = ctx.form.triggers;
-    if (types.length === 0) {
+    if (offered.length === 0) {
       return null;
     }
+    const loads = offered.filter((x) => x.newTriggerDuplicates === '');
     const dk = key(ctx, 'trigger-add', tr.path);
-    const draft = drafts.get(dk) || { type: types[0] };
-    if (!types.includes(draft.type)) {
-      draft.type = types[0];
+    const draft = drafts.get(dk) || { type: '' };
+    if (!loads.some((x) => x.type === draft.type)) {
+      draft.type = loads.length > 0 ? loads[0].type : offered[0].type;
     }
     drafts.set(dk, draft);
     const id = nextId(ctx);
+    const none = loads.length === 0;
+    const blockedId = id + '-blocked';
     const select = el('select', {
-      id, className: 'form-input', disabled: ctx.lock !== null, attrs: { 'data-key': dk + ':type' },
+      id, className: 'form-input', disabled: ctx.lock !== null || none, attrs: { 'data-key': dk + ':type' },
       on: { change: () => { draft.type = select.value; } },
-    }, types.map((x) => el('option', { value: x, text: x, selected: x === draft.type })));
+    }, offered.map((x) => el('option', {
+      value: x.type, text: x.newTriggerDuplicates === '' ? x.type : x.type + ' (' + duplicateOf(ctx, x).why + ')',
+      disabled: x.newTriggerDuplicates !== '', selected: x.type === draft.type,
+    })));
     const index = tr.items.length;
     const add = () => {
-      if (pending(dk + ':add')) {
+      const offer = loads.find((x) => x.type === draft.type);
+      if (pending(dk + ':add') || offer === undefined) {
         return;
       }
-      const value = ctx.form.choices.types.find((x) => x.type === draft.type).newTrigger;
+      const value = offer.newTrigger;
       const newPath = tr.path + '[' + index + ']';
       setOpen(ctx.objectKey, tr.items, newPath, true);
       enqueue(ctx, {
@@ -1206,9 +1231,31 @@ export function create(act) {
         control: dk + ':add', draft: dk, focusAfter: key(ctx, 'trigger', newPath), line: tr.line,
       }, true);
     };
+    let blocked = null;
+    if (none) {
+      const first = duplicateOf(ctx, offered[0]);
+      const whys = offered.map((x) => duplicateOf(ctx, x).why);
+      blocked = el('p', { id: blockedId, className: 'hint add-blocked' },
+        'No trigger can be added: ' + whys.join('; ') + ', so a new one would never run.' +
+        (offered[0].type === 'mention' ? ' ' : ' Give it a rule first. '),
+        el('button', {
+          type: 'button', className: 'link-button', text: 'Open trigger ' + first.index, attrs: { 'data-key': dk + ':open' },
+          on: {
+            click: () => {
+              setOpen(ctx.objectKey, tr.items, first.path, true);
+              act.redraw();
+              focusLater([key(ctx, 'trigger', first.path)], false);
+            },
+          },
+        }));
+    }
     return el('div', { className: 'add-row', attrs: { role: 'group', 'aria-label': 'Add a trigger' } },
       el('div', { className: 'form-field' }, el('label', { htmlFor: id, className: 'form-label', text: 'Type of a new trigger' }), select),
-      el('button', { type: 'button', className: 'button', text: 'Add a trigger', disabled: ctx.lock !== null, attrs: pressable(dk + ':add'), on: { click: add } }));
+      el('button', {
+        type: 'button', className: 'button', text: 'Add a trigger', disabled: ctx.lock !== null || none,
+        attrs: { ...pressable(dk + ':add'), 'aria-describedby': none ? blockedId : false }, on: { click: add },
+      }),
+      blocked);
   }
 
   // lockOf says why the form ctx draws takes no edit now, as {text, line}; null when it takes them.

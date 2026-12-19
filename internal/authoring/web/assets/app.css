@@ -2664,10 +2664,15 @@ select.form-input,
 .problem-note .icon {
   flex: 0 0 auto;
 }
-/* A problem under a trigger's heading, the trigger closed or the problem the whole trigger's. */
-.trigger-h + .problem-note {
+/* Problems under a trigger's heading, the trigger closed or the problem the whole trigger's. */
+.trigger-h ~ .problem-note {
   margin: 0;
   padding: 0 16px 12px;
+}
+/* Why no trigger can be added, on a line of its own under the type and the button. */
+.add-row .add-blocked {
+  flex: 1 0 100%;
+  margin: 0;
 }
 /* The form's heading of its triggers, with how they are tried beside it. */
 .form-heading {

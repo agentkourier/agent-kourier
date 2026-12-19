@@ -471,11 +471,20 @@ Beside that heading, above the first trigger, are the type of a new trigger and 
 that type after the last, open, with the focus on its heading; in a narrow window they go under the heading. A new
 `mention` trigger is its type alone: it takes no prompt and no limits. A trigger of any other type starts with the prompt
 `REPLACE-ME: say what the agent should do with this event.`, which the checks warn of until you replace it, and with the
-limits of the Binding's last trigger that sets both `rateLimit` and `maxRunsPerDay`, or, when none does, 10 runs in any
-hour, 1 at a time and 40 a day ([Limits](../reference/limits.md#author-in-the-browser)). It has no rule, so a new
-`webhookEvent` trigger matches every event on the Binding's channel, and the checks warn of that too, until you add one.
-A new `botMessage` trigger needs the ID of the bot it takes messages from, which only you can give: until you fill in
-**Sender ID (from.id)**, the files do not load, and the form says "required" under that field.
+limits of the Binding's last trigger that sets `rateLimit` and `maxRunsPerDay` with each count a whole number, not negative, and `per`
+not empty, or, when none does, 10 runs in any hour, 1 at a time and 40 a day
+([Limits](../reference/limits.md#author-in-the-browser)). It has no rule, so a new `webhookEvent` trigger matches every
+event on the Binding's channel, and the checks warn of that too, until you add one. A new `botMessage` trigger needs the
+ID of the bot it takes messages from, which only you can give: until you fill in **Sender ID (from.id)**, the files do
+not load, and the form says "required" under that field.
+
+The broker refuses a trigger that has the same type, sender, `match`, `exclude` and `extract` as one before it, since it
+would never run. So the type list offers no type whose new trigger would be such a duplicate, and says why beside it:
+"mention (trigger 0 is a mention trigger already)", or, for a type with a trigger that has no sender and no rule,
+"webhookEvent (trigger 2 of this type has no rule)". The first type that is offered is chosen, unless you chose another. When no type is offered,
+**Add a trigger** is disabled, the row says why, such as "No trigger can be added: trigger 2 of this type has no rule, so
+a new one would never run. Give it a rule first.", and **Open trigger 2** opens that trigger with the focus on its
+heading. Once that trigger has a rule, or a `botMessage` trigger a sender, the type is offered again.
 Under **Channel**, the form says where the connection takes the channel from: a webhook connection's `channel.from`
 pointers or its fixed `channel.value`, or, on Slack and Teams, what a channel ID looks like there. Each trigger opens
 and closes, the first open at the start. Its `match` and `exclude` rules are two tables, "Match, every rule must hold"

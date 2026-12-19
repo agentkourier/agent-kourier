@@ -1033,6 +1033,38 @@ test('a trigger added on a webhook connection loads, with a prompt to fill and t
   await expect(page.locator('[data-key^="warning:"]')).toHaveCount(2);
 });
 
+// A trigger with no rule takes every event a second one of its type would, so the broker refuses the second as a duplicate: once
+// one is added, Add a trigger says why it adds no other and leads to that trigger, and once it has a rule the add is offered again.
+test('Add a trigger adds no second trigger with no rule, says why, and is offered again once the first has one', async ({ page }) => {
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  const form = bindingForm(page, 'github-reviews');
+  const c = triggerControls(page, 'github-reviews');
+  await c.button.click();
+  await expect(c.heads).toHaveCount(3);
+  await expect(c.button).toBeDisabled();
+  const type = c.add.getByRole('combobox', { name: 'Type of a new trigger' });
+  await expect(type).toBeDisabled();
+  await expect(type.locator('option')).toHaveText(['webhookEvent (trigger 2 of this type has no rule)']);
+  const why = c.add.locator('.add-blocked');
+  await expect(why).toContainText('No trigger can be added: trigger 2 of this type has no rule, so a new one would never run. Give it a rule first.');
+  await expect(c.button).toHaveAttribute('aria-describedby', (await why.getAttribute('id'))!);
+  // It leads to the trigger, open, with the focus on its heading.
+  await c.heads.nth(2).click();
+  await expect(c.heads.nth(2)).toHaveAttribute('aria-expanded', 'false');
+  await why.getByRole('button', { name: 'Open trigger 2', exact: true }).click();
+  await expect(c.heads.nth(2)).toHaveAttribute('aria-expanded', 'true');
+  await expect(c.heads.nth(2)).toBeFocused();
+  // Given a rule, the trigger is no longer what a new one would be, and the add is offered again.
+  const row = form.locator('.trigger').nth(2).getByRole('group', { name: 'Add a rule to match' });
+  await row.getByLabel('Field').selectOption('event');
+  await row.getByLabel('Pattern').fill('^release$');
+  await row.getByRole('button', { name: 'Add the rule', exact: true }).click();
+  await expect(c.button).toBeEnabled();
+  await expect(type.locator('option')).toHaveText(['webhookEvent']);
+  await expect(why).toHaveCount(0);
+});
+
 // On Slack, a botMessage trigger added starts with a prompt to fill and limits, and needs its sender: "required" shows under the
 // Sender ID until a bot ID is filled in, and then the files load.
 test('on Slack, a botMessage trigger added needs its sender ID, and loads once it has one', async ({ page }) => {
@@ -1040,7 +1072,12 @@ test('on Slack, a botMessage trigger added needs its sender ID, and loads once i
   const form = bindingForm(page, 'prompt-chat');
   const c = triggerControls(page, 'prompt-chat');
   await expect(c.heads).toHaveCount(1);
-  await c.add.getByRole('combobox', { name: 'Type of a new trigger' }).selectOption('botMessage');
+  // The Binding's mention trigger is the one a Binding takes, so mention is not offered, and the first type that is, is chosen.
+  const type = c.add.getByRole('combobox', { name: 'Type of a new trigger' });
+  await expect(type.locator('option[value="mention"]')).toBeDisabled();
+  await expect(type.locator('option[value="mention"]')).toHaveText('mention (trigger 0 is a mention trigger already)');
+  await expect(type).toHaveValue('botMessage');
+  await type.selectOption('botMessage');
   await c.button.click();
   await expect(c.heads).toHaveCount(2);
   await expect(headState(page, 'No result: 1 problem stops the files loading')).toBeVisible();
@@ -1233,7 +1270,6 @@ test("a webhook connection's form edits its fields in place, line by line", asyn
   await objectView(page, 'ChatConnection', 'Form');
 });
 
-// A problem of a field leads to its control in the connection's form, and one elsewhere in the connection to the YAML view at its line.
 // A problem of the open Binding whose path has a control in the form shows under that control, in red, with the engine's message, and
 // names it for a screen reader; the list at the top still has it. A problem in a trigger that is closed shows under the trigger's
 // heading. Choosing the problem opens the trigger, scrolls the control to the middle of the editor and focuses it.
@@ -1256,6 +1292,7 @@ test('a problem shows under its control in the form, and choosing it centres the
   expect(await template.evaluate((n) => n.nextElementSibling !== null && n.nextElementSibling.classList.contains('problem-note'))).toBe(true);
   const id = await note.getAttribute('id');
   expect((await template.getAttribute('aria-describedby'))!.split(' ')).toContain(id);
+  await expect(template).toHaveAttribute('aria-invalid', 'true');
   // Closed, the trigger says the problem under its heading.
   await c.heads.nth(1).click();
   await expect(c.heads.nth(1)).toHaveAttribute('aria-expanded', 'false');
@@ -1278,6 +1315,7 @@ test('a problem shows under its control in the form, and choosing it centres the
   expect(Math.abs(area.y + area.height / 2 - middle), 'the template box in the middle of the editor').toBeLessThan((visibleBottom - visibleTop) / 4);
 });
 
+// A problem of a field leads to its control in the connection's form, and one elsewhere in the connection to the YAML view at its line.
 test("a problem of a webhook connection's field opens the form at the field", async ({ page }) => {
   await openRecipe(page, 'webhook-github');
   await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();

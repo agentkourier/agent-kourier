@@ -431,6 +431,9 @@ func TestTheNewTriggerOfEachType(t *testing.T) {
 		{"a value that is not a number: the defaults", "webhook-github",
 			[][2]string{{first, "{rateLimit: {maxRuns: ten, per: 1h, maxConcurrent: 1}, maxRunsPerDay: 40}"}, {last, "{rateLimit: {maxRuns: 20, per: 1h, maxConcurrent: 1}, maxRunsPerDay: lots}"}},
 			[]string{full("webhookEvent", defaults)}},
+		{"a negative count: the defaults", "webhook-github",
+			[][2]string{{first, "{rateLimit: {maxRuns: 10, per: 1h, maxConcurrent: -1}, maxRunsPerDay: 40}"}, {last, "{rateLimit: {maxRuns: 20, per: 1h, maxConcurrent: 1}, maxRunsPerDay: -60}"}},
+			[]string{full("webhookEvent", defaults)}},
 		{"a mention trigger alone: the defaults", "prompt-agent", nil,
 			[]string{`{"type":"mention"}`, full("botMessage", defaults), full("personMessage", defaults)}},
 		{"a botMessage trigger's limits", "custom-bot-trigger", nil,
@@ -471,4 +474,68 @@ func TestLimitsPageNewTrigger(t *testing.T) {
 	limitsdoc.Text(t, "uiNewTriggerPer", newTriggerPer)
 	limitsdoc.Count(t, "uiNewTriggerConcurrent", newTriggerMaxConcurrent)
 	limitsdoc.Count(t, "uiNewTriggerDay", newTriggerMaxRunsPerDay)
+}
+
+// A type whose new trigger the Binding's triggers would refuse as a duplicate of one of theirs, by the API's own rule
+// (v1alpha1.SameTrigger), names the first such trigger: a mention beside a mention, and a trigger of a type with no sender and no rule
+// beside one; the add offers it no more. One with a sender or a rule is not one.
+func TestANewTriggerThatWouldDuplicate(t *testing.T) {
+	duplicates := func(f *Form) map[string]string {
+		out := map[string]string{}
+		for _, ty := range f.Choices.Types {
+			out[ty.Type] = ty.NewTriggerDuplicates
+		}
+		return out
+	}
+	t.Run("a mention beside a mention", func(t *testing.T) {
+		files := recipeFiles(t, "prompt-agent")
+		id := Objects(files)[slices.IndexFunc(Objects(files), func(o Object) bool { return o.Kind == kindBinding })].ID
+		got := duplicates(formOf(t, stateOf(t, newSession(t, files), id, "")))
+		if want := map[string]string{"mention": "spec.chat.triggers[0]", "botMessage": "", "personMessage": ""}; !maps.Equal(got, want) {
+			t.Errorf("duplicates %v, want %v", got, want)
+		}
+	})
+	t.Run("a botMessage trigger with a sender", func(t *testing.T) {
+		files := recipeFiles(t, "custom-bot-trigger")
+		id := Objects(files)[slices.IndexFunc(Objects(files), func(o Object) bool { return o.Kind == kindBinding })].ID
+		got := duplicates(formOf(t, stateOf(t, newSession(t, files), id, "")))
+		if want := map[string]string{"mention": "", "botMessage": "", "personMessage": ""}; !maps.Equal(got, want) {
+			t.Errorf("duplicates %v, want %v", got, want)
+		}
+	})
+	t.Run("the webhook Binding's starting text, whose trigger has no rule", func(t *testing.T) {
+		s := newSession(t, nil)
+		mustAdd(t, s, addOf(t, offer(t, stateOf(t, s, "", ""), kindChatConnection, "webhook-github"), nil), "the connection")
+		mustAdd(t, s, addOf(t, offer(t, stateOf(t, s, "", ""), kindAgentBackend, "a2a"), nil), "the backend")
+		st := mustAdd(t, s, addOf(t, offer(t, stateOf(t, s, "", ""), kindBinding, "a2a"), nil), "the Binding")
+		if got := duplicates(formOf(t, st)); !maps.Equal(got, map[string]string{"webhookEvent": "spec.chat.triggers[0]"}) {
+			t.Errorf("duplicates %v, want webhookEvent's of trigger 0", got)
+		}
+	})
+	t.Run("a second webhookEvent trigger after one with no rule is added", func(t *testing.T) {
+		s := newSession(t, recipeFiles(t, "webhook-github"))
+		f := formOf(t, stateOf(t, s, githubBindingID, ""))
+		if got := duplicates(f); got["webhookEvent"] != "" {
+			t.Fatalf("duplicates %v before the add, want none: both triggers have rules", got)
+		}
+		nt := f.Choices.Types[0].NewTrigger
+		l := nt.Limits.RateLimit
+		v := Map{{"type", nt.Type}, {"promptTemplate", nt.PromptTemplate}, {"limits", Map{{"rateLimit", Map{{"maxRuns", l.MaxRuns},
+			{"per", l.Per}, {"maxConcurrent", l.MaxConcurrent}}}, {"maxRunsPerDay", nt.Limits.MaxRunsPerDay}}}}
+		rev, err := s.Apply(t.Context(), 1, editOf(githubBindingID, Edit{Op: AppendItem, Path: "spec.chat.triggers", Value: v}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := duplicates(formOf(t, stateOf(t, s, githubBindingID, ""))); got["webhookEvent"] != "spec.chat.triggers[2]" {
+			t.Errorf("duplicates %v after the add, want webhookEvent's of trigger 2", got)
+		}
+		// Given a rule, it is a duplicate no more.
+		if _, err := s.Apply(t.Context(), rev, editOf(githubBindingID, Edit{Op: AddEntry, Path: "spec.chat.triggers[2]", Key: "match",
+			Value: Map{{"event", Quoted("^release$")}}})); err != nil {
+			t.Fatal(err)
+		}
+		if got := duplicates(formOf(t, stateOf(t, s, githubBindingID, ""))); got["webhookEvent"] != "" {
+			t.Errorf("duplicates %v once the trigger has a rule, want none", got)
+		}
+	})
 }

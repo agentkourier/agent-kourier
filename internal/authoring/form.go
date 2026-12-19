@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"go.yaml.in/yaml/v3"
+	sigsyaml "sigs.k8s.io/yaml"
 
 	"github.com/agentkourier/agent-kourier/api/v1alpha1"
 	"github.com/agentkourier/agent-kourier/internal/broker/tryout"
@@ -218,12 +219,12 @@ func newTriggerOf(t v1alpha1.TriggerType, items []Trigger) NewTrigger {
 	return NewTrigger{Type: string(t), PromptTemplate: NewTriggerPrompt, Limits: limits}
 }
 
-// copiedLimits returns l as a new trigger's limits, and whether l holds all four values, each a whole number the API takes (an int32),
-// or, for per, a non-empty text.
+// copiedLimits returns l as a new trigger's limits, and whether l holds all four values: each count a whole number, not negative, that
+// an int32 holds, as the API's are, and per a non-empty text.
 func copiedLimits(l Limits) (*NewTriggerLimits, bool) {
 	number := func(s Scalar) (int64, bool) {
 		n, err := strconv.ParseInt(s.Text, 10, 32)
-		return n, err == nil
+		return n, err == nil && n >= 0
 	}
 	runs, okRuns := number(l.MaxRuns)
 	concurrent, okConcurrent := number(l.MaxConcurrent)
@@ -256,12 +257,18 @@ func (c *check) form(o *ObjectState, chosen *tryout.Report) *Form {
 	f.Choices = c.choices(platform, known)
 	f.ChannelSource = channelSource(conn, platform, known)
 	f.ReadOnly = c.readOnly(o)
+	var decoded []v1alpha1.Trigger // the triggers that decode, for the duplicate rule, and their paths
+	var decodedPaths []string
 	if seq := r.lookup(f.Triggers.Path); seq != nil && seq.Kind == yaml.SequenceNode {
 		if isFlow(seq) {
 			f.Triggers.NoMove = FlowMove
 		}
-		for i := range seq.Content {
+		for i, item := range seq.Content {
 			t := r.trigger(fmt.Sprintf("%s[%d]", f.Triggers.Path, i))
+			if d, ok := decodedTrigger(item); ok {
+				decoded = append(decoded, d)
+				decodedPaths = append(decodedPaths, t.Path)
+			}
 			names := make([]string, 0, len(t.Extract.Entries))
 			for _, e := range t.Extract.Entries {
 				names = append(names, e.Name)
@@ -271,10 +278,26 @@ func (c *check) form(o *ObjectState, chosen *tryout.Report) *Form {
 		}
 	}
 	for i := range f.Choices.Types {
-		f.Choices.Types[i].NewTrigger = newTriggerOf(v1alpha1.TriggerType(f.Choices.Types[i].Type), f.Triggers.Items)
+		ty := &f.Choices.Types[i]
+		ty.NewTrigger = newTriggerOf(v1alpha1.TriggerType(ty.Type), f.Triggers.Items)
+		added := v1alpha1.Trigger{Type: v1alpha1.TriggerType(ty.Type)}
+		if j := slices.IndexFunc(decoded, func(d v1alpha1.Trigger) bool { return v1alpha1.SameTrigger(&d, &added) }); j >= 0 {
+			ty.NewTriggerDuplicates = decodedPaths[j]
+		}
 	}
 	f.mark(chosen)
 	return f
+}
+
+// decodedTrigger returns the item n of spec.chat.triggers as the loader's parser decodes it, not defaulted or validated, and whether
+// it decodes: a trigger that does not cannot be compared, and its own problem says why.
+func decodedTrigger(n *yaml.Node) (v1alpha1.Trigger, bool) {
+	var t v1alpha1.Trigger
+	data, err := yaml.Marshal(n)
+	if err != nil || sigsyaml.Unmarshal(data, &t) != nil {
+		return v1alpha1.Trigger{}, false
+	}
+	return t, true
 }
 
 // readOnly returns why no Edit can be made in the document of o, which parses, or "" when edits can be: the error of the check that
