@@ -1011,6 +1011,125 @@ test('Add a trigger stands beside the Triggers heading, in view at 1440x900 with
   await expect(c.heads.nth(2)).toHaveAttribute('aria-expanded', 'true');
 });
 
+// A trigger added on a webhook connection loads: the server starts it with a prompt to fill and the last trigger's limits, so the
+// header names no problem, and the trigger shows its warnings, under its prompt and its empty Match.
+test('a trigger added on a webhook connection loads, with a prompt to fill and the last trigger\'s limits', async ({ page }) => {
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  const form = bindingForm(page, 'github-reviews');
+  const c = triggerControls(page, 'github-reviews');
+  await c.button.click();
+  await expect(c.heads).toHaveCount(3);
+  await expect(c.heads.nth(2)).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.getByRole('banner')).not.toContainText('problem stops');
+  await expect(page.getByRole('banner')).not.toContainText(/\d+ problems?\b/);
+  await expect(page.locator('[data-key^="problem:"]')).toHaveCount(0);
+  await expect(form.locator('.problem-note')).toHaveCount(0);
+  const t = 'spec.chat.triggers[2]';
+  await expect(form.locator(`[data-key="form:binding.yaml#1|template|${t}.promptTemplate"]`)).toHaveValue('REPLACE-ME: say what the agent should do with this event.');
+  await expect(form.locator(`[data-key="form:binding.yaml#1|max-runs|${t}.limits.rateLimit.maxRuns"]`)).toHaveValue('20');
+  await expect(form.locator(`[data-key="form:binding.yaml#1|max-day|${t}.limits.maxRunsPerDay"]`)).toHaveValue('60');
+  await expect(form.locator('li.trigger').nth(2).locator('.warn-note')).toHaveCount(2);
+  await expect(page.locator('[data-key^="warning:"]')).toHaveCount(2);
+});
+
+// A trigger with no rule takes every event a second one of its type would, so the broker refuses the second as a duplicate: once
+// one is added, Add a trigger says why it adds no other and leads to that trigger, and once it has a rule the add is offered again.
+test('Add a trigger adds no second trigger with no rule, says why, and is offered again once the first has one', async ({ page }) => {
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  const form = bindingForm(page, 'github-reviews');
+  const c = triggerControls(page, 'github-reviews');
+  await c.button.click();
+  await expect(c.heads).toHaveCount(3);
+  await expect(c.button).toBeDisabled();
+  const type = c.add.getByRole('combobox', { name: 'Type of a new trigger' });
+  await expect(type).toBeDisabled();
+  await expect(type.locator('option')).toHaveText(['webhookEvent (trigger 2 of this type has no rule)']);
+  const why = c.add.locator('.add-blocked');
+  await expect(why).toContainText('No trigger can be added: trigger 2, a webhookEvent trigger, has no rule, so a new one would never run. Give trigger 2 a rule first.');
+  await expect(c.button).toHaveAttribute('aria-describedby', (await why.getAttribute('id'))!);
+  // It leads to the trigger, open, with the focus on its heading.
+  await c.heads.nth(2).click();
+  await expect(c.heads.nth(2)).toHaveAttribute('aria-expanded', 'false');
+  await why.getByRole('button', { name: 'Open trigger 2', exact: true }).click();
+  await expect(c.heads.nth(2)).toHaveAttribute('aria-expanded', 'true');
+  await expect(c.heads.nth(2)).toBeFocused();
+  // Given a rule, the trigger is no longer what a new one would be, and the add is offered again.
+  const row = form.locator('.trigger').nth(2).getByRole('group', { name: 'Add a rule to match' });
+  await row.getByLabel('Field').selectOption('event');
+  await row.getByLabel('Pattern').fill('^release$');
+  await row.getByRole('button', { name: 'Add the rule', exact: true }).click();
+  await expect(c.button).toBeEnabled();
+  await expect(type.locator('option')).toHaveText(['webhookEvent']);
+  await expect(why).toHaveCount(0);
+});
+
+// On Slack, with a mention trigger, a personMessage trigger with no rule and a botMessage trigger with no sender and no rule, no type
+// is offered: the row names each type's trigger, and leads to the first that an edit can change, not the mention trigger.
+test('on Slack, with every type taken, Add a trigger names each and leads to the first trigger an edit can change', async ({ page }) => {
+  await openRecipe(page, 'prompt-agent');
+  const c = triggerControls(page, 'prompt-chat');
+  const type = c.add.getByRole('combobox', { name: 'Type of a new trigger' });
+  await type.selectOption('personMessage');
+  await c.button.click();
+  await expect(c.heads).toHaveCount(2);
+  await expect(type).toHaveValue('botMessage'); // the only type left that is offered
+  await c.button.click();
+  await expect(c.heads).toHaveCount(3);
+  await expect(c.button).toBeDisabled();
+  await expect(type.locator('option')).toHaveText(['mention (trigger 0 is a mention trigger already)',
+    'botMessage (trigger 2 of this type has no sender and no rule)', 'personMessage (trigger 1 of this type has no rule)']);
+  const why = c.add.locator('.add-blocked');
+  await expect(why).toContainText('No trigger can be added: trigger 0 is a mention trigger already; trigger 2, a botMessage trigger, has no' +
+    ' sender and no rule; trigger 1, a personMessage trigger, has no rule, so a new one would never run. Give trigger 2 a sender or a rule' +
+    ' first.');
+  await c.heads.nth(2).click();
+  await expect(c.heads.nth(2)).toHaveAttribute('aria-expanded', 'false');
+  await why.getByRole('button', { name: 'Open trigger 2', exact: true }).click();
+  await expect(c.heads.nth(2)).toHaveAttribute('aria-expanded', 'true');
+  await expect(c.heads.nth(2)).toBeFocused();
+});
+
+// On Slack, a botMessage trigger added starts with a prompt to fill and limits, and needs its sender: "required" shows under the
+// Sender ID until a bot ID is filled in, and then the files load.
+test('on Slack, a botMessage trigger added needs its sender ID, and loads once it has one', async ({ page }) => {
+  await openRecipe(page, 'prompt-agent');
+  const form = bindingForm(page, 'prompt-chat');
+  const c = triggerControls(page, 'prompt-chat');
+  await expect(c.heads).toHaveCount(1);
+  // The Binding's mention trigger is the one a Binding takes, so mention is not offered, and the first type that is, is chosen.
+  const type = c.add.getByRole('combobox', { name: 'Type of a new trigger' });
+  await expect(type.locator('option[value="mention"]')).toBeDisabled();
+  await expect(type.locator('option[value="mention"]')).toHaveText('mention (trigger 0 is a mention trigger already)');
+  await expect(type).toHaveValue('botMessage');
+  await type.selectOption('botMessage');
+  await c.button.click();
+  await expect(c.heads).toHaveCount(2);
+  await expect(headState(page, 'No result: 1 problem stops the files loading')).toBeVisible();
+  const sender = form.locator('[data-key="form:binding.yaml#1|sender|spec.chat.triggers[1].from.id"]');
+  await expect(sender).toBeVisible();
+  const note = form.locator('.problem-note');
+  await expect(note).toHaveCount(1);
+  await expect(note).toContainText('required');
+  expect(await sender.evaluate((n) => n.nextElementSibling !== null && n.nextElementSibling.classList.contains('problem-note'))).toBe(true);
+  await sender.fill('B0123ABCD');
+  await expect(page.getByRole('banner')).not.toContainText('problem');
+  await expect(note).toHaveCount(0);
+});
+
+// On Slack, a mention trigger added is its type alone, as a mention takes no prompt and no limits, and loads.
+test('on Slack, a mention trigger added loads', async ({ page }) => {
+  await openRecipe(page, 'custom-bot-trigger');
+  const bot = triggerControls(page, 'ci-failures');
+  await expect(bot.heads).toHaveCount(1);
+  await bot.add.getByRole('combobox', { name: 'Type of a new trigger' }).selectOption('mention');
+  await bot.button.click();
+  await expect(bot.heads).toHaveCount(2);
+  await expect(page.locator('[data-key^="problem:"]')).toHaveCount(0);
+  await expect(page.getByRole('banner')).not.toContainText(/\d+ problems?\b|problem stops/);
+});
+
 test('on a phone, Add a trigger is under the Triggers heading, above the first trigger, whole in the form', async ({ page }) => {
   await page.setViewportSize({ width: 420, height: 900 });
   await openRecipe(page, 'webhook-github');
@@ -1177,6 +1296,51 @@ test("a webhook connection's form edits its fields in place, line by line", asyn
   await objectView(page, 'ChatConnection', 'Form');
 });
 
+// A problem of the open Binding whose path has a control in the form shows under that control, in red, with the engine's message, and
+// names it for a screen reader; the list at the top still has it. A problem in a trigger that is closed shows under the trigger's
+// heading. Choosing the problem opens the trigger, scrolls the control to the middle of the editor and focuses it.
+test('a problem shows under its control in the form, and choosing it centres the control and focuses it', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  const form = bindingForm(page, 'github-reviews');
+  const c = triggerControls(page, 'github-reviews');
+  await c.heads.nth(1).click();
+  await expect(c.heads.nth(1)).toHaveAttribute('aria-expanded', 'true');
+  const template = form.locator('[data-key="form:binding.yaml#1|template|spec.chat.triggers[1].promptTemplate"]');
+  await template.fill('');
+  await expect(headState(page, 'No result: 1 problem stops the files loading')).toBeVisible();
+  await expect(page.locator('[data-key="problem:0"]')).toContainText('spec.chat.triggers[1].promptTemplate');
+  const note = form.locator('p.field-note.bad-text.problem-note');
+  await expect(note).toHaveCount(1);
+  await expect(note).toHaveText('Problem: required');
+  // Under the template box: the note follows it in the field, and the box names it.
+  expect(await template.evaluate((n) => n.nextElementSibling !== null && n.nextElementSibling.classList.contains('problem-note'))).toBe(true);
+  const id = await note.getAttribute('id');
+  expect((await template.getAttribute('aria-describedby'))!.split(' ')).toContain(id);
+  await expect(template).toHaveAttribute('aria-invalid', 'true');
+  // Closed, the trigger says the problem under its heading.
+  await c.heads.nth(1).click();
+  await expect(c.heads.nth(1)).toHaveAttribute('aria-expanded', 'false');
+  await expect(template).toHaveCount(0);
+  await expect(form.locator('li.trigger').nth(1).locator('p.problem-note')).toHaveText('Problem: required');
+  // Show the problem: the trigger opens, and the template box is focused in the middle of the editor.
+  await page.evaluate(() => {
+    window.scrollTo(0, 0);
+    document.querySelector('.editor')!.scrollTop = 0;
+  });
+  await page.locator('[data-key="problem:0"]').click();
+  await expect(c.heads.nth(1)).toHaveAttribute('aria-expanded', 'true');
+  await expect(template).toBeFocused();
+  await expect(template).toBeInViewport({ ratio: 1 });
+  const editor = await box(page.locator('.editor'));
+  const area = await box(template);
+  const visibleTop = Math.max(editor.y, 0);
+  const visibleBottom = Math.min(editor.y + editor.height, 900);
+  const middle = (visibleTop + visibleBottom) / 2;
+  expect(Math.abs(area.y + area.height / 2 - middle), 'the template box in the middle of the editor').toBeLessThan((visibleBottom - visibleTop) / 4);
+});
+
 // A problem of a field leads to its control in the connection's form, and one elsewhere in the connection to the YAML view at its line.
 test("a problem of a webhook connection's field opens the form at the field", async ({ page }) => {
   await openRecipe(page, 'webhook-github');
@@ -1187,6 +1351,11 @@ test("a problem of a webhook connection's field opens the form at the field", as
   await expect(headState(page, 'No result: 1 problem stops the files loading')).toBeVisible();
   const problem = page.locator('[data-key="problem:0"]');
   await expect(problem).toContainText('spec.webhook.fields[4].from');
+  // The problem shows under the pointer, the control the field's from has.
+  const pointer = form.getByRole('textbox', { name: 'Pointer 1 of the field draft', exact: true });
+  const note = form.locator('p.field-note.bad-text.problem-note');
+  await expect(note).toHaveCount(1);
+  expect(await pointer.evaluate((n) => n.nextElementSibling !== null && n.nextElementSibling.classList.contains('problem-note'))).toBe(true);
   await form.getByRole('textbox', { name: 'Name of the field draft', exact: true }).focus();
   await problem.click();
   await expect(form.getByRole('textbox', { name: 'Pointer 1 of the field draft', exact: true })).toBeFocused();

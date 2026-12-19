@@ -685,7 +685,20 @@
               ".Fields.repo",
               ".Fields.headSHA",
               ".Fields.baseSHA"
-            ]
+            ],
+            "newTrigger": {
+              "type": "webhookEvent",
+              "promptTemplate": "REPLACE-ME: say what the agent should do with this event.",
+              "limits": {
+                "rateLimit": {
+                  "maxRuns": 20,
+                  "per": "1h",
+                  "maxConcurrent": 1
+                },
+                "maxRunsPerDay": 60
+              }
+            },
+            "newTriggerDuplicates": ""
           }
         ]
       },

@@ -86,8 +86,8 @@ export function controlOf(kit, ctx, path) {
   return null;
 }
 
-// warningsOf are the messages of the engine's warnings about the field r: at its path or under it. Its problems are said once, in
-// the list of problems, which leads to the field's control (controlOf).
+// warningsOf are the messages of the engine's warnings about the field r: at its path or under it. Its problems are said under the
+// control that controlOf gives for each, as form.js draws a Binding's, and in the list of problems, which leads to that control.
 function warningsOf(ctx, r) {
   const about = (w) => w.file + '#' + w.document === ctx.objectKey &&
     (w.path === r.path || w.path.startsWith(r.path + '.') || w.path.startsWith(r.path + '['));

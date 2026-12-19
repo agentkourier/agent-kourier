@@ -622,20 +622,30 @@ func (p *problems) triggers(path string, ts []Trigger) {
 		at := fmt.Sprintf("%s[%d]", path, i)
 		t := &ts[i]
 		p.trigger(at, t, &budget)
-		// A trigger with the same bot, match, exclude and extract as an earlier one matches the
-		// same messages, so the later one would never run. Extract counts because an extract
-		// that does not match means the trigger does not match.
-		var bot string
-		if t.From != nil {
-			bot = t.From.ID + "/" + string(t.From.Kind)
-		}
-		id := fmt.Sprintf("%q %q %q %q %q", t.Type, bot, t.Match, t.Exclude, t.Extract)
+		id := triggerIdentity(t)
 		if first, dup := seen[id]; dup {
 			p.add(at, "duplicate of %s[%d]", path, first)
 		} else {
 			seen[id] = i
 		}
 	}
+}
+
+// triggerIdentity is what makes two triggers of a list the same: a trigger with the same type, bot, match, exclude and extract as
+// an earlier one matches the same messages, so the later one would never run. Extract counts because an extract that does not
+// match means the trigger does not match. The prompt and the limits do not count.
+func triggerIdentity(t *Trigger) string {
+	var bot string
+	if t.From != nil {
+		bot = t.From.ID + "/" + string(t.From.Kind)
+	}
+	return fmt.Sprintf("%q %q %q %q %q", t.Type, bot, t.Match, t.Exclude, t.Extract)
+}
+
+// SameTrigger says whether a Binding's triggers refuse b after a as a duplicate of a: the two have the same type, sender, match,
+// exclude and extract, so b would never run.
+func SameTrigger(a, b *Trigger) bool {
+	return triggerIdentity(a) == triggerIdentity(b)
 }
 
 func (p *problems) trigger(path string, t *Trigger, b *regexBudget) {
