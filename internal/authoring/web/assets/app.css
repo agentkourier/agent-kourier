@@ -2652,15 +2652,22 @@ select.form-input,
 .field-note {
   font-size: 12px;
 }
-/* A warning of the engine under the field it is about: its icon beside the words. */
-.warn-note {
+/* A warning of the engine under the field it is about, or a problem under its control: its icon beside the words. */
+.warn-note,
+.problem-note {
   display: flex;
   align-items: flex-start;
   gap: 6px;
   margin: 4px 0 0;
 }
-.warn-note .icon {
+.warn-note .icon,
+.problem-note .icon {
   flex: 0 0 auto;
+}
+/* A problem under a trigger's heading, the trigger closed or the problem the whole trigger's. */
+.trigger-h + .problem-note {
+  margin: 0;
+  padding: 0 16px 12px;
 }
 /* The form's heading of its triggers, with how they are tried beside it. */
 .form-heading {

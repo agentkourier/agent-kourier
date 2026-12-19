@@ -1178,6 +1178,50 @@ test("a webhook connection's form edits its fields in place, line by line", asyn
 });
 
 // A problem of a field leads to its control in the connection's form, and one elsewhere in the connection to the YAML view at its line.
+// A problem of the open Binding whose path has a control in the form shows under that control, in red, with the engine's message, and
+// names it for a screen reader; the list at the top still has it. A problem in a trigger that is closed shows under the trigger's
+// heading. Choosing the problem opens the trigger, scrolls the control to the middle of the editor and focuses it.
+test('a problem shows under its control in the form, and choosing it centres the control and focuses it', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  const form = bindingForm(page, 'github-reviews');
+  const c = triggerControls(page, 'github-reviews');
+  await c.heads.nth(1).click();
+  await expect(c.heads.nth(1)).toHaveAttribute('aria-expanded', 'true');
+  const template = form.locator('[data-key="form:binding.yaml#1|template|spec.chat.triggers[1].promptTemplate"]');
+  await template.fill('');
+  await expect(headState(page, 'No result: 1 problem stops the files loading')).toBeVisible();
+  await expect(page.locator('[data-key="problem:0"]')).toContainText('spec.chat.triggers[1].promptTemplate');
+  const note = form.locator('p.field-note.bad-text.problem-note');
+  await expect(note).toHaveCount(1);
+  await expect(note).toHaveText('Problem: required');
+  // Under the template box: the note follows it in the field, and the box names it.
+  expect(await template.evaluate((n) => n.nextElementSibling !== null && n.nextElementSibling.classList.contains('problem-note'))).toBe(true);
+  const id = await note.getAttribute('id');
+  expect((await template.getAttribute('aria-describedby'))!.split(' ')).toContain(id);
+  // Closed, the trigger says the problem under its heading.
+  await c.heads.nth(1).click();
+  await expect(c.heads.nth(1)).toHaveAttribute('aria-expanded', 'false');
+  await expect(template).toHaveCount(0);
+  await expect(form.locator('li.trigger').nth(1).locator('p.problem-note')).toHaveText('Problem: required');
+  // Show the problem: the trigger opens, and the template box is focused in the middle of the editor.
+  await page.evaluate(() => {
+    window.scrollTo(0, 0);
+    document.querySelector('.editor')!.scrollTop = 0;
+  });
+  await page.locator('[data-key="problem:0"]').click();
+  await expect(c.heads.nth(1)).toHaveAttribute('aria-expanded', 'true');
+  await expect(template).toBeFocused();
+  await expect(template).toBeInViewport({ ratio: 1 });
+  const editor = await box(page.locator('.editor'));
+  const area = await box(template);
+  const visibleTop = Math.max(editor.y, 0);
+  const visibleBottom = Math.min(editor.y + editor.height, 900);
+  const middle = (visibleTop + visibleBottom) / 2;
+  expect(Math.abs(area.y + area.height / 2 - middle), 'the template box in the middle of the editor').toBeLessThan((visibleBottom - visibleTop) / 4);
+});
+
 test("a problem of a webhook connection's field opens the form at the field", async ({ page }) => {
   await openRecipe(page, 'webhook-github');
   await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
@@ -1187,6 +1231,11 @@ test("a problem of a webhook connection's field opens the form at the field", as
   await expect(headState(page, 'No result: 1 problem stops the files loading')).toBeVisible();
   const problem = page.locator('[data-key="problem:0"]');
   await expect(problem).toContainText('spec.webhook.fields[4].from');
+  // The problem shows under the pointer, the control the field's from has.
+  const pointer = form.getByRole('textbox', { name: 'Pointer 1 of the field draft', exact: true });
+  const note = form.locator('p.field-note.bad-text.problem-note');
+  await expect(note).toHaveCount(1);
+  expect(await pointer.evaluate((n) => n.nextElementSibling !== null && n.nextElementSibling.classList.contains('problem-note'))).toBe(true);
   await form.getByRole('textbox', { name: 'Name of the field draft', exact: true }).focus();
   await problem.click();
   await expect(form.getByRole('textbox', { name: 'Pointer 1 of the field draft', exact: true })).toBeFocused();

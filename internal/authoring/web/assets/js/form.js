@@ -284,14 +284,14 @@ export function create(act) {
   }
 
   // focusLater gives the focus to the first of keys whose control is drawn and enabled, once the page is drawn: after main.js has
-  // put back the focus it had.
-  function focusLater(keys) {
+  // put back the focus it had. The control is scrolled into view first: to the middle with centre, else as little as it takes.
+  function focusLater(keys, centre) {
     window.queueMicrotask(() => {
       for (const k of keys) {
         const node = find(k);
         if (node !== null && !node.disabled) {
+          node.scrollIntoView({ block: centre ? 'center' : 'nearest' });
           node.focus({ preventScroll: true });
-          node.scrollIntoView({ block: 'nearest' });
           return;
         }
       }
@@ -488,6 +488,48 @@ export function create(act) {
     }
     return el('p', { id, className: 'field-note warn-note warn-text' }, icon('alert-outline', 16),
       el('span', {}, el('span', { className: 'sr-only', text: 'Warning: ' }), said.join(' ')));
+  }
+
+  // problemsAt are the messages of the engine's problems of the object ctx draws, by the control the form has for each problem's path
+  // (controlOf, or the connection form's): a Map of the control's key to {trigger, messages}, trigger being the path of the trigger
+  // the control is in, or ''. A problem whose path has no control in the form is not in it: the list at the top of the editor says it.
+  function problemsAt(ctx) {
+    const out = new Map();
+    for (const p of ctx.st.problems) {
+      if (p.path === '' || p.file + '#' + p.document !== ctx.objectKey) {
+        continue;
+      }
+      const c = ctx.conn ? connform.controlOf(kit, ctx, p.path) : controlOf(ctx, p.path);
+      if (c === null) {
+        continue;
+      }
+      const at = out.get(c.key) || { trigger: c.trigger, messages: [] };
+      at.messages.push(p.message);
+      out.set(c.key, at);
+    }
+    return out;
+  }
+
+  // markProblems draws each problem of problemsAt in the form drawn at form, in the problem colour, right under its control, which
+  // names the note in its aria-describedby. A control that is a trigger's heading, or is in a trigger that is closed, has it under the
+  // trigger's heading.
+  function markProblems(ctx, form) {
+    const nodes = new Map();
+    for (const n of form.querySelectorAll('[data-key]')) {
+      if (!nodes.has(n.dataset.key)) {
+        nodes.set(n.dataset.key, n);
+      }
+    }
+    for (const [k, at] of problemsAt(ctx)) {
+      const node = nodes.get(k) || (at.trigger === '' ? undefined : nodes.get(key(ctx, 'trigger', at.trigger)));
+      if (node === undefined) {
+        continue;
+      }
+      const id = nextId(ctx) + '-problem';
+      (node.classList.contains('trigger-head') ? node.parentElement : node).after(el('p', { id, className: 'field-note problem-note bad-text' },
+        icon('alert-circle-outline', 16), el('span', {}, el('span', { className: 'sr-only', text: 'Problem: ' }), at.messages.join(' '))));
+      setAttr(node, 'aria-describedby', [node.getAttribute('aria-describedby'), id].filter((x) => x).join(' '));
+    }
   }
 
   // blocked says why the scalar s cannot be edited in the form ctx draws, as {text, line}; null when it can.
@@ -1307,7 +1349,8 @@ export function create(act) {
   }
 
   // resolve takes the goal and the target the person chose, now that the form of their object is drawn, and returns the controls to
-  // focus, the first that is drawn: none for none.
+  // focus, the first that is drawn: none for none. For a problem chosen it sets ctx.centre, so that its control is scrolled to the
+  // middle of the view.
   function resolve(ctx) {
     let focus = [];
     if (goal !== null && goal.objectKey !== ctx.objectKey) {
@@ -1342,6 +1385,7 @@ export function create(act) {
           setOpen(ctx.objectKey, ctx.form.triggers.items, c.trigger, true);
         }
         focus = [c.key, c.trigger === '' ? '' : key(ctx, 'trigger', c.trigger)];
+        ctx.centre = true;
       } else {
         modes.set(ctx.kind, 'yaml');
         act.showLine(g.line, true);
@@ -1436,7 +1480,7 @@ export function create(act) {
       const form = open === null ? null : conn ? open.connectionForm : open.form;
       const ctx = {
         st, open, o, form, kind: o.kind, conn, file: o.file, objectKey: o.file + '#' + o.document, namespace: o.namespace,
-        chosen: ui.chosen, ids: 0, lock: null,
+        chosen: ui.chosen, ids: 0, lock: null, centre: false,
       };
       ctx.known = form === null ? new Set() : conn ? connform.knownPaths(kit, form) : knownPaths(form);
       if (form !== null) {
@@ -1468,9 +1512,12 @@ export function create(act) {
         parts.push(objectSummary(open));
       }
       root = el('section', { className: 'bform', attrs: { 'aria-label': o.kind + ' ' + (o.name || '') } }, parts);
+      if (showForm && form !== null) {
+        markProblems(ctx, root);
+      }
       fill(ui.summary, root);
       if (focus.length > 0) {
-        focusLater(focus);
+        focusLater(focus, ctx.centre);
       }
       return showForm;
     },
