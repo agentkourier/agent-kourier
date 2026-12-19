@@ -177,8 +177,12 @@ for text. The answer is the broker's own:
   a link: it names its object first, when it is of one, its kind and name underlined, then its file, line and path,
   then what is wrong;
   under the pointer its border takes the colour of its words. Each is marked at its line: the line of its path in the file, or of the
-  nearest part of the path that the file has, as for a required field that is missing. Choose a problem to open its
-  object there.
+  nearest part of the path that the file has, as for a required field that is missing. In the form of a Binding or of a
+  webhook connection, a problem whose path has a control there also shows right under that control, in red, with the
+  broker's words, such as "required" under an emptied **Prompt template**; one whose control is in a trigger that is
+  closed shows under the trigger's heading. Choose a problem to open its object there: in the form, its trigger opens,
+  and its control is scrolled to the middle of the view and takes the focus; a problem with no control in the form opens
+  the YAML view at its line.
 - **A YAML that does not parse.** It says "The YAML does not parse near line N:" and then the parser's own words, such
   as "did not find expected node content", and the gutter marks line N. In a file of several documents it names the
   document: "The YAML of document 2 does not parse near line N". The parser names the line of the mistake or the line
@@ -474,7 +478,27 @@ A Binding has two views, **Form** and **YAML**, switched at the end of the edito
 The form has the connection, the backend and the channel first, then the triggers under **Triggers**, whose heading says
 "numbered from 0, first match wins".
 Beside that heading, above the first trigger, are the type of a new trigger and **Add a trigger**, which adds one of
-that type after the last, open, with the focus on its heading; in a narrow window they go under the heading.
+that type after the last, open, with the focus on its heading; in a narrow window they go under the heading. A new
+`mention` trigger is its type alone: it takes no prompt and no limits. A trigger of any other type starts with the prompt
+`REPLACE-ME: say what the agent should do with this event.`, which the checks warn of until you replace it, and with the
+limits of the Binding's last trigger that sets `rateLimit` and `maxRunsPerDay` with each count a whole number, not negative, and `per`
+not empty, or, when none does, 10 runs in any hour, 1 at a time and 40 a day
+([Limits](../reference/limits.md#author-in-the-browser)). It has no rule, so a new `webhookEvent` trigger matches every
+event on the Binding's channel, and the checks warn of that too, until you add one. A new `botMessage` trigger needs the
+ID of the bot it takes messages from, which only you can give: until you fill in **Sender ID (from.id)**, the files do
+not load, and the form says "required" under that field.
+
+The broker refuses a trigger that has the same type, sender, `match`, `exclude` and `extract` as one before it, since it
+would never run. So the type list offers no type whose new trigger would be such a duplicate, and says why beside it:
+"mention (trigger 0 is a mention trigger already)", or, for a type with a trigger that has no rule (and, for
+`botMessage`, no sender), "webhookEvent (trigger 2 of this type has no rule)" or "botMessage (trigger 2 of this type has
+no sender and no rule)". The first type that is offered is chosen, unless you chose another. When no type is offered,
+**Add a trigger** is disabled and the row says why, naming each type's trigger, such as "No trigger can be added:
+trigger 2, a webhookEvent trigger, has no rule, so a new one would never run. Give trigger 2 a rule first.", and
+**Open trigger 2** opens that trigger with the focus on its heading: the first such trigger that is not a mention
+trigger, which no edit makes another. Once that trigger has a rule, or a `botMessage` trigger a sender, its type is
+offered again.
+
 Under **Channel**, the form says where the connection takes the channel from: a webhook connection's `channel.from`
 pointers or its fixed `channel.value`, or, on Slack and Teams, what a channel ID looks like there. Each trigger opens
 and closes, the first open at the start. Its `match` and `exclude` rules are two tables, "Match, every rule must hold"
@@ -585,8 +609,8 @@ key. It refuses any other edit of a ChatConnection, renaming, removing or replac
 replacing the thread, and says that only a Binding and a webhook connection's fields and thread have a form. It refuses
 a field moved up or down in the list too, and says that only a Binding's triggers move. What a field may be, its name,
 its pointers, its header and its kind, is the broker's own check of the files: a problem of a field is in the list of
-problems, and choosing it opens the form at that field's control. A problem of the thread opens the form at its control
-too. A problem elsewhere in the connection opens its YAML view at its line. A warning about a field shows under its row.
+problems and under that field's control, and choosing it opens the form at that control. A problem of the thread shows
+under its control and opens the form there too. A problem elsewhere in the connection opens its YAML view at its line. A warning about a field shows under its row.
 
 ### Set the thread
 

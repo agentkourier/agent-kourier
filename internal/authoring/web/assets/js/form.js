@@ -285,14 +285,14 @@ export function create(act) {
   }
 
   // focusLater gives the focus to the first of keys whose control is drawn and enabled, once the page is drawn: after main.js has
-  // put back the focus it had.
-  function focusLater(keys) {
+  // put back the focus it had. The control is scrolled into view first: to the middle with centre, else as little as it takes.
+  function focusLater(keys, centre) {
     window.queueMicrotask(() => {
       for (const k of keys) {
         const node = find(k);
         if (node !== null && !node.disabled) {
+          node.scrollIntoView({ block: centre ? 'center' : 'nearest' });
           node.focus({ preventScroll: true });
-          node.scrollIntoView({ block: 'nearest' });
           return;
         }
       }
@@ -493,6 +493,57 @@ export function create(act) {
     }
     return el('p', { id, className: 'field-note warn-note warn-text' }, icon('alert-outline', 16),
       el('span', {}, el('span', { className: 'sr-only', text: 'Warning: ' }), said.map((w) => w.message).join(' ')));
+  }
+
+  // problemsAt are the messages of the engine's problems of the object ctx draws, by the control the form has for each problem's path
+  // (controlOf, or the connection form's): a Map of the control's key to {trigger, messages}, trigger being the path of the trigger
+  // the control is in, or ''. A problem whose path has no control in the form is not in it: the list at the top of the editor says it.
+  function problemsAt(ctx) {
+    const out = new Map();
+    for (const p of ctx.st.problems) {
+      if (p.path === '' || p.file + '#' + p.document !== ctx.objectKey) {
+        continue;
+      }
+      const c = ctx.conn ? connform.controlOf(kit, ctx, p.path) : controlOf(ctx, p.path);
+      if (c === null) {
+        continue;
+      }
+      const at = out.get(c.key) || { trigger: c.trigger, messages: [] };
+      at.messages.push(p.message);
+      out.set(c.key, at);
+    }
+    return out;
+  }
+
+  // markProblems draws each problem of problemsAt in the form drawn at form, in the problem colour, right under its control, which
+  // names the note in its aria-describedby. A control that is a trigger's heading, or is in a trigger that is closed, has it under the
+  // trigger's heading.
+  function markProblems(ctx, form) {
+    const nodes = new Map();
+    for (const n of form.querySelectorAll('[data-key]')) {
+      if (!nodes.has(n.dataset.key)) {
+        nodes.set(n.dataset.key, n);
+      }
+    }
+    for (const [k, at] of problemsAt(ctx)) {
+      const node = nodes.get(k) || (at.trigger === '' ? undefined : nodes.get(key(ctx, 'trigger', at.trigger)));
+      if (node === undefined) {
+        continue;
+      }
+      const id = nextId(ctx) + '-problem';
+      const note = el('p', { id, className: 'field-note problem-note bad-text' }, icon('alert-circle-outline', 16),
+        el('span', {}, el('span', { className: 'sr-only', text: 'Problem: ' }), at.messages.join(' ')));
+      // Under a control, or after the notes already under the trigger's heading, so that they keep the order of the problems.
+      let after = node.classList.contains('trigger-head') ? node.parentElement : node;
+      while (after.nextElementSibling !== null && after.nextElementSibling.classList.contains('problem-note')) {
+        after = after.nextElementSibling;
+      }
+      after.after(note);
+      setAttr(node, 'aria-describedby', [node.getAttribute('aria-describedby'), id].filter((x) => x).join(' '));
+      if (!node.classList.contains('trigger-head')) {
+        setAttr(node, 'aria-invalid', 'true');
+      }
+    }
   }
 
   // blocked says why the scalar s cannot be edited in the form ctx draws, as {text, line}; null when it can.
@@ -1148,30 +1199,57 @@ export function create(act) {
       el('div', { id: bodyId, className: 'trigger-body' }, parts));
   }
 
-  // addTrigger is the row that appends a trigger of a type the connection's platform takes.
+  // duplicateOf says, for the type offer x whose new trigger the Binding's triggers would refuse as a duplicate of the one at
+  // x.newTriggerDuplicates (the server's finding), which trigger that is, by its number, and why: in short, for the type's own option
+  // (why), and naming the type, for a line of several (named); and what clears it, for a type other than mention: '' for mention, whose
+  // trigger no edit makes another, else a sender or a rule for botMessage, and a rule for the others.
+  function duplicateOf(ctx, x) {
+    const index = ctx.form.triggers.items.findIndex((t) => t.path === x.newTriggerDuplicates);
+    const at = { path: x.newTriggerDuplicates, index };
+    if (x.type === 'mention') {
+      const why = 'trigger ' + index + ' is a mention trigger already';
+      return { ...at, why, named: why, clears: '' };
+    }
+    const lacks = x.type === 'botMessage' ? 'has no sender and no rule' : 'has no rule';
+    return {
+      ...at, why: 'trigger ' + index + ' of this type ' + lacks, named: 'trigger ' + index + ', a ' + x.type + ' trigger, ' + lacks,
+      clears: x.type === 'botMessage' ? 'a sender or a rule' : 'a rule',
+    };
+  }
+
+  // addTrigger is the row that appends a trigger of a type the connection's platform takes: the new trigger the server built for the
+  // type chosen, sent whole. A type whose new trigger would duplicate one of the Binding's, which the server says, is offered
+  // disabled, with why; with none left, the row says why, and leads to the trigger a new one would duplicate.
   function addTrigger(ctx) {
-    const types = ctx.form.choices.types.map((x) => x.type);
+    const offered = ctx.form.choices.types;
     const tr = ctx.form.triggers;
-    if (types.length === 0) {
+    if (offered.length === 0) {
       return null;
     }
+    const loads = offered.filter((x) => x.newTriggerDuplicates === '');
     const dk = key(ctx, 'trigger-add', tr.path);
-    const draft = drafts.get(dk) || { type: types[0] };
-    if (!types.includes(draft.type)) {
-      draft.type = types[0];
+    const draft = drafts.get(dk) || { type: '' };
+    if (!loads.some((x) => x.type === draft.type)) {
+      draft.type = loads.length > 0 ? loads[0].type : offered[0].type;
     }
     drafts.set(dk, draft);
     const id = nextId(ctx);
+    const none = loads.length === 0;
+    const blockedId = id + '-blocked';
     const select = el('select', {
-      id, className: 'form-input', disabled: ctx.lock !== null, attrs: { 'data-key': dk + ':type' },
+      id, className: 'form-input', disabled: ctx.lock !== null || none, attrs: { 'data-key': dk + ':type' },
       on: { change: () => { draft.type = select.value; } },
-    }, types.map((x) => el('option', { value: x, text: x, selected: x === draft.type })));
+    }, offered.map((x) => el('option', {
+      value: x.type, text: x.newTriggerDuplicates === '' ? x.type : x.type + ' (' + duplicateOf(ctx, x).why + ')',
+      disabled: x.newTriggerDuplicates !== '', selected: x.type === draft.type,
+    })));
     const index = tr.items.length;
     const add = () => {
-      if (pending(dk + ':add')) {
+      const offer = loads.find((x) => x.type === draft.type);
+      if (pending(dk + ':add') || offer === undefined) {
         return;
       }
-      const value = { type: draft.type };
+      const value = offer.newTrigger;
       const newPath = tr.path + '[' + index + ']';
       setOpen(ctx.objectKey, tr.items, newPath, true);
       enqueue(ctx, {
@@ -1179,9 +1257,32 @@ export function create(act) {
         control: dk + ':add', draft: dk, focusAfter: key(ctx, 'trigger', newPath), line: tr.line,
       }, true);
     };
+    let blocked = null;
+    if (none) {
+      // The way out is the first trigger an edit can make another: a mention trigger stays one.
+      const dups = offered.map((x) => duplicateOf(ctx, x));
+      const fix = dups.find((d) => d.clears !== '');
+      blocked = el('p', { id: blockedId, className: 'hint add-blocked' },
+        'No trigger can be added: ' + dups.map((d) => d.named).join('; ') + ', so a new one would never run.' +
+        (fix === undefined ? '' : ' Give trigger ' + fix.index + ' ' + fix.clears + ' first. '),
+        fix === undefined ? null : el('button', {
+          type: 'button', className: 'link-button', text: 'Open trigger ' + fix.index, attrs: { 'data-key': dk + ':open' },
+          on: {
+            click: () => {
+              setOpen(ctx.objectKey, tr.items, fix.path, true);
+              act.redraw();
+              focusLater([key(ctx, 'trigger', fix.path)], false);
+            },
+          },
+        }));
+    }
     return el('div', { className: 'add-row', attrs: { role: 'group', 'aria-label': 'Add a trigger' } },
       el('div', { className: 'form-field' }, el('label', { htmlFor: id, className: 'form-label', text: 'Type of a new trigger' }), select),
-      el('button', { type: 'button', className: 'button', text: 'Add a trigger', disabled: ctx.lock !== null, attrs: pressable(dk + ':add'), on: { click: add } }));
+      el('button', {
+        type: 'button', className: 'button', text: 'Add a trigger', disabled: ctx.lock !== null || none,
+        attrs: { ...pressable(dk + ':add'), 'aria-describedby': none ? blockedId : false }, on: { click: add },
+      }),
+      blocked);
   }
 
   // lockOf says why the form ctx draws takes no edit now, as {text, line}; null when it takes them.
@@ -1323,7 +1424,8 @@ export function create(act) {
   }
 
   // resolve takes the goal and the target the person chose, now that the form of their object is drawn, and returns the controls to
-  // focus, the first that is drawn: none for none.
+  // focus, the first that is drawn: none for none. For a problem chosen it sets ctx.centre, so that its control is scrolled to the
+  // middle of the view.
   function resolve(ctx) {
     let focus = [];
     if (goal !== null && goal.objectKey !== ctx.objectKey) {
@@ -1358,6 +1460,7 @@ export function create(act) {
           setOpen(ctx.objectKey, ctx.form.triggers.items, c.trigger, true);
         }
         focus = [c.key, c.trigger === '' ? '' : key(ctx, 'trigger', c.trigger)];
+        ctx.centre = true;
       } else {
         modes.set(ctx.kind, 'yaml');
         act.showLine(g.line, true);
@@ -1452,7 +1555,7 @@ export function create(act) {
       const form = open === null ? null : conn ? open.connectionForm : open.form;
       const ctx = {
         st, open, o, form, kind: o.kind, conn, file: o.file, objectKey: o.file + '#' + o.document, namespace: o.namespace,
-        chosen: ui.chosen, ids: 0, lock: null,
+        chosen: ui.chosen, ids: 0, lock: null, centre: false,
       };
       ctx.known = form === null ? new Set() : conn ? connform.knownPaths(kit, form) : knownPaths(form);
       if (form !== null) {
@@ -1484,9 +1587,12 @@ export function create(act) {
         parts.push(objectSummary(open));
       }
       root = el('section', { className: 'bform', attrs: { 'aria-label': o.kind + ' ' + (o.name || '') } }, parts);
+      if (showForm && form !== null) {
+        markProblems(ctx, root);
+      }
       fill(ui.summary, root);
       if (focus.length > 0) {
-        focusLater(focus);
+        focusLater(focus, ctx.centre);
       }
       return showForm;
     },

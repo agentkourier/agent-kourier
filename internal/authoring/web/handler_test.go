@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,6 +22,7 @@ import (
 
 	"github.com/agentkourier/agent-kourier/examples/recipes"
 	"github.com/agentkourier/agent-kourier/internal/authoring"
+	"github.com/agentkourier/agent-kourier/internal/broker/tryout"
 	"github.com/agentkourier/agent-kourier/internal/config"
 )
 
@@ -1093,5 +1095,110 @@ func TestReplaceTheSet(t *testing.T) {
 		if data, err := os.ReadFile(filepath.Join(dir, e.Name())); err != nil || !bytes.Equal(data, texts[e.Name()]) {
 			t.Errorf("%s changed after the refusals (%v)", e.Name(), err)
 		}
+	}
+}
+
+// The new trigger the State offers for each type, sent back as the page sends it, the value of an appendItem to the Binding's
+// triggers, is written so that the engine reads it: a mention, personMessage or webhookEvent trigger loads, and adds only the
+// warnings of a trigger with no match (webhookEvent alone) and of its placeholder prompt (all but mention); a botMessage trigger is
+// refused for its sender ID alone, which only the person can name.
+func TestANewTriggerLoads(t *testing.T) {
+	for _, tc := range []struct {
+		recipe, binding, typ string
+		warned               []string // the reasons of the warnings it adds, by the path under the new trigger
+		problem              string   // the path under the new trigger of the one problem, for a trigger that does not load
+	}{
+		{"webhook-github", "Binding/acme-webhooks/github-reviews", "webhookEvent", []string{".promptTemplate " + tryout.WarningPlaceholder, ".match " + tryout.WarningCatchAll}, ""},
+		{"custom-bot-trigger", "", "mention", nil, ""}, // a Binding takes one mention trigger: this one has none
+		{"prompt-agent", "", "personMessage", []string{".promptTemplate " + tryout.WarningPlaceholder}, ""},
+		{"prompt-agent", "", "botMessage", nil, ".from.id"},
+	} {
+		t.Run(tc.recipe+" "+tc.typ, func(t *testing.T) {
+			r, ok := recipes.Lookup(tc.recipe)
+			if !ok {
+				t.Fatalf("no recipe %s", tc.recipe)
+			}
+			before, err := tryout.Inspect(t.Context(), r.Files)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s, err := authoring.New(r.Files, authoring.Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			binding := tc.binding
+			if binding == "" {
+				objects := authoring.Objects(r.Files)
+				binding = objects[slices.IndexFunc(objects, func(o authoring.Object) bool { return o.Kind == "Binding" })].ID
+			}
+			h := newHandler(t, s)
+			w := serve(h, request(http.MethodGet, "/api/state?open="+binding, nil))
+			var raw struct {
+				Open struct {
+					Form struct {
+						Triggers struct {
+							Path  string            `json:"path"`
+							Items []json.RawMessage `json:"items"`
+						} `json:"triggers"`
+						Choices struct {
+							Types []struct {
+								Type       string          `json:"type"`
+								NewTrigger json.RawMessage `json:"newTrigger"`
+							} `json:"types"`
+						} `json:"choices"`
+					} `json:"form"`
+				} `json:"open"`
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &raw); err != nil {
+				t.Fatal(err)
+			}
+			f := raw.Open.Form
+			i := slices.IndexFunc(f.Choices.Types, func(x struct {
+				Type       string          `json:"type"`
+				NewTrigger json.RawMessage `json:"newTrigger"`
+			}) bool {
+				return x.Type == tc.typ
+			})
+			if i < 0 {
+				t.Fatalf("no new trigger of type %s in %s", tc.typ, w.Body.String())
+			}
+			change := `{"revision": 1, "open": "` + binding + `", "event": "", "change": {"edit": {"object": "` + binding +
+				`", "op": "appendItem", "path": "` + f.Triggers.Path + `", "value": ` + string(f.Choices.Types[i].NewTrigger) + `}}}`
+			st := stateOf(t, serve(h, request(http.MethodPost, "/api/change", strings.NewReader(change))), http.StatusOK)
+			files := make([]config.File, 0, len(st.Files))
+			for _, file := range st.Files {
+				files = append(files, config.File{Name: file.Name, Data: []byte(file.Text)})
+			}
+			added := fmt.Sprintf("%s[%d]", f.Triggers.Path, len(f.Triggers.Items))
+			after, err := tryout.Inspect(t.Context(), files)
+			if tc.problem != "" {
+				var ie *tryout.InputError
+				if !errors.As(err, &ie) || len(ie.Problems) != 1 || ie.Problems[0].Path != added+tc.problem {
+					t.Fatalf("the engine finds %v; want one problem, at %s%s", err, added, tc.problem)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("the files after the add do not load: %v", err)
+			}
+			for _, b := range after.Bindings {
+				if len(b.Rejections) != 0 {
+					t.Errorf("%s is refused: %+v", b.Name, b.Rejections)
+				}
+			}
+			var warned []string
+			for _, w := range after.Warnings {
+				if !slices.ContainsFunc(before.Warnings, func(x tryout.Problem) bool { return x == w }) {
+					rest, ok := strings.CutPrefix(w.Path, added)
+					if !ok {
+						t.Errorf("a new warning not of the new trigger: %+v", w)
+					}
+					warned = append(warned, rest+" "+w.Reason)
+				}
+			}
+			if !slices.Equal(warned, tc.warned) {
+				t.Errorf("the add warns of %q; want %q", warned, tc.warned)
+			}
+		})
 	}
 }

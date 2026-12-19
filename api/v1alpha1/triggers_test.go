@@ -720,3 +720,29 @@ func TestSenderKindDefaultsToBot(t *testing.T) {
 		t.Errorf("Default changed a kind that was written: %q", got)
 	}
 }
+
+// SameTrigger is the list's own duplicate rule: two triggers are the same when their type, sender, match, exclude and extract are,
+// whatever their prompts and limits; a nil and an empty map are the same.
+func TestSameTrigger(t *testing.T) {
+	bot := Trigger{Type: TriggerBotMessage, From: &BotSource{ID: "B1", Kind: SenderKindBot}, Match: map[MessageField]string{FieldTitle: "x"}}
+	for _, tc := range []struct {
+		name string
+		a, b Trigger
+		want bool
+	}{
+		{"two mentions", Trigger{Type: TriggerMention}, Trigger{Type: TriggerMention}, true},
+		{"a prompt and limits differ", Trigger{Type: TriggerWebhookEvent, PromptTemplate: "a"},
+			Trigger{Type: TriggerWebhookEvent, PromptTemplate: "b", Limits: TriggerLimits{MaxRunsPerDay: new(int32)}}, true},
+		{"an empty match and none", Trigger{Type: TriggerPersonMessage, Match: map[MessageField]string{}}, Trigger{Type: TriggerPersonMessage}, true},
+		{"another type", Trigger{Type: TriggerPersonMessage}, Trigger{Type: TriggerWebhookEvent}, false},
+		{"a rule", Trigger{Type: TriggerWebhookEvent, Match: map[MessageField]string{"event": "^push$"}}, Trigger{Type: TriggerWebhookEvent}, false},
+		{"a sender and none", bot, Trigger{Type: TriggerBotMessage, Match: bot.Match}, false},
+		{"the same sender and match", bot, Trigger{Type: TriggerBotMessage, From: &BotSource{ID: "B1", Kind: SenderKindBot}, Match: map[MessageField]string{FieldTitle: "x"}}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := SameTrigger(&tc.a, &tc.b); got != tc.want {
+				t.Errorf("SameTrigger = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
