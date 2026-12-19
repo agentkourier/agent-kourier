@@ -1807,6 +1807,11 @@ button.problem:hover {
   color: var(--warn);
   background: var(--warn-bg);
 }
+/* A line whose only marks are values left to fill. */
+.gutter-row.marked.fill {
+  color: var(--neutral);
+  background: var(--neutral-bg);
+}
 .yaml-body {
   position: relative;
   min-width: 0;
@@ -1829,6 +1834,10 @@ button.problem:hover {
 .band.warn {
   background: var(--warn-bg);
   border-left-color: var(--warn);
+}
+.band.fill {
+  background: var(--neutral-bg);
+  border-left-color: var(--neutral);
 }
 @media (max-width: 899.98px) {
   .yaml {

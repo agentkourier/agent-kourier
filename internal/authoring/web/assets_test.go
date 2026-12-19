@@ -693,6 +693,19 @@ func TestFormSentenceCapIsOnTheLimitsPage(t *testing.T) {
 	limitsdoc.Count(t, "uiFormSentence", n)
 }
 
+// The list of values to fill cuts a value to the length the limits page states.
+func TestFillValueCutIsOnTheLimitsPage(t *testing.T) {
+	m := regexp.MustCompile(`(?m)^const shownValueLength = ([0-9]+);$`).FindStringSubmatch(string(embedded(t)["js/main.js"]))
+	if m == nil {
+		t.Fatal("js/main.js has no const shownValueLength")
+	}
+	n, err := strconv.Atoi(m[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	limitsdoc.Count(t, "uiFillValue", n)
+}
+
 // After a 204 the page asks again from the pause before a check, which the limits page states, doubling up to the bound it states.
 func TestRecheckPausesAreOnTheLimitsPage(t *testing.T) {
 	api := string(embedded(t)["js/api.js"])
@@ -987,7 +1000,8 @@ func TestStyleContrast(t *testing.T) {
 			{"bad", []string{"bad-bg", "surface", "pane", "ground", "hover"}, "a result not as expected, a problem, no verdict and its button hovered, a file changed on disk, a turn-away not as expected"},
 			{"warn", []string{"warn-bg", "surface", "pane", "ground", "hover"}, "a warning: in the list, in the gutter, under its field, and a trigger's pill"},
 			{"neutral", []string{"neutral-bg"}, "a kept event that holds and starts no run: its pill and its expectation's box"},
-			{"neutral", []string{"neutral-bg", "surface", "pane", "ground", "hover"}, "a value left to fill: in its list, its heading, under its field, and a trigger's pill"},
+			{"neutral", []string{"neutral-bg", "surface", "pane", "ground", "hover"}, "a value left to fill: in its list, its heading, under its field, a trigger's pill and its line's mark in the gutter"},
+			{"text", []string{"neutral-bg"}, "the text of a line of the YAML view marked as a value to fill, on its band"},
 		} {
 			for _, g := range p.grounds {
 				if c := contrast(token(p.text), token(g)); c < 4.5 {

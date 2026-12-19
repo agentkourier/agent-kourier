@@ -1064,11 +1064,35 @@ function drawYAML(st, file, formShown) {
   yaml.setReadOnly(bindingForm.busy(file.name)
     ? 'The form\'s change to ' + file.name + ' is not answered by the server yet: this view takes typing once it is.'
     : '');
-  yaml.setMarks(st.problems.filter((p) => p.file === file.name), st.warnings.filter((w) => w.file === file.name));
+  const here = st.warnings.filter((w) => w.file === file.name);
+  yaml.setMarks(st.problems.filter((p) => p.file === file.name), here.filter((w) => !toFill.isPlaceholder(w)),
+    here.filter(toFill.isPlaceholder).map((w) => ({ line: w.line, message: 'To fill: ' + toFill.whatItIs(w.path, platformOf(st, w)) })));
   if (view.line > 0) {
     yaml.moveTo(view.line, view.focusLine);
     view.line = 0;
   }
+}
+
+// platformOf is the platform of the object of the problem or warning p of st: a Binding's connection's, or a ChatConnection's; '' when
+// it is not known.
+function platformOf(st, p) {
+  const o = p.object === '' ? undefined : st.objects.find((x) => x.id === p.object && x.file === p.file && x.document === p.document);
+  return o === undefined ? '' : o.platform;
+}
+
+// shownValueLength is the most characters of a value left to fill that the list shows, as agent-kourier try's text cuts a value: its
+// first line, and a longer one cut with an ellipsis that counts among them, so that a long prompt left with its placeholder does not
+// fill the list. The server's value is whole.
+const shownValueLength = 80;
+
+// shownValue is the value v as the list of values to fill shows it: its first line, cut to shownValueLength, with an ellipsis when
+// anything of v is left out.
+function shownValue(v) {
+  const line = [...v.split('\n')[0]];
+  if (line.length > shownValueLength) {
+    return line.slice(0, shownValueLength - 1).join('') + '…';
+  }
+  return line.join('') + (line.length < [...v].length ? '…' : '');
 }
 
 // problemList is the problems of st and then its warnings, in a box of its own that scrolls, and after them the values left to fill
@@ -1100,10 +1124,10 @@ function problemList(st) {
   // A value to fill: "<Kind> <name>: <what it is>, now <value>".
   const fillItem = (p, i) => {
     const o = objectOf(p);
-    const what = toFill.whatItIs(p.path, o === undefined ? '' : o.platform);
+    const what = toFill.whatItIs(p.path, platformOf(st, p));
     const said = el('span', {}, el('span', { className: 'sr-only', text: 'To fill: ' }),
       o === undefined ? null : [el('span', { className: 'problem-object' }, soft(objects.title(o))), ': '],
-      what, p.value === '' ? null : [', now ', code(p.value)]);
+      what, p.value === '' ? null : [', now ', code(shownValue(p.value))]);
     return entry(p, 'fill:' + i, 'problem fill', icon('pencil-outline', 16), said);
   };
   const out = [];

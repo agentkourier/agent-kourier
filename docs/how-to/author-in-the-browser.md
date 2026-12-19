@@ -167,8 +167,9 @@ for text. The answer is the broker's own:
   the route's line in a window at least 720px wide when no other object is listed. A button names the object's kind and
   name. When another object has the same kind and name, it adds the namespace, or, when the namespace does not tell them
   apart, the file too, and the document in a file of several. An object with problems shows their number, and a
-  ChatConnection or an AgentBackend that no Binding names says "unused". Any other object with warnings has an amber
-  warning mark, whose tooltip, and a screen reader, say how many. The open object is marked, and a screen reader hears
+  ChatConnection or an AgentBackend that no Binding names says "unused". Any other object with warnings has a mark,
+  whose tooltip, and a screen reader, say how many: amber when any of them is not a value to fill, with the values to
+  fill after, such as "1 warning, 1 value to fill", and neutral when all are, such as "2 values to fill". The open object is marked, and a screen reader hears
   it as the current one. The editor's heading names the open object and its file, and its namespace and platform
   when it has them.
 - **Problems.** Every problem the broker's loader finds or, once the files load, every reason its reference check gives
@@ -212,8 +213,9 @@ for text. The answer is the broker's own:
   least 720px wide it has one height for a set, and from 900px the start screen's too. The start screen shown over a
   set has the set's header.
 
-The YAML view is the file's text with its line numbers, and a mark on each problem's line and, in amber, on each line
-that has only warnings. Tab moves the focus out of it: indent with spaces.
+The YAML view is the file's text with its line numbers, and a mark on each problem's line, in amber on each line whose
+marks are warnings that are not all values to fill, and in a neutral tone on each line whose only marks are values to
+fill, whose tooltip says "To fill:" and what the value is. Tab moves the focus out of it: indent with spaces.
 
 A problem that stops the loader stops every example event, as it stops `try`. Its message is said once, in the list
 at the top of the editor. The events pane says "No result" and that no event runs until it is fixed. For a problem in

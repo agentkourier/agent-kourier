@@ -42,6 +42,14 @@ export function visibleRows(scrollTop, height, rowHeight, pad, total) {
   return { first, last: Math.max(first - 1, last) };
 }
 
+// The kinds of a line's mark, from the highest: its gutter row's class, its icon and its band's class.
+const kinds = {
+  problem: { gutter: ' marked', icon: 'alert-circle-outline', band: 'band' },
+  warn: { gutter: ' marked warn', icon: 'alert-outline', band: 'band warn' },
+  fill: { gutter: ' marked fill', icon: 'pencil-outline', band: 'band fill' },
+};
+const rank = { problem: 2, warn: 1, fill: 0 };
+
 // create makes a YAML view. onInput(text) is called after each change of the text by the person.
 export function create(onInput) {
   const gutterRows = el('div', { className: 'gutter-rows' });
@@ -53,12 +61,13 @@ export function create(onInput) {
     attrs: { wrap: 'off', autocomplete: 'off', autocapitalize: 'off', autocorrect: 'off', 'aria-describedby': 'yaml-help' },
   });
   const help = el('p', { id: 'yaml-help', className: 'hint' },
-    'Tab moves to the next control: YAML indents with spaces. Lines with a problem or a warning are marked in the gutter; the list above says what each is.');
+    'Tab moves to the next control: YAML indents with spaces. Lines with a problem, a warning or a value to fill are marked in the gutter; the list above says what each is.');
   const busyText = el('span', {});
   const busy = el('p', { id: 'yaml-busy', className: 'yaml-busy', hidden: true }, icon('information-outline', 16), busyText);
   const root = el('div', { className: 'yaml' }, gutter, el('div', { className: 'yaml-body' }, bands, area));
 
-  let marks = new Map(); // line -> {messages, problem}: problem says one of them is a problem, not only warnings
+  // line -> {messages, kind}: the kind of the line's mark, the highest of its marks' (kinds).
+  let marks = new Map();
   let total = 1;
   let frame = 0;
   let metrics = null;
@@ -80,19 +89,19 @@ export function create(onInput) {
     const bandRows = [];
     for (let n = first; n <= last; n++) {
       const m = marks.get(n);
-      const tone = m === undefined ? '' : m.problem ? ' marked' : ' marked warn';
-      const r = el('div', { className: 'gutter-row' + tone, title: m ? m.messages.join('\n') : undefined });
-      if (m) {
-        r.appendChild(icon(m.problem ? 'alert-circle-outline' : 'alert-outline', 14));
-        bandRows.push([n, m.problem]);
+      const k = m === undefined ? null : kinds[m.kind];
+      const r = el('div', { className: 'gutter-row' + (k === null ? '' : k.gutter), title: m ? m.messages.join('\n') : undefined });
+      if (k !== null) {
+        r.appendChild(icon(k.icon, 14));
+        bandRows.push([n, k.band]);
       }
       r.appendChild(document.createTextNode(String(n)));
       rows.push(r);
     }
     fill(gutterRows, rows);
     gutterRows.style.transform = 'translateY(' + (pad + (first - 1) * row - top) + 'px)';
-    fill(bands, bandRows.map(([n, problem]) => {
-      const b = el('div', { className: problem ? 'band' : 'band warn' });
+    fill(bands, bandRows.map(([n, className]) => {
+      const b = el('div', { className });
       b.style.transform = 'translateY(' + (pad + (n - 1) * row - top) + 'px)';
       return b;
     }));
@@ -156,18 +165,23 @@ export function create(onInput) {
       }
       redraw();
     },
-    // setMarks marks lines: problems and warnings are lists of {line, message}. A line with a problem is marked as one, whatever
-    // warnings it has too; a line with only warnings, in the warning colour.
-    setMarks(problems, warnings) {
+    // setMarks marks lines: problems, warnings and fills are lists of {line, message}, fills the values left to fill, whose message
+    // is said as it is ("To fill: the agent's URL"). A problem outranks a warning, and a warning a value to fill: a line is marked
+    // as the highest of its own, a problem in the problem's colour, a warning in the warning colour and a value to fill in a neutral
+    // tone, and its title says every one.
+    setMarks(problems, warnings, fills) {
       marks = new Map();
-      const add = (p, problem) => {
+      const add = (p, kind, message) => {
         if (p.line > 0) {
-          const m = marks.get(p.line) || { messages: [], problem: false };
-          marks.set(p.line, { messages: m.messages.concat(problem ? p.message : 'Warning: ' + p.message), problem: m.problem || problem });
+          const m = marks.get(p.line);
+          marks.set(p.line, m === undefined
+            ? { messages: [message], kind }
+            : { messages: m.messages.concat(message), kind: rank[kind] > rank[m.kind] ? kind : m.kind });
         }
       };
-      problems.forEach((p) => add(p, true));
-      warnings.forEach((w) => add(w, false));
+      problems.forEach((p) => add(p, 'problem', p.message));
+      warnings.forEach((w) => add(w, 'warn', 'Warning: ' + w.message));
+      fills.forEach((f) => add(f, 'fill', f.message));
       redraw();
     },
     // moveTo scrolls line into sight and puts the caret at its start; with focus, it gives the view the focus too.

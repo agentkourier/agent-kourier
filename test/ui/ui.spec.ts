@@ -373,16 +373,21 @@ test("a half-built set says its warning in the warning colour and its values to 
   await expect(form.getByText('Each pattern is a regular expression, which matches anywhere in the value: ^ anchors it to the start, and $ to the end.',
     { exact: true })).toHaveCount(1);
 
-  // In the YAML view: the channel's line and the trigger's, in the warning colour.
+  // In the YAML view: the channel's line in the neutral tone, with what it is to fill, and the trigger's in the warning colour, each
+  // with its band.
   await bindingView(page, 'YAML');
   const yaml = yamlOf(page, 'binding-github.yaml');
   const text = await yaml.inputValue();
-  for (const at of ['    channel: REPLACE-ME', '- type: webhookEvent']) {
+  for (const [at, kind, title] of [
+    ['    channel: REPLACE-ME', 'fill', 'To fill: the channel, as its connection reads it from an event'],
+    ['- type: webhookEvent', 'warn', /^Warning: /],
+  ] as const) {
     const n = lineIn(text, at);
     // The gutter draws the rows in sight: the line is scrolled to the top of the view.
     await yaml.evaluate((node, top) => { node.scrollTop = top; }, (n - 1) * 20);
-    await expect(gutterMark(page, n), at).toHaveClass(/\bmarked warn\b/);
-    await expect(gutterMark(page, n), at).toHaveAttribute('title', /^Warning: /);
+    await expect(gutterMark(page, n), at).toHaveClass(new RegExp(`\\bmarked ${kind}\\b`));
+    await expect(gutterMark(page, n), at).toHaveAttribute('title', title);
+    await expect(page.locator('.bands .band.' + kind), at).toHaveCount(1);
   }
 
   // The objects: one with a warning has the warning's mark, which says how many and the values to fill; one with only values to fill
@@ -404,7 +409,8 @@ test("a half-built set says its warning in the warning colour and its values to 
   await page.locator('[data-key="fill:0"]').click();
   await expect(page.getByRole('heading', { level: 1, name: 'AgentBackend agent' })).toBeVisible();
   const backend = await yamlOf(page, 'agentbackend-agent.yaml').inputValue();
-  await expect(gutterMark(page, lineIn(backend, '  url: '))).toHaveClass(/\bmarked warn\b/);
+  await expect(gutterMark(page, lineIn(backend, '  url: '))).toHaveClass(/\bmarked fill\b/);
+  await expect(gutterMark(page, lineIn(backend, '  url: '))).toHaveAttribute('title', 'To fill: the agent\'s URL');
 });
 
 // pillColour is the colour of the text of a pill of tone in the header, drawn there for a moment.
@@ -464,6 +470,7 @@ test('a recipe that works with values to fill says so in a neutral tone, lists t
   // The bot's line leads to its trigger's control.
   await fills.nth(2).click();
   await expect(page.getByRole('heading', { level: 1, name: 'Binding ci-failures' })).toBeVisible();
+  await expect(page.locator('[data-key="form:binding.yaml#1|sender|spec.chat.triggers[0].from.id"]')).toBeFocused();
 
   // Saved, the set is on disk: no "Not saved yet". An edit after it changes a set on disk.
   await page.locator('[data-key="save-open"]').click();
@@ -474,6 +481,24 @@ test('a recipe that works with values to fill says so in a neutral tone, lists t
   await expect(headState(page, 'Works with its example events · 2 values to fill')).toBeVisible();
   await expect(headState(page, 'Changed, not saved')).toBeVisible();
   await expect(headState(page, 'Not saved yet')).toHaveCount(0);
+});
+
+// A value to fill is shown in the list by its first line, cut to 80 characters with an ellipsis, as try's text shows a value: a prompt
+// left with its placeholder does not fill the list.
+test('the list of values to fill shows the first line of a value, cut with an ellipsis', async ({ page }) => {
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  await bindingView(page, 'YAML');
+  const yaml = yamlOf(page, 'binding.yaml');
+  const text = await yaml.inputValue();
+  const from = '          GitHub pull request #';
+  expect(text.split(from).length - 1, `how many times binding.yaml holds ${from}`).toBe(1);
+  await yaml.fill(text.replace(from, '          REPLACE-ME: say what to do.\n' + from));
+  const fills = page.locator('[data-key^="fill:"]');
+  await expect(fills).toHaveText(['To fill: Binding github-reviews: the prompt the agent gets, now REPLACE-ME: say what to do.…']);
+  const long = 'REPLACE-ME: ' + 'x'.repeat(100);
+  await yaml.fill(text.replace(from, '          ' + long + '\n' + from));
+  await expect(fills).toHaveText(['To fill: Binding github-reviews: the prompt the agent gets, now ' + long.slice(0, 79) + '…']);
 });
 
 // kindLines is, for each object's stop of the route, its kind and whether the kind is one line: as tall as its line box.
