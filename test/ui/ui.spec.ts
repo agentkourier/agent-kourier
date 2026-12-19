@@ -1451,7 +1451,7 @@ test("a webhook connection's field kinds read in full, with what each kind is fo
   for (const width of [1440, 1100, 900]) {
     await page.setViewportSize({ width, height: 900 });
     await expect(help.locator('span')).toHaveText(['id: an identifier the thread and the prompt may read',
-      'text: free text, for rules only (the default)']);
+      'text: free text: rules match it, and the agent gets it as untrusted text (the default)']);
     await expect(help).toBeVisible();
     // Not cut: the note is as wide as its words, and inside the table's scroll box.
     expect(await help.evaluate((n) => n.scrollWidth <= n.clientWidth), `the help's words fit, at ${width}`).toBe(true);

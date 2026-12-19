@@ -600,7 +600,7 @@ a table:
   fill it, the broker reports the field as a problem.
 - **Kind**, `id` or `text`. A field that names no kind is `text`, which the list says as "text (the default)". Under
   the column's header, the form says what each is for: "id: an identifier the thread and the prompt may read" and
-  "text: free text, for rules only (the default)". The list is wide enough to show each choice whole.
+  "text: free text: rules match it, and the agent gets it as untrusted text (the default)". The list is wide enough to show each choice whole.
 - **In this event**, with an event chosen on the connection: the value the connection's decode read from it, "reads
   nothing from this event" when the field read no value from it, or "the decode did not reach it" when the event did not
   run or the decode ended before the fields. With no event chosen it says so.

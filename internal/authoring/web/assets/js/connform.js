@@ -175,7 +175,7 @@ function pointerList(kit, ctx, r, name) {
 }
 
 // What a field of each kind is for, as the API's kinds say it.
-const kindWords = { id: 'an identifier the thread and the prompt may read', text: 'free text, for rules only' };
+const kindWords = { id: 'an identifier the thread and the prompt may read', text: 'free text: rules match it, and the agent gets it as untrusted text' };
 
 // kindHelp is what each of the server's kinds is for, one line each, the default said as such: under the Kind column's header, or,
 // with no field, after the line that says so. id is its own, which each kind select names in its aria-describedby.
