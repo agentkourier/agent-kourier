@@ -125,9 +125,9 @@ the screen of the entry it is on.
 
 The start screen is only a view: the set, the text you typed, the form's edits, the open object and the event chosen
 stay as they were, and text still in [its pause](../reference/limits.md#author-in-the-browser) is sent as usual. The
-header still speaks of the set: its verdict, "Changed, not saved", and **Save**, which works there. **Back to your
-files** leads the panel, with what the files are, such as "3 files, changed, not saved". It opens the object that was
-open, with the focus on the control that had it.
+header still speaks of the set: its verdict, "Changed, not saved" or "Not saved yet", and **Save**, which works there.
+**Back to your files** leads the panel, with what the files are, such as "3 files, changed, not saved" or "3 files,
+not saved yet". It opens the object that was open, with the focus on the control that had it.
 
 ### Start another set
 
@@ -187,19 +187,27 @@ for text. The answer is the broker's own:
   does not parse:" and the parser's words, and is marked at its document's first line. `agent-kourier try` prints the loader's own text for
   the same problem, which counts its lines from the document's start.
 - **Warnings.** Once the files load, what Agent Kourier accepts as written and that is not finished, the same warnings
-  `agent-kourier try` prints: a value that holds `REPLACE-ME` or `REPLACEME`, the placeholders of the recipes and of the
-  starting texts of the add form, and a `webhookEvent` trigger with no match rule, which matches every event on its
-  Binding's channel. They follow the problems in the list, in amber. Each is marked at its line as a problem is, and in
-  the Binding form under the field it is about, such as the channel, or under the trigger's empty **Match**; a
-  trigger's heading counts its own. A warning names its object and reads as a link, as a problem does: choose it to open
-  its object there. A warning stops no event and no save.
+  `agent-kourier try` prints. A `webhookEvent` trigger with no match rule, which matches every event on its Binding's
+  channel, follows the problems in the list, in amber. It is marked at its line as a problem is, and in the Binding form
+  under the trigger's empty **Match**; a trigger's heading counts its own. A warning names its object and reads as a
+  link, as a problem does: choose it to open its object there. A warning stops no event and no save.
+- **To fill before you deploy.** The other warning, a value that holds `REPLACE` in upper case, is a value of your own
+  left to fill: the recipes and the starting texts of the add form write one wherever your value goes, such as
+  `CREPLACECI`, `B0REPLACEME` or `REPLACE-ME`. These have a list of their own, after the problems and warnings, in a
+  neutral tone: one line for each, with its object, what the value is and what it holds now, such as "Binding
+  ci-failures: the channel's ID, now CREPLACECI". Choose a line to open its object at the value. In the Binding form
+  the field says "To fill:" and what it is, and a trigger whose value is to fill says "to fill" on its heading. On the
+  route an object whose only warnings are values to fill has a neutral mark, which says how many.
 - **The header.** What the check came to: no problem, the number of problems and of example events not as expected, or
-  "No result" when the files do not load. With no problem and warnings, it says so in amber, with how many of them are
-  placeholders left to fill, such as "3 warnings, 2 placeholders to fill", or, when none is a placeholder, "1 warning,
-  no problem", with the example events as expected after it when the Binding has some; a problem, or an example event not
-  as expected, outranks a warning, and the header then names no warning. While the set differs from the directory it
-  says "Changed, not saved". After a save it says how many files the save wrote, such as "Saved 3 files", which opens
-  on their names. A screen reader hears the result whenever a check changes it, from a line that is hidden from the
+  "No result" when the files do not load. With no problem and values to fill and no other warning, it says so in a
+  neutral tone, such as "Works with its example events · 3 values to fill", or "3 values to fill" when no Binding with
+  example events is open. With other warnings it says so in amber, with the values to fill after them, such as "1
+  warning, 2 values to fill", or "1 warning, no problem" when none is to fill, with the example events as expected after
+  it when the Binding has some. A problem, or an example event not as expected, outranks a warning, and the header then
+  names no warning. While no file of the set is in the directory, a recipe or an empty start not saved yet, it says
+  "Not saved yet"; once the files were read from the directory or saved, while the set differs from it, it says
+  "Changed, not saved". After a save it says how many files the save wrote, such as "Saved 3 files", which opens on
+  their names. A screen reader hears the result whenever a check changes it, from a line that is hidden from the
   eye. The header is as tall whatever a check says, so that a check does not move the page under it: in a window at
   least 720px wide it has one height for a set, and from 900px the start screen's too. The start screen shown over a
   set has the set's header.
