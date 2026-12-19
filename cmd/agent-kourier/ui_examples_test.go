@@ -97,7 +97,9 @@ func TestUIKeepsAnEvent(t *testing.T) {
 	}
 	const name = "github-reviews/a-pull-request-opened"
 	if code, body := r.post(t, "/api/save", `{"revision": 3}`); code != http.StatusOK ||
-		body != `{"written":["agentbackend.yaml","binding.yaml","chatconnection.yaml","examples/cases/`+name+`.json","examples/index.yaml"]}`+"\n" {
+		body != `{"written":["agentbackend.yaml","binding.yaml","chatconnection.yaml","examples/cases/`+name+`.json",`+
+			`"examples/cases/github/issue_comment.mention.json","examples/cases/github/pull_request.draft.json",`+
+			`"examples/cases/github/pull_request.opened.json","examples/index.yaml"]}`+"\n" {
 		t.Fatalf("save: %d %s", code, body)
 	}
 	if got := tryRun(t, "--config", dir, "--examples"); got.code != exitOK || !strings.Contains(got.stdout, name) {

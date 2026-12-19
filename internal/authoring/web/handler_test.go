@@ -988,14 +988,14 @@ func TestSaveEndToEnd(t *testing.T) {
 	revision := fmt.Sprintf(`{"revision": %d}`, st.Revision)
 	var preview authoring.Preview
 	jsonOf(t, post(h, "/api/save/preview", revision), http.StatusOK, &preview)
-	if len(preview.Files) != 3 || !preview.Files[0].New || len(preview.Warnings) != 0 {
+	if len(preview.Files) != 7 || !preview.Files[0].New || len(preview.Warnings) != 0 { // the recipe's three, and its kept copies' four
 		t.Errorf("the preview of a new directory: %+v", preview)
 	}
 	var written struct {
 		Written []string `json:"written"`
 	}
 	jsonOf(t, post(h, "/api/save", revision), http.StatusOK, &written)
-	if len(written.Written) != 3 {
+	if len(written.Written) != 7 {
 		t.Errorf("written: %q", written.Written)
 	}
 
@@ -1006,6 +1006,9 @@ func TestSaveEndToEnd(t *testing.T) {
 	}
 	var files, inSession []config.File
 	for _, e := range entries {
+		if e.IsDir() { // examples/, the kept events, which the loader does not read
+			continue
+		}
 		data, err := os.ReadFile(filepath.Join(dir, e.Name()))
 		if err != nil {
 			t.Fatal(err)
@@ -1054,11 +1057,14 @@ func TestReplaceTheSet(t *testing.T) {
 	}
 	jsonOf(t, post(h, "/api/save", fmt.Sprintf(`{"revision": %d}`, st.Revision)), http.StatusOK, &written)
 	before, err := os.ReadDir(dir)
-	if err != nil || len(before) != 3 {
+	if err != nil || len(before) != 4 { // the recipe's three files, and examples/, its kept copies
 		t.Fatalf("the directory after the save: %d entries, %v", len(before), err)
 	}
 	texts := map[string][]byte{}
 	for _, e := range before {
+		if e.IsDir() {
+			continue
+		}
 		if texts[e.Name()], err = os.ReadFile(filepath.Join(dir, e.Name())); err != nil {
 			t.Fatal(err)
 		}
@@ -1081,6 +1087,9 @@ func TestReplaceTheSet(t *testing.T) {
 		t.Fatalf("the directory after the refusals: %d entries, %v", len(after), err)
 	}
 	for _, e := range after {
+		if e.IsDir() {
+			continue
+		}
 		if data, err := os.ReadFile(filepath.Join(dir, e.Name())); err != nil || !bytes.Equal(data, texts[e.Name()]) {
 			t.Errorf("%s changed after the refusals (%v)", e.Name(), err)
 		}

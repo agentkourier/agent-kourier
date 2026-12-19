@@ -94,8 +94,9 @@ function orDash(s) {
 //   fold        the page's state of the report's folds, which every draw makes anew: isOpen(name), toggle(name), and key(name), the
 //               data-key of the fold's button;
 //   key         key(part) is the data-key of a part that takes the focus, the first turn's box, by which the page finds it again;
-//   rekeep      with it, an expectation of a kept example event that does not hold has a button, Keep what it comes to now, that calls
-//               rekeep(): the server writes what the event comes to now in its place, as its report says it;
+//   rekeep      with it, an expectation of a kept example event, or of a built-in example event expected for the open Binding, that does not
+//               hold has a button, Keep what it comes to now, that calls rekeep(): the server writes what the event comes to now in its
+//               place, as its report says it, keeping a built-in one as a kept event of the set;
 //   thread      with it, a drop of the event's thread has a button, Change the thread, that calls thread(at): the connection's form
 //               opens at its thread, at 'whenMissing', what happens to an event without it (no_thread), or 'threadField', the field
 //               it comes from (bad_id: keeping an event without it does not keep this one);

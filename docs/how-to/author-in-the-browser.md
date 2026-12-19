@@ -273,9 +273,24 @@ Each sample says what its event is, such as "a draft pull request". On the Bindi
 also says what that Binding does with it, such as "which an exclude rule turns away"; elsewhere that part is left out,
 since it is true of that Binding only. `try --samples` shows both parts.
 
-When the events are not split in two, because every event, or none, is listed first, they are one list, which scrolls
-in a box of its own when it has more than six. A box keeps its scroll when you choose an event in it, and the page does
-not move.
+A recipe's example events become yours when you start from it: the page keeps a copy of each of the recipe's samples as
+a [kept example event](#keep-an-event-as-an-example) of the set, under the sample's own name, such as
+`github/pull_request.opened`, with its body, its headers and the expectation the recipe gives it. They are listed under
+**Your example events**, are saved under `examples/` with the rest of the set, follow a trigger you move, and can be kept
+again or removed like any kept event. A Binding does not list a sample that one of its kept events has the name of: it
+lists the kept event. Started over a directory that already holds kept events, and no file of a set, the copies join
+them, after them, and a sample whose name is already kept is not copied: the kept one stays as it is. When the
+directory's kept events do not read, nothing is copied, and the recipe's samples are listed as samples. A recipe whose
+copies would take the set past 64 kept events, or past a bound on their files, is refused, and the set stays as it was.
+
+A set saved before recipes kept their examples has no copies, so its Binding lists the recipe's samples with their
+expectations. When one of them does not come to what the Binding expects, its report has **Keep what it comes to now**,
+which keeps it as a kept event of the set, under its own name, with its body and headers and what it comes to now. From
+then on it is listed once, as kept. While the directory's kept events do not read, the button is not offered there.
+
+When the events are not split in two, because every event, or none, is listed first (your kept events count as listed
+first), they are one list, which scrolls in a box of its own when it has more than six. A box keeps its scroll when you
+choose an event in it, and the page does not move.
 
 The list stays as it is when you choose an event: the report of the event shown comes under it. With the keyboard, the
 next control after the event shown is **Go to its report**, which is seen only while it has the focus, and moves the
@@ -420,7 +435,7 @@ event's file, `examples/cases/<name>.json` for a webhook body or `examples/cases
 the directory the page saves into. A kept event is saved in the set's directory, which may be committed: take out of the
 event anything that should not be, before you keep it. A save after **Remove** removes the event's file
 ([Save](#save)). A recipe or an empty start that takes the set's place leaves the kept events as the directory has
-them: any you kept or removed since the last save is lost with the set.
+them, and a recipe adds the copies of its samples: any you kept or removed since the last save is lost with the set.
 
 At start, the page reads `examples/` as `try --examples` does, with the same rules: it follows no symbolic link there.
 When the kept events do not read, the page shows why as a problem, keeps no event, and writes nothing under `examples/`
@@ -479,9 +494,11 @@ the focus goes with it.
 The kept example events of the Binding follow their trigger, in the same change: a kept event whose expectation names
 trigger 1 names trigger 0 once trigger 1 moves up, and the other way round, and its line in the list says so. Nothing else
 of a kept event changes, and the move runs none to write it: an event that more than one trigger matches can come to
-another trigger after a move, and then misses until you press **Keep what it comes to now**. A recipe's example events do
-not follow: their expectations are the recipe's, so after a move in a recipe's Binding one that names either trigger
-misses, unless the trigger now in that place matches it too.
+another trigger after a move, and then misses until you press **Keep what it comes to now**. A recipe's example events
+follow too, since the page keeps them as kept events when you start from the recipe
+([Try the example events](#try-the-example-events)). In a set saved before that, which has no copies, the recipe's
+samples do not follow: one that names either trigger misses after a move, unless the trigger now in that place matches
+it too, and **Keep what it comes to now** keeps it as a kept event with what it comes to now.
 
 Triggers written as one list in brackets (`triggers: [{...}, {...}]`) have no move buttons: the form says to write the
 list one item per line to move its items. A move is also refused, and nothing changes, while the kept example events do not
@@ -607,15 +624,17 @@ name, or a file of that name in any case.
 
 ## Save
 
-**Save** shows what a save would write before it writes anything. It names the directory it writes to, from the root:
-the directory of the files, joined to the command's working directory when it is relative. The page reads the directory
-again and shows, for each file that differs from it, a diff with up to three lines around each change, and a new file
-whole. A file of a kept event that you removed is shown as removed, with all its lines taken out. A `␍` marks a carriage
-return. Under **Before you save** it warns of each problem, each example event that does not come to what its Binding
-expects, each kept event that does not come to what it was kept with or whose Binding is not in the set, each file that
-changed on disk, and each file to replace that is a symbolic link, or under `examples/` has one on its path, and says
-that these warnings do not stop the save, except one about a file changed on disk or a symbolic link: then a save writes
-nothing. You can save with problems. Nothing is written until you confirm.
+**Save** shows what a save would write before it writes anything. The first save of a recipe writes the copies of its
+example events under `examples/` with its files. It names the directory it writes to, from the root: the directory of
+the files, joined to the command's working directory when it is relative. The page reads the directory again and shows,
+for each file that differs from it, a diff with up to three lines around each change, and a new file whole. A file of a
+kept event that you removed is shown as removed, with all its lines taken out. A `␍` marks a carriage return. Under
+**Before you save** it warns of each problem, each example event that does not come to what its Binding expects (but a
+sample that a kept event of its Binding has the name of, which is not listed), each kept event that does not come to
+what it was kept with or whose Binding is not in the set, each file that changed on disk, and each file to replace that
+is a symbolic link, or under `examples/` has one on its path, and says that these warnings do not stop the save, except
+one about a file changed on disk or a symbolic link: then a save writes nothing. You can save with problems. Nothing is
+written until you confirm.
 
 A save:
 

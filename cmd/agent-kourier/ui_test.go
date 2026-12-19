@@ -26,6 +26,7 @@ import (
 
 	"github.com/agentkourier/agent-kourier/internal/authoring"
 	"github.com/agentkourier/agent-kourier/internal/authoring/web"
+	"github.com/agentkourier/agent-kourier/internal/broker/tryout"
 	"github.com/agentkourier/agent-kourier/test/stubagent"
 )
 
@@ -692,7 +693,8 @@ func TestUIDirectory(t *testing.T) {
 	}
 }
 
-// The page saves into --config: a directory that did not exist is made at the first save, and try then reads it as the page showed it.
+// The page saves into --config: a directory that did not exist is made at the first save, with the recipe's kept copies of its samples
+// under examples/, and try then reads it as the page showed it: try --examples finds every copy holds.
 func TestUISavesIntoItsDirectory(t *testing.T) {
 	redirectDir(t)
 	dir := filepath.Join(t.TempDir(), "not", "yet")
@@ -700,7 +702,9 @@ func TestUISavesIntoItsDirectory(t *testing.T) {
 	if code, body := r.post(t, "/api/change", `{"revision": 1, "open": "", "event": "", "change": {"useRecipe": "webhook-github"}}`); code != http.StatusOK {
 		t.Fatalf("use the recipe: %d %s", code, body)
 	}
-	if code, body := r.post(t, "/api/save", `{"revision": 2}`); code != http.StatusOK || string(body) != `{"written":["agentbackend.yaml","binding.yaml","chatconnection.yaml"]}`+"\n" {
+	const written = `{"written":["agentbackend.yaml","binding.yaml","chatconnection.yaml","examples/cases/github/issue_comment.mention.json",` +
+		`"examples/cases/github/pull_request.draft.json","examples/cases/github/pull_request.opened.json","examples/index.yaml"]}` + "\n"
+	if code, body := r.post(t, "/api/save", `{"revision": 2}`); code != http.StatusOK || string(body) != written {
 		t.Fatalf("save: %d %s", code, body)
 	}
 	if st := r.state(t, ""); st.Dirty {
@@ -710,6 +714,16 @@ func TestUISavesIntoItsDirectory(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	if code := run([]string{"try", "--config", dir, "--sample", "github/pull_request.opened"}, "dev", &stdout, &stderr, env{}.get); code != exitOK {
 		t.Errorf("try on the saved directory: %d %s", code, stderr.String())
+	}
+	got := tryRun(t, "--config", dir, "--examples", "--json")
+	var report tryout.ExamplesReport
+	if err := json.Unmarshal([]byte(got.stdout), &report); err != nil || got.code != exitOK || len(report.Examples) != 3 {
+		t.Fatalf("try --examples of the saved recipe: %+v (%v); want its three copies, exit 0", got, err)
+	}
+	for _, e := range report.Examples {
+		if !e.Held {
+			t.Errorf("try --examples: %s does not hold", e.Name)
+		}
 	}
 }
 

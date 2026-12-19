@@ -187,7 +187,8 @@ type ReplaceFile struct {
 // events do not read, or whose rewrite they would not read back, is refused, and wraps ErrRefused. On any error the
 // set, its kept example events and its revision are as they were. A recipe or an empty start that takes the set's place puts the
 // kept example events back as the directory had them when they were read or last saved: those kept or removed since are of the set
-// replaced.
+// replaced. A recipe then keeps a copy of each of its built-in samples beside them (recipeExamples); one whose copies do not fit is
+// refused, and wraps ErrRefused.
 func (s *Session) Apply(ctx context.Context, revision int64, c Change) (int64, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, fmt.Errorf("apply a change: %w", err)
@@ -228,9 +229,15 @@ func (s *Session) Apply(ctx context.Context, revision int64, c Change) (int64, e
 		if err != nil {
 			return 0, fmt.Errorf("apply a change: read the kept example events again: %w", err)
 		}
+		examples := s.examplesSaved
+		if c.UseRecipe != "" {
+			if examples, kept, err = s.recipeExamples(c.UseRecipe, kept); err != nil {
+				return 0, fmt.Errorf("apply a change: %w", err)
+			}
+		}
 		s.start++
 		s.added = nil
-		s.examples, s.kept = s.examplesSaved, kept
+		s.examples, s.kept = examples, kept
 	case c.Add != nil:
 		s.added = addedFrom(s.added, s.files, files, c.Add.recipe())
 	case c.Edit != nil:

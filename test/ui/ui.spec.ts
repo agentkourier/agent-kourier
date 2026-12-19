@@ -269,15 +269,17 @@ test("a save writes the files, and the files on disk are the page's text", async
   const panel = page.getByRole('region', { name: 'Save to the directory' });
   await expect(panel).toBeVisible();
   const confirm = page.locator('[data-key="save-confirm"]');
-  await expect(confirm).toHaveText('Save 3 files'); // once the preview is in: one per file, all new
+  // Once the preview is in: one per file, all new, the recipe's kept example events among them.
+  await expect(confirm).toHaveText('Save 7 files');
   await expect(panel.getByText('The files go to ' + ui.dir + '.', { exact: true })).toBeVisible();
   await confirm.click();
   // The header says how many files the save wrote, and opens on their names.
-  const saved = headState(page, 'Saved 3 files');
+  const saved = headState(page, 'Saved 7 files');
   await expect(saved).toBeVisible();
   await expect(page.getByRole('region', { name: 'Save to the directory' })).toBeHidden();
   await saved.click();
-  const savedNames = page.getByRole('banner').getByText(names.join(', ').replace(/, ([^,]*)$/, ' and $1') + '.', { exact: true });
+  const written = [...names, ...githubExampleFiles];
+  const savedNames = page.getByRole('banner').getByText(written.join(', ').replace(/, ([^,]*)$/, ' and $1') + '.', { exact: true });
   await expect(savedNames).toBeVisible();
   // A check draws the header anew: the mark keeps the focus, and stays open. The event is chosen from a script, which moves no focus,
   // and its report, which comes with the check, says the check has come: the ChatConnection, open last, shows what it read.
@@ -290,7 +292,7 @@ test("a save writes the files, and the files on disk are the page's text", async
     .getByRole('heading', { name: 'Decode: what the connection read from the event' })).toBeVisible();
   await expect(mark).toBeFocused();
   await expect(savedNames).toBeVisible();
-  expect((await readdir(ui.dir)).sort(), 'the files in the directory, and no temporary file').toEqual(names);
+  expect((await readdir(ui.dir)).sort(), 'the files in the directory, and no temporary file').toEqual([...names, 'examples']);
   for (const [file, text] of texts) {
     expect(await readFile(path.join(ui.dir, file), 'utf8'), file).toBe(text);
   }
@@ -485,6 +487,10 @@ test("an example event that did not run says it runs when chosen, and that it ca
 
 // The GitHub samples, in the order of the index, and what each event is, alone.
 const githubEvents = ['github/pull_request.opened', 'github/pull_request.draft', 'github/issue_comment.mention'];
+// githubExampleFiles are the files of the webhook-github recipe's example events, which the page keeps as the set's own, in the order a
+// save names them.
+const githubExampleFiles = ['examples/cases/github/issue_comment.mention.json', 'examples/cases/github/pull_request.draft.json',
+  'examples/cases/github/pull_request.opened.json', 'examples/index.yaml'];
 const githubWhat = ['a pull request opened', 'a draft pull request', 'a comment that mentions the agent'];
 
 test("a Binding added to an empty set lists its connection's integration's example events first, each saying only what it is", async ({ page }) => {
@@ -515,15 +521,16 @@ test("a Binding added to an empty set lists its connection's integration's examp
     expect(summary).not.toMatch(/matches|turns away|starts a review/);
   }
 
-  // The recipe's own Binding still says, of each of its events, what it does with it.
+  // The recipe's own Binding still says, of each of its events, what it does with it: they are its kept events now, in a kept
+  // event's words.
   await goHome(page);
   await openRecipe(page, 'webhook-github');
   await question(page).getByRole('button', { name: 'Replace with webhook-github' }).click();
   await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
   await expect(page.locator('.events .event-list:not(#other-events) .event-summary')).toHaveText([
-    /^a pull request opened, which starts a review\b/,
-    /^a draft pull request, which an exclude rule turns away\b/,
-    /^a comment that mentions the agent, which trigger 1 matches\b/,
+    'a pull request opened, which trigger 0 matches · kept in examples/',
+    'a draft pull request, which an exclude rule turns away · kept in examples/',
+    'a comment that mentions the agent, which trigger 1 matches · kept in examples/',
   ]);
 });
 
@@ -589,8 +596,8 @@ test('the save says that only a file changed on disk or a symbolic link stops it
   await expect(warnings.getByText('These warnings do not stop the save, except one about a file changed on disk or a symbolic link: then a save writes nothing.', { exact: true })).toBeVisible();
   await expect(warnings.getByRole('listitem')).toHaveCount(2);
   await page.locator('[data-key="save-confirm"]').click();
-  await expect(headState(page, 'Saved 3 files')).toBeVisible();
-  expect((await readdir(ui.dir)).sort()).toEqual(['agentbackend.yaml', 'binding.yaml', 'chatconnection.yaml']);
+  await expect(headState(page, 'Saved 7 files')).toBeVisible();
+  expect((await readdir(ui.dir)).sort()).toEqual(['agentbackend.yaml', 'binding.yaml', 'chatconnection.yaml', 'examples']);
 });
 
 test('a save pressed at once after an edit in the form writes that edit', async ({ page, ui }) => {
@@ -599,9 +606,9 @@ test('a save pressed at once after an edit in the form writes that edit', async 
   await bindingForm(page, 'github-reviews').getByRole('textbox', { name: 'Channel', exact: true }).fill('acme/gadgets');
   await page.locator('[data-key="save-open"]').click(); // no wait: the save must send the form's edit first
   const confirm = page.locator('[data-key="save-confirm"]');
-  await expect(confirm).toHaveText('Save 3 files');
+  await expect(confirm).toHaveText('Save 7 files');
   await confirm.click();
-  await expect(headState(page, 'Saved 3 files')).toBeVisible();
+  await expect(headState(page, 'Saved 7 files')).toBeVisible();
   expect(await readFile(path.join(ui.dir, 'binding.yaml'), 'utf8')).toMatch(/^\s*channel: acme\/gadgets\b/m);
 });
 
@@ -636,7 +643,7 @@ test('as expected and after a miss, the result and every expected event are in o
     first.concat([['event 1', events.nth(0)], ['event 2', events.nth(1)], ['event 3', events.nth(2)]]);
   // As expected: the expectation held, then what took the event.
   await inWindow(page, all([
-    ['the result', report.getByText(/^As the example event expects: /)],
+    ['the result', report.getByText(/^As your kept event expects: /)],
     ['the trigger that took it', report.getByText('trigger 0 (webhookEvent) matches it', { exact: true })],
   ]));
   await actionOf(page).fill('^closed$');
@@ -644,7 +651,7 @@ test('as expected and after a miss, the result and every expected event are in o
   // After a miss: the report leads with its result and its cause; what the connection read is folded under them.
   await expect(report.getByRole('button', { name: /^What the connection read \(\d+ fields\)$/ })).toHaveAttribute('aria-expanded', 'false');
   await inWindow(page, all([
-    ['the result', report.getByText('Not as the example event expects:', { exact: true })],
+    ['the result', report.getByText('Not as your kept event expects:', { exact: true })],
     ['the cause', report.getByRole('button', { name: /^trigger 0: match action .*Show in the form$/ })],
   ]));
 });
@@ -698,9 +705,9 @@ test("the header is as tall in every state at a given width from 720px up, so th
   await actionOf(page).fill(was);
   await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
   await page.locator('[data-key="save-open"]').click();
-  await expect(page.locator('[data-key="save-confirm"]')).toHaveText('Save 3 files');
+  await expect(page.locator('[data-key="save-confirm"]')).toHaveText('Save 7 files');
   await page.locator('[data-key="save-confirm"]').click();
-  await expect(headState(page, 'Saved 3 files')).toBeVisible();
+  await expect(headState(page, 'Saved 7 files')).toBeVisible();
   await expect(page.getByRole('banner').locator('details.saved')).not.toHaveAttribute('open');
   await note('no problem, saved with its names closed');
   await actionOf(page).fill('^closed$');
@@ -732,11 +739,11 @@ for (const miss of [false, true]) {
       await expect(headState(page, verdict)).toBeVisible();
     }
     await page.locator('[data-key="save-open"]').click();
-    await expect(page.locator('[data-key="save-confirm"]')).toHaveText('Save 3 files');
+    await expect(page.locator('[data-key="save-confirm"]')).toHaveText('Save 7 files');
     await page.locator('[data-key="save-confirm"]').click();
-    await expect(headState(page, 'Saved 3 files')).toBeVisible();
+    await expect(headState(page, 'Saved 7 files')).toBeVisible();
     await expect(headState(page, verdict)).toBeVisible();
-    await headState(page, 'Saved 3 files').click();
+    await headState(page, 'Saved 7 files').click();
     const names = page.getByRole('banner').locator('.saved-names');
     await expect(names).toBeVisible();
     for (const width of [420, 560, 760, 900, 1100, 1440]) {
@@ -1329,7 +1336,7 @@ test('a rule that missed the event says which way, and is red only when the even
   // The draft pull request is excluded, as its expectation says: trigger 0's exclude turned it away, which the form says in words
   // and an icon, in no red.
   await page.locator('[data-key="event:github/pull_request.draft"]').click();
-  await expect(page.getByRole('region', { name: 'Report of github/pull_request.draft' }).getByText(/^As the example event expects: excluded/)).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Report of github/pull_request.draft' }).getByText(/^As your kept event expects: excluded/)).toBeVisible();
   await expect(head.getByText('turned the event away', { exact: true })).toHaveClass(/\bpill plain\b/);
   const said = excludeRow.getByText('Turned it away', { exact: true });
   await expect(said).toBeVisible();
@@ -1342,7 +1349,7 @@ test('a rule that missed the event says which way, and is red only when the even
   await actionOf(page).fill('^closed$');
   await expect(headState(page, '2 of 3 example events not as expected')).toBeVisible();
   const report = page.getByRole('region', { name: 'Report of github/pull_request.draft' });
-  await expect(report.getByText('Not as the example event expects:', { exact: true })).toBeVisible();
+  await expect(report.getByText('Not as your kept event expects:', { exact: true })).toBeVisible();
   await expect(report.getByText(/^trigger 0: match action \^closed\$ did not match opened$/)).toBeVisible();
   await expect(report.getByRole('heading', { name: 'No turn' })).toBeVisible();
   await expect(report.getByText('A turn is the message the agent is sent.', { exact: true })).toBeVisible();
@@ -1590,7 +1597,7 @@ test('Copy this event to edit fills the own-event form with the example event sh
   await openRecipe(page, 'webhook-github');
   await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
   const example = page.getByRole('region', { name: 'Report of github/pull_request.opened' });
-  await expect(example.getByText(/^As the example event expects: matched, trigger 0,/)).toBeVisible();
+  await expect(example.getByText(/^As your kept event expects: matched, trigger 0,/)).toBeVisible();
   await expect(example.getByText('trigger 0 (webhookEvent) matches it', { exact: true })).toBeVisible();
   // The report says what a turn is where it first shows one.
   await expect(example.getByRole('heading', { name: 'First turn, as the agent would get it' })).toBeVisible();
@@ -1646,6 +1653,9 @@ test('an event of your own kept on the page is saved, read again at the next sta
   await expect(keep.getByText("Kept events are saved in the set's directory, under examples/, which may be committed.", { exact: false })).toBeVisible();
   const description = keep.getByLabel('What is this event?');
   await expect(description).toHaveAttribute('placeholder', 'e.g. a release published');
+  // The event copied is the recipe's kept one, whose description the copy fills in: emptied, Keep is refused.
+  await expect(description).toHaveValue('a pull request opened');
+  await description.fill('');
   await keep.getByRole('button', { name: 'Keep this event' }).click();
   await expect(keep.getByRole('alert')).toHaveText('Not kept: what the event is: it is required.');
   await allowRefusal(ui.problems, 422, '/api/change');
@@ -1669,7 +1679,7 @@ test('an event of your own kept on the page is saved, read again at the next sta
   await expect(panel.getByRole('heading', { name: `examples/cases/${name}.json new file` })).toBeVisible();
   await expect(panel.getByRole('heading', { name: 'examples/index.yaml new file' })).toBeVisible();
   await page.locator('[data-key="save-confirm"]').click();
-  await expect(headState(page, 'Saved 5 files')).toBeVisible();
+  await expect(headState(page, 'Saved 8 files')).toBeVisible();
   const index = await readFile(path.join(ui.dir, 'examples', 'index.yaml'), 'utf8');
   expect(index).toContain('event: a pull request opened by hand');
   expect(index).not.toMatch(/signature|X-Api-Key|not-a-real-key/i);
@@ -1687,7 +1697,9 @@ test('an event of your own kept on the page is saved, read again at the next sta
     const text = await yaml.inputValue();
     await yaml.fill(text.replace('(opened|reopened|', () => '(reopened|'));
     await expect(headState(page, '3 of 4 example events not as expected')).toBeVisible();
-    await expect(entry, 'the kept event, listed first, is the one shown').toHaveAttribute('aria-expanded', 'true');
+    // The kept events are listed in their index's order, the recipe's first: the one kept by hand is chosen.
+    await entry.click();
+    await expect(entry).toHaveAttribute('aria-expanded', 'true');
     const report = page.getByRole('region', { name: 'Report of ' + name });
     await expect(report.getByText('Not as your kept event expects:', { exact: true })).toBeVisible();
     await report.getByRole('button', { name: 'Keep what it comes to now' }).click();
@@ -1822,9 +1834,9 @@ test('a trigger moved up takes its place in the YAML, the route and a kept event
   await expect(c.heads.nth(1)).toHaveAttribute('aria-expanded', 'false');
   await expect(c.heads.nth(0)).toContainText('4 match rules');
   await expect(patternOf(0)).toHaveValue('^typed$');
-  // The kept event follows its trigger and holds; the recipe's own expectations do not follow, and miss.
+  // The kept event follows its trigger and holds, and so do the recipe's, which are kept events too.
   await expect(entry).toContainText('a pull request opened by hand, which trigger 1 matches');
-  await expect(headState(page, '2 of 4 example events not as expected')).toBeVisible();
+  await expect(headState(page, 'No problem, 4 example events as expected')).toBeVisible();
   // Chosen since it was kept, in place of the event of one's own.
   await expect(entry).toHaveAttribute('aria-expanded', 'true');
   await expect(routeOf(page)).toHaveAccessibleName('The way of ' + name);
@@ -1836,7 +1848,7 @@ test('a trigger moved up takes its place in the YAML, the route and a kept event
   expect(text.indexOf("event: '^(issue_comment|pull_request_review_comment)$'")).toBeLessThan(text.indexOf("match: {event: '^pull_request$'"));
   expect(text.indexOf('# an issue_comment on a plain issue has no pull request URL')).toBeLessThan(text.indexOf("match: {event: '^pull_request$'"));
 
-  // Moved back down, it is trigger 1 again, with the focus on its head, and the kept event and the recipe's expectations hold.
+  // Moved back down, it is trigger 1 again, with the focus on its head, and the kept events hold.
   await bindingView(page, 'Form');
   await binding.getByRole('button', { name: 'Move trigger 0 down' }).click();
   await expect(c.heads.nth(1)).toBeFocused();
@@ -1844,6 +1856,71 @@ test('a trigger moved up takes its place in the YAML, the route and a kept event
   await expect(patternOf(1)).toHaveValue('^typed$');
   await expect(headState(page, 'No problem, 4 example events as expected')).toBeVisible();
   await expect(entry).toContainText('a pull request opened by hand, which trigger 0 matches');
+});
+
+test("a recipe's example events are kept with it: a trigger moved up takes the comment example along, and a save writes them", async ({ page, ui }) => {
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  // The recipe's samples are the set's kept events, each listed once.
+  await expect(page.getByRole('heading', { name: 'Your example events' })).toBeVisible();
+  for (const name of githubEvents) {
+    await expect(page.locator(`[data-key="event:${name}"]`)).toHaveCount(1);
+    await expect(page.locator(`[data-key="event:${name}"]`)).toContainText('· kept in examples/');
+  }
+  const comment = page.locator('[data-key="event:github/issue_comment.mention"]');
+  await expect(comment).toContainText('a comment that mentions the agent, which trigger 1 matches');
+
+  // Trigger 1, the comment trigger, moves up: the comment example names trigger 0 and still holds.
+  const c = triggerControls(page, 'github-reviews');
+  const binding = bindingForm(page, 'github-reviews');
+  await c.heads.nth(1).click();
+  await binding.getByRole('button', { name: 'Move trigger 1 up' }).click();
+  await expect(c.heads.nth(0)).toBeFocused();
+  await expect(comment).toContainText('a comment that mentions the agent, which trigger 0 matches · kept in examples/');
+  await expect(page.locator('[data-key="event:github/pull_request.opened"]')).toContainText('a pull request opened, which trigger 1 matches');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  await comment.click();
+  await expect(page.getByRole('region', { name: 'Report of github/issue_comment.mention' })
+    .getByText(/^As your kept event expects: matched, trigger 0,/)).toBeVisible();
+
+  // The save writes them under examples/, with the recipe's files, and warns of nothing.
+  await page.locator('[data-key="save-open"]').click();
+  const panel = page.getByRole('region', { name: 'Save to the directory' });
+  for (const file of githubExampleFiles) {
+    await expect(panel.getByRole('heading', { name: `${file} new file` })).toBeVisible();
+  }
+  await expect(page.locator('[data-key="save-confirm"]')).toHaveText('Save 7 files');
+  await expect(panel.getByRole('region', { name: 'Before you save' })).toHaveCount(0);
+  await page.locator('[data-key="save-confirm"]').click();
+  await expect(headState(page, 'Saved 7 files')).toBeVisible();
+  const index = await readFile(path.join(ui.dir, 'examples', 'index.yaml'), 'utf8');
+  expect(index).toMatch(/name: github\/issue_comment\.mention\n(?:.*\n)*?\s+trigger: 0\n/);
+});
+
+test('in a set with no copy of its recipe\'s examples, Keep what it comes to now keeps a built-in sample that misses', async ({ page }) => {
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  // With the copies removed, the set is as one saved before recipes kept their examples: the built-in samples are listed again.
+  for (const name of githubEvents) {
+    await page.getByRole('button', { name: 'Remove the kept event ' + name }).click();
+    await expect(page.locator(`[data-key="event:${name}"]`)).not.toContainText('kept in examples/');
+  }
+  const comment = page.locator('[data-key="event:github/issue_comment.mention"]');
+  await expect(comment).toContainText('a comment that mentions the agent, which trigger 1 matches · expected for this Binding');
+  const c = triggerControls(page, 'github-reviews');
+  await c.heads.nth(1).click();
+  await bindingForm(page, 'github-reviews').getByRole('button', { name: 'Move trigger 1 up' }).click();
+  await expect(headState(page, '2 of 3 example events not as expected')).toBeVisible();
+
+  // The built-in comment misses: its report offers to keep what it comes to now, which keeps it as the set's own, and it holds.
+  await comment.click();
+  const report = page.getByRole('region', { name: 'Report of github/issue_comment.mention' });
+  await expect(report.getByText('Not as the example event expects:', { exact: true })).toBeVisible();
+  await report.getByRole('button', { name: 'Keep what it comes to now' }).click();
+  await expect(headState(page, '1 of 3 example events not as expected')).toBeVisible();
+  await expect(comment).toHaveCount(1);
+  await expect(comment).toContainText('a comment that mentions the agent, which trigger 0 matches · kept in examples/');
+  await expect(report.getByText(/^As your kept event expects: matched, trigger 0,/)).toBeVisible();
 });
 
 test('a value typed in a trigger while its move is on its way is not sent, since its path names another trigger now', async ({ page }) => {
@@ -2298,16 +2375,16 @@ test('the route says what each stop did with the event shown, and marks only whe
   ]);
   expect(await endOf(page)).toEqual({ end: 1, tone: 'bad', reached: 2, beyond: 1 });
 
-  // Excluded, as expected: the draft, which the exclude turns away.
+  // Excluded, as kept: the draft, which the exclude turns away, a kept event that starts no run, whose end is neutral.
   await actionOf(page).fill('^(opened|reopened|synchronize|ready_for_review)$');
   await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
   await page.locator('[data-key="event:github/pull_request.draft"]').click();
   await expect(routeOf(page)).toHaveAccessibleName('The way of github/pull_request.draft');
   expect((await stopsOf(page)).slice(2)).toEqual([
-    'Open Binding github-reviews, excluded: 2 triggers did not take it (it ended here, as expected), no problem',
+    'Open Binding github-reviews, excluded: 2 triggers did not take it (it ended here, as kept), no problem',
     'Open AgentBackend github-agent, not called, no problem',
   ]);
-  expect(await endOf(page)).toEqual({ end: 1, tone: 'ok', reached: 2, beyond: 1 });
+  expect(await endOf(page)).toEqual({ end: 1, tone: 'neutral', reached: 2, beyond: 1 });
 
   // An event of the person's own, which has no expectation: the end is neutral. One the connection drops ends at the connection.
   await tryOwn(page, 'webhook', '{"action":"opened"}', 'X-GitHub-Event: pull_request');
@@ -2637,9 +2714,9 @@ test("on a phone the header and the route take at most 400px before the editor's
   await actionOf(page).fill('^(opened|reopened|synchronize|ready_for_review)$');
   await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
   await page.locator('[data-key="save-open"]').click();
-  await expect(page.locator('[data-key="save-confirm"]')).toHaveText('Save 3 files');
+  await expect(page.locator('[data-key="save-confirm"]')).toHaveText('Save 7 files');
   await page.locator('[data-key="save-confirm"]').click();
-  await expect(headState(page, 'Saved 3 files')).toBeVisible();
+  await expect(headState(page, 'Saved 7 files')).toBeVisible();
   expect((await measure()).header, "the header's height with the mark of a save").toBe(expected.header);
   await actionOf(page).fill('^closed$');
   await expect(headState(page, '2 of 3 example events not as expected')).toBeVisible();
@@ -2860,9 +2937,9 @@ test('once a save has put the set in the directory, the start screen offers no r
   await openRecipe(page, 'webhook-github');
   await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
   await page.locator('[data-key="save-open"]').click();
-  await expect(page.locator('[data-key="save-confirm"]')).toHaveText('Save 3 files');
+  await expect(page.locator('[data-key="save-confirm"]')).toHaveText('Save 7 files');
   await page.locator('[data-key="save-confirm"]').click();
-  await expect(headState(page, 'Saved 3 files')).toBeVisible();
+  await expect(headState(page, 'Saved 7 files')).toBeVisible();
   await goHome(page);
   await expect(page.getByText('3 files, saved', { exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { level: 1, name: 'Your set of files' })).toBeVisible();
@@ -2951,9 +3028,9 @@ test('a replacement drops what the page kept of the set by name: text held, a dr
   await expect(draft).toHaveValue('');
   // Nothing of the old set reached the new one: saved, the directory holds the recipe's files as they are.
   await page.locator('[data-key="save-open"]').click();
-  await expect(page.locator('[data-key="save-confirm"]')).toHaveText('Save 3 files');
+  await expect(page.locator('[data-key="save-confirm"]')).toHaveText('Save 7 files');
   await page.locator('[data-key="save-confirm"]').click();
-  await expect(headState(page, 'Saved 3 files')).toBeVisible();
+  await expect(headState(page, 'Saved 7 files')).toBeVisible();
   for (const file of ['agentbackend.yaml', 'binding.yaml', 'chatconnection.yaml']) {
     expect(await readFile(path.join(ui.dir, file), 'utf8'), file).toBe(await recipeText('webhook-jira', file));
   }
@@ -3534,9 +3611,9 @@ test('a recipe the server refuses, once another tab saved the set, says why, and
   await goHome(page);
   const other = await otherTab(page, 'github-reviews');
   await other.locator('[data-key="save-open"]').click();
-  await expect(other.locator('[data-key="save-confirm"]')).toHaveText('Save 3 files');
+  await expect(other.locator('[data-key="save-confirm"]')).toHaveText('Save 7 files');
   await other.locator('[data-key="save-confirm"]').click();
-  await expect(other.getByRole('banner').getByText('Saved 3 files', { exact: true })).toBeVisible();
+  await expect(other.getByRole('banner').getByText('Saved 7 files', { exact: true })).toBeVisible();
   const refused = page.waitForResponse((r) => r.url().endsWith('/api/change') && r.status() === 422);
   await openRecipe(page, 'webhook-jira'); // unedited here: no question, and the server refuses it
   await refused;
@@ -3820,7 +3897,8 @@ test('an event kept for an object that no longer lists it when it is opened agai
   const checks = stateChecks(page);
   await openFrom(page, 'binding.yaml#1', 'Binding linear-plans');
   expect(checks).toEqual([linearBinding + ' jira/issue_created']);
-  expect(await eventLists(page)).toEqual({ first: linearEvents, others: [], othersOpen: null, shown: '', expectedWords: true });
+  // The recipe's samples are its kept events, listed as kept, not as samples expected for this Binding.
+  expect(await eventLists(page)).toEqual({ first: linearEvents, others: [], othersOpen: null, shown: '', expectedWords: false });
   await openFrom(page, 'chatconnection.yaml#1', 'ChatConnection linear');
   await yaml.fill(text);
   await expect(page.getByRole('group', { name: 'No result' })).toHaveCount(0);

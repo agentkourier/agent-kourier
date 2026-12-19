@@ -321,7 +321,9 @@ kept/
 ```
 
 Each entry has a `name`, `<binding>/<event>`, which names its file under `cases/`: the Binding's name in lower-case
-letters, digits and `-`, a slash, then letters, digits, `_`, `.` and `-`. No two names may differ only in case. It also
+letters, digits and `-`, a slash, then letters, digits, `_`, `.` and `-`. The part before the slash may be any name of
+that shape: the copies of a recipe's samples that `agent-kourier ui` keeps keep the samples' own names, such as
+`github/pull_request.opened`. No two names may differ only in case. It also
 has a `kind`, `webhook` or `message`, and an `event`, what the event is, in one line. A webhook event's entry also has the `binding` it is tried
 against, as `namespace/name`, the `headers` it is tried with, if any, and its `expect`; its body is
 `cases/<name>.json`, the JSON as the service sends it, on one line with no space between tokens. A message event's
@@ -355,7 +357,8 @@ An event whose expect does not hold says how, and the run exits `5`:
 | `5` | An event's expect does not hold. |
 
 So a CI job can run `agent-kourier try --config kept/ --examples` on every change to the set, and fail on any code but
-`0`. `--json` prints one report for every event, schema `try-examples/v1`
+`0`. A set saved from a recipe on the [browser page](author-in-the-browser.md#try-the-example-events) holds the
+recipe's example events as kept events, so `--examples` checks them too. `--json` prints one report for every event, schema `try-examples/v1`
 ([The try report](../reference/try-json.md#-examples-json)). The bounds on the events are on
 [Limits](../reference/limits.md#try-an-input-before-you-go-live).
 
