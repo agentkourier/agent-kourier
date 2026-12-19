@@ -19,15 +19,16 @@ import (
 // The reasons of a warning, Problem.Reason: what kind of unfinished thing it is, so that a reader of the report can tell them apart
 // without reading the message.
 const (
-	// WarningPlaceholder is a string that holds one of the placeholders.
+	// WarningPlaceholder is a string that holds a placeholder.
 	WarningPlaceholder = "placeholder"
 	// WarningCatchAll is a webhookEvent trigger with no match, which matches every event on its Binding's channel.
 	WarningCatchAll = "catchAll"
 )
 
-// placeholders are the values that the starters of agent-kourier ui and the recipes write where a value of the person's own goes. A
-// string that holds one is a warning: Agent Kourier takes it as written.
-var placeholders = []string{"REPLACE-ME", "REPLACEME"}
+// placeholders are what the starters of agent-kourier ui and the recipes write, in upper case, in each value of the person's own: a
+// channel CREPLACEME or 19:REPLACE-ME@thread.tacv2, a bot B0REPLACEME, an agent's url at REPLACE-ME. A string that holds one is a
+// warning: Agent Kourier takes it as written. An example value that holds none, as acme/widgets, is not one.
+var placeholders = []string{"REPLACE"}
 
 // warnings are what a config that loads holds and the broker accepts, but that is not finished: each string of an object that holds
 // a placeholder, and each webhookEvent trigger with no match, which matches every event on its Binding's channel. Each is a Problem of

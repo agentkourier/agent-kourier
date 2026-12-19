@@ -816,7 +816,7 @@ func TestTryAgentHeaderSecretUnreadable(t *testing.T) {
 }
 
 // Warnings change no exit code: a recipe that holds a placeholder exits as its run says, 0 when its sample is as expected and 5 when
-// --expect asks for another outcome, and its JSON report carries the warning in warnings, as the text does after the rest.
+// --expect asks for another outcome, and its JSON report carries the warnings in warnings, as the text does after the rest.
 func TestTryWarningsKeepTheExitCode(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -835,13 +835,20 @@ func TestTryWarningsKeepTheExitCode(t *testing.T) {
 			if err := json.Unmarshal(stdout.Bytes(), &r); err != nil {
 				t.Fatal(err)
 			}
-			if len(r.Warnings) != 1 || r.Warnings[0].Path != "spec.chat.triggers[0].from.id" || r.Warnings[0].File != "binding.yaml" ||
-				r.Warnings[0].Reason != tryout.WarningPlaceholder {
-				t.Errorf("warnings = %+v; want the placeholder of the Binding's from.id", r.Warnings)
+			var at []string
+			for _, w := range r.Warnings {
+				if w.File != "binding.yaml" || w.Reason != tryout.WarningPlaceholder {
+					t.Errorf("warning %+v: want a placeholder of the Binding", w)
+				}
+				at = append(at, w.Path)
+			}
+			if want := []string{"spec.chat.channel", "spec.chat.triggers[0].from.id"}; !slices.Equal(at, want) {
+				t.Errorf("warnings at %q; want the placeholders of the Binding's channel and from.id, %q", at, want)
 			}
 			stdout.Reset()
 			if code := tryCommand(tc.args, nil, &stdout, &stderr, env{}.get); code != tc.code ||
-				!strings.Contains(stdout.String(), "\nwarnings (1), which Agent Kourier accepts as written\n  binding.yaml#1: spec.chat.triggers[0].from.id: ") {
+				!strings.Contains(stdout.String(), "\nwarnings (2), which Agent Kourier accepts as written\n  binding.yaml#1: spec.chat.channel: ") ||
+				!strings.Contains(stdout.String(), "\n  binding.yaml#1: spec.chat.triggers[0].from.id: ") {
 				t.Errorf("try = %d, stdout %q; want %d and the warning after the rest", code, stdout.String(), tc.code)
 			}
 		})
