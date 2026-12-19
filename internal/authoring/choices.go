@@ -33,6 +33,8 @@ type Choice struct {
 type TypeOffers struct {
 	Type string `json:"type"`
 	Offers
+	// NewTrigger is the trigger of the type that the form's "Add a trigger" appends to the Binding's triggers, whole (newTriggerOf).
+	NewTrigger NewTrigger `json:"newTrigger"`
 }
 
 // Offers are the names a trigger may read. The broker takes each of them, and refuses each name that is not here: Validate, or the

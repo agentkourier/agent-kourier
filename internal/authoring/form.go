@@ -3,6 +3,7 @@ package authoring
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
@@ -160,6 +161,79 @@ type Limits struct {
 	MaxRunsPerDay Scalar  `json:"maxRunsPerDay"`
 }
 
+// NewTrigger is a trigger that the form adds to a Binding: its type, and, for a type that takes them, a prompt to fill and limits.
+// Its fields are in the order an Edit writes them.
+type NewTrigger struct {
+	Type string `json:"type"`
+	// PromptTemplate is NewTriggerPrompt, and Limits the limits newTriggerOf chose; neither is set for a mention trigger, which the API
+	// refuses either on.
+	PromptTemplate string            `json:"promptTemplate,omitempty"`
+	Limits         *NewTriggerLimits `json:"limits,omitempty"`
+}
+
+// NewTriggerLimits are a new trigger's limits: limits.rateLimit and limits.maxRunsPerDay.
+type NewTriggerLimits struct {
+	RateLimit     NewRateLimit `json:"rateLimit"`
+	MaxRunsPerDay int64        `json:"maxRunsPerDay"`
+}
+
+// NewRateLimit is a new trigger's limits.rateLimit.
+type NewRateLimit struct {
+	MaxRuns       int64  `json:"maxRuns"`
+	Per           string `json:"per"`
+	MaxConcurrent int64  `json:"maxConcurrent"`
+}
+
+// NewTriggerPrompt is the prompt a new trigger starts with: a placeholder, which the engine's check warns of until it is replaced.
+const NewTriggerPrompt = "REPLACE-ME: say what the agent should do with this event."
+
+// The limits a new trigger starts with when no trigger of its Binding has limits to copy (newTriggerOf): ten runs in an hour, one at a
+// time, and forty a day, the limits of the webhook Binding's starting text (starters/binding-webhook.yaml), which the GitHub and
+// Bitbucket recipes give their first trigger too.
+const (
+	newTriggerMaxRuns       = 10
+	newTriggerPer           = "1h"
+	newTriggerMaxConcurrent = 1
+	newTriggerMaxRunsPerDay = 40
+)
+
+// newTriggerOf returns the trigger of type t that the form adds to a Binding whose triggers are items. A mention trigger is its type
+// alone: the API refuses a template and limits on one. Any other type takes both, as the API requires, and gets NewTriggerPrompt and
+// the limits of the last of items whose limits set a rate limit and a cap for a day, each value readable as the API's type, else the
+// limits the recipes use. A botMessage trigger needs a sender too, which only the person can name: the check says it is required.
+func newTriggerOf(t v1alpha1.TriggerType, items []Trigger) NewTrigger {
+	if t == v1alpha1.TriggerMention {
+		return NewTrigger{Type: string(t)}
+	}
+	limits := &NewTriggerLimits{
+		RateLimit:     NewRateLimit{MaxRuns: newTriggerMaxRuns, Per: newTriggerPer, MaxConcurrent: newTriggerMaxConcurrent},
+		MaxRunsPerDay: newTriggerMaxRunsPerDay,
+	}
+	for _, it := range slices.Backward(items) {
+		if l, ok := copiedLimits(it.Limits); ok {
+			limits = l
+			break
+		}
+	}
+	return NewTrigger{Type: string(t), PromptTemplate: NewTriggerPrompt, Limits: limits}
+}
+
+// copiedLimits returns l as a new trigger's limits, and whether l holds all four values, each a whole number the API takes (an int32),
+// or, for per, a non-empty text.
+func copiedLimits(l Limits) (*NewTriggerLimits, bool) {
+	number := func(s Scalar) (int64, bool) {
+		n, err := strconv.ParseInt(s.Text, 10, 32)
+		return n, err == nil
+	}
+	runs, okRuns := number(l.MaxRuns)
+	concurrent, okConcurrent := number(l.MaxConcurrent)
+	day, okDay := number(l.MaxRunsPerDay)
+	if !okRuns || !okConcurrent || !okDay || l.Per.Text == "" {
+		return nil, false
+	}
+	return &NewTriggerLimits{RateLimit: NewRateLimit{MaxRuns: runs, Per: l.Per.Text, MaxConcurrent: concurrent}, MaxRunsPerDay: day}, true
+}
+
 // form returns the form of the Binding o, with what the report chosen, of the event chosen, says beside each rule; nil when o's
 // document does not parse.
 func (c *check) form(o *ObjectState, chosen *tryout.Report) *Form {
@@ -195,6 +269,9 @@ func (c *check) form(o *ObjectState, chosen *tryout.Report) *Form {
 			t.TemplateNames = templateNamesOf(platform, v1alpha1.TriggerType(t.Type.Text), names)
 			f.Triggers.Items = append(f.Triggers.Items, t)
 		}
+	}
+	for i := range f.Choices.Types {
+		f.Choices.Types[i].NewTrigger = newTriggerOf(v1alpha1.TriggerType(f.Choices.Types[i].Type), f.Triggers.Items)
 	}
 	f.mark(chosen)
 	return f

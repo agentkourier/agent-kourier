@@ -468,7 +468,14 @@ A Binding has two views, **Form** and **YAML**, switched at the end of the edito
 The form has the connection, the backend and the channel first, then the triggers under **Triggers**, whose heading says
 "numbered from 0, first match wins".
 Beside that heading, above the first trigger, are the type of a new trigger and **Add a trigger**, which adds one of
-that type after the last, open, with the focus on its heading; in a narrow window they go under the heading.
+that type after the last, open, with the focus on its heading; in a narrow window they go under the heading. A new
+`mention` trigger is its type alone: it takes no prompt and no limits. A trigger of any other type starts with the prompt
+`REPLACE-ME: say what the agent should do with this event.`, which the checks warn of until you replace it, and with the
+limits of the Binding's last trigger that sets both `rateLimit` and `maxRunsPerDay`, or, when none does, 10 runs in any
+hour, 1 at a time and 40 a day ([Limits](../reference/limits.md#author-in-the-browser)). It has no rule, so a new
+`webhookEvent` trigger matches every event on the Binding's channel, and the checks warn of that too, until you add one.
+A new `botMessage` trigger needs the ID of the bot it takes messages from, which only you can give: until you fill in
+**Sender ID (from.id)**, the files do not load, and the form says "required" under that field.
 Under **Channel**, the form says where the connection takes the channel from: a webhook connection's `channel.from`
 pointers or its fixed `channel.value`, or, on Slack and Teams, what a channel ID looks like there. Each trigger opens
 and closes, the first open at the start. Its `match` and `exclude` rules are two tables, "Match, every rule must hold"

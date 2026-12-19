@@ -1174,7 +1174,8 @@ export function create(act) {
       el('div', { id: bodyId, className: 'trigger-body' }, parts));
   }
 
-  // addTrigger is the row that appends a trigger of a type the connection's platform takes.
+  // addTrigger is the row that appends a trigger of a type the connection's platform takes: the new trigger the server built for the
+  // type chosen, sent whole.
   function addTrigger(ctx) {
     const types = ctx.form.choices.types.map((x) => x.type);
     const tr = ctx.form.triggers;
@@ -1197,7 +1198,7 @@ export function create(act) {
       if (pending(dk + ':add')) {
         return;
       }
-      const value = { type: draft.type };
+      const value = ctx.form.choices.types.find((x) => x.type === draft.type).newTrigger;
       const newPath = tr.path + '[' + index + ']';
       setOpen(ctx.objectKey, tr.items, newPath, true);
       enqueue(ctx, {

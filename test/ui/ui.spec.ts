@@ -1011,6 +1011,62 @@ test('Add a trigger stands beside the Triggers heading, in view at 1440x900 with
   await expect(c.heads.nth(2)).toHaveAttribute('aria-expanded', 'true');
 });
 
+// A trigger added on a webhook connection loads: the server starts it with a prompt to fill and the last trigger's limits, so the
+// header names no problem, and the trigger shows its warnings, under its prompt and its empty Match.
+test('a trigger added on a webhook connection loads, with a prompt to fill and the last trigger\'s limits', async ({ page }) => {
+  await openRecipe(page, 'webhook-github');
+  await expect(headState(page, 'No problem, 3 example events as expected')).toBeVisible();
+  const form = bindingForm(page, 'github-reviews');
+  const c = triggerControls(page, 'github-reviews');
+  await c.button.click();
+  await expect(c.heads).toHaveCount(3);
+  await expect(c.heads.nth(2)).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.getByRole('banner')).not.toContainText('problem stops');
+  await expect(page.getByRole('banner')).not.toContainText(/\d+ problems?\b/);
+  await expect(page.locator('[data-key^="problem:"]')).toHaveCount(0);
+  await expect(form.locator('.problem-note')).toHaveCount(0);
+  const t = 'spec.chat.triggers[2]';
+  await expect(form.locator(`[data-key="form:binding.yaml#1|template|${t}.promptTemplate"]`)).toHaveValue('REPLACE-ME: say what the agent should do with this event.');
+  await expect(form.locator(`[data-key="form:binding.yaml#1|max-runs|${t}.limits.rateLimit.maxRuns"]`)).toHaveValue('20');
+  await expect(form.locator(`[data-key="form:binding.yaml#1|max-day|${t}.limits.maxRunsPerDay"]`)).toHaveValue('60');
+  await expect(form.locator('li.trigger').nth(2).locator('.warn-note')).toHaveCount(2);
+  await expect(page.locator('[data-key^="warning:"]')).toHaveCount(2);
+});
+
+// On Slack, a botMessage trigger added starts with a prompt to fill and limits, and needs its sender: "required" shows under the
+// Sender ID until a bot ID is filled in, and then the files load.
+test('on Slack, a botMessage trigger added needs its sender ID, and loads once it has one', async ({ page }) => {
+  await openRecipe(page, 'prompt-agent');
+  const form = bindingForm(page, 'prompt-chat');
+  const c = triggerControls(page, 'prompt-chat');
+  await expect(c.heads).toHaveCount(1);
+  await c.add.getByRole('combobox', { name: 'Type of a new trigger' }).selectOption('botMessage');
+  await c.button.click();
+  await expect(c.heads).toHaveCount(2);
+  await expect(headState(page, 'No result: 1 problem stops the files loading')).toBeVisible();
+  const sender = form.locator('[data-key="form:binding.yaml#1|sender|spec.chat.triggers[1].from.id"]');
+  await expect(sender).toBeVisible();
+  const note = form.locator('.problem-note');
+  await expect(note).toHaveCount(1);
+  await expect(note).toContainText('required');
+  expect(await sender.evaluate((n) => n.nextElementSibling !== null && n.nextElementSibling.classList.contains('problem-note'))).toBe(true);
+  await sender.fill('B0123ABCD');
+  await expect(page.getByRole('banner')).not.toContainText('problem');
+  await expect(note).toHaveCount(0);
+});
+
+// On Slack, a mention trigger added is its type alone, as a mention takes no prompt and no limits, and loads.
+test('on Slack, a mention trigger added loads', async ({ page }) => {
+  await openRecipe(page, 'custom-bot-trigger');
+  const bot = triggerControls(page, 'ci-failures');
+  await expect(bot.heads).toHaveCount(1);
+  await bot.add.getByRole('combobox', { name: 'Type of a new trigger' }).selectOption('mention');
+  await bot.button.click();
+  await expect(bot.heads).toHaveCount(2);
+  await expect(page.locator('[data-key^="problem:"]')).toHaveCount(0);
+  await expect(page.getByRole('banner')).not.toContainText(/\d+ problems?\b|problem stops/);
+});
+
 test('on a phone, Add a trigger is under the Triggers heading, above the first trigger, whole in the form', async ({ page }) => {
   await page.setViewportSize({ width: 420, height: 900 });
   await openRecipe(page, 'webhook-github');
