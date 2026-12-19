@@ -73,8 +73,9 @@ export function parseHeaders(text) {
 // folds of a report the person opened, each by foldKey: the event itself ('event'), and what was read from it ('decode', 'message').
 //
 // The events are a list that stays as it is when one is chosen, and the report of the one shown comes under it. Each event is a
-// disclosure of that report, which choosing it again keeps open: the report's own Close the report closes it. The one shown has, next
-// in the keyboard's order, a control that takes the focus to the report. The events listed first (listedFirst) come first; the
+// button that shows that report, and the one shown is marked current and names the report it controls; choosing it again keeps the
+// report open, and the report's own Close the report closes it. The one shown has, next in the keyboard's order, a control that takes
+// the focus to the report. The events listed first (listedFirst) come first; the
 // samples of the other integrations follow behind a disclosure of their own, open while one of them is shown, in a box that scrolls.
 // A list of one kind (a connection's none of whose samples is listed first) scrolls too when it is long. A list that scrolls keeps its
 // scroll over a draw.
@@ -235,7 +236,7 @@ function eventEntry(e, object, from, isShown, act, on) {
   const button = el('button', {
     type: 'button',
     className: isShown ? 'event open' : 'event',
-    attrs: { 'aria-expanded': isShown ? 'true' : 'false', 'aria-controls': isShown ? 'event-report' : false, 'data-key': key },
+    attrs: { 'aria-current': isShown ? 'true' : false, 'aria-controls': isShown ? 'event-report' : false, 'data-key': key },
     on: { click: () => act.choose(e.name) },
   },
   el('span', { className: 'disc' }, icon(from, 18)),

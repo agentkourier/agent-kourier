@@ -2108,7 +2108,7 @@ test('an event of your own kept on the page is saved, read again at the next sta
     await expect(headState(page, '3 of 4 example events not as expected')).toBeVisible();
     // The kept events are listed in their index's order, the recipe's first: the one kept by hand is chosen.
     await entry.click();
-    await expect(entry).toHaveAttribute('aria-expanded', 'true');
+    await expect(entry).toHaveAttribute('aria-current', 'true');
     const report = page.getByRole('region', { name: 'Report of ' + name });
     await expect(report.getByText('Not as your kept event expects:', { exact: true })).toBeVisible();
     await report.getByRole('button', { name: 'Keep what it comes to now' }).click();
@@ -2156,7 +2156,7 @@ test('an event of your own that no trigger takes says so before it is kept, and 
   const entry = page.locator(`[data-key="event:${name}"]`);
   await expect(entry).toContainText('a pull request closed, which no trigger matches · kept in examples/');
   await expect(page.locator('[data-key="event:own"]')).toHaveCount(0);
-  await expect(entry).toHaveAttribute('aria-expanded', 'true');
+  await expect(entry).toHaveAttribute('aria-current', 'true');
   await expect(entry).toBeFocused();
   const mark = entry.locator('.pill');
   await expect(mark).toHaveText('unmatched, no trigger, as kept');
@@ -2247,7 +2247,7 @@ test('a trigger moved up takes its place in the YAML, the route and a kept event
   await expect(entry).toContainText('a pull request opened by hand, which trigger 1 matches');
   await expect(headState(page, 'No problem, 4 example events as expected')).toBeVisible();
   // Chosen since it was kept, in place of the event of one's own.
-  await expect(entry).toHaveAttribute('aria-expanded', 'true');
+  await expect(entry).toHaveAttribute('aria-current', 'true');
   await expect(routeOf(page)).toHaveAccessibleName('The way of ' + name);
   expect((await stopsOf(page))[2]).toBe('Open Binding github-reviews, trigger 1 matches it, no problem');
   await expect(page.getByRole('region', { name: 'Report of ' + name }).getByText(/^As your kept event expects: matched/)).toBeVisible();
@@ -4085,7 +4085,7 @@ async function eventLists(page: Page): Promise<{ first: string[]; others: string
   return page.evaluate(() => {
     const names = (sel: string) => [...document.querySelectorAll(sel)].map((b) => (b as HTMLElement).dataset.key!.replace(/^event:/, ''));
     const toggle = document.querySelector('.events [data-key="toggle-others"]');
-    const shown = document.querySelector('.events button.event[aria-expanded="true"]') as HTMLElement | null;
+    const shown = document.querySelector('.events button.event[aria-current="true"]') as HTMLElement | null;
     return {
       first: names('.events .event-list:not(#other-events) button.event'),
       others: names('#other-events button.event'),
@@ -4203,15 +4203,15 @@ test('choosing the event shown keeps its report open, and only Close the report 
   for (let i = 0; i < 2; i++) {
     await event.click();
     await expect(report).toBeVisible();
-    await expect(event).toHaveAttribute('aria-expanded', 'true');
+    await expect(event).toHaveAttribute('aria-current', 'true');
   }
   await report.getByRole('button', { name: 'Close the report', exact: true }).click();
   await expect(page.getByRole('region', { name: /^Report of / })).toHaveCount(0);
-  await expect(event).toHaveAttribute('aria-expanded', 'false');
+  await expect(event).not.toHaveAttribute('aria-current', /.*/);
   await expect(event).toBeFocused();
   await event.click();
   await ranAndDrawn(page, name);
-  await expect(event).toHaveAttribute('aria-expanded', 'true');
+  await expect(event).toHaveAttribute('aria-current', 'true');
 });
 
 test('a set that takes the place of another keeps none of the events chosen on it', async ({ page }) => {
@@ -4347,7 +4347,7 @@ test('an event kept for an object that no longer lists it when it is opened agai
 async function listScroll(page: Page): Promise<{ list: number; page: number; rowInBox: boolean }> {
   return page.evaluate(() => {
     const box = document.getElementById('other-events') ?? document.querySelector('.event-list[data-key="events"]');
-    const row = document.querySelector('.events button.event[aria-expanded="true"]');
+    const row = document.querySelector('.events button.event[aria-current="true"]');
     let rowInBox = false;
     if (box !== null && row !== null) {
       const b = box.getBoundingClientRect();

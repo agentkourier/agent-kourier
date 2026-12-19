@@ -1189,8 +1189,9 @@ const eventActs = {
     view.anchor = 'event:' + name;
     view.closed = true; // nothing to ask the server
     drawMain(view.st);
-    // The focus goes back to the event, which opens the report again.
-    const entry = byKey('event:' + name);
+    // The focus goes back to the event, which opens the report again, or, when the event was in the other example events, which were
+    // open only because it was shown and close with its report, to their disclosure.
+    const entry = byKey('event:' + name) || byKey('toggle-others');
     if (entry !== null) {
       entry.focus();
     }
