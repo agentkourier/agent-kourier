@@ -551,6 +551,7 @@ idna==3.22 \
     #   email-validator
     #   httpx
     #   httpx2
+    #   pydantic-ai-slim
     #   requests
 jiter==0.19.0 \
     --hash=sha256:0282eae10bbccfabcb6001ced6a20abc5e05e26c6316e7729c8fc1510bd3b8e1 \
@@ -775,9 +776,9 @@ pydantic==2.14.4 \
     #   pydantic-graph
     #   pydantic-handlebars
     #   pydantic-settings
-pydantic-ai-slim==2.81.0 \
-    --hash=sha256:986c1049df24ea0a7719c7f8bd3c8c63b8e2e4fc9cfe4dfa1258e5c8e71b7a73 \
-    --hash=sha256:da82c6cf9692ca26893df0e2ac34bf6d78817a8c2c0c4d7ae8986d9acd94732e
+pydantic-ai-slim==2.82.0 \
+    --hash=sha256:7da52411bdeca2100e89c7e2fe2606c34157e3b96ff60eec320f998051b4d6c4 \
+    --hash=sha256:be9bc7c12e41fdd7c80e3f2fe97de7a6c808c6d9e8bb4550635f933d1e80a878
     # via -r examples/recipes/prompt-agent/agent/requirements.in
 pydantic-core==2.50.5 \
     --hash=sha256:004c784d4642bd1112a9fa9a022543aa17793fd32004f7e903ee97df2086bad4 \
@@ -921,9 +922,9 @@ pydantic-core==2.50.5 \
     --hash=sha256:fa66340c6d3e08a276803812e7665312dfc75dd24eedfa8e09f18a0f8e3e0e8f \
     --hash=sha256:feb8c87dbc4684777ddafbf37c922d9e2748272ba61e362ebf85db73ebda6234
     # via pydantic
-pydantic-graph==2.81.0 \
-    --hash=sha256:2e4381ff90de47d046d1796ff1a9affa596661a46358abf194f5227b928f38cd \
-    --hash=sha256:97c0ef8675180819065420d54cf9902788774da7da446f1652f615e43933e3e0
+pydantic-graph==2.82.0 \
+    --hash=sha256:43e3ce7ac122bce5e32448a28f4846a344a51d7cab9eba8cfa991db499712a7b \
+    --hash=sha256:6da1233719e07bb2c37f522a3602cc5524d6c7f88d9b4e451b769ece475a8204
     # via pydantic-ai-slim
 pydantic-handlebars==0.2.1 \
     --hash=sha256:c713427d6498cf4b66814447d54753a2748f8a8d3a9f00c194192ddb3df61e52 \
