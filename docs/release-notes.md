@@ -108,7 +108,7 @@ the upgrade and the way back.
 ### Host binaries
 
 - **What it adds.** The GitHub Release carries `agent-kourier_v<version>_<os>_<arch>.tar.gz` for `darwin` and `linux` on
-  `amd64` and `arm64`: the image's binary, built the same way, with `LICENSE` and `THIRD_PARTY_NOTICES.md`. There is no
+  `amd64` and `arm64`: `agent-kourier`, built with the image's flags, with `LICENSE` and `THIRD_PARTY_NOTICES.md`. There is no
   Windows binary, and the macOS binaries are neither signed with an Apple Developer ID nor notarized.
 - **How to verify one.** `checksums.txt` holds the archives' SHA-256 sums, and `checksums.txt.sigstore.json` is its cosign
   signature, keyless, by the release workflow's identity, as the images are signed. The release fails if a binary does
@@ -134,11 +134,16 @@ the upgrade and the way back.
 - **`try --input` refuses a message case that holds a YAML anchor (`&`) or alias (`*`)**, with exit code 2, before it is
   decoded, and so does the page's run of a case of your own. Decoding writes out every alias in full, so a case within its
   2 MiB could take far more memory. Write each value out.
-- **The prompt agent runs on Pydantic AI 2.81.0** (from 2.57.0). Its MCP client, `fastmcp-slim`, moves back from 4.2.9 to
-  4.2.5, the newest that Pydantic AI 2.81.0 accepts. Its `agent.yaml` takes five more `model_settings`:
+- **Some of `try`'s words change.** A sample's summary says a trigger "matches" an event, where it said "takes". The
+  note on a webhook event's signature reads "signature not checked: the event did not arrive as a webhook request", and the
+  refusal of a credential header "credential headers are refused (Authorization, Proxy-Authorization, Cookie)". In
+  `try/v1`, a problem with no path in a file has an empty `path`, and `expect.from` can be `example`
+  ([The try report](reference/try-json.md)).
+- **The prompt agent runs on Pydantic AI 2.81.0** (from 2.57.0). Its MCP client, `fastmcp-slim`, moves from 4.1.2 to 4.2.5,
+  the newest that Pydantic AI 2.81.0 accepts. Its `agent.yaml` takes five more `model_settings`:
   `request_timeout`, `first_event_timeout`, `max_retries`, `thinking_summary` and `citations`. It refuses the sixth new one,
   `framing_announcement`, which with `never` drops the text that tells the model what Pydantic AI's notes beside a
-  `<system>` lookalike in chat text mean. See the [`prompt-agent` recipe](https://github.com/agentkourier/agent-kourier/blob/main/examples/recipes/prompt-agent/README.md).
+  `<system>` lookalike in chat text, a tool's result or a file mean. See the [`prompt-agent` recipe](https://github.com/agentkourier/agent-kourier/blob/main/examples/recipes/prompt-agent/README.md).
 - **Dependencies.** The recipes' agent images move to newer base images and Python packages, and the Claude Managed Agents
   add-on to `anthropic-sdk-go` v2.23.0. Agent Kourier and the add-ons stay on Go 1.27.5, and the AX add-on on AX
   v0.4.0-rc.2.

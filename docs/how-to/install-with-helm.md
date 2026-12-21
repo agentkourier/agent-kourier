@@ -64,7 +64,7 @@ From release 0.4.0 on, each release also publishes the images of two recipes' ag
 `ghcr.io/agentkourier/agent-kourier-prompt-agent` and `ghcr.io/agentkourier/agent-kourier-echo-agent`. The GitHub
 Release names their digests too.
 
-The host binaries are the image's binary, built the same way, for running `agent-kourier` on your own computer: `init`,
+The host binaries are `agent-kourier` built with the image's flags, for running `agent-kourier` on your own computer: `init`,
 `try`, `dry-run` and `ui`. The chart does not use them. Each archive holds `agent-kourier`, `LICENSE` and
 `THIRD_PARTY_NOTICES.md`. `checksums.txt` holds the SHA-256 of each archive, and `checksums.txt.sigstore.json` is the
 cosign signature of `checksums.txt`. There is no Windows binary. The macOS binaries are neither signed with an Apple

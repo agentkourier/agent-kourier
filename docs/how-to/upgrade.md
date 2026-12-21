@@ -1912,14 +1912,17 @@ An ordinary upgrade: no values key, metric or label is removed or renamed, and A
 
 - **The ChatConnection CRD gains `webhook.thread.whenMissing`**, and its schema hash changes. The chart applies it with
   the release when `crds.install` is true, or unset on `config.source: crds`. If you apply the CRDs yourself, apply
-  `charts/agent-kourier/files/crds` again. Until you do, the API server does not know the field, the broker logs a
+  `charts/agent-kourier/files/crds` again. Until you do, the API server does not know the field: `kubectl` refuses a
+  ChatConnection that sets it, and a client that does not ask for that has it dropped, so the connection runs as `drop`
+  and nothing on the object shows it ([Unknown fields](../explanation/config-routes.md#unknown-fields)). The broker logs a
   warning, `the schema hash of a CRD is not the one this broker was built with`, and `agentkourier_crd_schema_state`
   says the same.
 - **A webhook connection drops an event without its thread, as before,** unless you set `whenMissing: keep`. The
   webhook recipes set it: if you copied a recipe's ChatConnection before this release, your copy still drops such events.
 - **`agent-kourier try`** reports warnings, and the `try/v1` report gains `warnings`, `decode.droppedFrom` and
-  `verdict.thread.missing`. A script that reads the report and refuses fields it does not know needs them; the exit codes
-  are unchanged.
+  `verdict.thread.missing`; `expect.from` can be `example`, and some of its words change
+  ([release notes](../release-notes.md#version-0140)). A script that reads the report and refuses fields or values it does
+  not know needs them; the exit codes are unchanged.
 
 ### Roll back from the release with the authoring page
 
