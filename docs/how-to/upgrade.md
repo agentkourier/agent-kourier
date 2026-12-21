@@ -4,7 +4,7 @@ For an operator running the Helm chart: at the end, Agent Kourier runs a newer r
 audit log intact, and you know how to roll back.
 
 Each release publishes a signed multi-arch image and a chart whose default image is that image by digest, as
-[Install with Helm](install-with-helm.md#the-release) describes. The current release is `0.13.0`. To run a build that is not
+[Install with Helm](install-with-helm.md#the-release) describes. The current release is `0.14.0`. To run a build that is not
 released, see [Build from source](install-with-helm.md#build-from-source).
 
 The [release notes](../release-notes.md) say what each release changed and what is breaking. 0.2.0 makes custom resources the chart's default, so a
@@ -1904,3 +1904,28 @@ An ordinary upgrade: no values key, metric or label is removed or renamed, and A
   refuses them, so the chart does not render.
 - **Reports stop.** 0.12.0 does not read `chat.report`, and serves the Binding without it.
 - **The databases need nothing.** The add-on of 0.12.0 opens the database this release has written.
+
+## Upgrade to the release with the authoring page
+
+An ordinary upgrade: no values key, metric or label is removed or renamed, and Agent Kourier runs no migration
+([release notes](../release-notes.md#version-0140)).
+
+- **The ChatConnection CRD gains `webhook.thread.whenMissing`**, and its schema hash changes. The chart applies it with
+  the release when `crds.install` is true, or unset on `config.source: crds`. If you apply the CRDs yourself, apply
+  `charts/agent-kourier/files/crds` again. Until you do, the API server does not know the field, the broker logs a
+  warning, `the schema hash of a CRD is not the one this broker was built with`, and `agentkourier_crd_schema_state`
+  says the same.
+- **A webhook connection drops an event without its thread, as before,** unless you set `whenMissing: keep`. The
+  webhook recipes set it: if you copied a recipe's ChatConnection before this release, your copy still drops such events.
+- **`agent-kourier try`** reports warnings, and the `try/v1` report gains `warnings`, `decode.droppedFrom` and
+  `verdict.thread.missing`. A script that reads the report and refuses fields it does not know needs them; the exit codes
+  are unchanged.
+
+### Roll back from the release with the authoring page
+
+- **Take `whenMissing` out of every webhook ChatConnection's thread first, on the ConfigMap route.** 0.13.0 refuses the
+  field there (`spec.webhook.thread.whenMissing: unknown field`), and one object that fails fails the whole config, as
+  [Roll back](#roll-back) describes. On custom resources 0.13.0 does not read the field, and drops events without their thread
+  again.
+- **The kept example events stay where they are.** 0.13.0's `try` does not read `examples/`, and the broker of either
+  release never reads it.

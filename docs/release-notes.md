@@ -3,33 +3,59 @@
 What changed in each release, newest first, and what you must do about it. The steps for an upgrade are in
 [Upgrade](how-to/upgrade.md), which has a section for each change that needs one; this page says what changed and points to it.
 
-## Version 0.14.0 (unreleased)
+## Version 0.14.0
 
 `agent-kourier ui`, which is experimental, serves a page on your own computer for writing a Binding, its ChatConnection
-and its AgentBackend as files, with the broker's checks after each change. The GitHub Release gains host binaries of
-`agent-kourier` for macOS and Linux.
+and its AgentBackend as files, with the broker's checks and the set's example events run after each change.
+`agent-kourier try` checks the example events a set keeps, and warns of values left to fill. A webhook ChatConnection can
+take an event that has no value for its thread. The GitHub Release gains host binaries of `agent-kourier` for macOS and
+Linux. The ChatConnection CRD gains a field; Agent Kourier's database schema is 0.13.0's.
+[Upgrade to the release with the authoring page](how-to/upgrade.md#upgrade-to-the-release-with-the-authoring-page) has
+the upgrade and the way back.
+
+### Breaking changes
+
+- **None.** No value, metric, label or CRD field is removed or renamed. The ChatConnection CRD gains an optional field: if
+  you apply the CRDs yourself, apply them again. A ChatConnection that sets the new field does not load on 0.13.0 from
+  files, so take it out before you roll back
+  ([Roll back](how-to/upgrade.md#roll-back-from-the-release-with-the-authoring-page)).
 
 ### Author in the browser (experimental)
 
 - **What it does.** `agent-kourier ui --config <dir>` serves one page on `127.0.0.1` from the binary. The page edits the
-  `.yaml` and `.yml` files of the directory and, after each change, shows the broker's problems at their line and what
+  `.yaml` and `.yml` files of the directory and, after each change, shows the broker's problems and warnings and what
   each example event comes to, with the code `agent-kourier try` runs. It reads no cluster and no chat platform, and
   writes to the directory only when a save is confirmed
   ([Author in the browser](how-to/author-in-the-browser.md)).
 - **Where to start.** A directory that does not exist, or holds no resource file, opens on a start screen: the recipes
-  carried in the binary, or an empty set. Objects can be added, each in a file of its own: a ChatConnection on Slack or
-  Microsoft Teams, or from a webhook recipe, starts from that recipe's file; the others start from a short text whose
-  comments say what to replace. The header's title, and the browser's Back, show the start screen again over a set,
-  which keeps everything; another recipe or an empty start replaces a set that no directory holds yet, after asking when
-  it was edited ([Go back to the start screen](how-to/author-in-the-browser.md#go-back-to-the-start-screen)).
-- **Example events.** A Binding's built-in samples run on every change when they carry an expectation for it; the others
-  run when chosen. An event of your own, a webhook event, a message case or a Slack message's JSON, runs as `try` runs
-  its input, and is kept in memory for the run. Microsoft Teams, and `mention` and `personMessage` triggers, are not
-  covered, and the page says so.
-- **The Binding form.** Backend, connection, channel and triggers: type, `from.id`, `match` and `exclude` rules,
-  `extract` entries, `promptTemplate` and `limits`. An edit changes only the lines of what it sets, and is refused, with
-  nothing changed, when the file would not read as the old one with that one change. Beside each rule the form shows the
-  chosen event's value and marks the rule that turned it away.
+  carried in the binary, or an empty set. The header's title, and the browser's Back, show the start screen again over
+  a set, which keeps everything; another recipe or an empty start replaces a set that no directory holds yet, after
+  asking when it was edited ([Start a set](how-to/author-in-the-browser.md#start-a-set)).
+- **Add an object.** A ChatConnection on Slack or Microsoft Teams, or from a webhook recipe, starts from that recipe's
+  file; an empty webhook connection, an AgentBackend and a Binding start from a short text whose comments say what to
+  replace. Each goes in a file of its own
+  ([Add a connection, a backend or a Binding](how-to/author-in-the-browser.md#add-a-connection-a-backend-or-a-binding)).
+- **The Binding form.** Backend, connection and channel, and the triggers: added, built for their type, moved up or down
+  and removed, with each one's type, `from.id`, `match` and `exclude` rules, `extract` entries, `promptTemplate` and
+  `limits`. An edit changes only the lines of what it sets, and is refused, with nothing changed, when the file would
+  not read as the old one with that one change. Beside each rule the form shows the chosen event's value and marks the
+  rule that turned it away ([Edit a Binding in the form](how-to/author-in-the-browser.md#edit-a-binding-in-the-form)).
+- **The webhook connection form.** A webhook ChatConnection's fields, each read from a header or from JSON Pointers into
+  the body, and its thread: the field, the prefix and what happens to an event without it. A rule that needs a field the
+  connection lacks adds it from the Binding form
+  ([Add a field to a webhook connection](how-to/author-in-the-browser.md#add-a-field-to-a-webhook-connection)).
+- **Problems where they are.** Each problem names its object, file, line and path, and opens its object at it when
+  chosen. In a form, a problem whose path has a control there shows right under that control in the broker's words
+  ([Read the checks](how-to/author-in-the-browser.md#read-the-checks)).
+- **Values to fill.** A value that holds `REPLACE` in upper case is listed apart, under **To fill before you deploy**,
+  in a neutral tone, with what the value is and what it holds now. The header says "Not saved yet" for a set no file of
+  which is in the directory, and "Changed, not saved" once it is and the set differs from it.
+- **Example events.** A Binding's built-in samples, the events the set keeps, and an event of your own: a webhook event,
+  a message case or a Slack message's JSON, started from scratch or from an example event. An event of your own can be
+  kept, with what it comes to now, as one of the set's example events under `examples/` in the directory, which
+  `try --examples` checks. Starting from a recipe keeps a copy of each of the recipe's samples as the set's own. Kept
+  events follow a trigger that moves. Microsoft Teams, and `mention` and `personMessage` triggers, are not covered, and
+  the page says so ([Try the example events](how-to/author-in-the-browser.md#try-the-example-events)).
 - **Save.** A diff of every file that differs, and warnings for problems and missed expectations, before anything is
   written. Every changed file or none, except a file a failed save could not put back, which the log names unless
   the line is cut at [the bound on an error's text](reference/limits.md#what-the-broker-keeps-and-logs), and a save
@@ -45,14 +71,59 @@ and its AgentBackend as files, with the broker's checks after each change. The G
   or a header's value) into an error can have it shown on the page.
 - **Its bounds.** In [Limits](reference/limits.md#author-in-the-browser).
 
+### Check the example events a set keeps
+
+- **`agent-kourier try --config <dir> --examples`** runs every example event the set keeps in `<dir>/examples` against
+  the Binding it was kept on, and compares it with what it should come to. It prints `held`, `missed` or `not run` for
+  each, and a count; `--json` prints one `try-examples/v1` report. It exits `0` when every event is as expected, or the
+  set keeps none, `5` on a miss, and `2` when the set or its kept events do not load or read, or an event cannot run
+  ([Check your kept example events](how-to/try-a-sample.md#check-your-kept-example-events)).
+- **The broker never reads them.** It reads only the files directly in its config directory. Apply such a directory with
+  `kubectl apply -f <dir>` and without `-R`, which would read `examples/` too.
+- **Their bounds.** At most 64 kept events, each with a one-line description, an index of at most 1 MiB, a webhook body
+  of at most 1 MiB and a message case of at most 2 MiB, each a regular file reached through no symbolic link
+  ([Limits](reference/limits.md#try-an-input-before-you-go-live)).
+
+### Warnings in `try`
+
+- **What they are.** What Agent Kourier accepts as written and that is not finished: a string value that holds
+  `REPLACE` in upper case, which the recipes and the page's starting texts write where your value goes, and a
+  `webhookEvent` trigger with no `match`, which takes every event on its Binding's channel.
+- **Where they show.** `try` lists them after its report, and the `try/v1` report gains `warnings`, `[]` when there are
+  none ([The try report](reference/try-json.md#problems-and-warnings)). They change no outcome and no exit code.
+
+### Keep a webhook event that has no thread
+
+- **What it adds.** `spec.webhook.thread.whenMissing` on a webhook ChatConnection: `drop`, the default and the behaviour
+  of 0.13.0, or `keep`. With `keep`, an event whose thread field does not resolve or is empty goes on to the triggers as
+  a thread of its own, instead of being dropped as `unmapped` with the reason `no_thread`. A value that fails the id
+  check, or that holds a `:`, is still dropped as `bad_id`
+  ([Map another service](how-to/receive-webhooks.md#map-another-service)).
+- **The webhook recipes keep them.** The GitHub, Bitbucket, Jira and Linear recipes set `whenMissing: keep`, so a GitHub
+  release, push or ping, for instance, reaches the triggers, where none of the recipe's matches it.
+- **`try` says why an event was dropped.** The `try/v1` report gains `decode.droppedFrom`, where the thread's field reads
+  its value, for `no_thread` and `bad_id`, and `verdict.thread.missing`, true for an event kept without its thread
+  ([`decode`](reference/try-json.md#decode)).
+
 ### Host binaries
 
 - **What it adds.** The GitHub Release carries `agent-kourier_v<version>_<os>_<arch>.tar.gz` for `darwin` and `linux` on
-  `amd64` and `arm64`: the image's binary, built the same way, with its licence and notices. There is no Windows
-  binary, and the macOS binaries are neither signed with an Apple Developer ID nor notarized.
+  `amd64` and `arm64`: the image's binary, built the same way, with `LICENSE` and `THIRD_PARTY_NOTICES.md`. There is no
+  Windows binary, and the macOS binaries are neither signed with an Apple Developer ID nor notarized.
 - **How to verify one.** `checksums.txt` holds the archives' SHA-256 sums, and `checksums.txt.sigstore.json` is its cosign
   signature, keyless, by the release workflow's identity, as the images are signed. The release fails if a binary does
   not print the release's version ([The release](how-to/install-with-helm.md#the-release)).
+
+### Claude Managed Agents: a turn after a stop fails at once
+
+- **What was wrong.** In 0.13.0, after a turn ended with `retries_exhausted` (a billing error, for instance), the context's
+  next message makes Claude Managed Agents try the old work again first. When that failed again, the next turn waited
+  until the session's event stream closed, about ten minutes in the one case seen, holding the thread and its trigger's
+  `maxConcurrent` place, then failed with "The connection to the agent's session was lost."
+- **Now.** Once the session has run on the turn's event stream, a stop before it takes the message ends the turn at once
+  when its reason is `retries_exhausted`, `budget_reached`, `refusal` or one the add-on does not know, such as "The agent
+  stopped: retries_exhausted." `end_turn` and a stop on a tool call still do not end it
+  ([When earlier work stops first](reference/claude-managed-agents.md#when-earlier-work-stops-first)).
 
 ### Other changes
 
@@ -68,6 +139,9 @@ and its AgentBackend as files, with the broker's checks after each change. The G
   `request_timeout`, `first_event_timeout`, `max_retries`, `thinking_summary` and `citations`. It refuses the sixth new one,
   `framing_announcement`, which with `never` drops the text that tells the model what Pydantic AI's notes beside a
   `<system>` lookalike in chat text mean. See the [`prompt-agent` recipe](https://github.com/agentkourier/agent-kourier/blob/main/examples/recipes/prompt-agent/README.md).
+- **Dependencies.** The recipes' agent images move to newer base images and Python packages, and the Claude Managed Agents
+  add-on to `anthropic-sdk-go` v2.23.0. Agent Kourier and the add-ons stay on Go 1.27.5, and the AX add-on on AX
+  v0.4.0-rc.2.
 
 ## Version 0.13.0
 
