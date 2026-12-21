@@ -48,7 +48,7 @@ metadata:
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/name: agent-kourier
     app.kubernetes.io/version: dev
-    helm.sh/chart: agent-kourier-0.13.0
+    helm.sh/chart: agent-kourier-0.14.0
   name: agent-kourier-config
   namespace: agent-kourier
 ---
@@ -60,7 +60,7 @@ metadata:
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/name: agent-kourier
     app.kubernetes.io/version: dev
-    helm.sh/chart: agent-kourier-0.13.0
+    helm.sh/chart: agent-kourier-0.14.0
   name: agent-kourier
   namespace: agent-kourier
 spec:
@@ -77,7 +77,7 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: e60ffad0c5f6d36c8afd4e3fa4446dbdfab39a9a83dcb01d85090f700b2456b3
+        checksum/config: 731d6aedb6dfba18fb1bf0f988ce38af85b0333873c3b8f3868aa1031b8ec94b
       labels:
         app.kubernetes.io/instance: agent-kourier
         app.kubernetes.io/name: agent-kourier
@@ -175,7 +175,7 @@ metadata:
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/name: agent-kourier
     app.kubernetes.io/version: dev
-    helm.sh/chart: agent-kourier-0.13.0
+    helm.sh/chart: agent-kourier-0.14.0
   name: agent-kourier-leader
   namespace: agent-kourier
 spec: {}
@@ -188,7 +188,7 @@ metadata:
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/name: agent-kourier
     app.kubernetes.io/version: dev
-    helm.sh/chart: agent-kourier-0.13.0
+    helm.sh/chart: agent-kourier-0.14.0
   name: agent-kourier
   namespace: agent-kourier
 spec:
@@ -251,7 +251,7 @@ metadata:
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/name: agent-kourier
     app.kubernetes.io/version: dev
-    helm.sh/chart: agent-kourier-0.13.0
+    helm.sh/chart: agent-kourier-0.14.0
   name: agent-kourier-leader
   namespace: agent-kourier
 rules:
@@ -273,7 +273,7 @@ metadata:
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/name: agent-kourier
     app.kubernetes.io/version: dev
-    helm.sh/chart: agent-kourier-0.13.0
+    helm.sh/chart: agent-kourier-0.14.0
   name: agent-kourier-secrets
   namespace: agent-kourier
 rules:
@@ -293,7 +293,7 @@ metadata:
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/name: agent-kourier
     app.kubernetes.io/version: dev
-    helm.sh/chart: agent-kourier-0.13.0
+    helm.sh/chart: agent-kourier-0.14.0
   name: agent-kourier-leader
   namespace: agent-kourier
 roleRef:
@@ -313,7 +313,7 @@ metadata:
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/name: agent-kourier
     app.kubernetes.io/version: dev
-    helm.sh/chart: agent-kourier-0.13.0
+    helm.sh/chart: agent-kourier-0.14.0
   name: agent-kourier-secrets
   namespace: agent-kourier
 roleRef:
@@ -334,6 +334,6 @@ metadata:
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/name: agent-kourier
     app.kubernetes.io/version: dev
-    helm.sh/chart: agent-kourier-0.13.0
+    helm.sh/chart: agent-kourier-0.14.0
   name: agent-kourier
   namespace: agent-kourier

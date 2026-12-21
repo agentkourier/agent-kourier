@@ -50,13 +50,17 @@ thread. Replies and questions come back in the same thread, and the session surv
 </div>
 </div>
 
-!!! note "Status: v0.13.0"
-    The current release is `0.13.0`: install the published chart and image with [Install with Helm](how-to/install-with-helm.md).
+!!! note "Status: v0.14.0"
+    The current release is `0.14.0`: install the published chart and image with [Install with Helm](how-to/install-with-helm.md).
     The `v1alpha1` resource format can change before 1.0. The [release notes](release-notes.md) say what changed in each release.
 
-    New in 0.13.0: a webhook Binding can report how each of its turns ended to a Slack channel
+    New in 0.14.0: `agent-kourier ui`, which is experimental, serves a page on your own computer for writing a Binding,
+    its ChatConnection and its AgentBackend, with the broker's checks and example events run after each change
+    ([Author in the browser](how-to/author-in-the-browser.md)), and each release carries `agent-kourier` for macOS and
+    Linux ([The release](how-to/install-with-helm.md#the-release)). In 0.13.0 a webhook Binding began reporting how each
+    of its turns ended to a Slack channel
     ([Report each turn's ending to Slack](how-to/receive-webhooks.md#report-each-turns-ending-to-slack)), and a `ClaudeManagedAgent`
-    can limit what each turn spends and how long it runs
+    could limit what each turn spends and how long it runs
     ([Turn limits](reference/claude-managed-agents.md#turn-limits)) and reference an agent that Crossplane declares
     ([Reference agents that Crossplane declares](how-to/connect-claude-managed-agents.md#reference-agents-that-crossplane-declares)).
     In 0.12.0 `agent-kourier try` began running a Slack
