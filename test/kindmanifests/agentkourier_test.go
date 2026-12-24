@@ -661,7 +661,7 @@ func TestScenarioServersAreNotPublished(t *testing.T) {
 		if !found {
 			t.Fatalf("the scenario manifests have no Service %s", name)
 		}
-		if svc.Spec.Type != "" && svc.Spec.Type != corev1.ServiceTypeClusterIP || len(svc.Spec.ExternalIPs) != 0 || svc.Spec.LoadBalancerIP != "" {
+		if svc.Spec.Type != "" && svc.Spec.Type != corev1.ServiceTypeClusterIP || len(svc.Spec.ExternalIPs) != 0 || svc.Spec.LoadBalancerIP != "" { //nolint:staticcheck // SA1019: deprecated, but still a way to publish a Service
 			t.Errorf("Service %s is %q with external IPs %v; want ClusterIP and nothing published", name, svc.Spec.Type, svc.Spec.ExternalIPs)
 		}
 		for _, p := range svc.Spec.Ports {
