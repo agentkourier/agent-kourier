@@ -163,7 +163,8 @@ func TestDivergentFinalIsCorrectedAfterTheStop(t *testing.T) {
 
 // TestCrashBetweenStartAndRecordLeavesOneOrphan: the process dies after startStream returned and
 // before the ts was recorded. The stream is left (R16), and the recovered turn posts the whole
-// text as a new message. Nothing is appended to the orphan.
+// text as a new message. Nothing is appended to the orphan. The dead process is played by a run whose store fails, which is alive to
+// stop its stream when it is cut: the orphan of a real one would go on streaming, and the recovered turn cannot tell.
 func TestCrashBetweenStartAndRecordLeavesOneOrphan(t *testing.T) {
 	e := setup(t)
 	e.rf.fail.Store(true)
@@ -182,8 +183,8 @@ func TestCrashBetweenStartAndRecordLeavesOneOrphan(t *testing.T) {
 	again.Handle(agent.FinalEvent{})
 	e.finish(t, again)
 	th := e.fake.Thread("C1", e.root)
-	if len(th) != 3 || !th[1].Streaming || th[1].Text != "partial" || th[2].Text != "the whole answer" || len(e.rec.sent("/chat.appendStream")) != 0 {
-		t.Fatalf("thread %+v; want the orphan stream, untouched, and one new complete message", th)
+	if len(th) != 3 || th[1].Text != "partial" || th[2].Text != "the whole answer" || len(e.rec.sent("/chat.appendStream")) != 0 {
+		t.Fatalf("thread %+v; want the orphan stream, with its text untouched, and one new complete message", th)
 	}
 	if _, err := e.store.GetOutbox(t.Context(), outbox.ID("turn-1/recovered", "reply")); err != nil {
 		t.Fatalf("the recovered turn's row: %v", err)

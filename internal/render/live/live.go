@@ -60,6 +60,7 @@ import (
 const (
 	defaultThrottle      = 2 * time.Second
 	defaultFinalDeadline = 3 * time.Minute
+	defaultAttempts      = 5
 )
 
 // maxSteps is the most steps a stream shows. A turn may call tools without end, and each step is a call to the
@@ -163,7 +164,7 @@ func New(cfg Config) (*Renderer, error) {
 		cfg.Throttle = defaultThrottle
 	}
 	if cfg.Attempts <= 0 {
-		cfg.Attempts = 5
+		cfg.Attempts = defaultAttempts
 	}
 	if cfg.WriteTimeout <= 0 {
 		cfg.WriteTimeout = 30 * time.Second
@@ -670,6 +671,13 @@ func (u *Run) run(ctx context.Context) {
 				case errors.Is(err, store.ErrInvalid), errors.Is(err, chat.ErrInvalid), errors.Is(err, outbox.ErrAbandoned): // retrying cannot mend them
 					giveUp("permanent_failure", "live: the message cannot be sent; giving up", "err", err)
 					return
+				case v.final && verdict.Class == chat.Permanent: // the same final would be refused each time
+					if u.postFinal(ctx, &ref, v, err) {
+						fails = 0
+						continue
+					}
+					giveUp("permanent_failure", "live: the platform refused the final message for good; giving up on a message", "err", err)
+					return
 				case verdict.RetryAfter > 0:
 					u.cfg.Logger.WarnContext(ctx, "live: the platform rate-limited the message; waiting as it asked", "channel", u.turn.Channel, "retry_after", verdict.RetryAfter)
 					next = u.cfg.Now().Add(max(u.cfg.Throttle, verdict.RetryAfter))
@@ -700,6 +708,10 @@ func (u *Run) run(ctx context.Context) {
 				downLogged = false
 				u.cfg.Logger.WarnContext(ctx, "live: writing the message failed; it will be tried again", "channel", u.turn.Channel, "err", err)
 				if fails++; fails >= u.cfg.Attempts {
+					if v.final && u.postFinal(ctx, &ref, v, err) {
+						fails = 0
+						continue
+					}
 					if v.final {
 						giveUp("retry_exhausted", "live: giving up on a message")
 						return
@@ -830,7 +842,10 @@ func (u *Run) adopt(ctx context.Context, ref *chat.Ref) bool {
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), u.cfg.WriteTimeout)
 	defer cancel()
-	row, err := u.cfg.Store.GetOutbox(ctx, outbox.ID(u.turn.Source, store.OutboxReply))
+	row, reposted, err := u.repostedRow(ctx)
+	if err == nil && !reposted {
+		row, err = u.cfg.Store.GetOutbox(ctx, outbox.ID(u.turn.Source, store.OutboxReply))
+	}
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		return false
@@ -839,6 +854,9 @@ func (u *Run) adopt(ctx context.Context, ref *chat.Ref) bool {
 		return false
 	case row.MessageRef == "":
 		return false
+	}
+	if reposted {
+		u.turn.Source = outbox.RepostedSource(u.turn.Source)
 	}
 	u.streaming = false
 	*ref, u.adoptStop = u.platform.RefAt(u.turn.Channel, u.turn.Thread, row.MessageRef), true
