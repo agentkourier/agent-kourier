@@ -1485,7 +1485,15 @@ making the prefix optional breaks multi-turn context.
   replacement keeps the steps: Slack drops a stream's cards from a message it updates, so every update
   of a stream taken over, and the update that corrects a stream whose text diverged, carries the turn's
   steps as cards before the text, a step with no result ended as a stop ends it. If Slack refuses the
-  update for its cards, it is sent again without them, so the steps never cost the answer.
+  update for its cards, or as too long, it is sent again without them, so the steps never cost the answer.
+- A stream that Slack refuses to add text to for good (`msg_too_long`: a turn with many cards fills its message)
+  is stopped with nothing added and keeps its cards, and the whole reply is posted through the outbox under a row
+  of its own, which a later run of the turn goes on with. So is a final text that failed on its stream, or on
+  the update of a stream taken over, for good or as many times as a write is tried. What the stream had shown of
+  the text is then in the thread twice, which is accepted: a finished answer that never shows is worse. A final
+  refused for its footer alone is sent without it. A stream found ended at its stop is updated to the whole reply.
+  Slack's limit on a stream is not documented, so Agent Kourier acts on the refusal and counts nothing beforehand;
+  that Slack takes an empty stop of a full stream is not confirmed, and the reply is posted if it does not.
 
 ### 8.4 Interactions
 

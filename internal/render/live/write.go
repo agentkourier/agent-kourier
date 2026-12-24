@@ -55,7 +55,7 @@ func (u *Run) message(v view) chat.Message {
 }
 
 // update replaces the message at ref with the message of v. The steps never cost the reply its text: a message that
-// carries them and that the platform refuses as content it cannot show is sent again at once without them, with a
+// carries them and that the platform refuses as content it cannot show, or as too long, is sent again at once without them, with a
 // warning, and the turn shows no steps from then on. Today a refusal of that kind is never retried, so without this the
 // steps would take the answer down with them. What is sent again is the message as a post shows it (posted): the status
 // line, which the steps stood in for, is back, and a final whose steps were all it showed says "(no output)". A message
@@ -64,8 +64,8 @@ func (u *Run) message(v view) chat.Message {
 // A message may hold text this run does not have, an earlier attempt's or its placeholder, and a platform may refuse to put
 // cards or a status line in its place (ErrWouldDropText). No retry mends that, and text comes first: the run makes no more
 // updates until the turn has text, which the platform takes, and shows its cards then. Each run finds this out once, by one
-// refused call, and says so with errMessageStands. An update with text that is refused has lost the reply, and is a failed
-// write like any other.
+// refused call, and says so with errMessageStands. An update with text that is refused is a failed
+// write, and a final refused for good is not tried again (run).
 func (u *Run) update(ctx context.Context, ref chat.Ref, v view) error {
 	carried := len(v.steps) > 0 && !u.stepsOff
 	err := u.platform.Update(ctx, ref, chat.Say(u.message(v)))
@@ -108,7 +108,7 @@ func (u *Run) cannotShow(err error) bool {
 		return true
 	}
 	v := u.platform.Classify(chat.OpPost, err)
-	return v.Class == chat.Permanent && v.Reason == chat.ReasonInvalidContent
+	return v.Class == chat.Permanent && (v.Reason == chat.ReasonInvalidContent || v.Reason == chat.ReasonTooLong)
 }
 
 // stepsKey is the steps by ID, state and title: what a stream shows of them.
@@ -138,8 +138,7 @@ func (u *Run) write(ctx context.Context, ref *chat.Ref, v view) (telemetryErr er
 	}
 	if ref.ID != "" {
 		if u.adoptStop { // an earlier run's stream: end it, or the platform refuses the update
-			err := u.platform.StreamAt(*ref).Stop(ctx, "", chat.Message{}, outbox.ID(u.turn.Source, store.OutboxReply))
-			if err != nil && !errors.Is(err, chat.ErrNotStreaming) {
+			if err := u.endStream(ctx, *ref, outbox.ID(u.turn.Source, store.OutboxReply)); err != nil {
 				return err
 			}
 			u.adoptStop = false

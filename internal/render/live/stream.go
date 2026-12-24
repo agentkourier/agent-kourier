@@ -36,7 +36,7 @@ import (
 //
 // A platform that refuses the stream for good, as it would a start it can never take, does not cost the reply: the
 // turn goes to the post path through the outbox, under a row of its own, as a recovered turn that finds a row with no
-// ts does.
+// ts does. So does a turn whose stream the platform refuses to add to for good later on (leaveStream).
 //
 // The stop sends no blocks, for a platform shows them under the text that was streamed, and the stream already is the
 // reply: its text goes out once. A step still under way at the stop has no outcome to show, and it is ended before the
@@ -77,6 +77,102 @@ func (u *Run) writeStream(ctx context.Context, ref *chat.Ref, v view) error {
 		}
 		u.recorded = true
 	}
+	err := u.feedStream(ctx, id, v)
+	if v.final && !u.stopped && errors.Is(err, chat.ErrNotStreaming) {
+		// The stream ended already: the platform may end one left idle, and an earlier try of the stop may have been applied and its
+		// answer lost. The message may lack the last of the text, so the update writes all of it. A turn cut short has no final
+		// text to replace it with.
+		u.stopped, u.diverged = true, !u.cutShort
+		err = u.feedStream(ctx, id, v)
+	}
+	if err != nil && u.platform.Classify(chat.OpPost, err).Class == chat.Permanent {
+		return u.leaveStream(ctx, ref, id, v, err)
+	}
+	return err
+}
+
+// leaveStream goes on with a turn whose stream the platform refuses for good to add to, as Slack refuses a message that holds all
+// it can (msg_too_long): the same call would be refused each time, and the text not yet shown would never be. The stream is
+// stopped with nothing added, which keeps its text and its cards (one still under way in the state it has: sendStep), and the whole
+// reply is posted as a message of its own, so what the stream showed of the text is there twice.
+//
+// A final with a footer may have been refused for the footer alone, so the stop is tried once more without it. It is the stream's
+// own stop that is tried, for an adapter may hold back text it was given (Slack's does, from a backtick to the end of its line),
+// which that stop sends: only if it is taken does the message hold the whole reply, and nothing is posted.
+//
+// A turn that was cut short has no answer to post: its stream is stopped, and stands.
+func (u *Run) leaveStream(ctx context.Context, ref *chat.Ref, id string, v view, cause error) error {
+	if v.final && !u.stopped && !u.diverged && u.streamed == v.body && len(u.stopFooter(v).Parts) > 0 {
+		err := u.stream.Stop(ctx, "", chat.Message{}, id)
+		if err == nil {
+			u.cfg.Logger.WarnContext(ctx, "live: the platform refused the end of the stream for good; the reply stands without its footer", "channel", u.turn.Channel, "err", cause)
+			u.stopped, u.sent = true, u.want(v)
+			return nil
+		}
+		if !errors.Is(err, chat.ErrNotStreaming) && u.platform.Classify(chat.OpPost, err).Class != chat.Permanent {
+			return err
+		}
+	}
+	if !u.stopped {
+		if err := u.endStream(ctx, u.stream.Ref(), id); err != nil {
+			return err
+		}
+		u.stopped = true
+	}
+	if u.cutShort {
+		u.sent = u.want(v)
+		return nil
+	}
+	u.cfg.Logger.WarnContext(ctx, "live: the platform refused more of the stream for good; the whole reply is posted instead", "channel", u.turn.Channel, "err", cause)
+	return u.postInstead(ctx, ref)
+}
+
+// endStream stops the stream that is the message at ref, adding nothing: StreamAt holds back no text, which the stream this run
+// started may, and would send with its stop. A stream that has ended is no error, nor is a stop refused for good, which leaves the
+// stream to the platform. Any other error may pass on another try.
+func (u *Run) endStream(ctx context.Context, ref chat.Ref, id string) error {
+	err := u.platform.StreamAt(ref).Stop(ctx, "", chat.Message{}, id)
+	switch {
+	case err == nil, errors.Is(err, chat.ErrNotStreaming):
+		return nil
+	case u.platform.Classify(chat.OpPost, err).Class == chat.Permanent:
+		u.cfg.Logger.WarnContext(ctx, "live: the stream could not be stopped; it is left to the platform", "channel", u.turn.Channel, "err", err)
+		return nil
+	}
+	return err
+}
+
+// postFinal makes the next write of the run a post of the whole reply, for a final that could not be written to the message of a
+// stream, this run's or one it took over, and says whether it did. The outbox has the reply from then on, and goes on trying after
+// this run. The stream is stopped first, tried once, whether or not there is something to post: a turn with no text and one that was
+// cut short have nothing, nor has a turn on the update path from its start. It happens once in a run, for what it posts is no stream's message.
+func (u *Run) postFinal(ctx context.Context, ref *chat.Ref, v view, cause error) bool {
+	own := u.streaming && u.stream != nil
+	if !own && !u.adopted {
+		return false
+	}
+	at := *ref
+	if own {
+		at = u.stream.Ref()
+	}
+	if (own && !u.stopped) || u.adoptStop {
+		stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), u.cfg.WriteTimeout)
+		defer cancel()
+		if err := u.endStream(stopCtx, at, outbox.ID(u.turn.Source, store.OutboxReply)); err != nil {
+			u.cfg.Logger.WarnContext(ctx, "live: the stream could not be stopped; it is left to the platform", "channel", u.turn.Channel, "err", err)
+		}
+	}
+	if v.body == "" || u.cutShort {
+		return false
+	}
+	u.cfg.Logger.WarnContext(ctx, "live: the final could not be written to the turn's message; the whole reply is posted instead", "channel", u.turn.Channel, "err", cause)
+	*ref, u.adopted, u.adoptStop, u.holdsText = chat.Ref{}, false, false, false
+	u.giveUpStream()
+	return true
+}
+
+// feedStream sends the stream what v has and it does not show yet, and stops it at the final. id is the stream's outbox row.
+func (u *Run) feedStream(ctx context.Context, id string, v view) error {
 	for _, st := range v.steps { // the steps with an outcome or a title to show, which ask nothing of the text
 		if sent, begun := u.sentOf(st.ID); begun && (sent.Title != st.Title || (sent.State != st.State && st.State != chat.StepRunning)) {
 			if ok, err := u.sendStep(ctx, st, v.final); err != nil {
@@ -120,12 +216,7 @@ func (u *Run) writeStream(ctx context.Context, ref *chat.Ref, v view) error {
 			u.diverged, suffix = true, ""
 		}
 		if err := u.stream.Stop(ctx, suffix, u.stopFooter(v), id); err != nil {
-			if !u.cutShort || !errors.Is(err, chat.ErrNotStreaming) {
-				return err
-			}
-			// A turn cut short whose stream ended already, as the platform may end a stream left idle: there is nothing
-			// left to end, and no final text to replace it with.
-			u.diverged = false
+			return err
 		}
 		u.stopped = true
 	}
@@ -150,10 +241,10 @@ func (u *Run) stopFooter(v view) chat.Message {
 }
 
 // appendText sends the text of body up to n, if what was streamed is a prefix of it: a text that is not cannot be
-// appended, and waits for the final text.
+// appended, and waits for the final text. A stream that is stopped takes none.
 func (u *Run) appendText(ctx context.Context, body string, n int) error {
 	n = min(n, len(body))
-	if !strings.HasPrefix(body, u.streamed) || n <= len(u.streamed) {
+	if u.stopped || !strings.HasPrefix(body, u.streamed) || n <= len(u.streamed) {
 		return nil
 	}
 	if err := u.stream.Append(ctx, body[len(u.streamed):n]); err != nil {
@@ -255,13 +346,18 @@ func (u *Run) sendStep(ctx context.Context, st chat.Step, final bool) (bool, err
 // (probed 2026-10-21 in a sandbox workspace, by chat.update read back through conversations.replies and seen in the
 // web client). An update with no text cannot replace a message that holds only text, which the run finds out from the
 // platform (update). With no ts, the earlier attempt may have started a stream that cannot be found (R16): the whole text is
-// posted as a new message, under a row of its own, through the outbox, which stores no steps.
+// posted as a new message, under a row of its own, through the outbox, which stores no steps. The same goes for a stream that the
+// earlier attempt gave up for such a post.
 func (u *Run) takeOver(ctx context.Context, ref *chat.Ref, id string) error {
 	row, err := u.cfg.Store.GetOutbox(ctx, id)
 	if err != nil {
 		return err
 	}
-	if row.MessageRef != "" {
+	_, reposted, err := u.repostedRow(ctx)
+	if err != nil {
+		return err
+	}
+	if row.MessageRef != "" && !reposted {
 		u.streaming, u.adopted = false, true
 		*ref, u.adoptStop = u.platform.RefAt(u.turn.Channel, u.turn.Thread, row.MessageRef), true
 		return u.writeMoved(ctx, ref)
@@ -269,13 +365,28 @@ func (u *Run) takeOver(ctx context.Context, ref *chat.Ref, id string) error {
 	return u.postInstead(ctx, ref)
 }
 
+// repostedRow is the outbox row of the reply that an earlier attempt at the turn posted in place of its stream (postInstead), and
+// whether there is one. That post is then the turn's message, and the stream is not.
+func (u *Run) repostedRow(ctx context.Context) (store.OutboxEntry, bool, error) {
+	row, err := u.cfg.Store.GetOutbox(ctx, outbox.ID(outbox.RepostedSource(u.turn.Source), store.OutboxReply))
+	if errors.Is(err, store.ErrNotFound) {
+		return store.OutboxEntry{}, false, nil
+	}
+	return row, err == nil, err
+}
+
 // postInstead gives up the stream and posts the reply through the outbox, under a row of its own: the row of the
 // stream has no payload, and is not one that Run ever delivers.
 func (u *Run) postInstead(ctx context.Context, ref *chat.Ref) error {
+	u.giveUpStream()
+	return u.writeMoved(ctx, ref)
+}
+
+// giveUpStream makes the turn's next write a post of the whole reply (postInstead).
+func (u *Run) giveUpStream() {
 	u.streaming = false
 	u.carry(true) // a post carries no steps, and the stream that showed them is given up
 	u.turn.Source = outbox.RepostedSource(u.turn.Source)
-	return u.writeMoved(ctx, ref)
 }
 
 // writeMoved writes a turn that has just moved from the stream to the update path. The view it was given was the stream's,
