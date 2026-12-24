@@ -1051,7 +1051,7 @@ func TestFastTiersServiceIsTheHealthPortAndNothingPublished(t *testing.T) {
 			var d appsv1.Deployment
 			find(t, objs, "Deployment", "agent-kourier", &d)
 			c := d.Spec.Template.Spec.Containers[0]
-			if svc.Spec.Type != corev1.ServiceTypeClusterIP || len(svc.Spec.ExternalIPs) != 0 || svc.Spec.LoadBalancerIP != "" ||
+			if svc.Spec.Type != corev1.ServiceTypeClusterIP || len(svc.Spec.ExternalIPs) != 0 || svc.Spec.LoadBalancerIP != "" || //nolint:staticcheck // SA1019: deprecated, but still a way to publish a Service
 				len(svc.Spec.Ports) != 1 || svc.Spec.Ports[0].Name != "http" || svc.Spec.Ports[0].Port != 8080 || svc.Spec.Ports[0].NodePort != 0 || svc.Spec.Ports[0].TargetPort.String() != "http" {
 				t.Errorf("Service %+v; want ClusterIP, nothing published, the one port http 8080 to the pod's http", svc.Spec)
 			}

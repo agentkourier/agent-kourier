@@ -9,7 +9,7 @@
 
 # postgres:19 on Debian, by digest of its multi-arch index. To move to another major or a newer build:
 # docker pull postgres:<major>, then docker image inspect it for the digest.
-POSTGRES_IMAGE="postgres:19@sha256:ffa9a6909478743bc0d0ad74a0540bba05b2986730665aa4ad8b092ec0422553"
+POSTGRES_IMAGE="postgres:19@sha256:a3b48114862b375a73475637947e96ac529f8833eb805f85e9b3c7257e5f03e8"
 
 pg_name="agent-kourier-pg-test-$$-$RANDOM"
 pg_envfile=""
