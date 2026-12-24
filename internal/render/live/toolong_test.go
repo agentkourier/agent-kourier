@@ -97,8 +97,11 @@ func TestAnAnswerThatAFullStreamRefusesIsPosted(t *testing.T) {
 			e := setup(t)
 			f := e.fills(t, "msg_too_long")
 			run, _, outcome := e.observed(t, rated)
+			release := e.hold() // both events come before the first write: a result after it would wait for a window that the clock never opens
+			t.Cleanup(release)
 			run.Handle(call("c1", "search", nil))
 			run.Handle(result("c1", map[string]any{"output": "x"}))
+			release()
 			testutil.Eventually(t, "the card", func() bool {
 				got := e.bot()
 				return len(got) == 1 && len(got[0].Tasks()) == 1 && got[0].Tasks()[0].Status == "complete"
