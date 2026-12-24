@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -256,6 +258,7 @@ func TestTryExpectMismatchValuesAreCut(t *testing.T) {
 	file := tryFile(t, messageCase(t, "alertmanager/firing", "- KubePodCrashLooping'", "- "+long+"'", "outcome: matched", "outcome: refused", "alertname: KubePodCrashLooping,", `alertname: "b\x1b[31m`+strings.Repeat("b", 200)+`",`))
 	got := tryRun(t, "--config", sreConfig, "--input", file)
 	_, after, _ := strings.Cut(got.stdout, "\nexpect ")
+	after, _, _ = strings.Cut(after, "\n\nwarnings ") // the recipe's placeholder, after the rest
 	text := strings.Join(strings.Fields(after), " ")
 	if want := `from the case: mismatch: field alertname: want "b [31m` + strings.Repeat("b", tryValueWidth-7) + `…", got "` + shown + `"`; text != want || got.code != exitNoTurn {
 		t.Errorf("exit code %d, expect\n%s\nwant %d,\n%s", got.code, text, exitNoTurn, want)
@@ -282,13 +285,37 @@ func TestTryTextSaysWhatStoppedTheTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	chatCase := tryFile(t, messageCase(t, firing, "binding: agent-kourier/sre-triage\n", ""))
+	// The GitHub recipe with the thread's whenMissing at drop, and with a trigger for releases first.
+	drop, release := t.TempDir(), t.TempDir()
+	for _, name := range []string{"agentbackend.yaml", "binding.yaml", "chatconnection.yaml"} {
+		dropped, releases := edited(t, filepath.Join(githubConfig, name)), edited(t, filepath.Join(githubConfig, name))
+		switch name {
+		case "chatconnection.yaml":
+			dropped = editedText(t, dropped, "whenMissing: keep", "whenMissing: drop")
+		case "binding.yaml":
+			releases = editedText(t, releases, "    triggers:\n", "    triggers:\n      - type: webhookEvent\n        match: {event: '^release$'}\n"+
+				"        promptTemplate: A release was published in {{ .Fields.repo }}.\n"+
+				"        limits: {rateLimit: {maxRuns: 10, per: 1h, maxConcurrent: 1}, maxRunsPerDay: 40}\n")
+		}
+		for dir, text := range map[string]string{drop: dropped, release: releases} {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	releaseBody, err := os.ReadFile(tryGoldens + "/inputs/release.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	releaseSum := sha256.Sum256(releaseBody)
+	releaseID := hex.EncodeToString(releaseSum[:])
 	for _, tc := range []struct {
 		name string
 		args []string
 		want []string
 		not  string
 	}{
-		{"a close", append(sre, "--sample", "alertmanager/resolved"), []string{"\n  trigger 0 (botMessage) takes it\n",
+		{"a close", append(sre, "--sample", "alertmanager/resolved"), []string{"\n  trigger 0 (botMessage) matches it\n",
 			"\nno turn: the message is a close: its fields satisfy closeWhen (state RESOLVED), so the broker starts no turn. If the\n" +
 				"         key's thread is open and its turn started, the broker posts \"Resolved at <time>.\" in it and closes it;\n" +
 				"         otherwise it posts nothing. try does not know which.\noutcome  closed by trigger 0\nexpect   "}, "first turn"},
@@ -301,10 +328,16 @@ func TestTryTextSaysWhatStoppedTheTurn(t *testing.T) {
 			"\ndecode   unmapped (no_channel): the connection drops the event; it reads the channel from /repository/full_name\n"}, ""},
 		{"no actor", append(github, "--body", tryFile(t, edited(t, prBody, `"login"`, `"gone"`))), []string{
 			"\ndecode   ignored (no_actor): the connection drops the event; it reads the actor from /sender/login, /comment/user/login, /review/user/login\n"}, ""},
-		{"no thread", append(github, "--body", tryFile(t, edited(t, prBody, `"number"`, `"gone"`))), []string{
-			"\ndecode   unmapped (no_thread): the connection drops the event; it reads the thread from the field number\n"}, ""},
+		{"no thread", []string{"--config", drop, "--header", "X-GitHub-Event: pull_request", "--body", tryFile(t, edited(t, prBody, `"number"`, `"gone"`))}, []string{
+			"\ndecode   unmapped (no_thread): the connection drops the event; it reads the thread from the field number (/pull_request/number, /issue/number)," +
+				" which has no value in the event (with thread.whenMissing: keep, the connection takes it as a thread of its own)\n"}, ""},
+		{"no thread, kept", append(github, "--body", tryFile(t, edited(t, prBody, `"number"`, `"gone"`))), []string{"\ndecode   accepted\n"}, "  thread    "},
 		{"a thread with a colon", append(github, "--body", tryFile(t, edited(t, prBody, `"number":42`, `"number":"4:2"`))), []string{
-			"\ndecode   unmapped (bad_id): the connection drops the event; it reads the thread from the field number, whose value must pass the id check and hold no colon\n"}, ""},
+			"\ndecode   unmapped (bad_id): the connection drops the event; it reads the thread from the field number (/pull_request/number, /issue/number)," +
+				" whose value must pass the id check and hold no colon\n"}, ""},
+		{"an event kept without its thread is a thread of its own", []string{"--config", release, "--header", "X-GitHub-Event: release", "--body",
+			tryGoldens + "/inputs/release.json"}, []string{"\n  thread  " + releaseID + " (the event's own: it has no value in the" +
+			" thread's field number, and the connection's thread.whenMissing is keep)\n"}, ""},
 		{"a malformed body", append(github, "--body", tryFile(t, "[]")), []string{"\ndecode   malformed (schema): the connection drops the event\n"}, ""},
 		{"a value a later one replaced", append(github, "--body", tryFile(t, edited(t, prBody, `"number":42,"pull_request"`, `"issue":{"number":43},"pull_request"`, `"number":42`, `"number":"4 2"`))), []string{
 			`  number    id    /issue/number           43  (passed over /pull_request/number: "4 2" holds a character other than ASCII letters, digits and _.-:/)`}, ""},
@@ -379,7 +412,7 @@ func TestTryHelp(t *testing.T) {
 		}
 	}
 	for _, want := range []string{
-		"which trigger takes it (or, when it is unmatched or excluded, where each turned it away)",
+		"which trigger matches it (or, when it is unmatched or excluded, where each turned it away)",
 		"and for matched, closed and refused the trigger's index",
 		"With an expect (the input's own or --expect): 0 it held",
 	} {
@@ -432,7 +465,7 @@ func TestTryNamedCharactersAreTheOnesChecked(t *testing.T) {
 		}
 	}
 	// An id value's check, which the decode makes: the same body as badsha.json, one byte of its head SHA changed.
-	config, err := readConfigDir(t.Context(), githubConfig)
+	config, err := readConfigDir(t.Context(), githubConfig, "try")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -60,18 +60,20 @@ resources](../../docs/how-to/migrate-config-source.md) moves an install from one
 ## Placeholders
 
 A recipe's files load as they are. Where a value has to be yours, the file holds a placeholder that still passes the
-resource's validation. Replace each one before you apply the recipe:
+resource's validation. Replace each one before you apply the recipe. `agent-kourier try` warns of, and `agent-kourier ui`
+lists to fill, every value that holds `REPLACE` in upper case: the channels, the bot IDs and the agent's host below. The
+other example values hold no `REPLACE`, so neither flags them; replace them all the same.
 
 | Placeholder | Where | Replace it with |
 |---|---|---|
 | `CREPLACESRE`, `CREPLACECI`, `CREPLACEDOCS`, `CREPLACEPROMPT` | the channel in each Slack recipe's `kourier/binding.yaml` | The channel's ID (a Slack channel ID must match `^[CG][A-Z0-9]+$`, so the placeholder starts with `CREPLACE` and ends with the recipe). Each recipe has its own, so that recipes applied together never put two Bindings on one channel. |
 | `B0REPLACEME` | `sre-triage` and `custom-bot-trigger`: `from.id` in the Binding, and the `bot` of the cases in `evals/triggers.yaml` | The `bot_id` of the bot whose posts the trigger reads. The dry run in the recipe's README prints it. |
 | `19:REPLACE-prompt-teams@thread.tacv2` | `prompt-agent-teams`: the channel in `kourier/binding.yaml` | The Microsoft Teams channel's ID, `19:…@thread.tacv2`. |
-| `11111111-1111-4111-8111-111111111111` | `prompt-agent-teams`: `tenantID` in `kourier/chatconnection.yaml` | Your Microsoft Entra tenant (directory) ID, in lowercase. |
-| `22222222-2222-4222-8222-222222222222` | `prompt-agent-teams`: `appID` in `kourier/chatconnection.yaml`, and the bot's ID in `bots` and `webApplicationInfo.id` in `teams-app/manifest.json` | The bot's Microsoft Entra application (client) ID, in lowercase. |
-| `33333333-3333-4333-8333-333333333333` | `prompt-agent-teams`: `id` in `teams-app/manifest.json` | A new GUID of your own, the Teams app's ID. |
+| `11111111-1111-4111-8111-111111111111` | `prompt-agent-teams`: `tenantID` in `kourier/chatconnection.yaml` | Your Microsoft Entra tenant (directory) ID, in lowercase. Not flagged: a tenant ID must be a GUID, so it cannot hold `REPLACE`. |
+| `22222222-2222-4222-8222-222222222222` | `prompt-agent-teams`: `appID` in `kourier/chatconnection.yaml`, and the bot's ID in `bots` and `webApplicationInfo.id` in `teams-app/manifest.json` | The bot's Microsoft Entra application (client) ID, in lowercase. Not flagged, as the tenant ID. |
+| `33333333-3333-4333-8333-333333333333` | `prompt-agent-teams`: `id` in `teams-app/manifest.json` | A new GUID of your own, the Teams app's ID. Not flagged: the manifest is not a file the broker loads. |
 | `REPLACE-ME` | `custom-bot-trigger` and the webhook recipes: the host in the AgentBackend's `url` (`http://REPLACE-ME.agents.svc.cluster.local:8080`) | Your A2A agent's URL. |
-| `acme-...`, `acme/widgets`, `OPS`, `ENG`, and the zero account IDs | the webhook recipes: the agent's `identity` in `kourier/chatconnection.yaml`, the repository, project or team in `kourier/binding.yaml`'s `channel`, and the names the mention regexes look for | Your account, repository, project or team, as step 5 of the recipe's page under [Start agents from webhooks](../../docs/how-to/receive-webhooks.md) lists. |
+| `acme-...`, `acme/widgets`, `OPS`, `ENG`, and the zero account IDs | the webhook recipes: the agent's `identity` in `kourier/chatconnection.yaml`, the repository, project or team in `kourier/binding.yaml`'s `channel`, and the names the mention regexes look for | Your account, repository, project or team, as step 5 of the recipe's page under [Start agents from webhooks](../../docs/how-to/receive-webhooks.md) lists. Not flagged: they hold no `REPLACE`, and the recipe's example events are written with them, such as the repository, project or team the channel names. |
 
 Other values are meant to be changed too (the receiver in `sre-triage`, the regexes in `custom-bot-trigger`, the model
 name in `docs-agent`, the whole `agent.yaml` in `prompt-agent`); each recipe's "What to change" lists them.

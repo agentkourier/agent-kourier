@@ -25,6 +25,9 @@ type Report struct {
 	SignatureChecked bool `json:"signatureChecked"`
 	// Problems are the problems with the request that stopped the run (InputError). The other sections are then null.
 	Problems []Problem `json:"problems"`
+	// Warnings are what the config holds that the broker accepts and that is not finished (Inspection.Warnings). They change no
+	// section and no outcome. [] on a report of problems, which outrank them.
+	Warnings []Problem `json:"warnings"`
 	// Message is the message a message input carries, as the Slack adapter hands it on. Null for a webhook input.
 	Message *MessageReport `json:"message"`
 	// Decode is what the webhook connection made of a webhook input. Null for a message input.
@@ -99,6 +102,9 @@ type DecodeReport struct {
 	// (no_channel) or actor.from (no_actor), in order, or the name of the thread's field (no_thread, bad_id). Null for any other
 	// outcome and reason.
 	DroppedOn []string `json:"droppedOn"`
+	// DroppedFrom is, for no_thread and bad_id, where the thread's field reads its value: its JSON Pointers, in order, or "header" and
+	// its header's name. Null for any other outcome and reason.
+	DroppedFrom []string `json:"droppedFrom"`
 	// Channel is the event's channel, once the connection found one, and BindingChannel the Binding's chat.channel. ChannelMatched
 	// says they are the same, so that the Binding's triggers see the event.
 	Channel        string `json:"channel"`
@@ -192,9 +198,12 @@ type ThreadReport struct {
 	Field  string `json:"field"`
 	// Key is the key the trigger extracted, for By key.
 	Key string `json:"key"`
-	// Value is the thread: the connection's prefix and field value (or the event's own ID when the connection names no thread), the
-	// key, or the message's ts.
+	// Value is the thread: the connection's prefix and field value (or the event's own ID when the connection names no thread, or
+	// when Missing), the key, or the message's ts.
 	Value string `json:"value"`
+	// Missing says, for By connection, that the event has no value in the connection's thread field, and the connection keeps such
+	// an event (thread.whenMissing keep) as a thread of its own.
+	Missing bool `json:"missing"`
 	// CloseWhen is the trigger's thread.closeWhen, for By key; null otherwise.
 	CloseWhen map[string]string `json:"closeWhen"`
 	// Closes says the message's fields satisfy CloseWhen: the broker starts no turn for it, whatever the state of the key's thread, and
@@ -280,7 +289,8 @@ type CardReport struct {
 
 // ExpectReport compares the input's outcome with what was expected.
 type ExpectReport struct {
-	// Want is the expect: the request's, else the input's own. From says which: ExpectFromSample, ExpectFromCase or ExpectFromFlag.
+	// Want is the expect: the request's, else the input's own. From says which: ExpectFromSample, ExpectFromCase, ExpectFromExample or
+	// ExpectFromFlag.
 	Want ExpectWant `json:"want"`
 	From string     `json:"from"`
 	// Held says the input came to what was expected; Mismatches says how it did not ("outcome: want matched, got refused",
@@ -298,6 +308,8 @@ const (
 	ExpectFromCase = "case"
 	// ExpectFromFlag is RunRequest.Expect: the --expect flag's.
 	ExpectFromFlag = "flag"
+	// ExpectFromExample is the expect of a kept example event of the set (Kept), from its index entry or its case.
+	ExpectFromExample = "example"
 )
 
 // ExpectWant is an expect as the report shows it.
@@ -326,6 +338,8 @@ const (
 	PartAgentURL = "agentURL"
 	// PartSecrets is the Secrets the agent check reads.
 	PartSecrets = "secrets"
+	// PartExamples is the kept example events of a set (Kept): its examples/ directory.
+	PartExamples = "examples"
 )
 
 // Problem is one problem with a request: in which part, and where in it when that is known.
@@ -340,7 +354,7 @@ type Problem struct {
 	// Message says what is wrong. It holds no value of the payload and no secret.
 	Message string `json:"message"`
 	// Reason is the broker's reason for refusing the Binding (config.RejectionReason, "UnsupportedOnPlatform"), for a problem the
-	// resolution found; empty otherwise.
+	// resolution found; for a warning, its kind, WarningPlaceholder or WarningCatchAll; empty otherwise.
 	Reason string `json:"reason"`
 	// SecretFile is, for a problem of PartSecrets about one Secret, that Secret's file under the secrets directory, laid out as
 	// AgentReport.TokenFile is; empty otherwise.
@@ -386,7 +400,7 @@ func (p Problem) String() string {
 
 // ProblemReport is the report of an InputError: its Binding, when it names one, its problems, and every other section null.
 func ProblemReport(err *InputError) *Report {
-	return &Report{Schema: Schema, Binding: err.Binding, Problems: err.Problems, Notes: []string{}}
+	return &Report{Schema: Schema, Binding: err.Binding, Problems: err.Problems, Warnings: []Problem{}, Notes: []string{}}
 }
 
 // inputError is an InputError of problems, or nil when there are none.

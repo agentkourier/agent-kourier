@@ -26,6 +26,7 @@ func Run(t *testing.T, noun string) {
 		{"OneProcessPerFile", oneProcessPerFile},
 		{"WALModeFullSyncBusyTimeout", walModeFullSyncBusyTimeout},
 		{"MigrationsApplyOnceKitsFirst", migrationsApplyOnceKitsFirst},
+		{"AddonVersionTable", addonVersionTable},
 		{"PrepareRunsBeforeTheMigrations", prepareRunsBeforeTheMigrations},
 		{"ElectsNoLeader", electsNoLeader},
 		{"NoFenceUnlessSet", noFenceUnlessSet},
@@ -143,6 +144,34 @@ func migrationsApplyOnceKitsFirst(t *testing.T, noun string) {
 	}
 	if n := count(t, db, `SELECT COUNT(*) FROM schema_migrations`); n != 1 {
 		t.Fatalf("schema_migrations has %d rows after a reopen, want 1", n)
+	}
+}
+
+// An add-on with a version table of its own records its migrations there, once across reopens, and never makes
+// schema_migrations.
+func addonVersionTable(t *testing.T, noun string) {
+	path := filepath.Join(t.TempDir(), "addon.db")
+	for range 2 { // the second open finds the migration recorded
+		db, err := store.OpenSQLite(context.Background(), path, store.Options{Noun: noun, AddonVersionTable: "notes_schema_migrations"})
+		if err != nil {
+			t.Fatalf("OpenSQLite: %v", err)
+		}
+		if err := db.Migrate(context.Background(), notes); err != nil {
+			_ = db.Close()
+			t.Fatalf("Migrate: %v", err)
+		}
+		if n := count(t, db, `SELECT COUNT(*) FROM notes_schema_migrations`); n != 1 {
+			t.Errorf("notes_schema_migrations has %d rows, want the add-on's one", n)
+		}
+		if n := count(t, db, `SELECT COUNT(*) FROM sqlite_master WHERE name = 'schema_migrations'`); n != 0 {
+			t.Error("the open made schema_migrations, which the add-on does not use")
+		}
+		if n := count(t, db, `SELECT COUNT(*) FROM notes`); n != 0 {
+			t.Errorf("notes has %d rows, want the migration's empty table", n)
+		}
+		if err := db.Close(); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 

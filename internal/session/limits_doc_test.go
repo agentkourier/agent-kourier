@@ -11,6 +11,7 @@ import (
 func TestLimitsPage(t *testing.T) {
 	cfg := newFixture(t).m.cfg
 	limitsdoc.Duration(t, "giveUp", cfg.SendGiveUp)
+	limitsdoc.Count(t, "answeredSends", maxAnsweredSends)
 	limitsdoc.Duration(t, "workingAge", cfg.MaxWorkingAge)
 	limitsdoc.Duration(t, "retryBase", cfg.RetryBase)
 	limitsdoc.Duration(t, "retryMax", cfg.RetryMax)

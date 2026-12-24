@@ -149,6 +149,12 @@ func TestWebhookConnectionValidate(t *testing.T) {
 		{"a thread prefix over the cap", hook(func(w *WebhookSpec) { w.Thread.Prefix = strings.Repeat("p", MaxWebhookPrefixLen+1) }),
 			at + ".thread.prefix: is 33 bytes, longer than the 32 byte limit"},
 		{"a thread with no prefix ok", hook(func(w *WebhookSpec) { w.Thread.Prefix = "" }), ""},
+		{"keep an event without its thread ok", hook(func(w *WebhookSpec) { w.Thread.WhenMissing = WebhookMissingKeep }), ""},
+		{"drop an event without its thread ok", hook(func(w *WebhookSpec) { w.Thread.WhenMissing = WebhookMissingDrop }), ""},
+		{"an unknown thread whenMissing", hook(func(w *WebhookSpec) { w.Thread.WhenMissing = "skip" }),
+			at + `.thread.whenMissing: unsupported value "skip", must be one of drop, keep`},
+		{"a thread whenMissing in the wrong case", hook(func(w *WebhookSpec) { w.Thread.WhenMissing = "Keep" }),
+			at + `.thread.whenMissing: unsupported value "Keep", must be one of drop, keep`},
 
 		{"no delivery header", hook(func(w *WebhookSpec) { w.Delivery.Header = "" }), at + ".delivery.header: required"},
 		{"a delivery header that is no header", hook(func(w *WebhookSpec) { w.Delivery.Header = "X Delivery" }),
@@ -210,7 +216,7 @@ func TestWebhookEventTriggerValidate(t *testing.T) {
 		{"no match ok", set(func(t *Trigger) { t.Match = nil }), ""},
 		{"an exclude ok", set(func(t *Trigger) { t.Exclude = map[MessageField]string{"draft": "^true$"} }), ""},
 		{"a template with no fields ok", set(func(t *Trigger) { t.PromptTemplate = "Look at {{ .Channel }}." }), ""},
-		{"the most match entries ok", set(func(t *Trigger) { t.Match = webhookMatch(len(messageFields())) }), ""},
+		{"the most match entries ok", set(func(t *Trigger) { t.Match = webhookMatch(len(MessageFields())) }), ""},
 		{"no rate limit", set(func(t *Trigger) { t.Limits.RateLimit = nil }),
 			at + ".limits.rateLimit: required: set maxRuns, per and maxConcurrent; " + webhookLimitsHint},
 		{"no daily cap", set(func(t *Trigger) { t.Limits.MaxRunsPerDay = nil }),
@@ -244,7 +250,7 @@ func TestWebhookEventTriggerValidate(t *testing.T) {
 		{"an empty regex", set(func(t *Trigger) { t.Match["event"] = "" }), at + ".match.event: required"},
 		{"a regex that does not parse", set(func(t *Trigger) { t.Match["event"] = "(" }),
 			at + ".match.event: invalid regular expression: error parsing regexp: missing closing ): `(`"},
-		{"too many match entries", set(func(t *Trigger) { t.Match = webhookMatch(len(messageFields()) + 1) }),
+		{"too many match entries", set(func(t *Trigger) { t.Match = webhookMatch(len(MessageFields()) + 1) }),
 			at + ".match: has 7 entries, maximum is 6"},
 	})
 }

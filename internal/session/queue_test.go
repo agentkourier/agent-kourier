@@ -367,10 +367,10 @@ func TestATurnReadAsItIsQueuedIsNotLookedUp(t *testing.T) {
 func TestPreviouslySentTurnIsLookedUpBeforeAnyResend(t *testing.T) {
 	f := newFixture(t)
 	sink := f.live()
-	waits := f.countWaits()
+	waiting, goOn := f.heldWaits()
 	f.agent.script = func(_ context.Context, n int, h agent.Handler) error {
 		if n == 1 {
-			return errors.New("the stream ended in a way nothing classifies") // the runner stops, leaving the turn queued
+			return errors.New("the stream ended in a way nothing classifies")
 		}
 		return turn(h, n, a2a.TaskStateCompleted)
 	}
@@ -383,15 +383,14 @@ func TestPreviouslySentTurnIsLookedUpBeforeAnyResend(t *testing.T) {
 	if _, err := f.submit(in); err != nil {
 		t.Fatal(err)
 	}
-	f.nextSent()
-	f.nextSent()
-	f.retired(t) // nothing retries it by itself
-	if sends, _, _ := f.agent.counts(); sends != 2 || waits.Load() != 0 {
-		t.Fatalf("%d sends, %d retry waits; want turn 1 and turn 2 once, and no retry", sends, waits.Load())
-	}
-	if _, err := f.submit(in); err != nil { // the redelivered event
+	waiting()
+	if _, err := f.submit(in); err != nil { // the redelivered event, which sends nothing ahead of the backoff
 		t.Fatal(err)
 	}
+	if sends, finds, _ := f.agent.counts(); sends != 2 || finds != 0 {
+		t.Fatalf("%d sends, %d lookups; want turn 1 and turn 2 once, until the wait is over", sends, finds)
+	}
+	goOn()
 	<-sink.finals
 	f.agent.mu.Lock()
 	defer f.agent.mu.Unlock()
@@ -438,12 +437,12 @@ func TestEndPauseFromInsideTheSinkReleasesThePause(t *testing.T) {
 func TestAttemptedTurnIsForgottenWhenTheQueueEmpties(t *testing.T) {
 	f := newFixture(t)
 	f.live()
+	waiting, goOn := f.heldWaits()
 	f.agent.script = func(context.Context, int, agent.Handler) error { return errors.New("boom") } // stays queued
 	if _, err := f.submit(inbound("1")); err != nil {
 		t.Fatal(err)
 	}
-	f.nextSent()
-	testutil.Eventually(t, "the runner to retire", func() bool { f.m.mu.Lock(); defer f.m.mu.Unlock(); return len(f.m.convos) == 0 })
+	waiting()
 	f.m.mu.Lock()
 	recorded := len(f.m.attempted)
 	f.m.mu.Unlock()
@@ -453,7 +452,7 @@ func TestAttemptedTurnIsForgottenWhenTheQueueEmpties(t *testing.T) {
 	if err := f.st.MarkReplyDelivered(t.Context(), inbound("1").MessageID, t0); err != nil { // the queue empties
 		t.Fatal(err)
 	}
-	f.m.start(key)
+	goOn()
 	testutil.Eventually(t, "the entry to go", func() bool { f.m.mu.Lock(); defer f.m.mu.Unlock(); return len(f.m.attempted) == 0 })
 }
 

@@ -81,12 +81,12 @@ func TestExpectedRetriesLogAtInfo(t *testing.T) {
 // A send that fails for any other reason is still a failure, logged at Error as before.
 func TestRealFailureStillLogsAtError(t *testing.T) {
 	f, _, logs, _ := logged(t)
+	f.countWaits() // the turn is tried again after a wait, which does not end here
 	f.agent.script = func(context.Context, int, agent.Handler) error { return errors.New("the agent fell over") }
 	if _, err := f.submit(inbound("1")); err != nil {
 		t.Fatal(err)
 	}
 	testutil.Eventually(t, "the failure line", func() bool { return len(logs.lines("session turn failed")) >= 1 })
-	f.retired(t) // the turn stays queued, and the runner gives up on this wake
 	got := logs.lines("session turn failed")
 	if len(got) != 1 || got[0].level != slog.LevelError {
 		t.Fatalf("failed lines = %+v; want one, at Error", got)

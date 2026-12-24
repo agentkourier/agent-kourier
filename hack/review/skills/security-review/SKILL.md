@@ -16,7 +16,7 @@ posts anything. You return one of four results to it:
   charts/agent-kourier/templates`). If the commits since `<since>` add a direct dependency to a `go.mod` (a module
   listed without `// indirect` that the `go.mod` did not list that way before), append to that line
   `New direct dependencies: <module paths>.`
-- **findings**: hand back the findings and post nothing yet. The code review posts first; its step 8 then calls back
+- **findings**: hand back the findings and post nothing yet. The code review posts first; its step 9 then calls back
   to step 7 below, which posts the security review.
 
 Unless you return **not run**, the code review raises no security finding on a path on the surface, in this push or an
@@ -73,9 +73,9 @@ is never by itself the reason for a result.
 ## 3. Read the change as an attacker
 
 Read the diff of the surface paths, `git --literal-pathspecs diff '<since>...<head_sha>' -- '<path>' …` (without
-git, those files of `get_diff`), and for each changed function what calls it and what it calls, in the head's exported
-tree. Add the candidates the code-review skill handed you, and treat them as your own from step 4 on. For each kind of
-path, ask:
+git, those files of `get_diff`), and, in the head's exported tree, the code an attack path through each change would
+cross: its callers, the guards on the way in, and what it calls. Add the candidates the code-review skill handed you, and
+treat them as your own from step 4 on. For each kind of path, ask:
 
 - **Inbound edges** (Slack events and Socket Mode, the Slack request signature, Microsoft Teams tokens, the webhook
   platform's HMAC, the chat listener, health and metrics endpoints): can a request skip, weaken or outrun the check, or
@@ -152,7 +152,7 @@ intended, say): anyone with a GitHub account can open one.
 At most **5** inline findings: rank by impact, then certainty, and keep the top 5.
 
 With nothing left, return **no findings** and its line. Otherwise return **findings**; when the code-review skill's
-step 8 calls back, after its review has been submitted:
+step 9 calls back, after its review has been submitted:
 
 1. `pull_request_review_write` with `method: create`, `commitID: <head_sha>` and no `event`.
 2. `add_comment_to_pending_review` once per finding, on a line the change adds: `path`, `line`, `side: RIGHT`,

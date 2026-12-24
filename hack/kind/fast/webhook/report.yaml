@@ -1,0 +1,55 @@
+# The fast tier's reported webhook Bindings (custom resources only; lib.sh's deploy_webhook applies this file after the recipes): two Bindings on
+# the GitHub recipe's connection, each on a repository of its own, whose turns end in the tier's Slack connection (spec.chat.report) instead of
+# nowhere. Their agents are the stub's scenario-alert, which says "Investigating: <the prompt's first line> Block: none." and completes, and
+# scenario-fails, whose task fails with a masked key in its status message, which the report must not show. test/e2e's WH_ test of the report
+# drives them; test/kindmanifests pins that they resolve with the tier's Slack connection as their report connection, which admits this
+# namespace (fast/agent-kourier/config/chatconnection.yaml), and the names test/e2e uses. The agent token is deploy_webhook's, as the recipes'.
+apiVersion: agentkourier.dev/v1alpha1
+kind: AgentBackend
+metadata: {name: report-agent, namespace: acme-webhooks}
+spec:
+  dialect: a2a
+  url: http://stubagent.e2e.svc.cluster.local:8080/agents/kagent/scenario-alert
+---
+apiVersion: agentkourier.dev/v1alpha1
+kind: AgentBackend
+metadata: {name: report-fails-agent, namespace: acme-webhooks}
+spec:
+  dialect: a2a
+  url: http://stubagent.e2e.svc.cluster.local:8080/agents/kagent/scenario-fails
+---
+apiVersion: agentkourier.dev/v1alpha1
+kind: Binding
+metadata: {name: github-reported, namespace: acme-webhooks}
+spec:
+  agent: {backendRef: {name: report-agent}, name: scenario-alert, namespace: kagent}
+  identity: {userId: agent-kourier-github, tokenSecretRef: {name: webhook-agent-token}}
+  chat:
+    connectionRef: {name: github}
+    channel: acme/reported
+    output: none
+    report: {connectionRef: {name: slack-fast, namespace: agent-kourier}, channel: CWHREPORT}
+    triggers:
+      - type: webhookEvent
+        match: {event: '^pull_request$', action: '^opened$', prNumber: '.'}
+        promptTemplate: |
+          Pull request #{{ .Fields.number }} of {{ .Fields.repo }} was opened.
+        limits: {rateLimit: {maxRuns: 100, per: 1h, maxConcurrent: 4}, maxRunsPerDay: 400}
+---
+apiVersion: agentkourier.dev/v1alpha1
+kind: Binding
+metadata: {name: github-reported-fails, namespace: acme-webhooks}
+spec:
+  agent: {backendRef: {name: report-fails-agent}, name: scenario-fails, namespace: kagent}
+  identity: {userId: agent-kourier-github, tokenSecretRef: {name: webhook-agent-token}}
+  chat:
+    connectionRef: {name: github}
+    channel: acme/reported-fails
+    output: none
+    report: {connectionRef: {name: slack-fast, namespace: agent-kourier}, channel: CWHREPORT}
+    triggers:
+      - type: webhookEvent
+        match: {event: '^pull_request$', action: '^opened$', prNumber: '.'}
+        promptTemplate: |
+          Pull request #{{ .Fields.number }} of {{ .Fields.repo }} was opened.
+        limits: {rateLimit: {maxRuns: 100, per: 1h, maxConcurrent: 4}, maxRunsPerDay: 400}

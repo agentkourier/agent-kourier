@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -102,6 +103,54 @@ func TestPostgresRefusesNoMigrationLockKey(t *testing.T) {
 	}
 }
 
+// An add-on's version table is a name the kit puts into its SQL: a lowercase identifier, not the kit's own table, or
+// the open refuses it. Empty is schema_migrations, every add-on's table before the option.
+func TestAddonVersionTable(t *testing.T) {
+	for _, tc := range []struct {
+		name, want string
+		ok         bool
+	}{
+		{"", "schema_migrations", true},
+		{"cma_schema_migrations", "cma_schema_migrations", true},
+		{"_v2", "_v2", true},
+		{strings.Repeat("a", 63), strings.Repeat("a", 63), true},
+		{strings.Repeat("a", 64), "", false},
+		{"kit_schema_migrations", "", false},
+		{"Schema_migrations", "", false},
+		{"2_versions", "", false},
+		{"cma-versions", "", false},
+		{"cma versions", "", false},
+		{"v; DROP TABLE a2a_tasks", "", false},
+		{"public.versions", "", false},
+		{"versión", "", false},
+	} {
+		got, err := addonVersionTable(tc.name)
+		if tc.ok != (err == nil) || got != tc.want {
+			t.Errorf("addonVersionTable(%q) = %q, %v; want %q, ok %v", tc.name, got, err, tc.want, tc.ok)
+		}
+	}
+}
+
+// Both opens refuse a bad AddonVersionTable before they touch the database: OpenPostgres before it connects,
+// OpenSQLite before it creates the file or its lock.
+func TestOpenRefusesABadAddonVersionTable(t *testing.T) {
+	const want = `version table "kit_schema_migrations" (Options.AddonVersionTable) is the kit's own`
+	_, err := OpenPostgres(context.Background(), "postgres://u@127.0.0.1:1/db?connect_timeout=1",
+		Options{MigrationLockKey: 1, AddonVersionTable: "kit_schema_migrations"})
+	if err == nil || err.Error() != "open postgres store: "+want {
+		t.Errorf("OpenPostgres = %v, want the refusal", err)
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "addon.db")
+	_, err = OpenSQLite(context.Background(), path, Options{AddonVersionTable: "kit_schema_migrations"})
+	if err == nil || err.Error() != "open sqlite store "+strconv.Quote(path)+": "+want {
+		t.Errorf("OpenSQLite = %v, want the refusal", err)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+		t.Errorf("the refused OpenSQLite left %v (%v) in its directory", entries, err)
+	}
+}
+
 // fakeConn runs every transaction with a nil Querier: enough for a write that does not query.
 type fakeConn struct{ conn }
 
@@ -112,7 +161,7 @@ func (fakeConn) over(SQLDB) Querier { return nil }
 // SetFenceForTest may replace the fence while writes run: the race detector sees no unsynchronised access, and each
 // write runs one fence or none.
 func TestSetFenceForTestWhileWritesRun(t *testing.T) {
-	db := newDB(fakeConn{}, Options{})
+	db := newDB(fakeConn{}, Options{}, addonMigrations)
 	var calls atomic.Int64
 	fence := func(context.Context, Querier) error { calls.Add(1); return nil }
 	var wg sync.WaitGroup

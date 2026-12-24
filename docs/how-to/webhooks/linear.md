@@ -199,9 +199,9 @@ agent-kourier try --config examples/recipes/webhook-linear/kourier/ --sample lin
 agent-kourier try --config examples/recipes/webhook-linear/kourier/ --sample linear/comment.create
 ```
 
-The new issue is taken by trigger `0`, the description change by trigger `1` and the comment by trigger `2`; the
+The new issue is matched by trigger `0`, the description change by trigger `1` and the comment by trigger `2`; the
 title change matches no trigger.
-Each report shows the decoded fields, the trigger that takes the event or the rule that turns it away, and for a
+Each report shows the decoded fields, the trigger that matches the event or the rule that turns it away, and for a
 match the first turn the agent would get. Its expect line says `as expected`.
 
 The samples carry the recipe's names, so they show what the recipe's triggers do, not your copy's. To try your
@@ -320,7 +320,8 @@ agentkourier_webhook_requests_total{connection="acme-webhooks/linear",outcome="s
 These are the run's counts for your three actions; yours depend on what else Linear sends, so read them as at least, not exactly:
 
 - `decision="started"` is the turns that started: the plan, the revised plan and the reply.
-- `accepted` is every signed event with a channel and a thread that the broker took, whether a trigger matched it or not.
+- `accepted` is every signed event with a channel that the broker took, whether a trigger matched it or not. The recipe keeps an
+  event with no issue identifier as a thread of its own (`thread.whenMissing: keep`).
 - `self` is the application's three comments and one update of the issue: when the application first comments on an issue, Linear
   also sends an update that subscribes it to the issue, and its actor is the application too. Each `self` delivery has its
   `webhook: delivery answered` line, with `"outcome":"self"`.

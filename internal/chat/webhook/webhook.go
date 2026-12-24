@@ -13,7 +13,8 @@
 //  4. the actor: 200, self, when any actor value that resolves is the connection's identity; 200, ignored (no_actor), when none
 //     resolves and the connection keeps no such event;
 //  5. the fields, then the thread from its field: 200, unmapped, when the thread's field resolves to no value that passes the id
-//     check or to one that holds ':' (bad_id), or does not resolve or is empty (no_thread);
+//     check or to one that holds ':' (bad_id), or does not resolve or is empty and the connection keeps no such event (no_thread);
+//     a kept one is a thread of its own, as when the connection names no thread;
 //  6. the Sink, after the connection's events before it: 200, accepted, once it has taken the event; 503, not_running, withheld,
 //     timeout or cancelled, with a Retry-After, when it did not.
 //
@@ -200,6 +201,9 @@ type Thread struct {
 	Field string
 	// Prefix comes before the field's value in the thread, such as "pr-".
 	Prefix string
+	// KeepMissing takes an event whose field does not resolve or is empty as a thread of its own, as with no Thread; by default it is
+	// dropped (unmapped, no_thread).
+	KeepMissing bool
 }
 
 // Recorder records the requests of one connection (telemetry.WebhookRequests): each answer by outcome and reason, how long it took,
@@ -245,6 +249,8 @@ type Platform struct {
 	onConn   func(connected bool)
 	log      *slog.Logger
 	ackWait  time.Duration
+	// keepThreadless takes an event whose thread field does not resolve or is empty, as a thread of its own.
+	keepThreadless bool
 	// run is the Run that takes requests, or nil: the handler answers 503 then, and the sender sends the request again.
 	run atomic.Pointer[run]
 	// order holds one event at a time to the Sink, which keeps the events of a channel in order (chat.Sink). It is one place for the
@@ -391,7 +397,7 @@ func New(cfg Config) (*Platform, error) {
 		case strings.Contains(th.Prefix, ":"):
 			return fail("the thread's prefix holds ':'")
 		}
-		p.prefix = th.Prefix
+		p.prefix, p.keepThreadless = th.Prefix, th.KeepMissing
 	}
 	return p, nil
 }

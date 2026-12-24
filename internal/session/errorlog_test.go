@@ -40,11 +40,14 @@ func TestAgentErrorTextIsRedactedAndCappedInTurnFailureLogs(t *testing.T) {
 			f.m.cfg.Logger = slog.New(telemetry.NewJSONHandler(&out, slog.LevelDebug))
 			f.agent.script = func(context.Context, int, agent.Handler) error { return tc.err }
 			f.live()
+			f.countWaits() // a failed send is tried again after a wait, which does not end here
 			if _, err := f.submit(inbound("1")); err != nil {
 				t.Fatal(err)
 			}
 			testutil.Eventually(t, "the failure line", func() bool { return strings.Contains(out.String(), "session turn failed") })
-			f.retired(t)
+			if err := f.close(); err != nil { // nothing more is logged
+				t.Fatal(err)
+			}
 
 			all := out.String()
 			for _, leak := range []string{"xoxb-1111", "FAKE.bearer.credential", "hunter2", "TAIL-CANARY"} {

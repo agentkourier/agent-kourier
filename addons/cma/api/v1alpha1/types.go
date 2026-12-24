@@ -6,8 +6,9 @@ import (
 
 // ClaudeManagedAgent declares one Claude Managed Agents agent for the CMA add-on to serve as an A2A agent of its own,
 // at /a2a/agents/<namespace>/<name>, to the callers whose token digests it lists. It names an agent made in the
-// workspace (agentId) or defines one (agent). The add-on serves it only when the operator's allowlist lets its
-// namespace use every ID it names, and writes the outcome to its status.
+// workspace (agentId), defines one (agent), or references one that Crossplane's provider-claude-managed-agents makes
+// (agentRef). The add-on serves it only when the operator's allowlist lets its namespace use every ID it names, and make
+// each reference, and writes the outcome to its status.
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:resource:scope=Namespaced
@@ -37,27 +38,43 @@ type ClaudeManagedAgentList struct {
 }
 
 // ClaudeManagedAgentSpec is the desired state of a ClaudeManagedAgent: the Managed Agents agent each new session runs,
-// named or defined, the IDs each new session is created with, and who may call it. Set exactly one of agentId and
-// agent.
+// named or defined, the environment and vaults each new session is created with, and who may call it. Set exactly one
+// of agentId, agent and agentRef, and exactly one of environmentId and environmentRef.
 //
-// +kubebuilder:validation:XValidation:rule="has(self.agentId) != has(self.agent)",message="set exactly one of agentId and agent",fieldPath=".agentId"
+// +kubebuilder:validation:XValidation:rule="[has(self.agentId), has(self.agent), has(self.agentRef)].exists_one(x, x)",message="set exactly one of agentId, agent and agentRef",fieldPath=".agentId"
+// +kubebuilder:validation:XValidation:rule="has(self.environmentId) != has(self.environmentRef)",message="set exactly one of environmentId and environmentRef",fieldPath=".environmentId"
 type ClaudeManagedAgentSpec struct {
 	// AgentID is the Managed Agents agent, made in the workspace, that each new session runs: agent_ and then letters
-	// and digits, at most 128 characters. Set it or agent, not both.
+	// and digits, at most 128 characters. Set exactly one of agentId, agent and agentRef.
 	// +kubebuilder:validation:MaxLength=128
 	// +kubebuilder:validation:Pattern=`^agent_[A-Za-z0-9]+$`
 	// +optional
 	AgentID string `json:"agentId,omitempty"`
 	// Agent defines the Managed Agents agent that each new session runs, in the structure of the Agents API's create
 	// request with its names in camelCase. The add-on makes the agent in the workspace and keeps it as this field says.
-	// Set it or agentId, not both.
+	// Set exactly one of agentId, agent and agentRef.
 	// +optional
 	Agent *AgentDefinition `json:"agent,omitempty"`
+	// AgentRef names an Agent of managedagents.anthropic.m.agentkourier.dev in this resource's namespace. Each new
+	// session runs the agent whose ID is in the Agent's crossplane.io/external-name annotation, and follows it when it
+	// changes. The namespace must hold the ID: the add-on gives it to the first namespace in which an Agent that is Ready
+	// carries it, and to none while several carry it and it cannot tell which was the first. The operator's allowlist must
+	// allow the agent too: the add-on reads it in the workspace before it serves it, and every 5 minutes after. Set exactly
+	// one of agentId, agent and agentRef.
+	// +optional
+	AgentRef *LocalRef `json:"agentRef,omitempty"`
 	// EnvironmentID is the Managed Agents environment that each new session runs in: env_ and then letters and digits,
-	// at most 128 characters.
+	// at most 128 characters. Set exactly one of environmentId and environmentRef.
 	// +kubebuilder:validation:MaxLength=128
 	// +kubebuilder:validation:Pattern=`^env_[A-Za-z0-9]+$`
-	EnvironmentID string `json:"environmentId"`
+	// +optional
+	EnvironmentID string `json:"environmentId,omitempty"`
+	// EnvironmentRef names an Environment of managedagents.anthropic.m.agentkourier.dev, in this resource's namespace or
+	// in another. The operator's allowlist must let this namespace reference it: its own Environments as a whole, and each
+	// of another namespace by name. Each new session runs in the environment whose ID is in the Environment's
+	// crossplane.io/external-name annotation, as agentRef has it. Set exactly one of environmentId and environmentRef.
+	// +optional
+	EnvironmentRef *Ref `json:"environmentRef,omitempty"`
 	// VaultIDs are the vaults that each new session is created with, in order: each vlt_ and then letters and digits,
 	// at most 128 characters, at most 16 of them, with no repeat. A session keeps the vaults it was created with. The
 	// list is atomic, since its order matters: a writer replaces it whole.
@@ -77,6 +94,31 @@ type ClaudeManagedAgentSpec struct {
 	// +kubebuilder:validation:items:Pattern=`^sha256:[0-9a-f]{64}$`
 	// +listType=set
 	CallerTokenDigests []string `json:"callerTokenDigests"`
+	// TurnLimits bound each turn of the agent's sessions, in spend and in time. Left out, a turn has neither bound.
+	// +optional
+	TurnLimits *TurnLimits `json:"turnLimits,omitempty"`
+}
+
+// TurnLimits bound each turn of a ClaudeManagedAgent's sessions; a field left out bounds nothing. Each turn gets the
+// bounds anew: they are not shared by the turns of a session.
+type TurnLimits struct {
+	// MaxListCost is the most one turn may spend, in US dollars at list price, as a decimal string with at most two
+	// decimal places: 0.01 to 1000. Each new session is created with a Managed Agents budget of that amount, and before
+	// each later turn the add-on sets the session's budget to what it has spent so far plus that amount. At the
+	// ceiling the session makes no more model requests, and the turn fails.
+	// +kubebuilder:validation:MaxLength=7
+	// +kubebuilder:validation:Pattern=`^(0|[1-9][0-9]{0,3})(\.[0-9]{1,2})?$`
+	// +kubebuilder:validation:XValidation:rule="double(self) >= 0.01 && double(self) <= 1000.0",message="must be between 0.01 and 1000"
+	// +optional
+	MaxListCost string `json:"maxListCost,omitempty"`
+	// Timeout is how long one turn may run, as a duration such as 60m: 1m to 24h. Past it the add-on interrupts the
+	// session and fails the turn with the code timeout. The session stays, and its next turn starts as usual.
+	// +kubebuilder:validation:Type=string
+	// +kubebuilder:validation:MaxLength=64
+	// +kubebuilder:validation:Pattern=`^([-+]?0|[-+]?([0-9]*\.?[0-9]*(ns|us|µs|μs|ms|s|m|h))+)$`
+	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('1m') && duration(self) <= duration('24h')",message="must be between 1m and 24h"
+	// +optional
+	Timeout *metav1.Duration `json:"timeout,omitempty"`
 }
 
 // ClaudeManagedAgentStatus is the observed state of a ClaudeManagedAgent.
@@ -84,10 +126,14 @@ type ClaudeManagedAgentStatus struct {
 	// URL is the agent's A2A URL, for the url of an a2a AgentBackend, set once the agent is accepted.
 	// +optional
 	URL string `json:"url,omitempty"`
-	// AgentID is the Managed Agents agent the resource is served on: spec.agentId, or the agent the add-on made for
-	// spec.agent.
+	// AgentID is the Managed Agents agent the resource is served on: spec.agentId, the agent the add-on made for
+	// spec.agent, or the one spec.agentRef resolves to.
 	// +optional
 	AgentID string `json:"agentId,omitempty"`
+	// EnvironmentID is the Managed Agents environment the resource is served in: spec.environmentId, or the one
+	// spec.environmentRef resolves to.
+	// +optional
+	EnvironmentID string `json:"environmentId,omitempty"`
 	// AgentVersion is the version of the defined agent that the add-on last wrote; absent for a named agent.
 	// +optional
 	AgentVersion int64 `json:"agentVersion,omitempty"`
@@ -100,14 +146,39 @@ type ClaudeManagedAgentStatus struct {
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 }
 
-// The CEL rules of an agent definition copy rules of Validate and refuse nothing that Validate accepts, with one known
-// exception: an agentId written as "" beside agent is refused, by agentId's pattern and the one-of rule, and Validate,
-// which cannot tell "" from a field left out, accepts it. A string that Validate reads as unset counts as unset here
+// The CEL rules of a spec and an agent definition copy rules of Validate and refuse nothing that Validate accepts, with
+// one known exception: an agentId written as "" beside agent or agentRef, or an environmentId written as "" beside
+// environmentRef, is refused, by the ID's pattern and the one-of rule, and Validate, which cannot tell "" from a field
+// left out, accepts it. A string that Validate reads as unset counts as unset here
 // too: a missing field, or an empty string where the rule says so. Each rule walks bounded lists only (the tools, their
 // configs and the MCP servers) and none reads system, so the cost an apiserver estimates for them stays small. A tool's
 // type, an MCP server's type, an effort, a speed and a permission policy are written as patterns and not as enums, and
 // a name's least length as a pattern and not as minLength, so that crd_test.go's evaluation of the schema needs no
 // keyword beyond those it applies. (Not in the doc comments below, which kubectl explain prints.)
+
+// LocalRef names an object in the ClaudeManagedAgent's own namespace.
+type LocalRef struct {
+	// Name is the object's name: at most 253 lower-case letters, digits, '-' or '.', starting and ending with a letter
+	// or digit.
+	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
+	Name string `json:"name"`
+}
+
+// Ref names an object by its name and, when it is not in the ClaudeManagedAgent's own namespace, by its namespace.
+type Ref struct {
+	// Name is the object's name: at most 253 lower-case letters, digits, '-' or '.', starting and ending with a letter
+	// or digit.
+	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
+	Name string `json:"name"`
+	// Namespace is the object's namespace: at most 63 lower-case letters, digits or '-', starting and ending with a
+	// letter or digit. Left out, the ClaudeManagedAgent's own.
+	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:validation:Pattern=`^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$`
+	// +optional
+	Namespace string `json:"namespace,omitempty"`
+}
 
 // AgentDefinition is a Managed Agents agent as a ClaudeManagedAgent defines it: the Agents API's create request, field
 // for field, with its names in camelCase (mcp_servers is mcpServers, default_config is defaultConfig). The API's other

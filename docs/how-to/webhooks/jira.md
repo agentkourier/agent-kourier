@@ -232,9 +232,9 @@ agent-kourier try --config examples/recipes/webhook-jira/kourier/ --sample jira/
 agent-kourier try --config examples/recipes/webhook-jira/kourier/ --sample jira/issue_updated.other
 ```
 
-The new issue is taken by trigger `0` and the summary change by trigger `1`; the change to another field matches no
+The new issue is matched by trigger `0` and the summary change by trigger `1`; the change to another field matches no
 trigger.
-Each report shows the decoded fields, the trigger that takes the event or the rule that turns it away, and for a
+Each report shows the decoded fields, the trigger that matches the event or the rule that turns it away, and for a
 match the first turn the agent would get. Its expect line says `as expected`.
 
 The samples carry the recipe's names, so they show what the recipe's triggers do, not your copy's. Atlassian's
@@ -317,8 +317,8 @@ These are the counts for the issue created and the edit, as the run had them; yo
 at least, not exactly:
 
 - `decision="started"` is the turns that started: the plan and the revised plan.
-- `accepted` is every signed event of the project with a channel and a thread that the broker took, whether a trigger matched it or
-  not.
+- `accepted` is every signed event of the project that the broker took, whether a trigger matched it or not. The recipe keeps an
+  event with no issue key as a thread of its own (`thread.whenMissing: keep`).
 - `self` is the agent's two comments: their author in `/comment/author/accountId` is the service account.
 - Yours also show `outcome="unverified",reason="unsigned"` for the unsigned check of step 5, which the run did not make.
 

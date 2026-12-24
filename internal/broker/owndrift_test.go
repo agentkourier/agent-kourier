@@ -213,8 +213,10 @@ func TestRunWarnsOfAnEditOfTheOwnWebhookConnectionOnTheCustomResources(t *testin
 			conn = obj
 		}
 	}
+	started := leaderUp(t, &w.c)
 	r := start(t, w.c)
 	r.until("/readyz", http.StatusOK)
+	started() // readiness comes before the leader half, which reads the spec it runs on: an edit before its start is no drift
 	if drifted(w.logs.String(), whNamespace+"/github") {
 		t.Fatalf("a drift WARN before any edit:\n%s", w.logs.String())
 	}
@@ -256,8 +258,10 @@ func TestRunWarnsOfAnEditOfTheOwnWebhookConnectionOnTheFiles(t *testing.T) {
 	c.superviseEvery, c.reloadPoll = 10*time.Millisecond, 20*time.Millisecond
 	c.ConfigDir = recipeConfigDir(t, rc, "http://agent.invalid")
 	c.Client = rc.clientset()
+	started := leaderUp(t, &c)
 	r := start(t, c)
 	r.until("/readyz", http.StatusOK)
+	started() // readiness comes before the leader half, which reads the spec it runs on: an edit before its start is no drift
 	if drifted(logs.String(), rc.connection()) {
 		t.Fatalf("a drift WARN before any edit:\n%s", logs.String())
 	}

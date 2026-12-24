@@ -3,7 +3,7 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    agentkourier.dev/schema-sha256: e8a46cfdf2da1b5b2f0d001f4a49b772910ce472bf9996de7a58a4b9db59b85e
+    agentkourier.dev/schema-sha256: 6d892aa5065457f1d4c0bdf14b93cfadf1e358d9177aa84c1e4d6bb590962914
     controller-gen.kubebuilder.io/version: v0.23.0
   name: chatconnections.agentkourier.dev
 spec:
@@ -341,9 +341,9 @@ spec:
                     pattern: ^([A-Za-z0-9_.:@{}\[\]/-]+)?$
                     type: string
                   thread:
-                    description: Thread names the field whose value, after prefix,
-                      is the event's thread. Left out, every event is a thread of
-                      its own.
+                    description: |-
+                      Thread names the field whose value, after prefix, is the event's thread, and what happens to an event without one. Left out,
+                      every event is a thread of its own.
                     properties:
                       field:
                         description: Field is the name of an id field.
@@ -356,6 +356,15 @@ spec:
                           at most 32 bytes.'
                         maxLength: 32
                         pattern: ^[A-Za-z0-9._-]*$
+                        type: string
+                      whenMissing:
+                        description: |-
+                          WhenMissing says what happens to an event whose thread field does not resolve or is empty: drop (the default) or keep, as a
+                          thread of its own.
+                        enum:
+                        - drop
+                        - keep
+                        - ""
                         type: string
                     required:
                     - field

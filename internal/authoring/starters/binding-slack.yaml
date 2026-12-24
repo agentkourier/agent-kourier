@@ -1,0 +1,22 @@
+# A Binding on Slack: a mention of the Agent Kourier bot in the channel starts a thread and a session with the agent, and a
+# reply in the thread continues it (chat.threadReplies defaults to all). The channel below is a placeholder (CREPLACEME,
+# or CREPLACEME2 and on beside another): replace it with the channel's ID (C..., or G... for an older private channel), not
+# its name.
+#
+# identity.userId is sent to the agent as X-User-Id when its backend runs in insecure mode. To send a bearer token on
+# every call instead, or as well, add tokenSecretRef: {name: <Secret>} under identity: a Secret in this Binding's
+# namespace whose key token holds it. No token belongs in this file.
+apiVersion: agentkourier.dev/v1alpha1
+kind: Binding
+metadata: {name: binding, namespace: default}
+spec:
+  agent:
+    backendRef: {name: agent}
+    name: agent                # on the a2a dialect the backend url alone selects the agent and these are labels;
+    namespace: default         # on kagent-v1 they select it. The Binding needs them either way
+  identity: {userId: agent-kourier}
+  chat:
+    connectionRef: {name: slack}
+    channel: CREPLACEME
+    triggers:
+      - type: mention

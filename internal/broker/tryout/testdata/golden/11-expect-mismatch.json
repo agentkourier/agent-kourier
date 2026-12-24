@@ -10,11 +10,13 @@
   },
   "signatureChecked": false,
   "problems": [],
+  "warnings": [],
   "message": null,
   "decode": {
     "outcome": "accepted",
     "reason": "",
     "droppedOn": null,
+    "droppedFrom": null,
     "channel": "acme/widgets",
     "bindingChannel": "acme/widgets",
     "channelMatched": true,
@@ -158,6 +160,7 @@
       "field": "number",
       "key": "",
       "value": "pr-42",
+      "missing": false,
       "closeWhen": null,
       "closes": false
     },
@@ -191,6 +194,6 @@
     ]
   },
   "notes": [
-    "signature not checked: try reads a file, not a signed request"
+    "signature not checked: the event did not arrive as a webhook request"
   ]
 }

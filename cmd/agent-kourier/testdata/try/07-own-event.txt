@@ -2,7 +2,7 @@ $ agent-kourier try --config examples/recipes/webhook-github/kourier/ --binding 
     --body own.json --header 'X-GitHub-Event: pull_request'
 try own.json against Binding acme-webhooks/github-reviews
 connection acme-webhooks/github (webhook)
-signature not checked: try reads a file, not a signed request
+signature not checked: the event did not arrive as a webhook request
 
 decode   self: the actor acme-review-agent is the connection's identity, so the connection drops the event
   channel   acme/widgets  (the Binding's channel)

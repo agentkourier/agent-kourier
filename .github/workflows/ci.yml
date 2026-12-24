@@ -108,7 +108,7 @@ jobs:
       # or another workflow's (docs.yml's restore only on a docs change), whose next run then starts cold. The timeouts
       # stay at the cold-cache times: a run after an eviction starts cold.
       - id: setup-go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -231,7 +231,7 @@ jobs:
           echo "${scope}" >>"${GITHUB_OUTPUT}"
       - id: setup-go
         if: ${{ steps.docs-only.outputs.skip != 'true' }}
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -263,7 +263,7 @@ jobs:
         uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
           # The version test/chart passes with; release.yml pins the same one.
-          version: v4.3.2
+          version: v4.3.3
       # The job's comment says what these two steps are for.
       - name: Key the test results on what the tests read
         if: ${{ steps.docs-only.outputs.skip != 'true' }}
@@ -317,7 +317,7 @@ jobs:
           scope=$(hack/ci/docs-only.sh "${DOCS_ONLY_CLASS}")
           echo "${scope}" >>"${GITHUB_OUTPUT}"
       - if: ${{ steps.docs-only.outputs.skip != 'true' }}
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -383,7 +383,7 @@ jobs:
           echo "${scope}" >>"${GITHUB_OUTPUT}"
       - id: setup-go
         if: ${{ steps.docs-only.outputs.skip != 'true' }}
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -483,7 +483,7 @@ jobs:
           echo "${scope}" >>"${GITHUB_OUTPUT}"
       - id: setup-go
         if: ${{ steps.docs-only.outputs.skip != 'true' }}
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -551,7 +551,7 @@ jobs:
           echo "${scope}" >>"${GITHUB_OUTPUT}"
       - id: setup-go
         if: ${{ steps.docs-only.outputs.skip != 'true' }}
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -621,7 +621,7 @@ jobs:
       # Its lint builds golangci-lint from the root module, so the key covers both go.sum files.
       - id: setup-go
         if: ${{ steps.docs-only.outputs.skip != 'true' }}
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -692,7 +692,7 @@ jobs:
           echo "${scope}" >>"${GITHUB_OUTPUT}"
       - id: setup-go
         if: ${{ steps.docs-only.outputs.skip != 'true' }}
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -772,7 +772,7 @@ jobs:
           echo "${scope}" >>"${GITHUB_OUTPUT}"
       - id: setup-go
         if: ${{ steps.docs-only.outputs.skip != 'true' }}
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false

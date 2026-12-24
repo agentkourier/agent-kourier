@@ -1,8 +1,11 @@
 # The samples built into agent-kourier try, in the order try --samples lists them. Each is an input for the Binding of
 # one recipe under examples/recipes, and its expect is the verdict that Binding gives it.
 #
+# Each entry's event says what the event is, alone, and its summary starts with it and goes on to say what the recipe's
+# Binding does with it: the page shows the summary on that Binding only, and the event elsewhere.
+#
 # A message sample is a case, cases/<name>.yaml, which carries its Binding and expect; its entry here has only name,
-# kind, recipe and summary. A webhook sample is the body as the service sends it, cases/<name>.json, and its entry
+# kind, recipe, event and summary. A webhook sample is the body as the service sends it, cases/<name>.json, and its entry
 # carries the headers the service sends beside it, its Binding and expect, and the test/fakevendors builder whose
 # delivery the body is. A header that a field of the recipe's ChatConnection reads is marked read: true; try
 # --print-sample names those in the command that runs the body. `go test ./test/fakevendors -update` rewrites the bodies from the builders.
@@ -14,27 +17,33 @@ samples:
   - name: alertmanager/firing
     kind: message
     recipe: sre-triage
-    summary: a FIRING alert that trigger 0 takes
+    event: a FIRING alert
+    summary: a FIRING alert that trigger 0 matches
   - name: alertmanager/resolved
     kind: message
     recipe: sre-triage
+    event: the RESOLVED post
     summary: the RESOLVED post that closes the alert's thread
   - name: alertmanager/watchdog
     kind: message
     recipe: sre-triage
-    summary: the Watchdog alert, which the exclude turns away
+    event: the Watchdog alert
+    summary: the Watchdog alert, which an exclude rule turns away
   - name: ci/pipeline.failed
     kind: message
     recipe: custom-bot-trigger
-    summary: a failed pipeline that trigger 0 takes
+    event: a failed pipeline
+    summary: a failed pipeline that trigger 0 matches
   - name: ci/retry.scheduled
     kind: message
     recipe: custom-bot-trigger
-    summary: a retry notice, which the exclude turns away
+    event: a retry notice
+    summary: a retry notice, which an exclude rule turns away
 
   - name: github/pull_request.opened
     kind: webhook
     recipe: webhook-github
+    event: a pull request opened
     summary: a pull request opened, which starts a review
     binding: acme-webhooks/github-reviews
     headers:
@@ -53,7 +62,8 @@ samples:
   - name: github/pull_request.draft
     kind: webhook
     recipe: webhook-github
-    summary: a draft pull request, which the exclude turns away
+    event: a draft pull request
+    summary: a draft pull request, which an exclude rule turns away
     binding: acme-webhooks/github-reviews
     headers:
       - {name: X-GitHub-Event, value: pull_request, read: true}
@@ -70,7 +80,8 @@ samples:
   - name: github/issue_comment.mention
     kind: webhook
     recipe: webhook-github
-    summary: a comment that mentions the agent, which trigger 1 takes
+    event: a comment that mentions the agent
+    summary: a comment that mentions the agent, which trigger 1 matches
     binding: acme-webhooks/github-reviews
     headers:
       - {name: X-GitHub-Event, value: issue_comment, read: true}
@@ -87,6 +98,7 @@ samples:
   - name: bitbucket/pullrequest.created
     kind: webhook
     recipe: webhook-bitbucket
+    event: a pull request created
     summary: a pull request created, which starts a review
     binding: acme-webhooks/bitbucket-reviews
     headers:
@@ -103,7 +115,8 @@ samples:
   - name: bitbucket/pullrequest.draft
     kind: webhook
     recipe: webhook-bitbucket
-    summary: a draft pull request, which the exclude turns away
+    event: a draft pull request
+    summary: a draft pull request, which an exclude rule turns away
     binding: acme-webhooks/bitbucket-reviews
     headers:
       - {name: X-Event-Key, value: "pullrequest:created", read: true}
@@ -118,7 +131,8 @@ samples:
   - name: bitbucket/pullrequest.comment_created
     kind: webhook
     recipe: webhook-bitbucket
-    summary: a comment that mentions the agent, which trigger 1 takes
+    event: a comment that mentions the agent
+    summary: a comment that mentions the agent, which trigger 1 matches
     binding: acme-webhooks/bitbucket-reviews
     headers:
       - {name: X-Event-Key, value: "pullrequest:comment_created", read: true}
@@ -136,7 +150,8 @@ samples:
   - name: jira/issue_created
     kind: webhook
     recipe: webhook-jira
-    summary: an issue created, which trigger 0 takes
+    event: an issue created
+    summary: an issue created, which trigger 0 matches
     binding: acme-webhooks/jira-plans
     headers:
       - {name: X-Atlassian-Webhook-Identifier, value: 3c0c2a2000000061}
@@ -152,7 +167,8 @@ samples:
   - name: jira/issue_updated.summary
     kind: webhook
     recipe: webhook-jira
-    summary: a summary change, which trigger 1 takes
+    event: a summary change
+    summary: a summary change, which trigger 1 matches
     binding: acme-webhooks/jira-plans
     headers:
       - {name: X-Atlassian-Webhook-Identifier, value: 3c0c2a2000000062}
@@ -169,7 +185,8 @@ samples:
   - name: jira/issue_updated.other
     kind: webhook
     recipe: webhook-jira
-    summary: a change to another field, which no trigger takes
+    event: a change to another field
+    summary: a change to another field, which no trigger matches
     binding: acme-webhooks/jira-plans
     headers:
       - {name: X-Atlassian-Webhook-Identifier, value: 3c0c2a2000000063}
@@ -186,7 +203,8 @@ samples:
   - name: linear/issue.create
     kind: webhook
     recipe: webhook-linear
-    summary: an issue created, which trigger 0 takes
+    event: an issue created
+    summary: an issue created, which trigger 0 matches
     binding: acme-webhooks/linear-plans
     headers:
       - {name: Linear-Event, value: Issue}
@@ -203,7 +221,8 @@ samples:
   - name: linear/issue.update.description
     kind: webhook
     recipe: webhook-linear
-    summary: a description change, which trigger 1 takes
+    event: a description change
+    summary: a description change, which trigger 1 matches
     binding: acme-webhooks/linear-plans
     headers:
       - {name: Linear-Event, value: Issue}
@@ -221,7 +240,8 @@ samples:
   - name: linear/issue.update.title
     kind: webhook
     recipe: webhook-linear
-    summary: a title change, which no trigger takes
+    event: a title change
+    summary: a title change, which no trigger matches
     binding: acme-webhooks/linear-plans
     headers:
       - {name: Linear-Event, value: Issue}
@@ -237,7 +257,8 @@ samples:
   - name: linear/comment.create
     kind: webhook
     recipe: webhook-linear
-    summary: a comment that mentions the agent, which trigger 2 takes
+    event: a comment that mentions the agent
+    summary: a comment that mentions the agent, which trigger 2 matches
     binding: acme-webhooks/linear-plans
     headers:
       - {name: Linear-Event, value: Comment}

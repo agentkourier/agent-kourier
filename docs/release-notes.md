@@ -3,6 +3,280 @@
 What changed in each release, newest first, and what you must do about it. The steps for an upgrade are in
 [Upgrade](how-to/upgrade.md), which has a section for each change that needs one; this page says what changed and points to it.
 
+## Version 0.14.0
+
+`agent-kourier ui`, which is experimental, serves a page on your own computer for writing a Binding, its ChatConnection
+and its AgentBackend as files, with the broker's checks and the set's example events run after each change.
+`agent-kourier try` checks the example events a set keeps, and warns of values left to fill. A webhook ChatConnection can
+take an event that has no value for its thread. The GitHub Release gains host binaries of `agent-kourier` for macOS and
+Linux. The ChatConnection CRD gains a field; Agent Kourier's database schema is 0.13.0's.
+[Upgrade to the release with the authoring page](how-to/upgrade.md#upgrade-to-the-release-with-the-authoring-page) has
+the upgrade and the way back.
+
+### Breaking changes
+
+- **None.** No value, metric, label or CRD field is removed or renamed. The ChatConnection CRD gains an optional field: if
+  you apply the CRDs yourself, apply them again. A ChatConnection that sets the new field does not load on 0.13.0 from
+  files, so take it out before you roll back
+  ([Roll back](how-to/upgrade.md#roll-back-from-the-release-with-the-authoring-page)).
+
+### Author in the browser (experimental)
+
+- **What it does.** `agent-kourier ui --config <dir>` serves one page on `127.0.0.1` from the binary. The page edits the
+  `.yaml` and `.yml` files of the directory and, after each change, shows the broker's problems and warnings and what
+  each example event comes to, with the code `agent-kourier try` runs. It reads no cluster and no chat platform, and
+  writes to the directory only when a save is confirmed
+  ([Author in the browser](how-to/author-in-the-browser.md)).
+- **Where to start.** A directory that does not exist, or holds no resource file, opens on a start screen: the recipes
+  carried in the binary, or an empty set. The header's title, and the browser's Back, show the start screen again over
+  a set, which keeps everything; another recipe or an empty start replaces a set that no directory holds yet, after
+  asking when it was edited ([Start a set](how-to/author-in-the-browser.md#start-a-set)).
+- **Add an object.** A ChatConnection on Slack or Microsoft Teams, or from a webhook recipe, starts from that recipe's
+  file; an empty webhook connection, an AgentBackend and a Binding start from a short text whose comments say what to
+  replace. Each goes in a file of its own
+  ([Add a connection, a backend or a Binding](how-to/author-in-the-browser.md#add-a-connection-a-backend-or-a-binding)).
+- **The Binding form.** Backend, connection and channel, and the triggers: added, built for their type, moved up or down
+  and removed, with each one's type, `from.id`, `match` and `exclude` rules, `extract` entries, `promptTemplate` and
+  `limits`. An edit changes only the lines of what it sets, and is refused, with nothing changed, when the file would
+  not read as the old one with that one change. Beside each rule the form shows the chosen event's value and marks the
+  rule that turned it away ([Edit a Binding in the form](how-to/author-in-the-browser.md#edit-a-binding-in-the-form)).
+- **The webhook connection form.** A webhook ChatConnection's fields, each read from a header or from JSON Pointers into
+  the body, and its thread: the field, the prefix and what happens to an event without it. A rule that needs a field the
+  connection lacks adds it from the Binding form
+  ([Add a field to a webhook connection](how-to/author-in-the-browser.md#add-a-field-to-a-webhook-connection)).
+- **Problems where they are.** Each problem names its object, file, line and path, and opens its object at it when
+  chosen. In a form, a problem whose path has a control there shows right under that control in the broker's words
+  ([Read the checks](how-to/author-in-the-browser.md#read-the-checks)).
+- **Values to fill.** A value that holds `REPLACE` in upper case is listed apart, under **To fill before you deploy**,
+  in a neutral tone, with what the value is and what it holds now. The header says "Not saved yet" for a set no file of
+  which is in the directory, and "Changed, not saved" once it is and the set differs from it.
+- **Example events.** A Binding's built-in samples, the events the set keeps, and an event of your own: a webhook event,
+  a message case or a Slack message's JSON, started from scratch or from an example event. An event of your own can be
+  kept, with what it comes to now, as one of the set's example events under `examples/` in the directory, which
+  `try --examples` checks. Starting from a recipe keeps a copy of each of the recipe's samples as the set's own. Kept
+  events follow a trigger that moves. Microsoft Teams, and `mention` and `personMessage` triggers, are not covered, and
+  the page says so ([Try the example events](how-to/author-in-the-browser.md#try-the-example-events)).
+- **Save.** A diff of every file that differs, and warnings for problems and missed expectations, before anything is
+  written. Every changed file or none, except a file a failed save could not put back, which the log names unless
+  the line is cut at [the bound on an error's text](reference/limits.md#what-the-broker-keeps-and-logs), and a save
+  cut short by the command dying or the computer stopping. A file changed on disk since it was read stops the
+  save, unless it changes in the moment between the last check and the rename onto it. Permission bits are kept, and
+  so is the group when you are in it; a symbolic link is not replaced.
+- **What protects it.** It listens on `127.0.0.1` only. The address it prints carries a token, new on every run, in its
+  fragment. The server refuses, with status 403, every request whose `Host` or `Origin` is not the page's own, and every
+  call of the page's API without the token.
+- **The agent check.** Only with `--secrets` and `--agent-url`, which must be a loopback URL. It fetches the agent's
+  card from that URL alone, never from the URL an AgentBackend names, and sends no turn. The cause of a failure is
+  redacted by the shape of a credential only, so an agent that puts a credential the check sent it (the Binding's token
+  or a header's value) into an error can have it shown on the page.
+- **Its bounds.** In [Limits](reference/limits.md#author-in-the-browser).
+
+### Check the example events a set keeps
+
+- **`agent-kourier try --config <dir> --examples`** runs every example event the set keeps in `<dir>/examples` against
+  the Binding it was kept on, and compares it with what it should come to. It prints `held`, `missed` or `not run` for
+  each, and a count; `--json` prints one `try-examples/v1` report. It exits `0` when every event is as expected, or the
+  set keeps none, `5` on a miss, and `2` when the set or its kept events do not load or read, or an event cannot run
+  ([Check your kept example events](how-to/try-a-sample.md#check-your-kept-example-events)).
+- **The broker never reads them.** It reads only the files directly in its config directory. Apply such a directory with
+  `kubectl apply -f <dir>` and without `-R`, which would read `examples/` too.
+- **Their bounds.** At most 64 kept events, each with a one-line description, an index of at most 1 MiB, a webhook body
+  of at most 1 MiB and a message case of at most 2 MiB, each a regular file reached through no symbolic link
+  ([Limits](reference/limits.md#try-an-input-before-you-go-live)).
+
+### Warnings in `try`
+
+- **What they are.** What Agent Kourier accepts as written and that is not finished: a string value that holds
+  `REPLACE` in upper case, which the recipes and the page's starting texts write where your value goes, and a
+  `webhookEvent` trigger with no `match`, which takes every event on its Binding's channel.
+- **Where they show.** `try` lists them after its report, and the `try/v1` report gains `warnings`, `[]` when there are
+  none ([The try report](reference/try-json.md#problems-and-warnings)). They change no outcome and no exit code.
+
+### Keep a webhook event that has no thread
+
+- **What it adds.** `spec.webhook.thread.whenMissing` on a webhook ChatConnection: `drop`, the default and the behaviour
+  of 0.13.0, or `keep`. With `keep`, an event whose thread field does not resolve or is empty goes on to the triggers as
+  a thread of its own, instead of being dropped as `unmapped` with the reason `no_thread`. A value that fails the id
+  check, or that holds a `:`, is still dropped as `bad_id`
+  ([Map another service](how-to/receive-webhooks.md#map-another-service)).
+- **The webhook recipes keep them.** The GitHub, Bitbucket, Jira and Linear recipes set `whenMissing: keep`, so a GitHub
+  release, push or ping, for instance, reaches the triggers, where none of the recipe's matches it.
+- **`try` says why an event was dropped.** The `try/v1` report gains `decode.droppedFrom`, where the thread's field reads
+  its value, for `no_thread` and `bad_id`, and `verdict.thread.missing`, true for an event kept without its thread
+  ([`decode`](reference/try-json.md#decode)).
+
+### Host binaries
+
+- **What it adds.** The GitHub Release carries `agent-kourier_v<version>_<os>_<arch>.tar.gz` for `darwin` and `linux` on
+  `amd64` and `arm64`: `agent-kourier`, built with the image's flags, with `LICENSE` and `THIRD_PARTY_NOTICES.md`. There is no
+  Windows binary, and the macOS binaries are neither signed with an Apple Developer ID nor notarized.
+- **How to verify one.** `checksums.txt` holds the archives' SHA-256 sums, and `checksums.txt.sigstore.json` is its cosign
+  signature, keyless, by the release workflow's identity, as the images are signed. The release fails if a binary does
+  not print the release's version ([The release](how-to/install-with-helm.md#the-release)).
+
+### Claude Managed Agents: a turn after a stop fails at once
+
+- **What was wrong.** In 0.13.0, after a turn ended with `retries_exhausted` (a billing error, for instance), the context's
+  next message makes Claude Managed Agents try the old work again first. When that failed again, the next turn waited
+  until the session's event stream closed, about ten minutes in the one case seen, holding the thread and its trigger's
+  `maxConcurrent` place, then failed with "The connection to the agent's session was lost."
+- **Now.** Once the session has run on the turn's event stream, a stop before it takes the message ends the turn at once
+  when its reason is `retries_exhausted`, `budget_reached`, `refusal` or one the add-on does not know, such as "The agent
+  stopped: retries_exhausted." `end_turn` and a stop on a tool call still do not end it
+  ([When earlier work stops first](reference/claude-managed-agents.md#when-earlier-work-stops-first)).
+
+### Other changes
+
+- **`try --config` refuses a FIFO named `*.yaml` or `*.yml`**, with exit code 2, as it refuses any other entry that is not a
+  regular file. It used to wait at the start until the FIFO had a writer.
+- **`try` prints a config file's name without its control and format characters** (a terminal escape, a right-to-left
+  override), each replaced by a space, in its problems on standard error. It used to print the name as the directory held it.
+- **`try --input` refuses a message case that holds a YAML anchor (`&`) or alias (`*`)**, with exit code 2, before it is
+  decoded, and so does the page's run of a case of your own. Decoding writes out every alias in full, so a case within its
+  2 MiB could take far more memory. Write each value out.
+- **Some of `try`'s words change.** A sample's summary says a trigger "matches" an event, where it said "takes". The
+  note on a webhook event's signature reads "signature not checked: the event did not arrive as a webhook request", and the
+  refusal of a credential header "credential headers are refused (Authorization, Proxy-Authorization, Cookie)". In
+  `try/v1`, a problem with no path in a file has an empty `path`, and `expect.from` can be `example`
+  ([The try report](reference/try-json.md)).
+- **The prompt agent runs on Pydantic AI 2.81.0** (from 2.57.0). Its MCP client, `fastmcp-slim`, moves from 4.1.2 to 4.2.5,
+  the newest that Pydantic AI 2.81.0 accepts. Its `agent.yaml` takes five more `model_settings`:
+  `request_timeout`, `first_event_timeout`, `max_retries`, `thinking_summary` and `citations`. It refuses the sixth new one,
+  `framing_announcement`, which with `never` drops the text that tells the model what Pydantic AI's notes beside a
+  `<system>` lookalike in chat text, a tool's result or a file mean. See the [`prompt-agent` recipe](https://github.com/agentkourier/agent-kourier/blob/main/examples/recipes/prompt-agent/README.md).
+- **Dependencies.** The recipes' agent images move to newer base images and Python packages, and the Claude Managed Agents
+  add-on to `anthropic-sdk-go` v2.23.0. Agent Kourier and the add-ons stay on Go 1.27.5, and the AX add-on on AX
+  v0.4.0-rc.2.
+
+## Version 0.13.0
+
+A webhook Binding can report how each of its turns ended to a Slack channel. On the experimental Claude Managed Agents
+add-on, a `ClaudeManagedAgent` can limit what each turn spends and how long it runs, and can reference an agent and an
+environment that Crossplane declares instead of naming their IDs. Agent Kourier and the add-ons move to Go 1.27.5, which
+fixes six vulnerabilities in Go's standard library that Go 1.27.4 has. The Binding CRD gains a field;
+Agent Kourier's database schema is 0.12.0's, two of its counters gain an outcome, and the Claude Managed Agents add-on
+migrates its own database. The AX add-on still builds on AX v0.4.0-rc.2.
+[Upgrade to the release with turn reports and turn limits](how-to/upgrade.md#upgrade-to-the-release-with-turn-reports-and-turn-limits)
+has the upgrade and the way back.
+
+### Breaking changes
+
+- **None.** No value, metric, label or CRD field is removed or renamed. The Binding CRD gains an optional field, and the
+  `ClaudeManagedAgent` CRD, which the chart renders with managed agents on, gains several: if you apply the CRDs yourself,
+  apply them again, the `ClaudeManagedAgent` CRD before the upgrade. With `rbac.create: false`, the Claude Managed Agents
+  add-on needs more rights before it can serve a reference.
+
+### Report each webhook turn's ending to Slack
+
+- **What it does.** A webhook Binding posts nothing itself, so a turn that failed left no trace where people look. With
+  `chat.report`, Agent Kourier posts one message in a Slack channel for each turn of the Binding that ends: the Binding, the
+  thread and the outcome, then the agent's final text, cut past 3000 characters. A turn that did not complete, or completed
+  with no text, also gets the sentence a thread would get for that ending, when there is one
+  ([Report each turn's ending to Slack](how-to/receive-webhooks.md#report-each-turns-ending-to-slack)).
+- **What it needs.** `chat.output: none`, custom resources, and a Slack ChatConnection that the same broker reads, in the
+  Binding's namespace or with `allowedNamespaces` that list it. A Binding whose report names no such connection is refused,
+  so its deliveries stop too. The connection's app must also be in the channel: Agent Kourier does not check that when it
+  loads the Binding, and without it the reports cannot be posted. A broker that reads its config from files serves one
+  connection, so a Binding there cannot report.
+- **The text is data.** A mention, or a broadcast such as `<!channel>`, in it is escaped and notifies nobody, and a link with
+  its own text shows as written. Slack still makes a bare URL a link, which shows its own address. An agent's own error
+  message is not shown.
+- **A channel another namespace holds is not posted in.** While a Binding of another namespace holds the report's channel on
+  that connection, the Binding is still served and its deliveries run, its reports are not posted, and its status says
+  `ChannelConflict`.
+- **`agent-kourier try`** adds a note to its report when the Binding's reports would not be posted for that reason.
+
+### Claude Managed Agents: limits on each turn (experimental)
+
+- **Spend.** `spec.turnLimits.maxListCost` of a `ClaudeManagedAgent`, from `"0.01"` to `"1000"` US dollars at list price, is
+  what each turn may spend. The add-on creates each session with it as the session's budget, and before each later turn
+  sets the budget to what the session has consumed plus it. At the budget the session makes no more model requests, and
+  a turn stopped there fails with `code: budget`; the session is kept. The model request in flight when the budget is
+  reached completes, so a turn can spend a little more, and one that this request finishes can still complete
+  ([Turn limits](reference/claude-managed-agents.md#turn-limits)).
+- **Time.** `spec.turnLimits.timeout`, from `1m` to `24h`, is how long each turn may run. Past it the add-on interrupts the
+  session and fails the turn with `code: timeout` and `limit: timeout`. No session event resets it, unlike
+  `TOOL_RESULT_TIMEOUT`.
+- **The agent is told.** The first message of each session the add-on creates for an agent with turn limits ends with one
+  line that names them and asks the agent to reply with what it has found before one is reached. A session that already runs
+  is not told of a later change, though its next turn runs under it.
+- **Work left at the budget is abandoned.** A budget can stop a turn in the middle of its work, which Claude Managed Agents
+  resumes by itself once the budget is raised. The add-on interrupts that work before it sends the context's next message, so
+  the next reply does not begin with it. It waits at most `60s` for the session to settle, and then fails the turn.
+- **Sessions made before the limit have no ceiling.** Claude Managed Agents takes a budget only when a session is created. A
+  turn of a session with none runs without a spend ceiling, with a warning in the log, and is counted in the new metric
+  `agentkourier_cma_uncapped_turns_total`. The time limit applies to it.
+- **Two new outcomes** of `agentkourier_cma_turns_total`: `budget_reached` and `time_limit_reached`. `timeout` still means a
+  sandbox command that did not return, or a session that did not resume after one.
+- **Not for the single agent.** The deprecated agent of `addons.cma.agentId` has no turn limits.
+
+### Claude Managed Agents: reference agents that Crossplane declares (experimental)
+
+- **What it does.** `spec.agentRef` of a `ClaudeManagedAgent` names an `Agent`, and `spec.environmentRef` an `Environment`, of
+  the Crossplane provider
+  [provider-claude-managed-agents](https://github.com/agentkourier/provider-claude-managed-agents). The add-on serves the
+  resource on the ID in that object's external name, and follows the ID when it changes, so an ID need not be copied, except a
+  multiagent agent's. A resource
+  names exactly one of `agentId`, `agent` and `agentRef`, and exactly one of `environmentId` and `environmentRef`
+  ([Reference agents that Crossplane declares](how-to/connect-claude-managed-agents.md#reference-agents-that-crossplane-declares)).
+  On a build before the release, with provider v0.1.0 and a live workspace, references to an existing agent and
+  environment were resolved and the resource was served, without a turn. A turn of a referenced agent, and the move of a
+  served resource to another agent, have been tested only against a fake Managed Agents API.
+- **The provider is optional.** The add-on starts without it, looks for its two CRDs every minute, and needs no restart once
+  they appear.
+- **The operator allows it.** `agentReferences` in a namespace's allowlist entry lets it use `agentRef`, and lists the models
+  and the MCP server hosts that such an agent may use. The add-on reads the agent in the workspace before it serves it, and
+  again every 5 minutes. An agent with a `multiagent` setting also needs its ID in `agentIds`. `environmentRefs` lets a
+  namespace use an `Environment` of another namespace, and `ownEnvironmentRefs: true` those of its own.
+- **One namespace holds an ID.** The first in which the add-on sees an ID on a `Ready` object holds it, and when the add-on
+  cannot tell which was the first, none does. A reference that gives an ID its namespace does not hold is refused with
+  `IDClaimed`, unless `environmentRefs` allows it or the allowlist lists the ID for that namespace. An ID that the allowlist
+  lists only for other namespaces is refused too. A reference that gives no ID the add-on can serve yet is refused with
+  `ReferenceNotReady`.
+- **What it does not protect.** Whoever may create the provider's objects with a `ClusterProviderConfig` can change any agent
+  in that workspace, the provider's README says. The add-on decides only what it serves
+  ([Let the team reference](how-to/connect-claude-managed-agents.md#2-let-the-team-reference)).
+- **Metrics.** `agentkourier_cma_agents` gains the states `id_claimed` and `reference_not_ready`, and the duration of calls to the
+  Managed Agents API gains the operation `get_agent`.
+
+### Other changes
+
+- **A turn whose send the agent answers with an error is tried again, and fails at the third such answer.** The error is a
+  JSON-RPC error such as `-32603` that comes before the agent names a task, for example when it cannot create its session. In
+  0.12.0 and every release before it, Agent Kourier only logged `session turn failed`: the thread was told nothing, and the
+  turn stayed queued until another message came in its thread or the broker restarted. A trigger's start left that way held
+  its place in `rateLimit.maxConcurrent` for up to 24 hours, so with `maxConcurrent: 1` every other start of the trigger was
+  stopped, a webhook event for the same thread too. Now the turn is sent again after a backoff, and is looked up first where
+  the agent can list its tasks. An agent that stores no task and does not drop a repeated message ID runs the turn at each of
+  the three sends. The thread is told at the second failure, and again when the turn is given up on; a Binding with
+  `chat.report` reports it, and the trigger's place is free
+  ([Troubleshoot](how-to/troubleshoot.md#the-thread-says-the-agent-answered-with-an-error-and-im-trying-again)).
+- **Two new metric values for it.** Such a turn ends with the outcome `agent_error` of `agentkourier_turn_outcomes_total`, and
+  `agentkourier_session_recovery_total` counts its retry notice as `retrying_after_error`. A turn whose lookup the agent answers with an
+  error for 15 minutes also ends as `agent_error`; in 0.12.0 it was `unreachable`.
+- **A store or config error no longer leaves a turn queued.** When the queue, the session or the Binding could not be read, or a
+  failed turn could not be recorded as handled, the turn also waited for another message or a restart. Agent Kourier now tries
+  again after a backoff, with no limit. For a turn that failed, it makes only the record again, and does not resend the turn.
+- **The agent is told how many people a turn may mention.** The prompt that gives an agent the names in `chat.mentions` now
+  also gives the Binding's `chat.maxMentionsPerTurn`, 2 by default, and says that names after it notify nobody. The cap itself
+  does not change.
+- **The Claude Managed Agents add-on ignores what a session says before it takes a turn's message**, apart from an error or
+  the session's end, so a late event of an earlier turn neither ends the next one nor leads its reply.
+- **A `ClaudeManagedAgent` reports its environment** in `status.environmentId`.
+
+### Dependencies
+
+- **Go moves from 1.27.4 to 1.27.5**, in the builder image, `golang:1.27.5`, and in every module's `go.mod`. The six
+  vulnerabilities it fixes are in `net/http`, its HTTP/2 code and `net/http/httputil`, in `mime/multipart` and in
+  `encoding/json`: CVE-2026-97044, CVE-2026-97047, CVE-2026-97048, CVE-2026-97049, CVE-2026-97050 and CVE-2026-97053
+  ([Go release history](https://go.dev/doc/devel/release#go1.27.minor)). The images of 0.12.0, Agent Kourier's and the
+  add-ons', are built with Go 1.27.4.
+- **The `docs-agent` recipe's agent** moves `golang.org/x/net` from v0.61.0 to v0.64.0, which has that module's fixes for
+  CVE-2026-97044 and CVE-2026-97047, and its Dockerfile builds with `golang:1.27.5`. You build this image yourself, so build
+  it again to take both.
+- **Other Go modules.** Agent Kourier: OpenTelemetry v1.48.0, gRPC v1.86.0, the Kubernetes libraries v0.37.4 and `modernc.org/sqlite`
+  v1.64.0. The Claude Managed Agents add-on: the Anthropic Go SDK, from v2.16.0 to v2.21.0. The AX add-on: gRPC v1.86.0 and
+  `modernc.org/sqlite` v1.64.0.
 
 ## Version 0.12.0
 

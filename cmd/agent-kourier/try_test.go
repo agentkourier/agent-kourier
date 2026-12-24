@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -472,7 +473,7 @@ func TestTryCommandLine(t *testing.T) {
 		{"a body that is not there", []string{"--config", githubConfig, "--body", "no-such.json"}, "--body no-such.json: no such file or directory"},
 		{"a header with a sample", []string{"--config", githubConfig, "--sample", "github/pull_request.opened", "--header", "X-GitHub-Event: push"}, "--header goes only with --body"},
 		{"a header with no colon", []string{"--config", githubConfig, "--body", prBody, "--header", "Bearer " + tryToken}, "a --header has no colon"},
-		{"a credential header", []string{"--config", githubConfig, "--body", prBody, "--header", "Cookie: " + tryToken}, "header Cookie: try does not take credential headers"},
+		{"a credential header", []string{"--config", githubConfig, "--body", prBody, "--header", "Cookie: " + tryToken}, "header Cookie: credential headers are refused"},
 		{"a header name that is not one", []string{"--config", githubConfig, "--body", prBody, "--header", "X Event: " + tryToken}, `header "X Event": the name is not a header name`},
 		{"secrets with no agent", []string{"--config", githubConfig, "--body", prBody, "--secrets", secrets}, "--secrets and --agent-url go only with --agent"},
 		{"secrets that are no directory", []string{"--config", githubConfig, "--body", prBody, "--agent", "--secrets", notDir}, "--secrets: <secrets> is not a directory"},
@@ -619,6 +620,34 @@ func TestTryReadsStandardInput(t *testing.T) {
 		bytes.NewReader(body), &stdout, &stderr, env{}.get)
 	if code != exitOK || !strings.HasPrefix(stdout.String(), "try stdin against Binding acme-webhooks/github-reviews\n") {
 		t.Errorf("tryCommand = %d, stdout %q, stderr %q; want 0 and a report of stdin", code, stdout.String(), stderr.String())
+	}
+}
+
+// - refuses a case that holds a YAML anchor or alias, before it is decoded: the run exits 2, and its memory stays near the case's size,
+// where decoding would write out every alias in full.
+func TestTryRefusesAnAliasInACase(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("binding: agent-kourier/sre-triage\nmessage: {bot: B1, title: FIRING}\nx: &h " + strings.Repeat("a", 64<<10) + "\npad:\n")
+	for range 2000 {
+		b.WriteString("- *h\n")
+	}
+	if b.Len() > tryout.MaxCaseBytes {
+		t.Fatalf("the case is %d bytes, past the bound", b.Len())
+	}
+	name := filepath.Join(t.TempDir(), "case.yaml")
+	if err := os.WriteFile(name, []byte(b.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	code := tryCommand([]string{"--config", sreConfig, "--input", name}, nil, &stdout, &stderr, env{}.get)
+	runtime.ReadMemStats(&after)
+	if code != exitUsage || !strings.Contains(stdout.String()+stderr.String(), "an anchor or an alias, which a message case") {
+		t.Errorf("tryCommand = %d, stdout %q, stderr %q; want %d and the refusal of an anchor or an alias", code, stdout.String(), stderr.String(), exitUsage)
+	}
+	if got := after.TotalAlloc - before.TotalAlloc; got > 64<<20 {
+		t.Errorf("the refusal allocated %d MiB", got>>20)
 	}
 }
 
@@ -783,5 +812,45 @@ func TestTryAgentHeaderSecretUnreadable(t *testing.T) {
 	}
 	if strings.Contains(stdout.String(), secrets) || strings.Contains(stdout.String(), "CANARY") {
 		t.Errorf("the output names the secrets directory or a token:\n%s", stdout.String())
+	}
+}
+
+// Warnings change no exit code: a recipe that holds a placeholder exits as its run says, 0 when its sample is as expected and 5 when
+// --expect asks for another outcome, and its JSON report carries the warnings in warnings, as the text does after the rest.
+func TestTryWarningsKeepTheExitCode(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		code int
+	}{
+		{"as expected", []string{"--config", sreConfig, "--sample", "alertmanager/firing"}, exitOK},
+		{"not as expected", []string{"--config", sreConfig, "--sample", "alertmanager/firing", "--expect", "unmatched"}, exitNoTurn},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			if code := tryCommand(append(slices.Clone(tc.args), "--json"), nil, &stdout, &stderr, env{}.get); code != tc.code {
+				t.Fatalf("try --json = %d, stderr %q; want %d", code, stderr.String(), tc.code)
+			}
+			var r tryout.Report
+			if err := json.Unmarshal(stdout.Bytes(), &r); err != nil {
+				t.Fatal(err)
+			}
+			var at []string
+			for _, w := range r.Warnings {
+				if w.File != "binding.yaml" || w.Reason != tryout.WarningPlaceholder {
+					t.Errorf("warning %+v: want a placeholder of the Binding", w)
+				}
+				at = append(at, w.Path)
+			}
+			if want := []string{"spec.chat.channel", "spec.chat.triggers[0].from.id"}; !slices.Equal(at, want) {
+				t.Errorf("warnings at %q; want the placeholders of the Binding's channel and from.id, %q", at, want)
+			}
+			stdout.Reset()
+			if code := tryCommand(tc.args, nil, &stdout, &stderr, env{}.get); code != tc.code ||
+				!strings.Contains(stdout.String(), "\nwarnings (2), which Agent Kourier accepts as written\n  binding.yaml#1: spec.chat.channel: ") ||
+				!strings.Contains(stdout.String(), "\n  binding.yaml#1: spec.chat.triggers[0].from.id: ") {
+				t.Errorf("try = %d, stdout %q; want %d and the warning after the rest", code, stdout.String(), tc.code)
+			}
+		})
 	}
 }

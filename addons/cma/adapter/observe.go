@@ -18,9 +18,12 @@ const (
 	opSend          telemetry.Operation = "send"
 	opListSessions  telemetry.Operation = "list_sessions"
 	opArchive       telemetry.Operation = "archive"
+	opGetSession    telemetry.Operation = "get_session"
+	opUpdateSession telemetry.Operation = "update_session"
 	opCreateAgent   telemetry.Operation = "create_agent"
 	opUpdateAgent   telemetry.Operation = "update_agent"
 	opListAgents    telemetry.Operation = "list_agents"
+	opGetAgent      telemetry.Operation = "get_agent"
 	opArchiveAgent  telemetry.Operation = "archive_agent"
 )
 
@@ -36,9 +39,9 @@ type observed struct {
 	tel  *telemetry.Telemetry
 }
 
-func (o observed) CreateSession(ctx context.Context, title string, metadata map[string]string) (string, error) {
+func (o observed) CreateSession(ctx context.Context, title string, metadata map[string]string, budget *int64) (string, error) {
 	return telemetry.Observe(ctx, o.tel, opCreateSession, statusOf, func(ctx context.Context) (string, error) {
-		return o.next.CreateSession(ctx, title, metadata)
+		return o.next.CreateSession(ctx, title, metadata, budget)
 	})
 }
 
@@ -69,8 +72,21 @@ func (o observed) Archive(ctx context.Context, sessionID string) error {
 	return err
 }
 
+func (o observed) Spend(ctx context.Context, sessionID string) (Spend, error) {
+	return telemetry.Observe(ctx, o.tel, opGetSession, statusOf, func(ctx context.Context) (Spend, error) {
+		return o.next.Spend(ctx, sessionID)
+	})
+}
+
+func (o observed) SetBudget(ctx context.Context, sessionID string, budget *int64) error {
+	_, err := telemetry.Observe(ctx, o.tel, opUpdateSession, statusOf, func(ctx context.Context) (struct{}, error) {
+		return struct{}{}, o.next.SetBudget(ctx, sessionID, budget)
+	})
+	return err
+}
+
 // ObserveWorkspace returns w with each call timed and traced as Observe does a Backend's, under the operations
-// create_agent, update_agent, list_agents and archive_agent. Nil tel observes nothing.
+// create_agent, update_agent, list_agents, get_agent and archive_agent. Nil tel observes nothing.
 func ObserveWorkspace(w agents.Workspace, tel *telemetry.Telemetry) agents.Workspace {
 	return observedWorkspace{next: w, tel: tel}
 }
@@ -82,6 +98,12 @@ type observedWorkspace struct {
 
 func (o observedWorkspace) List(ctx context.Context) ([]agents.WorkspaceAgent, error) {
 	return telemetry.Observe(ctx, o.tel, opListAgents, statusOf, o.next.List)
+}
+
+func (o observedWorkspace) Get(ctx context.Context, id string) (agents.AgentDetail, error) {
+	return telemetry.Observe(ctx, o.tel, opGetAgent, statusOf, func(ctx context.Context) (agents.AgentDetail, error) {
+		return o.next.Get(ctx, id)
+	})
 }
 
 func (o observedWorkspace) Create(ctx context.Context, def agents.Definition) (agents.WorkspaceAgent, error) {

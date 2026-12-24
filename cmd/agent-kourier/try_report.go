@@ -39,8 +39,9 @@ func writeTryJSON(w io.Writer, r any) error {
 }
 
 // writeTryText writes r for a person: what the input is, what the connection and the triggers make of it, the first turn whole or why
-// there is none, the outcome, and the expect and the agent check when there are any. It is a function of r alone. Every value from the input is cleaned of
-// control and format characters and cut to tryValueWidth; the first turn is cleaned and not cut.
+// there is none, the outcome, the expect and the agent check when there are any, and last the config's warnings. It is a function of r
+// alone. Every value from the input is cleaned of control and format characters and cut to tryValueWidth; the first turn is cleaned and
+// not cut.
 func writeTryText(w io.Writer, r *tryout.Report) error {
 	b := bufio.NewWriter(w)
 	p := func(format string, args ...any) { _, _ = fmt.Fprintf(b, format+"\n", args...) }
@@ -94,7 +95,27 @@ func writeTryText(w io.Writer, r *tryout.Report) error {
 	} else if turn {
 		p("not sent: add --agent to check the agent")
 	}
+	writeWarnings(b, r.Warnings)
 	return b.Flush()
+}
+
+// writeWarnings writes the config's warnings, after the rest of the report, each where it is and what it says: nothing when there are
+// none. A file's name and a path can quote whatever the directory holds, so they are cleaned.
+func writeWarnings(w io.Writer, warnings []tryout.Problem) {
+	if len(warnings) == 0 {
+		return
+	}
+	_, _ = fmt.Fprintf(w, "\nwarnings (%d), which Agent Kourier accepts as written\n", len(warnings))
+	for _, p := range warnings {
+		where := cleanText(p.File)
+		if p.Document > 0 {
+			where += fmt.Sprintf("#%d", p.Document)
+		}
+		if p.Path != "" {
+			where += ": " + cleanText(p.Path)
+		}
+		wrapped(w, "  "+where+": "+cleanText(p.Message))
+	}
 }
 
 // outcomeText is the outcome's word, and the trigger that took the input when one did.
@@ -204,6 +225,9 @@ func deliveryText(d *tryout.DecodeReport) string {
 // droppedOnText says what the step that dropped an event read, or "" for a step that reads no one value (the parse).
 func droppedOnText(d *tryout.DecodeReport) string {
 	on := strings.Join(d.DroppedOn, ", ")
+	if len(d.DroppedFrom) > 0 {
+		on += " (" + strings.Join(d.DroppedFrom, ", ") + ")"
+	}
 	switch {
 	case on == "":
 		return ""
@@ -214,7 +238,8 @@ func droppedOnText(d *tryout.DecodeReport) string {
 	case d.Reason == "bad_id":
 		return "; it reads the thread from the field " + on + ", whose value must pass the id check and hold no colon"
 	}
-	return "; it reads the thread from the field " + on
+	return "; it reads the thread from the field " + on + ", which has no value in the event (with thread.whenMissing: keep, the connection" +
+		" takes it as a thread of its own)"
 }
 
 // droppedAt is the step of the webhook platform that dropped an event before its fields were read.
@@ -286,9 +311,9 @@ func problemWords(problem string) string {
 	return "failed the id check (" + problem + ")"
 }
 
-// writeVerdict writes what the Binding's triggers made of the input: the trigger that takes it, what it extracted, the thread and what
+// writeVerdict writes what the Binding's triggers made of the input: the trigger that matches it, what it extracted, the thread and what
 // try cannot evaluate; or, when none does, where each trigger turned the input away or why none was tried. What the input came to is the
-// outcome line's to say, since an input that a trigger takes may start no turn.
+// outcome line's to say, since an input that a trigger matches may start no turn.
 func writeVerdict(w io.Writer, r *tryout.Report) {
 	v := r.Verdict
 	_, _ = fmt.Fprintf(w, "triggers (%d), first match wins\n", v.TriggerCount)
@@ -301,7 +326,7 @@ func writeVerdict(w io.Writer, r *tryout.Report) {
 		}
 		return
 	}
-	_, _ = fmt.Fprintf(w, "  trigger %d (%s) takes it\n", *v.Trigger, *v.Type)
+	_, _ = fmt.Fprintf(w, "  trigger %d (%s) matches it\n", *v.Trigger, *v.Type)
 	names := slices.Sorted(maps.Keys(v.Fields))
 	width := len("thread")
 	for _, n := range names {
@@ -362,6 +387,9 @@ func threadText(t *tryout.ThreadReport) string {
 	switch t.By {
 	case "connection":
 		switch {
+		case t.Missing:
+			return fmt.Sprintf("%s (the event's own: it has no value in the thread's field %s, and the connection's thread.whenMissing is keep)",
+				value(t.Value), t.Field)
 		case t.Field == "":
 			return value(t.Value) + " (the event's own: the connection names no thread)"
 		case t.Prefix == "":
@@ -462,17 +490,19 @@ func fieldOrder(r *tryout.Report, fields map[string]string) []string {
 	return out
 }
 
-// wrapped writes text, wrapped at spaces to tryLineWidth, each line after the first indented under the section's word.
+// wrapped writes text, wrapped at spaces to tryLineWidth, each line after the first indented under the section's word. The spaces text
+// starts with stay at the start of its first line.
 func wrapped(w io.Writer, text string) {
-	line := ""
-	for _, word := range strings.Split(text, " ") {
-		if line != "" && len([]rune(line))+1+len([]rune(word)) > tryLineWidth {
+	words := strings.TrimLeft(text, " ")
+	line := text[:len(text)-len(words)]
+	for _, word := range strings.Split(words, " ") {
+		if strings.TrimSpace(line) != "" && len([]rune(line))+1+len([]rune(word)) > tryLineWidth {
 			_, _ = fmt.Fprintln(w, line)
 			line = sectionIndent + word
 			continue
 		}
-		if line == "" {
-			line = word
+		if strings.TrimSpace(line) == "" {
+			line += word
 		} else {
 			line += " " + word
 		}
@@ -508,6 +538,67 @@ func writeAgent(w io.Writer, a *tryout.AgentReport) {
 	}
 	indented("this checks the agent and the credentials, not the broker's own route to the agent;")
 	indented("after apply, the Binding's BackendReachable condition is that check")
+}
+
+// writeExamplesText writes a run of kept example events for a person: one line for each, in the index's order, that says whether its
+// expect held and its summary, how it did not, or why it could not be run; then how many did each. A set with none says so, naming dir,
+// the directory it has none in. Every value is cleaned of control and format characters, and a value of the input is cut as the report
+// cuts it.
+func writeExamplesText(w io.Writer, r *tryout.ExamplesReport, dir string) error {
+	b := bufio.NewWriter(w)
+	if len(r.Examples) == 0 {
+		_, _ = fmt.Fprintf(b, "No kept example events in %s.\n", cleanText(dir))
+		return b.Flush()
+	}
+	tw := tabwriter.NewWriter(b, 0, 0, 2, ' ', 0)
+	var held, missed, notRun int
+	for _, e := range r.Examples {
+		word, text := "held", e.Summary
+		switch {
+		case len(e.Report.Problems) > 0:
+			word, text, notRun = "not run", examplesProblemText(e.Report.Problems), notRun+1
+		case !e.Held:
+			word, text, missed = "missed", strings.Join(e.Report.Mismatches(quoted), "; "), missed+1
+		default:
+			held++
+		}
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\n", word, cleanText(e.Name), cleanText(text))
+	}
+	_ = tw.Flush()
+	counts := []string{fmt.Sprintf("%d held", held)}
+	if missed > 0 {
+		counts = append(counts, fmt.Sprintf("%d missed", missed))
+	}
+	if notRun > 0 {
+		counts = append(counts, fmt.Sprintf("%d not run", notRun))
+	}
+	noun := "kept example events"
+	if len(r.Examples) == 1 {
+		noun = "kept example event"
+	}
+	_, _ = fmt.Fprintf(b, "%d %s: %s\n", len(r.Examples), noun, strings.Join(counts, ", "))
+	return b.Flush()
+}
+
+// examplesProblemText is why a kept example event could not be run: each problem of its report, where it is and what it says, one
+// after the other.
+func examplesProblemText(problems []tryout.Problem) string {
+	texts := make([]string, len(problems))
+	for i, p := range problems {
+		where := ""
+		if p.File != "" {
+			where = p.File
+			if p.Document > 0 {
+				where += fmt.Sprintf("#%d", p.Document)
+			}
+			where += ": "
+		}
+		if p.Path != "" {
+			where += p.Path + ": "
+		}
+		texts[i] = where + p.Message
+	}
+	return strings.Join(texts, "; ")
 }
 
 // listSamples writes the built-in samples: a table for a person, or their metadata as a JSON array.

@@ -1,0 +1,22 @@
+samples:
+  - name: jira-triage/an-issue-created
+    kind: webhook
+    event: an issue created
+    binding: acme-webhooks/jira-triage
+    expect:
+      outcome: matched
+      trigger: 0
+      fields: {event: "jira:issue_created", issue: OPS-7}
+  - name: jira-triage/a-summary-change
+    kind: webhook
+    event: a summary change
+    binding: acme-webhooks/jira-triage
+    expect:
+      outcome: unmatched
+      fields: {event: "jira:issue_updated", issue: OPS-7}
+  - name: ci-failures/a-failed-pipeline
+    kind: message
+    event: a failed pipeline
+  - name: ci-failures/a-retry-notice
+    kind: message
+    event: a retry notice

@@ -27,14 +27,15 @@ func (r *Report) outcome(verdict trigger.ReplayOutcome) *OutcomeReport {
 	return &OutcomeReport{Word: string(verdict), Trigger: v.Trigger}
 }
 
-// expectFields are what an expect's fields are compared with, nil when they are not compared: the values extracted from a message a
-// trigger took, or the fields a webhook event's decode resolved, whatever the outcome.
-func (r *Report) expectFields() map[string]string {
+// ExpectedFields are what an expect's fields are compared with, nil when they are not compared: the values extracted from a message a
+// trigger took, or the fields a webhook event's decode resolved, whatever the outcome ({} for none). It is what an expect written
+// from the report names.
+func (r *Report) ExpectedFields() map[string]string {
 	switch {
 	case r.Decode != nil:
 		fields := map[string]string{}
 		for _, f := range r.Decode.Fields {
-			if f.present() {
+			if f.Present() {
 				fields[f.Name] = f.Value
 			}
 		}
@@ -45,8 +46,8 @@ func (r *Report) expectFields() map[string]string {
 	return nil
 }
 
-// present says whether the field has a value: one of its pointers resolved or its header is there, and it is not Invalid.
-func (f FieldReport) present() bool { return f.From != "" && !f.AbsentHeader && !f.Invalid }
+// Present says whether the field has a value: one of its pointers resolved or its header is there, and it is not Invalid.
+func (f FieldReport) Present() bool { return f.From != "" && !f.AbsentHeader && !f.Invalid }
 
 // Mismatches says how the report's input did not come to its expect, with each value of a field as show writes it: a text report cuts and
 // cleans them. Expect.Mismatches are these with each value quoted whole. The outcome is compared first and, when it is the one expected,
@@ -63,7 +64,7 @@ func (r *Report) Mismatches(show func(value string) string) []string {
 	if want.Trigger != nil && got.Trigger != nil && *want.Trigger != *got.Trigger {
 		out = append(out, fmt.Sprintf("trigger: want %d, got %d", *want.Trigger, *got.Trigger))
 	}
-	if fields := r.expectFields(); want.Fields != nil && fields != nil {
+	if fields := r.ExpectedFields(); want.Fields != nil && fields != nil {
 		out = append(out, fieldMismatches(want.Fields, fields, show)...)
 	}
 	return out

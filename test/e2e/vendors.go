@@ -94,3 +94,21 @@ func (v *Vendors) Posts(ctx context.Context) ([]fakevendors.Post, error) {
 	err := v.c.do(ctx, http.MethodGet, fakevendors.ControlPostsPath, nil, &out)
 	return out, err
 }
+
+// The reported webhook Bindings (hack/kind/fast/webhook/report.yaml, applied by lib.sh's deploy_webhook after the recipes): two Bindings on
+// the GitHub recipe's connection, each on a repository of its own, whose turns end in a report (spec.chat.report) on the tier's Slack
+// connection, in ReportChannel. test/kindmanifests pins the names, the repositories and the agents.
+const (
+	// ReportBinding is the Binding whose agent, the stub's scenario-alert, completes with text.
+	ReportBinding = WebhookNamespace + "/github-reported"
+	// ReportRepo is ReportBinding's channel: the repository its pull requests are of.
+	ReportRepo = "acme/reported"
+	// ReportFailsBinding is the Binding whose agent, the stub's scenario-fails, fails its task.
+	ReportFailsBinding = WebhookNamespace + "/github-reported-fails"
+	// ReportFailsRepo is ReportFailsBinding's channel.
+	ReportFailsRepo = "acme/reported-fails"
+	// ReportChannel is the Slack channel both report in.
+	ReportChannel = "CWHREPORT"
+	// ReportConnection is the Slack connection both report through: the tier's own.
+	ReportConnection = "agent-kourier/slack-fast"
+)

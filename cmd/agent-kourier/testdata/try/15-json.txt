@@ -11,11 +11,13 @@ $ agent-kourier try --config examples/recipes/webhook-github/kourier/ --binding 
   },
   "signatureChecked": false,
   "problems": [],
+  "warnings": [],
   "message": null,
   "decode": {
     "outcome": "accepted",
     "reason": "",
     "droppedOn": null,
+    "droppedFrom": null,
     "channel": "acme/widgets",
     "bindingChannel": "acme/widgets",
     "channelMatched": true,
@@ -182,7 +184,7 @@ $ agent-kourier try --config examples/recipes/webhook-github/kourier/ --binding 
   "agent": null,
   "expect": null,
   "notes": [
-    "signature not checked: try reads a file, not a signed request"
+    "signature not checked: the event did not arrive as a webhook request"
   ]
 }
 $ echo $?

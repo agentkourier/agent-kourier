@@ -48,7 +48,7 @@ metadata:
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/name: agent-kourier
     app.kubernetes.io/version: dev
-    helm.sh/chart: agent-kourier-0.12.0
+    helm.sh/chart: agent-kourier-0.14.0
   name: agent-kourier-config
   namespace: agent-kourier
 ---
@@ -60,7 +60,7 @@ metadata:
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/name: agent-kourier
     app.kubernetes.io/version: dev
-    helm.sh/chart: agent-kourier-0.12.0
+    helm.sh/chart: agent-kourier-0.14.0
   name: agent-kourier
   namespace: agent-kourier
 spec:
@@ -74,7 +74,7 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: 0deb662854f0f3543fbb4d8a9d7e9cefa099804313270ec816bfadb169dfb416
+        checksum/config: 731d6aedb6dfba18fb1bf0f988ce38af85b0333873c3b8f3868aa1031b8ec94b
       labels:
         app.kubernetes.io/instance: agent-kourier
         app.kubernetes.io/name: agent-kourier
@@ -167,7 +167,7 @@ metadata:
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/name: agent-kourier
     app.kubernetes.io/version: dev
-    helm.sh/chart: agent-kourier-0.12.0
+    helm.sh/chart: agent-kourier-0.14.0
   name: agent-kourier-data
   namespace: agent-kourier
 spec:
@@ -185,7 +185,7 @@ metadata:
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/name: agent-kourier
     app.kubernetes.io/version: dev
-    helm.sh/chart: agent-kourier-0.12.0
+    helm.sh/chart: agent-kourier-0.14.0
   name: agent-kourier-secrets
   namespace: agent-kourier
 rules:
@@ -205,7 +205,7 @@ metadata:
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/name: agent-kourier
     app.kubernetes.io/version: dev
-    helm.sh/chart: agent-kourier-0.12.0
+    helm.sh/chart: agent-kourier-0.14.0
   name: agent-kourier-secrets
   namespace: agent-kourier
 roleRef:
@@ -226,6 +226,6 @@ metadata:
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/name: agent-kourier
     app.kubernetes.io/version: dev
-    helm.sh/chart: agent-kourier-0.12.0
+    helm.sh/chart: agent-kourier-0.14.0
   name: agent-kourier
   namespace: agent-kourier

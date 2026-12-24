@@ -154,9 +154,10 @@ none: each has an AgentBackend of the `a2a` dialect whose `url` is a placeholder
 
 **What it must do.**
 
-- **Act on the service with its own tools and credential.** Agent Kourier never sees or passes that credential, and posts nothing:
-  the Binding's `chat.output` is `none`, so the text of the agent's reply goes nowhere. A review, a comment or a plan exists only if
-  the agent's tools post it.
+- **Act on the service with its own tools and credential.** Agent Kourier never sees or passes that credential, and posts nothing on
+  the service: the Binding's `chat.output` is `none`, so the text of the agent's reply goes nowhere, unless the Binding reports each
+  turn's ending in a Slack channel ([Report each turn's ending to Slack](#report-each-turns-ending-to-slack)). A review, a comment or
+  a plan exists on the service only if the agent's tools post it.
 - **Work without asking.** A webhook connection serves no questions and no tool approvals: `interactions.askUser` and
   `interactions.toolApprovals` are refused on it (`UnsupportedOnPlatform`), and are off by default. A question the agent asks anyway
   makes Agent Kourier cancel its task, and a tool approval it asks for is denied. Tell the agent, in its instructions, never to ask.
@@ -305,8 +306,64 @@ If it is not, `kubectl -n acme-webhooks get akbinding tickets-triage -o yaml` na
 ([Binding status](../reference/binding-status.md)).
 
 Before you send a delivery, `agent-kourier try --body` runs a body and its headers through the connection and the
-Binding on your machine, with no signature, and shows the fields, the trigger that takes it or the rule that turns it
+Binding on your machine, with no signature, and shows the fields, the trigger that matches it or the rule that turns it
 away, and the first turn: [Try a sample before you go live](try-a-sample.md).
+[Author in the browser](author-in-the-browser.md) shows the same for the built-in samples and a delivery of your own
+in a page on your computer, after each change to the files, with what the connection decodes from each (experimental).
+
+## Report each turn's ending to Slack
+
+A webhook Binding posts nothing, so a turn that failed, or whose agent posted nothing on the service, leaves no trace where people
+look. `chat.report` names a channel of a Slack ChatConnection in which Agent Kourier posts one message for each turn of the Binding
+that ends:
+
+```yaml
+  chat:
+    connectionRef: {name: tickets}
+    channel: ops
+    output: none                                            # required: only output none takes a report
+    report:
+      connectionRef: {name: slack-main, namespace: agent-kourier}
+      channel: C0123456789                                  # the channel's ID, not its name
+```
+
+Each report is a message at the top level of the channel. Its header names the Binding, the thread and how the turn ended, such as
+`acme-webhooks/tickets-triage · ticket-T-42 · completed`. Under it is the agent's final text, cut at the last line break that fits
+in 3000 characters (UTF-16 units), with `…` on a line of its own after the cut. A turn that ended any other way than completed, or
+completed with no text, also gets the sentence Agent Kourier writes in a thread for that ending, when it writes one. For a failed
+task that is `The agent's task failed.`, then the cause when Agent Kourier recognizes it, what to do next, and a troubleshooting
+reference (`AK-…`), which the broker's log line of the turn carries as `failure_ref`; the agent's own status message is never
+shown. The text is posted as data: Agent Kourier escapes `<`, `>` and `&`, so a mention or `<!channel>` in it notifies no one.
+
+The report goes through the same outbox as every post: it is queued when the turn ends, posted once even if the turn's ending is
+handled twice, and tried again when Slack fails it for that try only. A report whose Slack connection does not run waits until it
+does, for at most the `7d` of a post that was never posted ([Limits](../reference/limits.md#what-the-broker-keeps-and-logs)).
+A turn has one report, and it shows the turn's first ending. A turn that failed is reported before Agent Kourier records it as
+handled, and a record that fails is tried again until it is made. A broker that stops before then leaves the turn to the next one,
+which sends it again, and the report of its later ending is not posted.
+
+What the Binding needs:
+
+- `chat.output: none`. A report on a Binding with `live` or `final` is refused at load and by the API server.
+- A Slack connection that this broker reads, in the Binding's namespace or one whose `allowedNamespaces` lists it. Otherwise the
+  Binding is refused and not served, so its deliveries stop too:
+    - `ConnectionNotFound`: the connection is not there, or it is there and this broker does not read it, because its namespace is
+      not admitted or because it is past the [16 chat connections](../reference/limits.md) the broker serves. The message says
+      `not found` in each case.
+    - `NamespaceNotAllowed`: the connection does not list the Binding's namespace.
+    - `UnsupportedOnPlatform`: it is not a Slack connection.
+- A connection the broker reads and does not run, because an older connection uses the same Slack app, does not stop the Binding.
+  Its status says `ConnectionNotServed`, its deliveries still run, and its reports wait as those of a connection that does not run.
+- A channel that no Binding of another namespace holds on that connection. While one does, whichever is the older, the Binding that
+  reports is still served and its deliveries run, its status says `ChannelConflict`, and nothing is posted in the channel for the turns
+  that end. Those turns are not reported later either, unless a turn is tried again after a restart, because the broker stopped before it
+  recorded its ending, and ends once the channel is free. Reports start again with the turns that end from then on. A report queued before the other Binding took
+  the channel is still posted. A channel that nobody holds, or that a Binding of the same namespace holds, takes the reports of any
+  number of Bindings.
+- The custom resources. A broker that reads its config from files serves one ChatConnection, the webhook connection or a Slack one,
+  never both, so a Binding there cannot report.
+- The Slack app in the channel: send `/invite @<the app's name>` in it, as for any channel a Binding uses
+  ([Configure Slack](configure-slack.md)).
 
 ## Test the route
 
@@ -410,7 +467,7 @@ The connection counts each response once on `agentkourier_webhook_requests_total
 | Actor | An actor pointer that resolves equals `identity`, ASCII letters compared without case. | `200`, `self`, `none` |
 | | No actor pointer resolves, and `actor.whenMissing` is `drop`, the default. | `200`, `ignored`, `no_actor` |
 | Fields and thread | The thread's field resolves only to values that are not identifiers (below), or its value, after `thread.prefix`, holds a `:`. | `200`, `unmapped`, `bad_id` |
-| | The thread's field does not resolve, or is empty. | `200`, `unmapped`, `no_thread` |
+| | The thread's field does not resolve, or is empty, and `thread.whenMissing` is `drop`, the default. With `keep`, the event goes on as a thread of its own. | `200`, `unmapped`, `no_thread` |
 | Hand to the broker | The connection's run is not taking requests, as before it starts or between two runs. | `503` with `Retry-After: 1`, `not_running` |
 | | The broker could not take the event. | `503` with `Retry-After: 1`, `withheld` |
 | | The broker had not taken it within `2s` of when the connection's handler was called, which is after the chat listener has read the body. | `503` with `Retry-After: 1`, `timeout` |
@@ -442,7 +499,7 @@ delivery that way; any other invalid field goes on with the event, as below.
 ### What a taken event does
 
 An event the broker took is tried against the `webhookEvent` triggers of the Binding whose `chat.channel` is the event's channel, in
-order. The first that takes it starts the turn.
+order. The first that matches it starts the turn.
 
 The match is exact, letter case included (`Acme/Widgets` is not `acme/widgets`), and a channel of a connection belongs to one
 Binding at most: put all of a channel's triggers in one Binding. A channel that no Binding of the connection names starts nothing.
@@ -550,6 +607,13 @@ from it. For each thing the connection needs, find the pointer to it in the deli
     instead of dropping it.
 
 - **`thread`**: an `id` field, and a `prefix` such as `pr-`. Left out, every event is a thread and a session of its own.
+
+    An event whose thread field does not resolve or is empty is dropped (`no_thread`), or, with `whenMissing: keep`, is a thread
+    and a session of its own, as when `thread` is left out. With `keep`, the kinds of event that the thread does not fit reach the
+    triggers too, such as a GitHub release on a connection whose thread is a pull request's number: a trigger with no `match`
+    takes them all (`agent-kourier try` warns of one), and the triggers' `limits` bound the turns they start. A value that is not
+    an identifier, or a thread that holds a `:`, is still dropped (`bad_id`).
+
 - **`fields`**: what the triggers match and the agent needs, at most 32. A field is `text` by default, or `id`. A field may not read
   the verify header, `Authorization`, `Proxy-Authorization` or `Cookie`.
 - **`delivery`**: the header of the service's delivery ID, such as `X-GitHub-Delivery`. It may not be a header a field may not read.
@@ -663,7 +727,7 @@ it, or each trigger's rule that turned it away ([Try your own delivery](try-a-sa
 | `400` | `malformed`, `schema` | The body is not one JSON object: a service set to send a form instead of JSON, or one that sends no body. | Set the service to send JSON. |
 | `400` | `malformed`, `depth` or `duplicate_key` | The body is nested deeper than 64, or has a key twice on the way to a value the connection reads. | |
 | `200` | `unmapped`, `no_channel` | No channel pointer resolved, or the value is not a channel. A service's ping or setup events, such as GitHub's `ping` and `installation`, are this too. | Fix `channel.from` if a real event has it. |
-| `200` | `unmapped`, `bad_id` or `no_thread` | The thread's field is not an identifier, holds a `:`, or is missing: an event the connection's thread does not fit, such as a comment on a plain issue where the thread is a pull request's number. | Add a pointer to the thread's field that such events have, or leave them be. |
+| `200` | `unmapped`, `bad_id` or `no_thread` | The thread's field is not an identifier, holds a `:`, or is missing: an event the connection's thread does not fit, such as a release where the thread is a pull request's number. | For `no_thread`, set `thread.whenMissing: keep` to take such events, each as a thread of its own, or add a pointer to the thread's field that such events have; or leave them be. |
 | `200` | `self` | An actor pointer resolved to `identity`. For a person's event: `identity` is a person's, or one of `actor.from` names someone other than who caused the event. | Fix `identity` or `actor.from`. |
 | `200` | `ignored`, `no_actor` | No actor pointer resolved. | Add the pointer such events have, or `whenMissing: keep`. |
 | `200`, and no turn | `accepted` | `agentkourier_intake_total{connection="<namespace>/<name>"}` says what the intake did. `ignored`: no Binding of the connection has the event's channel as its `chat.channel`, exactly. `trigger_unmatched`: no trigger matched (`agentkourier_trigger_unmatched_total` of the Binding counts it too, and the DEBUG line names it). `duplicate`: a body whose start was already decided (a turn started, or the start was refused). `agentkourier_trigger_limited_total` rising: a trigger's limits stopped it, and the WARN line names the delivery. `agentkourier_trigger_refused_total`: a refused prompt. | Fix the channel or the trigger, or wait for room in the limits, then send the delivery again from the service's log: a body that matched no trigger, or that a limit stopped, is decided again ([What a taken event does](#what-a-taken-event-does)). |

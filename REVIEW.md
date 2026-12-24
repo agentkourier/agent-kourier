@@ -17,7 +17,23 @@ The rules for the code itself (Go conventions, the Slack import boundary, docume
    bug with security impact counts here, whichever item found it. On a path on the
    [security review](#the-security-review)'s surface it covers this item; the code review covers it on the other paths.
 3. **Tests.** Changed behaviour with no test that would fail without the change; a test that cannot fail, or that depends on
-   the order of a map or on timing: a sleep or a fixed delay in place of a wait for the condition.
+   the order of a map or on timing: a sleep or a fixed delay in place of a wait for the condition. Two checks make "would
+   fail" concrete. Both are made by reading the code and its tests, not by running them:
+   - **Mutants.** For a branch, bound, error outcome or wiring line that the change adds and that a caller or an invariant
+     depends on, ask which one-line edit no test in the repository would catch: a comparison flipped, a bound moved by one,
+     a guard or a call dropped, `nil` returned in place of the error, the wiring line removed. Read the package's tests and
+     the conformance suites (`internal/store/storetest`, `internal/config/sourcetest`, `internal/chat/chattest`) before
+     calling a mutant a survivor; one that reading cannot confirm is left out. A survivor is a finding that names the edit,
+     the wrong outcome it lets through and the test that should catch it; several on one branch are one finding. It is
+     important in a sensitive area (the list under [Merge risk](#merge-risk), Impact, "Large"), and a nit elsewhere.
+   - **Properties.** A function that parses, decodes, escapes, renders or redacts untrusted input (webhook bodies and their
+     JSON Pointers, chat text and markup, prompt templates) has a native fuzz target (`func FuzzX(f *testing.F)`) that
+     asserts a property, not only that nothing panics: a round trip, idempotence, output within its bound, no secret left
+     after redaction. CI runs a fuzz target's seeds and never fuzzes, so the seeds hold the hostile cases the code handles.
+     A stateful invariant, such as a side effect that is safe to repeat or a config that reads back as it was written, may
+     be checked by a table or a loop over a fixed-seed `math/rand/v2` source instead. A new such function with no property
+     test, a new target whose seeds are trivial, and an existing target's assertion weakened are important. A plain bound
+     needs no fuzz target: it is tested at the cap and on either side of it.
 4. **The repository's rules** in [AGENTS.md](AGENTS.md): no new module dependency the change does not need, no global
    mutable state, no `panic` outside `main` and test helpers, doc comments on exported identifiers, only the Slack adapter,
    the broker and `cmd` importing Slack.
@@ -59,6 +75,9 @@ Checked on every push, for each item the change touches. Breaking an item marked
 
 - What `make fmt lint` and `make docs-check` already catch: formatting, lint findings, a misspelt product name.
 - Style preferences with no concrete cost.
+- Mutants that change nothing a caller sees (an equivalent mutant, log text, error wording, a comment), a mutation score,
+  and a request for a property-testing or mutation-testing library. Running mutants and timed fuzzing belong in CI, not in
+  a review.
 - Code outside the diff, unless the change makes it worse (then it is a pre-existing finding, unless it is a security
   weakness: see [the security review](#the-security-review)).
 - A finding someone already answered: a resolved thread is not raised again on the same lines. A security finding is
@@ -91,6 +110,94 @@ an unsupported claim in a pull request's description, unless a page or a decisio
 - Where a fix is small, a `suggestion` block; otherwise one sentence on the fix.
 - A claim about code outside the diff names the file and line.
 - Fewer findings that hold beat many that might. A finding the reviewer could not confirm by reading the code is left out.
+
+## Merge risk
+
+Findings say what to fix. Merge risk says how much harm the change can do if a reviewer missed something: how far it
+reaches, how well it is proven, how hard it is to undo, and whether anyone would notice it breaking. Every code review rates
+the whole pull request at its head, not only the commits since the last review. The rating informs the people who merge;
+it is not a finding and it changes no review's event.
+
+**The categories.** Each gets one of three ratings, scored 1, 2 or 3 and written with the mark above its column:
+
+| Category | 1 ✅ | 2 👀 | 3 ⚠️ | Weight |
+|---|---|---|---|---|
+| Alignment | good | fair | poor | 1 |
+| Impact | small | medium | large | 2 |
+| Verification | good | fair | poor | 2 |
+| Rollback cost | low | medium | high | 1.5 |
+| Error detection | good (or not applicable) | fair | poor | 1 |
+
+- **Alignment.** The code does what the title and the description say, and nothing else unannounced. A change of
+  behaviour the description does not mention, an assumption it does not state, or a drive-by edit it does not name lowers
+  the rating. More than one concern in one pull request does too. The review agent cannot read issues, so it rates from
+  the title and the description alone.
+- **Impact.** The blast radius, counting every caller and every installed config, not the size of the diff.
+  - **Small**: the change stays inside one package or page, and no caller, installed config or user sees different
+    behaviour, apart from the fix itself.
+  - **Medium**: callers, installed configs or users see different behaviour, and no sensitive area is touched.
+  - **Large**: the change touches a sensitive area, however small the diff: the outbox and the turn path, the leader's
+    fence, the store schema and its migrations, a `v1alpha1` field, chart value or environment variable that installed
+    configs use, identity, Secrets and redaction, webhook and caller checks, trigger templates and untrusted text, RBAC
+    and NetworkPolicies, what a fork's CI run can reach, a dependency bump in any module, the images and the release
+    scripts.
+
+  Name each sensitive area touched, and what the change does there (a verb added to a Role, a check moved, a field now
+  logged). Whether that is a security weakness is not said here: the end of this section says what a gap may say.
+- **Verification.** Each changed behaviour has evidence that would fail without the change:
+  - a test in the diff; a store change in `internal/store/storetest`, a config change in `internal/config/sourcetest`;
+  - a parser, renderer or redactor of untrusted input: a fuzz target that asserts a property, with hostile seeds;
+  - behaviour that crosses the broker, an agent and a chat platform: a run of the kind tier it touches (`make e2e-fast`,
+    `e2e-full`, `e2e-teams`, `e2e-two-apps`, `e2e-ax` or `e2e-cma`) named in the description;
+  - what people see in Slack, Teams or GitHub: a screenshot, a recording or a named probe, before and after;
+  - a change that can move latency, memory or throughput: a benchmark or profile, before and after.
+
+  Evidence in the description counts when it says what ran and what it showed; "tested locally" alone is missing evidence.
+  An edge case is tested, or the description says why not and the code shows it is handled.
+  - **Good**: every changed behaviour and its edge cases have evidence, before and after where the list above asks for it,
+    and no mutant survives in a sensitive area.
+  - **Fair**: the main path has evidence, but an edge case does not, or a before-and-after is only an after.
+  - **Poor**: a changed behaviour has no evidence at all, however good the code reads.
+
+  A change with no behaviour of its own (a page, these rules) needs no test: it is good when its claims hold against the
+  code, as "Public text" and "Evidence" ask.
+- **Rollback cost.** What reverting the merge commit leaves behind.
+  - **Low**: nothing; a code-only change is a two-way door.
+  - **Medium**: state the older release must take as it is, such as a migration it still runs on or rows in a new
+    table, or a step the upgrade guide documents, such as a chart value installs must set back.
+  - **High**: a one-way door: a migration an older release cannot run on, a default the API server stores into objects,
+    a renamed or removed field, value or variable without the upgrade note the "Rollback" and "Installed configs" checks
+    ask for, data deleted or rewritten.
+- **Error detection.** If the change breaks in a cluster, a metric, a trace, an audit record, a resource's status or a log
+  at warning or above says so before a user reports it. An error dropped or logged and ignored, a fallback that hides a
+  bad config, or a retry that never surfaces a lasting failure lowers the rating. A change with nothing that runs (docs,
+  tests, these review rules) is written "✅ not applicable" and scores 1.
+
+**The score.** The weighted mean of the five scores: the sum of score times weight, divided by 7.5. Below 1.5 is **low**,
+from 1.5 to below 2.25 is **medium**, 2.25 and above is **high**, written with the same marks: ✅ low, 👀 medium, ⚠️ high.
+Only the levels are written; the arithmetic is not.
+
+**How it reads.** The code review's summary carries a block in this form:
+
+```text
+**Merge risk: 👀 medium**
+
+- **Alignment**: ✅ good
+- **Impact**: ⚠️ large
+  - Changes the outbox's retry delays (`internal/outbox/outbox.go`), which every post goes through.
+- **Verification**: 👀 fair
+  - No test reaches the new cap on the delay; the existing cases use the default.
+- **Rollback cost**: ✅ low
+- **Error detection**: 👀 fair
+  - The dropped-retry branch logs at debug and records no metric.
+```
+
+A category rated 1 has no bullets. Every other category lists the gaps that raised it, each one line, at most 3, with
+`path:line` where it helps. A gap that is also a finding, in this review or in an open thread from an earlier one, points
+to it instead of repeating it. A gap may name a sensitive area the change touches but never describes a security weakness.
+One the change adds is a security finding, from the security review or, where that review did not run, from the code
+review, and the gap points to it; one that nobody reported is not described in a gap either. One already on `main` is not
+reported at all ("The security review").
 
 ## The security review
 
@@ -169,6 +276,7 @@ A Claude Managed Agent reviews every pull request on every push, drafts included
 and what can stop a review, is in [`hack/review/`](hack/review/README.md).
 
 - It only comments. It never approves and never requests changes: people and the branch's rules decide what merges.
+- Each code review's summary rates the pull request's [merge risk](#merge-risk). A high rating blocks nothing.
 - At most 10 inline comments a code review, at most 3 of them nits. Only its first code review of a pull request has nits.
 - It does not raise a finding again that an open or resolved thread has on the same lines (for a security finding, see
   [the security review](#the-security-review)).

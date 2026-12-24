@@ -10,6 +10,26 @@
   },
   "signatureChecked": false,
   "problems": [],
+  "warnings": [
+    {
+      "part": "config",
+      "file": "binding.yaml",
+      "document": 1,
+      "path": "spec.chat.channel",
+      "message": "holds the placeholder REPLACE; Agent Kourier takes it as written, so put your own value in its place",
+      "reason": "placeholder",
+      "secretFile": ""
+    },
+    {
+      "part": "config",
+      "file": "binding.yaml",
+      "document": 1,
+      "path": "spec.chat.triggers[0].from.id",
+      "message": "holds the placeholder REPLACE; Agent Kourier takes it as written, so put your own value in its place",
+      "reason": "placeholder",
+      "secretFile": ""
+    }
+  ],
   "message": {
     "sender": "bot B0REPLACEME",
     "title": "FIRING (1) - KubePodCrashLooping",
@@ -42,6 +62,7 @@
       "field": "",
       "key": "KubePodCrashLooping shop",
       "value": "KubePodCrashLooping shop",
+      "missing": false,
       "closeWhen": {
         "state": "RESOLVED"
       },

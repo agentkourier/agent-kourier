@@ -4,6 +4,18 @@
     "config:recommended",
     "helpers:pinGitHubActionDigests"
   ],
+  "description": "ignorePaths is config:recommended's list without examples/: the recipes there ship images and pin their own dependencies",
+  "ignorePaths": [
+    "**/node_modules/**",
+    "**/bower_components/**",
+    "**/vendor/**",
+    "**/__tests__/**",
+    "**/test/**",
+    "**/tests/**",
+    "**/__fixtures__/**",
+    "**/.mise/locks/**",
+    "**/.config/mise/locks/**"
+  ],
   "enabledManagers": [
     "gomod",
     "github-actions",
@@ -29,6 +41,19 @@
       ],
       "matchPackageNames": [
         "github.com/yuin/goldmark"
+      ],
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "go.yaml.in/yaml v4 names other lines than v3 in its parse errors, and internal/authoring reads that line to find where a file that does not parse stops being readable; its tests pin v3's lines, so the move to v4 is made by hand",
+      "matchManagers": [
+        "gomod"
+      ],
+      "matchPackageNames": [
+        "go.yaml.in/yaml/v3"
       ],
       "matchUpdateTypes": [
         "major"
@@ -128,6 +153,16 @@
       ]
     },
     {
+      "description": "mkdocs-redirects from 1.2.3 requires properdocs, a fork of MkDocs; 1.2.2 needs only mkdocs (hack/docs/requirements.in)",
+      "matchManagers": [
+        "pip-compile"
+      ],
+      "matchPackageNames": [
+        "mkdocs-redirects"
+      ],
+      "enabled": false
+    },
+    {
       "matchManagers": [
         "pip-compile"
       ],
@@ -144,6 +179,19 @@
         "examples/recipes/prompt-agent/**"
       ],
       "groupName": "prompt-agent Python dependencies"
+    },
+    {
+      "description": "fastmcp N requires fastmcp-slim==N, and pydantic-ai-slim[mcp] 2.81.0 requires fastmcp-slim below 4.2.6, so the prompt-agent's test MCP server (requirements-dev.in) stays below 4.2.6 until pydantic-ai-slim lifts that bound",
+      "matchManagers": [
+        "pip-compile"
+      ],
+      "matchFileNames": [
+        "examples/recipes/prompt-agent/**"
+      ],
+      "matchPackageNames": [
+        "fastmcp"
+      ],
+      "allowedVersions": "<4.2.6"
     }
   ],
   "pip-compile": {

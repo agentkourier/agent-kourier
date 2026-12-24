@@ -17,7 +17,6 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -66,6 +65,10 @@ type Input struct {
 	// place, and Expect then says only that the case is a sample's (ExpectFromSample).
 	Binding string
 	Expect  *samples.Expect
+
+	// example says the input is a kept example event's (BuiltinSample.Input of one Kept returns), whose expect comes from
+	// ExpectFromExample.
+	example bool
 }
 
 // The fixed ts of a message case, and of the thread of one in a thread: valid ts, so that a permalink can be made.
@@ -85,8 +88,10 @@ const (
 
 // The notes of a report.
 const (
-	noteSignature = "signature not checked: try reads a file, not a signed request"
+	noteSignature = "signature not checked: the event did not arrive as a webhook request"
 	noteEdited    = "the message was edited: the Slack adapter drops an edit (message_changed), so the broker never saw this text"
+	// noteWithheld starts the note of a Binding that is served without its report; the broker's reason follows it.
+	noteWithheld = "the Binding's reports would not be posted: "
 )
 
 // Run tries the input of req against its Binding and reports what would happen. It makes no request: the agent check is
@@ -95,6 +100,16 @@ const (
 // one) is an *InputError that holds every problem found. Any other error is a cancellation of ctx. It is safe to call from several
 // goroutines at once.
 func Run(ctx context.Context, req RunRequest) (*Report, error) {
+	rs, loadProblems, err := resolveSet(ctx, req.Config)
+	if err != nil {
+		return nil, err
+	}
+	return run(ctx, rs, loadProblems, req)
+}
+
+// run is Run on the config rs, which resolveSet loaded and resolved from req.Config, or on none when it did not load: loadProblems
+// are then its problems, which join those of the input. req.Config is not read again.
+func run(ctx context.Context, rs *resolvedSet, loadProblems []Problem, req RunRequest) (*Report, error) {
 	in := req.Input
 	problems := inputShapeProblems(in)
 	if req.WorkspaceURL != "" && !workspaceURL(req.WorkspaceURL) {
@@ -107,10 +122,6 @@ func Run(ctx context.Context, req RunRequest) (*Report, error) {
 			problems = append(problems, problemsOf(PartInput, err)...)
 		}
 	}
-	set, loadProblems, err := loadConfig(ctx, req.Config)
-	if err != nil {
-		return nil, err
-	}
 	problems = append(problems, loadProblems...)
 	if err := inputError(problems); err != nil {
 		return nil, err
@@ -122,18 +133,21 @@ func Run(ctx context.Context, req RunRequest) (*Report, error) {
 			from = ExpectFromCase
 		}
 	}
+	if in.example {
+		from = ExpectFromExample
+	}
 	if req.Binding != "" {
 		named = req.Binding
 	}
 	if req.Expect != nil {
 		expect, from = req.Expect, ExpectFromFlag
 	}
-	rb, _, err := resolveBinding(set, named)
+	rb, _, notes, err := rs.binding(named)
 	if err != nil {
 		return nil, err
 	}
 	r := &Report{Schema: Schema, Binding: nameOf(rb.Binding.Namespace, rb.Binding.Name), Connection: nameOf(rb.Connection.Namespace, rb.Connection.Name),
-		Platform: rb.Connection.Spec.Platform, Problems: []Problem{}, Notes: []string{}}
+		Platform: rb.Connection.Spec.Platform, Problems: []Problem{}, Warnings: slices.Clone(rs.warnings), Notes: append([]string{}, notes...)}
 	replay, err := trigger.NewReplay(rb.Binding)
 	if err != nil { // the loader compiles every trigger, so a config that loaded never gets here
 		return nil, fmt.Errorf("compile the triggers of Binding %s: %w", r.Binding, err)
@@ -189,8 +203,8 @@ func inputShapeProblems(in Input) []Problem {
 		switch {
 		case !headerName(h.Name):
 			add("header %q: the name is not a header name", h.Name)
-		case slices.ContainsFunc(credentialHeaders, func(c string) bool { return strings.EqualFold(c, h.Name) }):
-			add("header %s: try does not take credential headers (%s)", h.Name, strings.Join(credentialHeaders, ", "))
+		case samples.CredentialHeader(h.Name):
+			add("header %s: credential headers are refused (%s)", h.Name, strings.Join(samples.CredentialHeaders(), ", "))
 		case len(h.Value) > MaxHeaderValue:
 			add("header %s: the value is longer than %s", h.Name, size(MaxHeaderValue))
 		case strings.ContainsFunc(h.Value, func(r rune) bool { return r < ' ' && r != '\t' || r == 0x7f }):
@@ -199,9 +213,6 @@ func inputShapeProblems(in Input) []Problem {
 	}
 	return out
 }
-
-// credentialHeaders are the headers an input may not carry: the ones the webhook platform keeps out of fields and the delivery ID.
-var credentialHeaders = []string{"Authorization", "Proxy-Authorization", "Cookie"}
 
 // headerName says whether s is a header field name: one or more token characters (RFC 9110, section 5.1).
 func headerName(s string) bool {
@@ -252,15 +263,47 @@ func loadConfig(ctx context.Context, files []config.File) (*config.Set, []Proble
 	return nil, nil, err
 }
 
-// resolveBinding picks the Binding named "namespace/name", or the set's only one when named is empty, and resolves the set as the
-// broker does. A config with no resource, a Binding that is not there, a choice that cannot be made, and the broker's refusal of the
-// Binding are an InputError. set is the caller's no more.
-func resolveBinding(set *config.Set, named string) (config.ResolvedBinding, *config.Snapshot, error) {
-	fail := func(format string, args ...any) (config.ResolvedBinding, *config.Snapshot, error) {
-		return config.ResolvedBinding{}, nil, &InputError{Problems: []Problem{{Part: PartBinding, Message: fmt.Sprintf(format, args...)}}}
+// resolvedSet is a config that loaded, resolved as the broker resolves it, with its warnings: several inputs can be tried on it, each
+// against a Binding of its own. It is read only once made.
+type resolvedSet struct {
+	set        *config.Set
+	warnings   []Problem
+	snap       *config.Snapshot
+	rejections []config.Rejection
+}
+
+// resolveSet loads files as loadConfig does and resolves them, with their warnings taken before the resolution, which may change the
+// set. A config that does not load gives its problems and no set; the error is a cancellation, or a failure to find the warnings.
+func resolveSet(ctx context.Context, files []config.File) (*resolvedSet, []Problem, error) {
+	set, problems, err := loadConfig(ctx, files)
+	if err != nil || len(problems) > 0 {
+		return nil, problems, err
+	}
+	warned, err := warnings(set, files)
+	if err != nil {
+		return nil, nil, err
+	}
+	snap, rejections := config.ResolvePartial(set)
+	return &resolvedSet{set: set, warnings: warned, snap: snap, rejections: rejections}, nil, nil
+}
+
+// resolveBinding resolves set as the broker does and picks the Binding named "namespace/name" of it, as resolvedSet.binding does.
+// set is the caller's no more.
+func resolveBinding(set *config.Set, named string) (config.ResolvedBinding, *config.Snapshot, []string, error) {
+	snap, rejections := config.ResolvePartial(set)
+	return (&resolvedSet{set: set, snap: snap, rejections: rejections}).binding(named)
+}
+
+// binding picks the Binding named "namespace/name", or the set's only one when named is empty. A config with no resource, a Binding
+// that is not there, a choice that cannot be made, and the broker's refusal of the Binding are an InputError. The strings are the notes
+// of a Binding that is served without its report.
+func (rs *resolvedSet) binding(named string) (config.ResolvedBinding, *config.Snapshot, []string, error) {
+	set := rs.set
+	fail := func(format string, args ...any) (config.ResolvedBinding, *config.Snapshot, []string, error) {
+		return config.ResolvedBinding{}, nil, nil, &InputError{Problems: []Problem{{Part: PartBinding, Message: fmt.Sprintf(format, args...)}}}
 	}
 	if len(set.Bindings)+len(set.ChatConnections)+len(set.AgentBackends) == 0 {
-		return config.ResolvedBinding{}, nil, &InputError{Problems: []Problem{{Part: PartConfig,
+		return config.ResolvedBinding{}, nil, nil, &InputError{Problems: []Problem{{Part: PartConfig,
 			Message: "it holds no resource: only the .yaml and .yml files directly in it are read, not those of its subdirectories"}}}
 	}
 	var names []string
@@ -282,22 +325,27 @@ func resolveBinding(set *config.Set, named string) (config.ResolvedBinding, *con
 		return fail("Binding %s is not in the config; it holds %s", named, strings.Join(names, ", "))
 	}
 	ns, name, _ := strings.Cut(named, "/")
-	snap, rejections := config.ResolvePartial(set)
+	snap := rs.snap
+	rb, served := snap.Binding(ns, name)
 	var problems []Problem
-	for _, rej := range rejections {
-		if rej.Namespace == ns && rej.Name == name {
-			p := splitPath(Problem{Part: PartBinding, Reason: string(rej.Reason), Message: rej.Message})
-			problems = append(problems, p)
+	var notes []string
+	for _, rej := range rs.rejections {
+		switch {
+		case rej.Namespace != ns || rej.Name != name:
+		case served: // a Binding that is served has a Rejection of its report alone
+			notes = append(notes, noteWithheld+rej.Message)
+		default:
+			problems = append(problems, rejectionProblem(rej))
 		}
 	}
+	if served {
+		return rb, snap, notes, nil
+	}
 	if len(problems) > 0 {
-		return config.ResolvedBinding{}, nil, &InputError{Binding: named, Problems: problems}
+		return config.ResolvedBinding{}, nil, nil, &InputError{Binding: named, Problems: problems}
 	}
-	rb, ok := snap.Binding(ns, name)
-	if !ok { // ResolvePartial gives a Rejection for each Binding it leaves out
-		return config.ResolvedBinding{}, nil, fmt.Errorf("resolve Binding %s: it is not served and has no rejection", named)
-	}
-	return rb, snap, nil
+	// ResolvePartial gives a Rejection for each Binding it leaves out.
+	return config.ResolvedBinding{}, nil, nil, fmt.Errorf("resolve Binding %s: it is not served and has no rejection", named)
 }
 
 func nameOf(namespace, name string) string { return v1alpha1.NamespacedName(namespace, name) }
@@ -347,16 +395,19 @@ func (r *Report) runWebhook(rb config.ResolvedBinding, replay *trigger.Replay, i
 	r.Verdict.Thread = &ThreadReport{By: "connection", Value: d.Inbound.At.Thread}
 	if th := spec.Thread; th != nil {
 		r.Verdict.Thread.Prefix, r.Verdict.Thread.Field = th.Prefix, th.Field
-	} else {
+	}
+	if d.Inbound.At.Thread == "" {
 		r.Verdict.Thread.Value = d.Inbound.At.ID // each event is a thread of its own
+		r.Verdict.Thread.Missing = spec.Thread != nil
 	}
 	r.firstTurn(m, "", []string{"rate limits", "daily cap", "session state"})
 	return v.Outcome, nil
 }
 
-// ignoredNote is the note for the connection's verify header, which the input carries and try does not read.
+// ignoredNote is the note for the connection's verify header, which the input carries and try does not read. Its words are true on
+// the page too, which shows the note: no event there arrives as a webhook request either.
 func ignoredNote(name string) string {
-	return "header " + name + " ignored: it carries the signature, which try does not check"
+	return "header " + name + " ignored: it carries the signature, which is not checked when the event did not arrive as a webhook request"
 }
 
 // decodeReport is the report of d, the decode of a body on the connection whose spec is spec, for the Binding rb.
@@ -371,6 +422,13 @@ func decodeReport(d webhook.Decoded, rb config.ResolvedBinding, spec *v1alpha1.W
 		dec.DroppedOn = slices.Clone(spec.Actor.From)
 	case "no_thread", "bad_id":
 		dec.DroppedOn = []string{spec.Thread.Field}
+		if i := slices.IndexFunc(spec.Fields, func(f v1alpha1.WebhookField) bool { return f.Name == spec.Thread.Field }); i >= 0 {
+			if f := spec.Fields[i]; f.Header != "" {
+				dec.DroppedFrom = []string{"header " + f.Header}
+			} else {
+				dec.DroppedFrom = slices.Clone(f.From)
+			}
+		}
 	}
 	dec.ChannelMatched = d.Channel != "" && d.Channel == dec.BindingChannel
 	if spec.Delivery != nil {
@@ -434,7 +492,7 @@ func (r *Report) runMessage(rb config.ResolvedBinding, replay *trigger.Replay, i
 		case res.BotID == "" && !res.Message.Ignored:
 			// Offline the bot's own identity is unknown, so a person's message could not be told from Agent Kourier's own, nor its
 			// mention found: it would not be decoded as the live adapter decodes it.
-			return "", &InputError{Problems: []Problem{{Part: PartInput, Message: "the message is a person's (it has no bot_id); try takes a bot's message"}}}
+			return "", &InputError{Problems: []Problem{{Part: PartInput, Message: "the message is a person's (it has no bot_id); only a bot's message can be tried"}}}
 		}
 		hm, unread = res.Message, res.Unread
 		if res.BotID != "" {
@@ -549,13 +607,8 @@ func (r *Report) firstTurn(m trigger.Match, link string, notEvaluated []string) 
 	r.Verdict.NotEvaluated = notEvaluated
 }
 
-// locationRE splits a problem of the loader into its file, its document and the rest: "<file>#<n> <kind> <namespace>/<name>: ...".
-var locationRE = regexp.MustCompile(`(?s)^([^#\s:]+)(?:#(\d+))?(?: [^\s:]+(?: [^\s:]+)?)?: (.*)$`)
-
-// pathRE splits the field a problem is about from what it says of it: "spec.chat.channel: ...".
-var pathRE = regexp.MustCompile(`(?s)^([A-Za-z][A-Za-z0-9_.\[\]]*): (.*)$`)
-
-// problemsOf is a Problem for each of the joined errors of err, in part. A config problem is split into its file and document.
+// problemsOf is a Problem for each of the joined errors of err, in part. A problem the loader places (a *config.Located) gives its
+// file and document, and a problem with one field (a *v1alpha1.FieldError) gives its path; the message is what is left.
 func problemsOf(part string, err error) []Problem {
 	var errs []error
 	var j interface{ Unwrap() []error }
@@ -567,21 +620,31 @@ func problemsOf(part string, err error) []Problem {
 	out := make([]Problem, 0, len(errs))
 	for _, e := range errs {
 		p := Problem{Part: part, Message: e.Error()}
-		if part == PartConfig {
-			if m := locationRE.FindStringSubmatch(p.Message); m != nil {
-				p.File, p.Message = m[1], m[3]
-				p.Document, _ = strconv.Atoi(m[2])
-			}
+		if loc, ok := whole[*config.Located](e); ok {
+			p.File, p.Document, p.Message = loc.File, loc.Document, loc.Err.Error()
+			e = loc.Err
 		}
-		out = append(out, splitPath(p))
+		if fe, ok := whole[*v1alpha1.FieldError](e); ok {
+			p.Path, p.Message = fe.Path, fe.Message
+		}
+		out = append(out, p)
 	}
 	return out
 }
 
-// splitPath moves the field that p's message starts with into p.Path.
-func splitPath(p Problem) Problem {
-	if m := pathRE.FindStringSubmatch(p.Message); m != nil {
-		p.Path, p.Message = m[1], m[2]
+// whole is the T in err's chain when the T's text is all of err's: a wrapper that adds words of its own would lose them if its
+// T were read in its place.
+func whole[T error](err error) (T, bool) {
+	var t T
+	return t, errors.As(err, &t) && t.Error() == err.Error()
+}
+
+// rejectionProblem is the Problem of the broker's refusal of a Binding: the field that the rejection names, and its message less
+// that field.
+func rejectionProblem(r config.Rejection) Problem {
+	p := Problem{Part: PartBinding, Reason: string(r.Reason), Message: r.Message}
+	if r.Path != "" {
+		p.Path, p.Message = r.Path, strings.TrimPrefix(r.Message, r.Path+": ")
 	}
 	return p
 }

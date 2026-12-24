@@ -146,6 +146,11 @@ type streamed struct {
 
 // streamAsync sends msg in a goroutine and reports its stream's last status.
 func streamAsync(ctx context.Context, h *a2aclient.Client, msg *a2a.Message) <-chan streamed {
+	return streamSeen(ctx, h, msg, func(a2a.Event) {})
+}
+
+// streamSeen is streamAsync with seen called on each event of the stream.
+func streamSeen(ctx context.Context, h *a2aclient.Client, msg *a2a.Message, seen func(a2a.Event)) <-chan streamed {
 	done := make(chan streamed, 1)
 	go func() {
 		var last streamed
@@ -157,9 +162,34 @@ func streamAsync(ctx context.Context, h *a2aclient.Client, msg *a2a.Message) <-c
 			if s, ok := ev.(*a2a.TaskStatusUpdateEvent); ok {
 				last.status = s
 			}
+			seen(ev)
 		}
 		done <- last
 	}()
+	return done
+}
+
+// holdAsync starts a turn kitScript holds, and returns once the turn has said something, with how its stream ends. By
+// then the executor's map has the turn's session and the session has taken the message. The store having the session
+// says neither: the executor stores a new session before it maps it, and the fake drops what a test publishes before
+// the turn's stream is open. Nor does the fake having the message: it records one before it publishes the echo, and
+// the turn ignores an idle that comes before that.
+func holdAsync(ctx context.Context, t *testing.T, h *a2aclient.Client, contextID string) <-chan streamed {
+	t.Helper()
+	said := make(chan struct{})
+	var once sync.Once
+	done := streamSeen(ctx, h, userText(contextID, "hold"), func(ev a2a.Event) {
+		if _, ok := ev.(*a2a.TaskArtifactUpdateEvent); ok {
+			once.Do(func() { close(said) })
+		}
+	})
+	select {
+	case <-said:
+	case r := <-done:
+		t.Fatalf("%s's held turn ended %v (status %+v) before it said anything", contextID, r.err, r.status)
+	case <-time.After(waitLimit):
+		t.Fatalf("%s's held turn said nothing within %s", contextID, waitLimit)
+	}
 	return done
 }
 
@@ -391,8 +421,7 @@ func TestAnOwnerAtItsBoundIsBusyWhileAnotherIsAdmitted(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 4*waitLimit)
 	defer cancel()
 	a := o.client(t, ownerA)
-	held := streamAsync(ctx, a, userText("a1", "hold"))
-	waitUntil(t, "ownerA's turn to start", func() bool { return len(fake.sentEvents()) == 1 })
+	held := holdAsync(ctx, t, a, "a1")
 
 	var busy error
 	for _, err := range a.SendStreamingMessage(ctx, &a2a.SendMessageRequest{Message: userText("a2", "hello")}) {
@@ -443,12 +472,8 @@ func TestRemoveOwnerLetsGoOfEverythingTheOwnerHasAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	turn(t, b, userText("b-idle", "hello"))
-	heldA := streamAsync(ctx, a, userText("a-running", "hold"))
-	heldB := streamAsync(ctx, b, userText("b-running", "hold"))
-	waitUntil(t, "both held turns to start", func() bool {
-		return o.turnsOf(ownerA) == 1 && o.turnsOf(ownerB) == 1 &&
-			o.sessionOf(t, ownerA, "a-running") != "" && o.sessionOf(t, ownerB, "b-running") != ""
-	})
+	heldA := holdAsync(ctx, t, a, "a-running")
+	heldB := holdAsync(ctx, t, b, "b-running")
 	sessionsA := []string{o.sessionOf(t, ownerA, "a-paused"), o.sessionOf(t, ownerA, "a-idle"), o.sessionOf(t, ownerA, "a-running")}
 	sessionsB := []string{o.sessionOf(t, ownerB, "b-idle"), o.sessionOf(t, ownerB, "b-running")}
 	created := fake.sessionCount()
@@ -566,8 +591,7 @@ func TestRetireOwnerArchivesAfterTheRunningTurnEnds(t *testing.T) {
 	a := o.client(t, ownerA)
 	turn(t, a, userText("a-idle", "hello"))
 	turn(t, o.client(t, ownerB), userText("b-idle", "hello"))
-	held := streamAsync(ctx, a, userText("a-running", "hold"))
-	waitUntil(t, "ownerA's turn to start", func() bool { return o.turnsOf(ownerA) == 1 && o.sessionOf(t, ownerA, "a-running") != "" })
+	held := holdAsync(ctx, t, a, "a-running")
 	idleA, runningA, idleB := o.sessionOf(t, ownerA, "a-idle"), o.sessionOf(t, ownerA, "a-running"), o.sessionOf(t, ownerB, "b-idle")
 
 	if err := o.RetireOwner(t.Context(), ownerA, fake.agent("agent_a2", "env_a")); err != nil {
@@ -731,8 +755,7 @@ func TestAnOwnerServedAgainDuringItsRemovalGetsANewSession(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 4*waitLimit)
 			defer cancel()
 			a := o.client(t, ownerA)
-			held := streamAsync(ctx, a, userText("c1", "hold"))
-			waitUntil(t, "the held turn to start", func() bool { return o.turnsOf(ownerA) == 1 && o.sessionOf(t, ownerA, "c1") != "" })
+			held := holdAsync(ctx, t, a, "c1")
 			old := o.sessionOf(t, ownerA, "c1")
 
 			if err := o.RemoveOwner(t.Context(), ownerA); err != nil {
@@ -802,8 +825,7 @@ func TestTheLastTurnOfALetGoSessionKeepsItsTask(t *testing.T) {
 			o := newOwnersExec(t, fake)
 			ctx, cancel := context.WithTimeout(t.Context(), 4*waitLimit)
 			defer cancel()
-			held := streamAsync(ctx, o.client(t, ownerA), userText("c1", "hold"))
-			waitUntil(t, "the held turn to start", func() bool { return o.turnsOf(ownerA) == 1 && o.sessionOf(t, ownerA, "c1") != "" })
+			held := holdAsync(ctx, t, o.client(t, ownerA), "c1")
 			session := o.sessionOf(t, ownerA, "c1")
 			o.clk.ticking(time.Millisecond) // each later write, and the archive's forget, comes after the one before
 
@@ -916,8 +938,7 @@ func TestARemovalLeavesASessionAlreadyLetGoToItsTurn(t *testing.T) {
 			o := newOwnersExec(t, fake)
 			ctx, cancel := context.WithTimeout(t.Context(), 4*waitLimit)
 			defer cancel()
-			held := streamAsync(ctx, o.client(t, ownerA), userText("c1", "hold"))
-			waitUntil(t, "the held turn to start", func() bool { return o.turnsOf(ownerA) == 1 && o.sessionOf(t, ownerA, "c1") != "" })
+			held := holdAsync(ctx, t, o.client(t, ownerA), "c1")
 			old := o.sessionOf(t, ownerA, "c1")
 			tc.before(t, o, fake, g)
 
@@ -1610,11 +1631,7 @@ func TestAPausedTaskOfAHeldSessionIsForgottenAtOnce(t *testing.T) {
 				t.Fatalf("the first turn = %s, want input-required", paused.Status.State)
 			}
 			session := o.sessionOf(t, ownerA, "c1")
-			held := streamAsync(ctx, a, userText("c1", "hold"))
-			waitUntil(t, "the held turn to start", func() bool { return o.turnsOf(ownerA) == 1 })
-			waitUntil(t, "the held turn to reach its session", func() bool {
-				return slices.ContainsFunc(fake.sentEvents(), func(ev sentEvent) bool { return ev.out.Message != nil && *ev.out.Message == "hold" })
-			})
+			held := holdAsync(ctx, t, a, "c1")
 			tc.letGo(t, o, fake)
 			if _, err := o.st.Get(as(t.Context(), ownerA), paused.ID); !errors.Is(err, a2a.ErrTaskNotFound) {
 				t.Fatalf("the paused task while the session's turn runs: %v, want task not found", err)

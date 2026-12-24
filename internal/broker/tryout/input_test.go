@@ -65,7 +65,7 @@ func TestRunRefusesARequestItCannotRun(t *testing.T) {
 			Headers: []samples.Header{{Name: "X-GitHub-Event", Value: strings.Repeat("a", tryout.MaxHeaderValue+1)}}}},
 			in("header X-GitHub-Event: the value is longer than 8 KiB")},
 		{"a credential header", tryout.RunRequest{Config: github, Input: tryout.Input{Body: pr, Headers: []samples.Header{{Name: "authorization", Value: "Bearer x"}}}},
-			in("header authorization: try does not take credential headers (Authorization, Proxy-Authorization, Cookie)")},
+			in("header authorization: credential headers are refused (Authorization, Proxy-Authorization, Cookie)")},
 		{"a header name that is not one", tryout.RunRequest{Config: github, Input: tryout.Input{Body: pr, Headers: []samples.Header{{Name: "X Event", Value: "v"}}}},
 			in(`header "X Event": the name is not a header name`)},
 		{"a control character in a header", tryout.RunRequest{Config: github, Input: tryout.Input{Body: pr, Headers: []samples.Header{{Name: "X-A", Value: "a\nb"}}}},
@@ -96,7 +96,7 @@ func TestRunRefusesARequestItCannotRun(t *testing.T) {
 		{"a Slack API response, not one message", tryout.RunRequest{Config: sre, Input: tryout.Input{Body: []byte(`{"ok":true,"messages":[]}`)}},
 			in("the body is not a Slack message as conversations.history returns it: it is a whole API response; pass one of its messages, .messages[0]")},
 		{"a person's message", tryout.RunRequest{Config: sre, Input: tryout.Input{Body: []byte(`{"type":"message","user":"U1","text":"hi","ts":"1700000000.000100"}`)}},
-			in("the message is a person's (it has no bot_id); try takes a bot's message")},
+			in("the message is a person's (it has no bot_id); only a bot's message can be tried")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := problems(t, tc.req); !reflect.DeepEqual(got, tc.want) {

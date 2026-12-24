@@ -27,7 +27,8 @@ import (
 	"github.com/agentkourier/agent-kourier/internal/secret"
 )
 
-// scripted is an adapter.Backend whose agent asks to run bash, then reports the outcome of the decision.
+// scripted is an adapter.Backend whose agent asks to run bash, then reports the outcome of the decision. It echoes each
+// message after its status_running, as the live API does: the adapter translates a turn from its message's echo on.
 type scripted struct {
 	mu      sync.Mutex
 	streams map[string][]chan adapter.Event
@@ -35,7 +36,7 @@ type scripted struct {
 	n       int
 }
 
-func (s *scripted) CreateSession(context.Context, string, map[string]string) (string, error) {
+func (s *scripted) CreateSession(context.Context, string, map[string]string, *int64) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.n++
@@ -44,6 +45,11 @@ func (s *scripted) CreateSession(context.Context, string, map[string]string) (st
 
 func (s *scripted) AllSessions(context.Context) ([]adapter.SessionInfo, error) { return nil, nil }
 func (s *scripted) Archive(context.Context, string) error                      { return nil }
+
+// Spend and SetBudget are a session with no budget, which the adapter's agent here, which has no turn limits, never
+// asks to change.
+func (s *scripted) Spend(context.Context, string) (adapter.Spend, error) { return adapter.Spend{}, nil }
+func (s *scripted) SetBudget(context.Context, string, *int64) error      { return nil }
 
 func (s *scripted) Stream(ctx context.Context, id string) (adapter.EventStream, error) {
 	s.mu.Lock()
@@ -67,13 +73,17 @@ func (s *scripted) Send(_ context.Context, id string, events ...adapter.Outbound
 		say := func(t string) adapter.Event {
 			return adapter.Event{Type: "agent.message", Content: []adapter.ContentBlock{{Type: "text", Text: t}}}
 		}
+		var echo adapter.Event
+		if ev.Message != nil {
+			echo = adapter.Event{Type: "user.message", Content: []adapter.ContentBlock{{Type: "text", Text: *ev.Message}}}
+		}
 		switch {
 		case ev.Message != nil && strings.Contains(*ev.Message, "bash"):
 			input, _ := json.Marshal(map[string]any{"command": "hostname"})
-			out = []adapter.Event{running, {ID: "sevt_ask", Type: "agent.tool_use", Name: "bash", Input: input, EvaluatedPermission: "ask"},
+			out = []adapter.Event{running, echo, {ID: "sevt_ask", Type: "agent.tool_use", Name: "bash", Input: input, EvaluatedPermission: "ask"},
 				{Type: "session.status_idle", StopReason: &adapter.StopReason{Type: "requires_action", EventIDs: []string{"sevt_ask"}}}}
 		case ev.Message != nil:
-			out = []adapter.Event{running, say("pong"), end}
+			out = []adapter.Event{running, echo, say("pong"), end}
 		case ev.Confirmation != nil && ev.Confirmation.Allow:
 			out = []adapter.Event{running, {Type: "agent.tool_result", ToolUseID: "sevt_ask", Content: []adapter.ContentBlock{{Type: "text", Text: "cma-sandbox-abc"}}}, say("The host is cma-sandbox-abc."), end}
 		case ev.Confirmation != nil:

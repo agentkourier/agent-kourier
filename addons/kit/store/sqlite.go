@@ -39,8 +39,12 @@ const sqliteDriver = "sqlite"
 // Write's and a library's on SQL, go through one connection, so writers queue in Go rather than contend for the file;
 // Reader uses a read-only pool beside it. The add-on links the driver (sqliteDriver).
 func OpenSQLite(ctx context.Context, path string, opts Options) (*DB, error) {
+	addonTable, err := addonVersionTable(opts.AddonVersionTable)
+	if err != nil {
+		return nil, fmt.Errorf("open sqlite store %q: %w", path, err)
+	}
 	c := &sqliteConn{}
-	db := newDB(c, opts)
+	db := newDB(c, opts, addonTable)
 	lock, err := lockFile(path+".lock", db.noun)
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite store %q: %w", path, err)

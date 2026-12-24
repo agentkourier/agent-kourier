@@ -219,8 +219,8 @@ agent-kourier try --config examples/recipes/webhook-bitbucket/kourier/ --sample 
 agent-kourier try --config examples/recipes/webhook-bitbucket/kourier/ --sample bitbucket/pullrequest.comment_created
 ```
 
-The pull request starts a review by trigger `0`, the draft is excluded, and the comment is taken by trigger `1`.
-Each report shows the decoded fields, the trigger that takes the event or the rule that turns it away, and for a
+The pull request starts a review by trigger `0`, the draft is excluded, and the comment is matched by trigger `1`.
+Each report shows the decoded fields, the trigger that matches the event or the rule that turns it away, and for a
 match the first turn the agent would get. Its expect line says `as expected`.
 
 The samples carry the recipe's names, so they show what the recipe's triggers do, not your copy's. To try your
@@ -302,7 +302,8 @@ These are the run's counts for one pull request and one comment; yours depend on
 least, not exactly:
 
 - `decision="started"` is the turns that started: the review and the reply.
-- `accepted` is every signed event with a channel and a thread that the broker took, whether a trigger matched it or not.
+- `accepted` is every signed event with a channel that the broker took, whether a trigger matched it or not. The recipe keeps an
+  event with no pull request as a thread of its own (`thread.whenMissing: keep`).
 - `self` is the agent's two comments: their actor in `/actor/account_id` is the token's bot user. A push made with the token to the
   pull request's branch counts as `self` too.
 - Yours also show `outcome="unverified",reason="unsigned"` for the unsigned check of step 5, which the run did not make.

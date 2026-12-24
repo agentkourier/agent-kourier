@@ -4,7 +4,7 @@ For anyone writing or changing a Binding's `botMessage` or `webhookEvent` trigge
 input through the Binding on your own machine and seen what the live broker would do with it:
 
 - whether the connection takes it, or the step that drops it;
-- which trigger takes it, or the rule that turned each one away;
+- which trigger matches it, or the rule that turned each one away;
 - the fields and the thread;
 - the exact first turn the agent would get.
 
@@ -12,11 +12,14 @@ input through the Binding on your own machine and seen what the live broker woul
 chat platform and no token. It posts nothing, starts no session and sends no request unless you ask it to
 [check the agent](#check-the-agent). Where [Tune triggers with a dry run](tune-triggers.md) replays a Slack channel's
 history, `try` takes one input: a Slack bot's message, such as an Alertmanager post, or a webhook delivery.
+[Author in the browser](author-in-the-browser.md) runs the same checks in a page on your computer after each change
+to the files (experimental).
 
 ## Before you start
 
 - The `agent-kourier` binary, or Go at the version in `go.mod` and a checkout of the repository (then run
-  `go run ./cmd/agent-kourier try ...`).
+  `go run ./cmd/agent-kourier try ...`). Releases after 0.13.0 attach the binary for macOS and Linux to the GitHub
+  Release ([The release](install-with-helm.md#the-release)).
 - A directory with the Binding, its ChatConnection and its AgentBackend, as YAML. `try` reads its `.yaml` and `.yml`
   files (not those whose names start with a dot, nor those in a subdirectory) and resolves them as the broker does, so a
   Binding the broker would refuse is refused here too, with the broker's reason. It reads no Secret unless you
@@ -28,7 +31,7 @@ point `--config` at your directory. Keep the inputs you try out of that director
 
 ## Try a built-in sample
 
-`try` carries samples for the shipped recipes, inputs that a trigger takes and inputs that a rule turns away. List them,
+`try` carries samples for the shipped recipes, inputs that a trigger matches and inputs that a rule turns away. List them,
 then write one to a file:
 
 ```text
@@ -68,7 +71,7 @@ The report is in the order the broker works:
   says so, and gives the `--header` to add. An `id` field none of whose values passes the id check
   shows as `invalid`, with each value and the check it failed. When a later value passed, the line shows it, with the
   ones before it as `passed over`.
-- **triggers**: the first match wins. When a trigger takes the input, its index and type, the values it extracted, and
+- **triggers**: the first match wins. When a trigger matches the input, its index and type, the values it extracted, and
   the thread the turn would belong to. When each one turned the input away, the first rule of each that did. When none
   was tried on a message, why: the Binding has no `botMessage` trigger, none names the sender, the message is a bot's
   reply in a thread, or the Slack adapter drops it. `not evaluated` lists what `try` cannot know offline, when a turn
@@ -84,13 +87,18 @@ The report is in the order the broker works:
   it posts nothing. `try` does not know the state of the thread, so it says both. `--sample alertmanager/resolved` shows
   a close. For any other input the line is `no turn: the agent is not called`, or with `--agent`
   `no turn: the input starts none`.
-- **outcome**: what the input came to, in one word, and `by trigger N` when a trigger took it. Every report has this
+- **outcome**: what the input came to, in one word, and `by trigger N` when a trigger matched it. Every report has this
   line, and the word is the one that `--expect` takes ([the words](#check-several-inputs-at-once)).
 - **expect**: when the input carries one, or you give `--expect`. It says where the expect came from (`from the sample`,
   `from the case` or `from --expect`), then `as expected` or each difference: for a field, the value it should have and
   the value it has.
 - **agent**: the [agent check](#check-the-agent), with `--agent`, after a line that says no turn was sent. Without it, a
   report whose input would start a turn ends `not sent: add --agent to check the agent`.
+- **warnings**: last, when the config holds what Agent Kourier accepts as written and is not finished: a value that holds
+  the placeholder `REPLACE` (in upper case, anywhere in it, as in `CREPLACESRE`, `B0REPLACEME` or `REPLACE-ME`), or a
+  `webhookEvent` trigger with no `match`, which matches every event on its Binding's channel. Each names its file,
+  document and field. They change neither the outcome nor the exit code; the
+  [Alertmanager post](#try-an-alertmanager-post) below shows two, the recipe's channel and sender ID.
 
 The text cuts each value of the input at 80 characters, and prints the first turn whole.
 [`--json`](#read-it-as-json) has every value whole.
@@ -144,6 +152,16 @@ triggers:
 ```text
 --8<-- "08-other-repository.txt"
 ```
+
+An event that the connection's thread does not fit, here a release on a connection whose thread is a pull request's number, is
+taken as a thread of its own when the thread's `whenMissing` is `keep`, as the recipe's is. It reaches the triggers, and none of
+the recipe's matches it:
+
+```text
+--8<-- "19-release-no-trigger.txt"
+```
+
+A trigger that matches such an event gets the event's own ID as its thread, which the trigger's `thread` line names.
 
 An `id` field that fails the id check has no value: a trigger that reads it misses at that field, and a template that
 reads it refuses the first turn:
@@ -204,7 +222,7 @@ Start from a case file instead: the fields a trigger reads, as YAML, in the shap
 `bot` is the bot ID the trigger names, and `title`, `link`, `fallback`, `footer` and `body` are the first
 attachment's `title`, `title_link`, `fallback`, `footer` and `text`. `text` is the message's own text, and
 `inThread: true` makes it a reply inside a thread. A key the case does not have is refused, and so is `user`: a
-person's message is not an input `try` takes.
+person's message is not an input `try` takes. So is a YAML anchor (`&`) or alias (`*`): write each value out.
 
 Now an alert that should start a turn and does not. Your EU team's alerts go to a second receiver,
 `slack-critical-eu`, which posts to the same channel. Copy the case to `eu.yaml` and paste in what that receiver posts:
@@ -230,7 +248,7 @@ Only bot messages can be tried. Person messages, mentions and Microsoft Teams me
 `--expect <outcome>[:<trigger>]` states what an input should come to: `matched`, `matched:0`, `excluded`, and so on. It
 is compared with the report's `outcome` line, so you can take the word from there. A sample carries its own expect, and
 a case file may carry one, and either may name the fields too; `--expect` replaces it, and compares no fields. Three of
-the outcomes are for an input that a trigger takes, and each may name the trigger's index:
+the outcomes are for an input that a trigger matches, and each may name the trigger's index:
 
 | Outcome | Means |
 |---|---|
@@ -238,7 +256,7 @@ the outcomes are for an input that a trigger takes, and each may name the trigge
 | `closed` | The message is a close: the fields the trigger extracted satisfy its `thread.closeWhen`. Only a message can be one. |
 | `refused` | The first turn was refused: the template read a value that is refused, or it failed to run. |
 
-The others are for an input that no trigger takes: `unmatched`, `excluded`, `other_bot` or `ignored` when the triggers
+The others are for an input that no trigger matches: `unmatched`, `excluded`, `other_bot` or `ignored` when the triggers
 do not, `malformed`, `unmapped`, `self` or `ignored` when the connection drops the event, and `other_channel` for an
 event of another channel. A difference is reported, and the run exits `5`:
 
@@ -277,6 +295,76 @@ names a recipe's own directory, whose resources are in its `kourier/` subdirecto
 ```text
 --8<-- "14-usage-errors.txt"
 ```
+
+## Check your kept example events
+
+A set can keep example events of its own, each with what it should come to, so that a change that breaks one is caught
+before you apply it. They live in the `examples` directory inside the config directory. The broker reads only the files
+directly in a config directory, so it never reads them:
+
+```text
+kept/
+  ci.yaml
+  jira.yaml
+  examples/
+    index.yaml
+    cases/
+      ci-failures/a-failed-pipeline.yaml
+      ci-failures/a-retry-notice.yaml
+      jira-triage/a-summary-change.json
+      jira-triage/an-issue-created.json
+```
+
+`examples/index.yaml` lists the events:
+
+```yaml
+--8<-- "inputs/kept/examples/index.yaml"
+```
+
+Each entry has a `name`, `<binding>/<event>`, which names its file under `cases/`: the Binding's name in lower-case
+letters, digits and `-`, a slash, then letters, digits, `_`, `.` and `-`. The part before the slash may be any name of
+that shape: the copies of a recipe's samples that `agent-kourier ui` keeps keep the samples' own names, such as
+`github/pull_request.opened`. No two names may differ only in case. It also
+has a `kind`, `webhook` or `message`, and an `event`, what the event is, in one line. A webhook event's entry also has the `binding` it is tried
+against, as `namespace/name`, the `headers` it is tried with, if any, and its `expect`; its body is
+`cases/<name>.json`, the JSON as the service sends it, on one line with no space between tokens. A message event's
+`binding` and `expect` are in its case, `cases/<name>.yaml`, a message case as `--input` takes it:
+
+```yaml
+--8<-- "inputs/kept/examples/cases/ci-failures/a-failed-pipeline.yaml"
+```
+
+An `expect` that names `fields` must name every field the event resolves, with its value, as a sample's does. An entry
+has no summary: `try` makes one from the `event` and the `expect`. `Authorization`, `Proxy-Authorization` and `Cookie`
+are refused as headers, as they are by `--header`.
+
+`--examples` runs each event against its Binding and compares it with its expect:
+
+```text
+--8<-- "16-examples.txt"
+```
+
+An event whose expect does not hold says how, and the run exits `5`:
+
+```text
+--8<-- "17-examples-miss.txt"
+```
+
+| Exit code | Means |
+|---|---|
+| `0` | Every kept event's expect holds, or the set loads and keeps none. |
+| `2` | A wrong command line, a config that does not load, kept events that do not read, or an event that cannot be run on the set, such as one whose Binding is not there. |
+| `4` | Anything else, such as an error writing the report. |
+| `5` | An event's expect does not hold. |
+
+So a CI job can run `agent-kourier try --config kept/ --examples` on every change to the set, and fail on any code but
+`0`. A set saved from a recipe on the [browser page](author-in-the-browser.md#try-the-example-events) holds the
+recipe's example events as kept events, so `--examples` checks them too. `--json` prints one report for every event, schema `try-examples/v1`
+([The try report](../reference/try-json.md#-examples-json)). The bounds on the events are on
+[Limits](../reference/limits.md#try-an-input-before-you-go-live).
+
+Apply the set with `kubectl apply -f kept/`, without `-R`: a recursive apply would also read the files under
+`examples/`, which are not resources.
 
 ## Check the agent
 

@@ -18,7 +18,7 @@ set -euo pipefail
 # of that image's Kubernetes (v1.37), and HELM_VERSION on Helm 4 (require_helm4 in hack/kind/lib.sh).
 KIND_VERSION=v0.33.0
 KUBECTL_VERSION=v1.37.1
-HELM_VERSION=v4.3.2
+HELM_VERSION=v4.3.3
 JQ_VERSION=1.8.2
 
 # The staging directory of a run, inside BIN_DIR so that installing is a rename; removed on exit.
@@ -43,10 +43,10 @@ pinned_sha256() {
     kubectl/darwin-amd64) echo 6851381c486ff6edd691623e3d65c87cb9a5b02887ff8fbbb38d8a031b748387 ;;
     kubectl/darwin-arm64) echo fd65982c97ddad3106754b69ffa196d0e543aa591930ae52aed1adfb92f8c77f ;;
     # helm-<version>-<platform>.tar.gz.sha256sum, next to each archive on get.helm.sh.
-    helm/linux-amd64) echo d1c0278d46beab79582d7e50f5b3dc206944ba8e577cde618513fd07daa53983 ;;
-    helm/linux-arm64) echo df31cb61680ef728f82c770e5280dd565617bee6b039d37e85c677288be4bbb0 ;;
-    helm/darwin-amd64) echo 9e0068e9ae18c441d27388190ee7f53ae65eba44bfe910b40bdac44c4b51fa71 ;;
-    helm/darwin-arm64) echo 6f3421de3a8cc2ac578c8cfb33b8edde290dde2871bc1bab12e24f2e5caeaa90 ;;
+    helm/linux-amd64) echo 6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656 ;;
+    helm/linux-arm64) echo 4df87b2eb63600185b960efb3eb16524e4cc50a0165555943639fae4ca462637 ;;
+    helm/darwin-amd64) echo 5507653dc84c6df03802241446486777b421737ea15cf16f5bc59db8b31244fe ;;
+    helm/darwin-arm64) echo f9159afca8952e25e7fd4f9b74b07cb402b11a6c38c5366f930cfd2ef27f5462 ;;
     # sha256sum.txt, an asset of the jq release.
     jq/linux-amd64) echo b1c22172dd303f3be49e935aa56aa48a8b7a46e0bc838b4997d3bb451495870f ;;
     jq/linux-arm64) echo 8b85c817833814ddca00a144c33705546355afccf0cf39b188f3cdb48b852309 ;;

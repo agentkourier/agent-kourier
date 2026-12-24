@@ -1,6 +1,7 @@
 package samples_test
 
 import (
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -37,7 +38,11 @@ func TestParseCase(t *testing.T) {
 		{"an unknown message key", strings.Replace(firing, "title:", "titel:", 1), []string{"message.titel: unknown field"}},
 		{"an unknown expect key", strings.Replace(firing, "trigger: 0", "triger: 0", 1), []string{"expect.triger: unknown field"}},
 		{"a duplicate key", strings.Replace(firing, "binding: agent-kourier/sre-triage", "binding: a/b\nbinding: c/d", 1), []string{"already set"}},
-		{"not YAML", "message: [", []string{"decode"}},
+		{"not YAML", "message: [", []string{"does not parse as YAML, so it is not read: yaml: line"}},
+		{"an ampersand and an asterisk in values", "message: {bot: B1, text: R&D *now*, title: 'a & *b'}\n", nil},
+		{"an anchor", "message: {bot: &b B1, text: hi}\n", []string{"an anchor or an alias, which a message case or a kept example event's file may not hold: write each value out"}},
+		{"an alias", "binding: &b a/b\nmessage: {bot: B1, text: *b}\n", []string{"an anchor or an alias"}},
+		{"an alias in a second document", "message: {bot: B1, text: hi}\n---\na: &x 1\nb: *x\n", []string{"an anchor or an alias"}},
 		{"no message", "name: x\n", []string{"message: is required"}},
 		{"an empty document", "", []string{"message: is required"}},
 		{"a person's message", "message: {user: U1, text: hi}\n", []string{"message.user: a person's message is not an input try takes"}},
@@ -184,5 +189,25 @@ func TestOutcomesAreTheReportsWords(t *testing.T) {
 		if slices.Contains(samples.Outcomes(), samples.Outcome(o)) {
 			t.Errorf("Outcomes() holds %q, which no input of try can produce", o)
 		}
+	}
+}
+
+// A case is refused before it is decoded when it holds an anchor or an alias: decoding writes out every alias in full, so a case of a
+// few KiB that names one large value many times would take far more memory than its bound.
+func TestParseCaseRefusesAnAliasBomb(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("message: {bot: B1, text: hi}\nx: &h " + strings.Repeat("a", 64<<10) + "\npad:\n")
+	for range 2000 {
+		b.WriteString("- *h\n")
+	}
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	_, err := samples.ParseCase([]byte(b.String()))
+	runtime.ReadMemStats(&after)
+	if err == nil || !strings.Contains(err.Error(), "an anchor or an alias") {
+		t.Errorf("ParseCase error = %v; want the refusal of an anchor or an alias", err)
+	}
+	if got := after.TotalAlloc - before.TotalAlloc; got > 64<<20 {
+		t.Errorf("the refusal allocated %d MiB", got>>20)
 	}
 }

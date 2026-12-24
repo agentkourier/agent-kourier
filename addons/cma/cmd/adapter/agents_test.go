@@ -109,8 +109,9 @@ type statusApply struct {
 // installUID is the uid of the fake cluster's ClaudeManagedAgent CRD: the install's ID.
 const installUID = "uid-crd-of-the-test-cluster"
 
-// fakeCluster is a Kubernetes API server with the ClaudeManagedAgent CRD, as client-go's dynamic fake serves it, that
-// takes a server-side apply of a status as the API server does for the fields the writer owns: it replaces them.
+// fakeCluster is a Kubernetes API server with the ClaudeManagedAgent CRD, and no other until a test installs the
+// provider's (installProvider), as client-go's dynamic fake serves it, that takes a server-side apply of a status as the
+// API server does for the fields the writer owns: it replaces them.
 type fakeCluster struct {
 	dyn *dynamicfake.FakeDynamicClient
 
@@ -130,7 +131,8 @@ func newFakeCluster(t *testing.T, objs ...*unstructured.Unstructured) *fakeClust
 		all = append(all, o)
 	}
 	c := &fakeCluster{dyn: dynamicfake.NewSimpleDynamicClientWithCustomListKinds(k8sruntime.NewScheme(),
-		map[schema.GroupVersionResource]string{cmaGVR: v1alpha1.Kind + "List", crdGVR: "CustomResourceDefinitionList"}, all...)}
+		map[schema.GroupVersionResource]string{cmaGVR: v1alpha1.Kind + "List", crdGVR: "CustomResourceDefinitionList",
+			providerAgentGVR: "AgentList", providerAgentGVR.GroupVersion().WithResource("environments"): "EnvironmentList"}, all...)}
 	c.dyn.PrependReactor("list", v1alpha1.Resource, func(k8stesting.Action) (bool, k8sruntime.Object, error) {
 		c.mu.Lock()
 		defer c.mu.Unlock()

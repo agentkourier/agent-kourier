@@ -4,7 +4,7 @@ $ agent-kourier try --config examples/recipes/webhook-github/kourier/ --binding 
     --agent --secrets ~/.config/agent-kourier/secrets --agent-url http://127.0.0.1:8080
 try pr.json against Binding acme-webhooks/github-reviews
 connection acme-webhooks/github (webhook)
-signature not checked: try reads a file, not a signed request
+signature not checked: the event did not arrive as a webhook request
 
 decode   accepted
   channel   acme/widgets  (the Binding's channel)
@@ -28,7 +28,7 @@ decode   accepted
     comment   text  -                       -
 
 triggers (2), first match wins
-  trigger 0 (webhookEvent) takes it
+  trigger 0 (webhookEvent) matches it
   thread  pr-42 (the connection's thread: prefix pr-, field number)
   not evaluated: rate limits, daily cap, session state
 

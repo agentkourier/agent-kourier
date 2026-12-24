@@ -24,11 +24,12 @@ import (
 
 // tryUsage is what `agent-kourier try --help` prints.
 const tryUsage = `usage: agent-kourier try --config <dir> [--binding <namespace/name>] <input> [options]
+       agent-kourier try --config <dir> --examples [--json]
        agent-kourier try --samples [--json]
        agent-kourier try --print-sample <name>
 
 Runs one input through a Binding of a config on this machine, with the code the broker runs, and prints what would
-happen: whether the connection takes it, which trigger takes it (or, when it is unmatched or excluded, where each turned
+happen: whether the connection takes it, which trigger matches it (or, when it is unmatched or excluded, where each turned
 it away), the fields and the thread, and the exact first turn. It reads files only: it verifies no signature, posts
 nothing, and sends no request unless --agent is given.
 
@@ -59,12 +60,17 @@ Options:
   --samples             list the built-in samples (as a JSON array with --json)
   --print-sample <name> write a built-in sample to standard output: a message case, or a webhook body, whose
                         run-it-with line goes to standard error
+  --examples            run every kept example event of the set, in <dir>/examples, against its own Binding and
+                        print one line for each: held, missed and how, or not run and why (with --json, one report,
+                        schema try-examples/v1). It goes with no other option but --config and --json
 
 Exit codes. With an expect (the input's own or --expect): 0 it held, and the agent check, if asked, is OK; 5 it did
 not hold; 6 it held and the agent check is not OK. Every built-in sample has one. With no expect: 0 a turn would
 start, and the agent check, if asked, is OK; 5 no turn would start; 6 a turn would start and the agent check is not
 OK. Either way: 2 a wrong command line, config, input or secrets file; 4 anything else. With --json a problem is a
 JSON report on standard output, except an error in a flag or argument before --json, which is text on standard error.
+With --examples: 0 every kept event held, or the set loads and keeps none; 5 one did not hold; 2 the set or its kept
+events do not read or load, or one cannot be run on the set.
 `
 
 // The exit codes of try that main's do not have: a run that did not come to what it should (its expect did not hold or, with no expect,
@@ -81,7 +87,7 @@ type tryOptions struct {
 	headers                                 headerFlags
 	expect, workspaceURL, secrets, agentURL string
 	printSample                             string
-	agent, listSamples, json                bool
+	agent, listSamples, examples, json      bool
 	set                                     map[string]bool // the flags the command line gives
 }
 
@@ -113,6 +119,7 @@ func parseTry(args []string, getenv func(string) string) (tryOptions, error) {
 	fs.StringVar(&o.printSample, "print-sample", "", "")
 	fs.BoolVar(&o.agent, "agent", false, "")
 	fs.BoolVar(&o.listSamples, "samples", false, "")
+	fs.BoolVar(&o.examples, "examples", false, "")
 	fs.BoolVar(&o.json, "json", false, "")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -178,6 +185,8 @@ func execTry(ctx context.Context, o tryOptions, stdin io.Reader, stdout, stderr 
 			return o.fail(f, stdout, stderr)
 		}
 		return o.printSampleTo(stdout, stderr)
+	case o.examples:
+		return o.runExamples(ctx, stdout, stderr)
 	}
 	run, f := o.request(ctx, stdin)
 	if f != nil {
@@ -240,8 +249,8 @@ func (o tryOptions) only(flag string, with ...string) *tryFailure {
 			continue
 		}
 		msg := "--" + flag + " goes with no other option"
-		for _, w := range with {
-			msg += " but --" + w
+		if len(with) > 0 {
+			msg += " but --" + strings.Join(with, " and --")
 		}
 		f := &tryFailure{}
 		f.add(tryout.PartInput, msg)
@@ -283,7 +292,7 @@ func (o tryOptions) request(ctx context.Context, stdin io.Reader) (tryout.RunReq
 	}
 	if o.configDir == "" {
 		f.add(tryout.PartConfig, "--config is required (or AGENTKOURIER_CONFIG_DIR)")
-	} else if files, err := readConfigDir(ctx, o.configDir); err != nil {
+	} else if files, err := readConfigDir(ctx, o.configDir, "try"); err != nil {
 		f.add(tryout.PartConfig, fmt.Sprintf("config %s: %v", o.configDir, err))
 	} else {
 		req.Config = files
@@ -379,8 +388,10 @@ func readInputFile(name string, stdin io.Reader, limit int) ([]byte, string, err
 
 // readConfigDir reads the config files of dir, the files the broker's load reads (*.yaml and *.yml whose names do not start with a
 // dot), into files for the engine, following links as the load does. It reads no more than the engine takes: past
-// tryout.MaxConfigFiles files, or tryout.MaxConfigBytes in all, it stops and says so.
-func readConfigDir(ctx context.Context, dir string) ([]config.File, error) {
+// tryout.MaxConfigFiles files, or tryout.MaxConfigBytes in all, it stops and says so, naming command, the subcommand that reads.
+// An error that names a file names it as cleanText gives it, since the name is whatever the directory holds and the error goes
+// to a terminal.
+func readConfigDir(ctx context.Context, dir, command string) ([]config.File, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, pathless(err)
@@ -396,23 +407,31 @@ func readConfigDir(ctx context.Context, dir string) ([]config.File, error) {
 			return nil, fmt.Errorf("read: %w", err)
 		}
 		if len(files) == tryout.MaxConfigFiles {
-			return nil, fmt.Errorf("it holds more than %d config files, the most try reads", tryout.MaxConfigFiles)
+			return nil, fmt.Errorf("it holds more than %d config files, the most %s reads", tryout.MaxConfigFiles, command)
 		}
 		data, err := readBounded(filepath.Join(dir, e.Name()), tryout.MaxConfigBytes-total)
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", e.Name(), err)
+			return nil, fmt.Errorf("%s: %w", cleanText(e.Name()), err)
 		}
 		if total += len(data); total > tryout.MaxConfigBytes {
-			return nil, fmt.Errorf("its config files hold more than %d MiB, the most try reads", tryout.MaxConfigBytes>>20)
+			return nil, fmt.Errorf("its config files hold more than %d MiB, the most %s reads", tryout.MaxConfigBytes>>20, command)
 		}
 		files = append(files, config.File{Name: e.Name(), Data: data})
 	}
 	return files, nil
 }
 
-// readBounded reads the regular file at path, following a link, to at most limit+1 bytes.
+// readBounded reads the regular file at path, following a link, to at most limit+1 bytes. Anything else (a directory, a FIFO, a
+// socket, a device) is an error, as it is to the broker's load, and is not read.
 func readBounded(path string, limit int) ([]byte, error) {
-	f, err := os.Open(path) //nolint:gosec // an entry of the config directory the person running the command names
+	if fi, err := os.Stat(path); err != nil {
+		return nil, pathless(err)
+	} else if !fi.Mode().IsRegular() { // before the open: a FIFO with no writer would block it for ever
+		return nil, errors.New("not a regular file")
+	}
+	// O_NONBLOCK: a FIFO put in its place after the Stat must not block the open either; the check of the open file below then
+	// refuses it. It has no effect on reading a regular file.
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0) //nolint:gosec // an entry of the config directory the person running the command names
 	if err != nil {
 		return nil, pathless(err)
 	}
@@ -456,17 +475,20 @@ func (o tryOptions) engineFail(err error, stdout, stderr io.Writer) int {
 }
 
 // problemText is a problem of the engine as the text says it: where it is, in the words of the command line, and what is wrong.
+// The file, path and message are printed as cleanText gives them: a message can quote a file name (the loader's "duplicate of
+// <file>#<n>") and a path can quote a key, both whatever the directory holds.
 func (o tryOptions) problemText(p tryout.Problem, binding string) string {
+	p.Message = cleanText(p.Message)
 	var where string
 	if p.File != "" {
-		where = p.File
+		where = cleanText(p.File)
 		if p.Document > 0 {
 			where += fmt.Sprintf("#%d", p.Document)
 		}
 		where += ": "
 	}
 	if p.Path != "" {
-		where += p.Path + ": "
+		where += cleanText(p.Path) + ": "
 	}
 	switch p.Part {
 	case tryout.PartConfig:
@@ -484,6 +506,8 @@ func (o tryOptions) problemText(p tryout.Problem, binding string) string {
 		return "--agent-url " + shownURL(o.agentURL) + ": " + where + p.Message
 	case tryout.PartSecrets:
 		return "--secrets: " + where + p.Message
+	case tryout.PartExamples:
+		return "examples " + filepath.Join(o.configDir, examplesDirName) + ": " + where + p.Message
 	}
 	return where + p.Message
 }

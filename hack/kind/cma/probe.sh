@@ -12,6 +12,16 @@
 #   team-a-gone                         team-a's referenced agent deleted
 #   defined-gone AGENT DELETED_AT       team-a's defined agent deleted at DELETED_AT (epoch seconds, the kind node's
 #                                       clock): AGENT archived at least the sweep gap after it
+# and, with ClaudeManagedAgents that reference the provider's objects, each message in the A2A context named, so that
+# run.sh finds its session in the fake:
+#   reference CONTEXT                   team-a's oncall served by its references
+#   reference-claimed CONTEXT LITERAL   team-b's copycat, on an ID team-a holds, refused; oncall served, and team-b's deploys,
+#                                       which names its IDs literally, in the context LITERAL
+#   reference-unlisted CONTEXT          team-a's analyst, on a model not listed, refused; oncall served
+#   reference-listed ANALYST            analyst served in the context ANALYST, its model listed since
+#   references-refused LITERAL          none of the three served; deploys served in the context LITERAL
+#   references-back CONTEXT ANALYST TASK
+#                                       oncall and analyst served again; oncall still knows its task TASK from before
 # Prints "ok: ..." per check, or "FAIL: ..." and exits 1.
 set -eu
 
@@ -20,6 +30,9 @@ BASE=${LEGACY}/agents
 A=${BASE}/team-a/triage
 B=${BASE}/team-b/deploys
 D=${BASE}/team-a/reviewer
+ONCALL=${BASE}/team-a/oncall
+ANALYST=${BASE}/team-a/analyst
+COPYCAT=${BASE}/team-b/copycat
 CARD=/.well-known/agent-card.json
 # The fake Managed Agents API's listing of the sessions not archived, at most 100, newest first.
 FAKE_SESSIONS='http://fakecma.e2e.svc.cluster.local:8080/v1/sessions?limit=100'
@@ -46,13 +59,17 @@ fail() {
 # get AUTH URL: the status of a GET with the header file AUTH; the body is in /tmp/body.
 get() { curl -s -m 15 -o /tmp/body -w '%{http_code}' -H @"$1" "$2" || true; }
 
-# send AUTH URL TEXT: the status of an A2A SendMessage of TEXT, in a new context, with the header file AUTH; the body is
+# call AUTH URL METHOD PARAMS: the status of the A2A call METHOD with PARAMS (JSON), with the header file AUTH; the body is
 # in /tmp/body. It names the protocol version, as Agent Kourier's client does.
+call() {
+  curl -s -m 60 -o /tmp/body -w '%{http_code}' -H @"$1" -H 'Content-Type: application/json' -H 'A2A-Version: 1.0' \
+    -d "{\"jsonrpc\":\"2.0\",\"id\":\"${seq}\",\"method\":\"$3\",\"params\":$4}" "$2" || true
+}
+
+# send AUTH URL TEXT [CONTEXT]: call with an A2A SendMessage of TEXT, in the context CONTEXT, or in a new one.
 send() {
   seq=$((seq + 1))
-  curl -s -m 60 -o /tmp/body -w '%{http_code}' -H @"$1" -H 'Content-Type: application/json' -H 'A2A-Version: 1.0' \
-    -d "{\"jsonrpc\":\"2.0\",\"id\":\"${seq}\",\"method\":\"SendMessage\",\"params\":{\"message\":{\"messageId\":\"probe-$(date +%s)-$$-${seq}\",\"role\":\"ROLE_USER\",\"parts\":[{\"text\":\"$3\"}]}}}" \
-    "$2" || true
+  call "$1" "$2" SendMessage "{\"message\":{\"messageId\":\"probe-$(date +%s)-$$-${seq}\",${4:+\"contextId\":\"$4\",}\"role\":\"ROLE_USER\",\"parts\":[{\"text\":\"$3\"}]}}"
 }
 
 # eventually DESCRIPTION COMMAND...: run COMMAND until it succeeds, for up to SETTLE seconds; then say ok, or fail with
@@ -94,10 +111,27 @@ card_names() {
   [ "${last}" = 200 ] && grep -qF "\"$2\"" /tmp/body
 }
 
-# replies AUTH URL TEXT: a SendMessage of TEXT answers 200 with the fake agent's echo of it, in a completed task.
+# replies AUTH URL TEXT [CONTEXT]: a SendMessage of TEXT answers 200 with the fake agent's echo of it, in a completed task.
 replies() {
-  last=$(send "$1" "$2" "$3")
+  last=$(send "$1" "$2" "$3" "${4:-}")
   [ "${last}" = 200 ] && grep -qF "echo: $3" /tmp/body && grep -qF 'TASK_STATE_COMPLETED' /tmp/body
+}
+
+# knows_task AUTH URL TASK: a GetTask of TASK answers 200 with a completed task.
+knows_task() {
+  last=$(call "$1" "$2" GetTask "{\"id\":\"$3\"}")
+  [ "${last}" = 200 ] && grep -qF "\"$3\"" /tmp/body && grep -qF 'TASK_STATE_COMPLETED' /tmp/body
+}
+
+# not_served NAME AUTH URL: a message to URL and its card answer 404, with the agent's own token.
+not_served() {
+  eventually "$1's path, not served: 404" send_status_is 404 "$2" "$3"
+  eventually "$1's card, not served: 404" status_is 404 "$2" "$3${CARD}"
+}
+
+# deploys_answers CONTEXT: team-b's deploys, which references nothing, answers in CONTEXT.
+deploys_answers() {
+  eventually "team-b's deploys, which names its IDs literally, answers in its context" replies /tmp/auth-b "${B}" "team-b beside the references" "$1"
 }
 
 # agent_has ID TEXT...: the fake answers 200 for its agent ID, and the body holds every TEXT.
@@ -175,5 +209,42 @@ case "${1:-}" in
     echo "ok: agent $2 was archived $((archived - $3))s after its resource's delete (sweep gap 60s)"
     eventually "team-b still answers team-b" replies /tmp/auth-b "${B}" "team-b after the defined agent left"
     ;;
-  *) fail "usage: probe.sh team-a|both|defined|defined-edited|team-a-gone|defined-gone" ;;
+  reference)
+    [ -n "${2:-}" ] || fail "usage: probe.sh reference CONTEXT"
+    eventually "oncall's card, with team-a's token, names its URL" card_names /tmp/auth-a "${ONCALL}"
+    eventually "oncall's card with team-b's token: 401" status_is 401 /tmp/auth-b "${ONCALL}${CARD}"
+    eventually "a message to oncall gets the fake agent's reply" replies /tmp/auth-a "${ONCALL}" "hello from the referenced agent" "$2"
+    ;;
+  reference-claimed)
+    [ -n "${2:-}" ] && [ -n "${3:-}" ] || fail "usage: probe.sh reference-claimed CONTEXT LITERAL"
+    not_served "team-b's copycat" /tmp/auth-b "${COPYCAT}"
+    deploys_answers "$3"
+    eventually "oncall, whose namespace holds the ID, still answers" replies /tmp/auth-a "${ONCALL}" "still team-a's" "$2"
+    # run.sh reads the task's ID in it, for references-back. It holds no token.
+    echo "answer: $(cat /tmp/body)"
+    ;;
+  reference-unlisted)
+    [ -n "${2:-}" ] || fail "usage: probe.sh reference-unlisted CONTEXT"
+    not_served "team-a's analyst" /tmp/auth-a "${ANALYST}"
+    eventually "oncall, on a listed model, still answers" replies /tmp/auth-a "${ONCALL}" "oncall beside the refused analyst" "$2"
+    ;;
+  reference-listed)
+    [ -n "${2:-}" ] || fail "usage: probe.sh reference-listed ANALYST"
+    eventually "analyst's card, with team-a's token, names its URL" card_names /tmp/auth-a "${ANALYST}"
+    eventually "a message to analyst gets the fake agent's reply" replies /tmp/auth-a "${ANALYST}" "hello from the analyst" "$2"
+    ;;
+  references-refused)
+    [ -n "${2:-}" ] || fail "usage: probe.sh references-refused LITERAL"
+    not_served "team-a's oncall" /tmp/auth-a "${ONCALL}"
+    not_served "team-a's analyst" /tmp/auth-a "${ANALYST}"
+    not_served "team-b's copycat" /tmp/auth-b "${COPYCAT}"
+    deploys_answers "$2"
+    ;;
+  references-back)
+    [ -n "${2:-}" ] && [ -n "${3:-}" ] && [ -n "${4:-}" ] || fail "usage: probe.sh references-back CONTEXT ANALYST TASK"
+    eventually "oncall still knows its task from before" knows_task /tmp/auth-a "${ONCALL}" "$4"
+    eventually "oncall answers again in its context" replies /tmp/auth-a "${ONCALL}" "oncall again" "$2"
+    eventually "analyst answers again in its context" replies /tmp/auth-a "${ANALYST}" "analyst again" "$3"
+    ;;
+  *) fail "usage: probe.sh PHASE [ARGUMENT...]; the phases are at the top of this file" ;;
 esac

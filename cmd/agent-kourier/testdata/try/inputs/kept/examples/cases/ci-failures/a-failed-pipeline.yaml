@@ -1,0 +1,9 @@
+binding: agent-kourier/ci-failures
+message:
+  bot: B0123456789
+  title: 'Pipeline FAILED - web-build'
+  body: 'Stage test failed after 4m12s. 3 tests failed.'
+expect:
+  outcome: matched
+  trigger: 0
+  fields: {pipeline: web-build}
