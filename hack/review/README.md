@@ -8,7 +8,7 @@ The Claude Managed Agent that reviews this repository's pull requests, kept as f
 |---|---|
 | `agents/pr-reviewer.yaml` | The agent: model, system prompt, tools (the agent toolset and GitHub's remote MCP server, both allowlisted), skills. |
 | `skills/code-review/SKILL.md` | How a turn reviews a pull request or answers a mention, including the 2-reply cap per thread. |
-| `skills/security-review/SKILL.md` | The security pass the code-review skill hands over to on a review turn: it runs when the commits since its last look change REVIEW.md's security surface, and posts its findings as a separate review. |
+| `skills/security-review/SKILL.md` | The security pass the code-review skill hands over to on a review turn: it runs when the commits since its last look change REVIEW.md's security surface, or on a reopen or an empty commit, and posts its findings as a separate review. |
 | `vaults/github.yaml` | The vault the sessions attach. The container only: its credential is added by hand (below). |
 | `claude-lock.json` | Written by `ant apply`: the IDs of the four resources (the agent, the vault and the two skills), and the Anthropic organization and workspace. Not committed (below). |
 
