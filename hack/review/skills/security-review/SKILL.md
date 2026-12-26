@@ -139,7 +139,9 @@ Then:
 
 Without git, read `<base_sha>` alone with `get_file_contents`, and take a renamed file's source from `get_files`.
 This test fails closed: with git, drop the finding if a commit's tree cannot be exported or read; without git, drop it
-if `get_file_contents` cannot read the file at `<base_sha>`.
+if `get_file_contents` cannot read the file at `<base_sha>`. A file that `get_files` lists as `added` is
+new, not unreadable, and is no reason by itself to drop a finding. If its code was copied from a file you can name, read
+that file at `<base_sha>` too, and drop the finding if that read fails.
 
 ## 6. Do not repeat yourself
 
