@@ -142,7 +142,7 @@ type Edit struct {
 func (e Edit) Apply(text []byte) ([]byte, error) {
 	out, err := e.apply(text)
 	if err != nil {
-		return text, fmt.Errorf("%s at %q in document %d: %w", e.Op, e.Path, e.Document, err)
+		return text, fmt.Errorf("%s at %s in document %d: %w", e.Op, quoted(e.Path), e.Document, err)
 	}
 	return out, nil
 }
@@ -154,7 +154,7 @@ func (e Edit) apply(text []byte) ([]byte, error) {
 	}
 	path := steps(e.Path)
 	if formatPath(path) != e.Path {
-		return nil, fmt.Errorf("%w: %q is not a path", ErrBadEdit, e.Path)
+		return nil, fmt.Errorf("%w: %s is not a path", ErrBadEdit, quoted(e.Path))
 	}
 	d, err := openDocument(text, e.Document)
 	if err != nil {
@@ -276,12 +276,12 @@ func (e Edit) fits(chain []reached) error {
 		}
 		ok = (e.Op == AddEntry && r.node.Kind == yaml.MappingNode) || (e.Op == AppendItem && r.node.Kind == yaml.SequenceNode)
 		if ok && e.Op == AddEntry && hasKey(r.node, e.Key, nil) {
-			return fmt.Errorf("%w: the key %q is there", ErrBadEdit, e.Key)
+			return fmt.Errorf("%w: the key %s is there", ErrBadEdit, quoted(e.Key))
 		}
 	case RenameEntry, RemoveEntry:
 		ok = r.key != nil
 		if ok && e.Op == RenameEntry && hasKey(r.parent, e.Key, r.key) {
-			return fmt.Errorf("%w: the key %q is there", ErrBadEdit, e.Key)
+			return fmt.Errorf("%w: the key %s is there", ErrBadEdit, quoted(e.Key))
 		}
 	case RemoveItem:
 		ok = r.parent != nil && r.parent.Kind == yaml.SequenceNode
@@ -540,7 +540,7 @@ func walk(root *yaml.Node, path []step) ([]reached, error) {
 				}
 			}
 			if next.node == nil {
-				return nil, fmt.Errorf("%w: no key %q", ErrBadEdit, s.key)
+				return nil, fmt.Errorf("%w: no key %s", ErrBadEdit, quoted(s.key))
 			}
 			if err := plainNode(next.key); err != nil {
 				return nil, err
@@ -592,7 +592,7 @@ func distinctKeys(n *yaml.Node) error {
 				return fmt.Errorf("%w: a key the loader's string of which is not read here", ErrNotLocal)
 			}
 			if seen[s] {
-				return fmt.Errorf("%w: two keys the loader reads as %q", ErrNotLocal, s)
+				return fmt.Errorf("%w: two keys the loader reads as %s", ErrNotLocal, quoted(s))
 			}
 			seen[s] = true
 		}
@@ -662,7 +662,7 @@ func (e Edit) onValue(doc any, path []step) (any, error) {
 				return nil, errors.New("not a mapping")
 			}
 			if _, ok := m[e.Key]; ok {
-				return nil, fmt.Errorf("%w: %q", errKeyThere, e.Key)
+				return nil, fmt.Errorf("%w: %s", errKeyThere, quoted(e.Key))
 			}
 			m[e.Key] = jsonValue(e.Value)
 			return m, nil
@@ -707,12 +707,12 @@ func (e Edit) onParent(v any, last step) (any, error) {
 		}
 		value, ok := m[last.key]
 		if !ok {
-			return nil, fmt.Errorf("no key %q", last.key)
+			return nil, fmt.Errorf("no key %s", quoted(last.key))
 		}
 		delete(m, last.key)
 		if e.Op == RenameEntry {
 			if _, ok := m[e.Key]; ok {
-				return nil, fmt.Errorf("%w: %q", errKeyThere, e.Key)
+				return nil, fmt.Errorf("%w: %s", errKeyThere, quoted(e.Key))
 			}
 			m[e.Key] = value
 		}
@@ -745,7 +745,7 @@ func update(v any, path []step, fn func(any) (any, error)) (any, error) {
 	case map[string]any:
 		child, ok := c[s.key]
 		if !ok || s.key == "" {
-			return nil, fmt.Errorf("no key %q", s.key)
+			return nil, fmt.Errorf("no key %s", quoted(s.key))
 		}
 		out, err := update(child, path[1:], fn)
 		if err != nil {

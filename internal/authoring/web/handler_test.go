@@ -453,7 +453,7 @@ func TestChange(t *testing.T) {
 
 	w := serve(h, request(http.MethodPost, "/api/change", body(before.Revision, `{"replaceFile": {"name": "none.yaml", "text": ""}}`)))
 	var ref refusal
-	if w.Code != http.StatusUnprocessableEntity || json.Unmarshal(w.Body.Bytes(), &ref) != nil || !strings.Contains(ref.Error, "the set has no file none.yaml") {
+	if w.Code != http.StatusUnprocessableEntity || json.Unmarshal(w.Body.Bytes(), &ref) != nil || !strings.Contains(ref.Error, `the set has no file "none.yaml"`) {
 		t.Errorf("a refused change: %d %q, want 422 and the reason", w.Code, w.Body.String())
 	}
 

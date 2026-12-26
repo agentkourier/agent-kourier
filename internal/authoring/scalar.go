@@ -382,7 +382,7 @@ func checkKeys(m Map) error {
 	seen := make(map[string]bool, len(m))
 	for _, p := range m {
 		if seen[p.Key] {
-			return fmt.Errorf("%w: the key %q is given twice", ErrBadEdit, p.Key)
+			return fmt.Errorf("%w: the key %s is given twice", ErrBadEdit, quoted(p.Key))
 		}
 		seen[p.Key] = true
 	}

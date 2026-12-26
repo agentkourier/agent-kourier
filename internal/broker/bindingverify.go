@@ -113,9 +113,12 @@ func (a agentChecker) CheckAgent(ctx context.Context, binding string) (bindingch
 // the Binding's condition will say, less the pointer to the operator's log (withoutOperatorLog): the caller has the Cause. It builds
 // Bindings of its own over snaps and secrets and closes them before it returns: they never leave it, so no agent of theirs is handed
 // out past the fence (leaderHalf.start), and the card fetch sends the agent no message. It writes no audit row and counts no rejected
-// credential. It also returns the card that was fetched when the outcome is OK, and no card otherwise. Its error is the checker's (ctx
+// credential. scrub takes the credentials that were sent out of a text the agent chose: the Cause's part that can hold the agent's words
+// (splitCause) goes through it before the Cause is redacted by shape and cut, so that no cut leaves a part of one. The rest of the Cause
+// does not: it holds names the config chose, and clearing them would tell whoever wrote the config whether a name is a credential.
+// It also returns the card that was fetched when the outcome is OK, and no card otherwise. Its error is the checker's (ctx
 // ended before the backend answered, or a failure the classification cannot place), or NewBindings' for a nil snaps or secrets.
-func CheckAgentCard(ctx context.Context, snaps Snapshots, secrets identity.SecretReader, binding string) (bindingcheck.Outcome, *a2a.AgentCard, error) {
+func CheckAgentCard(ctx context.Context, snaps Snapshots, secrets identity.SecretReader, binding string, scrub func(string) string) (bindingcheck.Outcome, *a2a.AgentCard, error) {
 	b, err := NewBindings(snaps, secrets, discardAudit{}, Options{OnRejected: func(string) {}})
 	if err != nil {
 		return bindingcheck.Outcome{}, nil, fmt.Errorf("check the agent of Binding %s: %w", binding, err)
@@ -124,6 +127,10 @@ func CheckAgentCard(ctx context.Context, snaps Snapshots, secrets identity.Secre
 	probe := &cardProbe{bindings: b}
 	out, err := agentChecker{bindings: probe, timeout: innerBound(bindingProbeTimeout)}.CheckAgent(ctx, binding)
 	if err != nil || out.Reason != bindingcheck.ReasonOK {
+		if out.Cause != "" {
+			ours, agents := splitCause(probe.err)
+			out.Cause = telemetry.LogText(ours + scrub(agents))
+		}
 		return withoutOperatorLog(out), nil, err
 	}
 	return out, probe.card, nil
@@ -142,16 +149,17 @@ type discardAudit struct{}
 // AgentCall implements identity.Auditor.
 func (discardAudit) AgentCall(context.Context, audit.Actor, audit.Call) error { return nil }
 
-// cardProbe is the agentProbe of CheckAgentCard: Bindings.AgentCard, which keeps the card it fetched. It is used once, by one goroutine.
+// cardProbe is the agentProbe of CheckAgentCard: Bindings.AgentCard, whose card and error it keeps. It is used once, by one goroutine.
 type cardProbe struct {
 	bindings *Bindings
 	card     *a2a.AgentCard
+	err      error
 }
 
 // CheckAgent implements agentProbe.
 func (c *cardProbe) CheckAgent(ctx context.Context, binding string) error {
 	card, err := c.bindings.AgentCard(ctx, binding)
-	c.card = card
+	c.card, c.err = card, err
 	return err
 }
 
@@ -309,6 +317,26 @@ func causeText(err error) string {
 		err = urlErr.Err
 	}
 	return telemetry.LogText(err)
+}
+
+// splitCause is the text of err that causeText redacts and cuts, in two parts: ours, which names what the config names, such as the
+// Binding, and no text of the agent's, and agents, which can quote what the agent sent and names nothing the config chose but the host of
+// its URL. The error under a *url.Error is agents whole: the HTTP client quotes a malformed answer in it. Of an answer that is no
+// agent card, agents is what follows dialect.ErrInvalidAgentCard's text, which no name before it can hold: names have no spaces. Any
+// other error that has a Cause, a Secret that cannot be read or an answer cut short, quotes no answer.
+func splitCause(err error) (ours, agents string) {
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return "", urlErr.Err.Error()
+	}
+	text := err.Error()
+	if errors.Is(err, dialect.ErrInvalidAgentCard) {
+		if i := strings.Index(text, dialect.ErrInvalidAgentCard.Error()); i >= 0 {
+			i += len(dialect.ErrInvalidAgentCard.Error())
+			return text[:i], text[i:]
+		}
+	}
+	return text, ""
 }
 
 // channelReader is what the channel checker needs of the chat platform: chat.Platform's ChannelAccess and Classify.

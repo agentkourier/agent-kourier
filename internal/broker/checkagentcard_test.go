@@ -22,7 +22,7 @@ import (
 // own, which also hands back the card it fetched when the check is OK, and no card otherwise.
 func TestCheckAgentCardIsTheProbesCheckWithTheCard(t *testing.T) {
 	f := newFixture(t)
-	out, card, err := CheckAgentCard(t.Context(), f.snaps, f.reader, "sre/oncall")
+	out, card, err := CheckAgentCard(t.Context(), f.snaps, f.reader, "sre/oncall", asIs)
 	if err != nil || out.Status != bindingcheck.True || out.Reason != bindingcheck.ReasonOK {
 		t.Fatalf("CheckAgentCard = %+v, %v; want True/OK", out, err)
 	}
@@ -35,7 +35,7 @@ func TestCheckAgentCardIsTheProbesCheckWithTheCard(t *testing.T) {
 
 	url, _ := refusingBackend(t, http.StatusUnauthorized)
 	f.snaps.p.Store(snapshot(t, url, v1alpha1.DialectKagentV1, time.Hour))
-	out, card, err = CheckAgentCard(t.Context(), f.snaps, f.reader, "sre/oncall")
+	out, card, err = CheckAgentCard(t.Context(), f.snaps, f.reader, "sre/oncall", asIs)
 	want, _ := classifyAgent(&dialect.HTTPStatusError{Code: http.StatusUnauthorized})
 	if err != nil || card != nil || out.Reason != bindingcheck.ReasonCredentialsRejected || out.Message != want.Message {
 		t.Errorf("CheckAgentCard on a 401 = %+v, %+v, %v; want %+v and no card", out, card, err, want)
@@ -117,7 +117,7 @@ func TestCheckAgentCardAndTheStatusDifferOnlyInThePointer(t *testing.T) {
 			if err != nil || status.Message != tc.status {
 				t.Fatalf("the status says %+v, %v; want %q", status, err, tc.status)
 			}
-			got, _, err := CheckAgentCard(t.Context(), held, secrets, "sre/oncall")
+			got, _, err := CheckAgentCard(t.Context(), held, secrets, "sre/oncall", asIs)
 			want := withoutOperatorLog(status)
 			if err != nil || got != want || strings.Contains(got.Message, "log") || got.Cause == "" {
 				t.Errorf("CheckAgentCard = %+v, %v; want %+v", got, err, want)
@@ -125,3 +125,6 @@ func TestCheckAgentCardAndTheStatusDifferOnlyInThePointer(t *testing.T) {
 		})
 	}
 }
+
+// asIs is a scrub of CheckAgentCard that leaves a text as it is.
+func asIs(s string) string { return s }

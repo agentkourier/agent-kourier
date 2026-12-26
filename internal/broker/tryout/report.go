@@ -280,7 +280,7 @@ type AgentReport struct {
 	Card *CardReport `json:"card"`
 }
 
-// CardReport is the agent card the check fetched.
+// CardReport is the agent card the check fetched. Name is the agent's text, cleared of the Secrets' values and redacted (CheckAgent).
 type CardReport struct {
 	// Name is the card's name, and URL the agent's A2A endpoint that the dialect fetched it under.
 	Name string `json:"name"`

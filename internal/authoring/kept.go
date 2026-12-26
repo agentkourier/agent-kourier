@@ -348,7 +348,7 @@ func (s *Session) keep(ctx context.Context, k Keep) ([]keptFile, string, string,
 	}
 	binding, ok := bindingOf(s.files, k.Object)
 	if !ok {
-		return nil, "", "", fmt.Errorf("%w: the set has no Binding %s", ErrRefused, k.Object)
+		return nil, "", "", fmt.Errorf("%w: the set has no Binding %s", ErrRefused, quoted(k.Object))
 	}
 	message := s.own.Kind == EventCase
 	in := tryout.Input{Source: OwnEvent}
@@ -387,7 +387,7 @@ func (s *Session) keep(ctx context.Context, k Keep) ([]keptFile, string, string,
 			if after := reportExpect(r, false); !reflect.DeepEqual(before, after) {
 				return nil, "", "", fmt.Errorf("%w: a kept event keeps only the headers its connection reads for a field or the delivery, never "+
 					"the signature, and without %s the event does not come to what it comes to with %s: %s", ErrRefused,
-					strings.Join(dropped, ", "), them(dropped), expectChange(before, after))
+					headerList(dropped), them(dropped), expectChange(before, after))
 			}
 			note = "Kept without " + strings.Join(dropped, ", ") + ": a kept event keeps only the headers its connection reads " +
 				"for a field or the delivery, and never the signature."
@@ -458,7 +458,7 @@ func compactObject(body string) ([]byte, bool) {
 func (s *Session) unkeep(name string) ([]keptFile, error) {
 	i := slices.IndexFunc(s.kept, func(k tryout.BuiltinSample) bool { return k.Name == name })
 	if i < 0 {
-		return nil, fmt.Errorf("%w: there is no kept example event %s", ErrRefused, name)
+		return nil, fmt.Errorf("%w: there is no kept example event %s", ErrRefused, quoted(name))
 	}
 	index, err := indexText(slices.Delete(keptEntries(s.kept), i, i+1))
 	if err != nil {
@@ -510,7 +510,7 @@ func (s *Session) rekeep(ctx context.Context, name string) ([]keptFile, error) {
 func (s *Session) rekeepBuiltin(ctx context.Context, name string) ([]keptFile, error) {
 	i := slices.IndexFunc(s.samples, func(b tryout.BuiltinSample) bool { return b.Name == name })
 	if i < 0 || !hasBinding(s.files, s.samples[i].Binding) {
-		return nil, fmt.Errorf("%w: there is no kept example event %s", ErrRefused, name)
+		return nil, fmt.Errorf("%w: there is no kept example event %s", ErrRefused, quoted(name))
 	}
 	if len(s.kept) >= samples.MaxKept {
 		return nil, fmt.Errorf("%w: at most %d kept example events", ErrRefused, samples.MaxKept)

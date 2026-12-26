@@ -1,6 +1,7 @@
 package tryout_test
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -426,4 +427,69 @@ func TestLoopbackProblem(t *testing.T) {
 			t.Errorf("LoopbackProblem(%q) = %q; want %q", tc.url, got, tc.want)
 		}
 	}
+}
+
+// An agent that puts what it was sent in its answer gets none of it into the report, whatever its shape, and whatever part of the answer
+// an error quotes: the card's name, a card nothing can use, an answer that is no HTTP, or a trailer. The names that the
+// config chose stay in a cause, so that a report does not tell whether one of them is a Secret's value.
+func TestCheckAgentClearsTheAgentsWords(t *testing.T) {
+	const value = `probe"value-41` // a fake token with no shape the redaction knows, and a quote, which an error escapes
+	card := func(name, version string) string {
+		data, err := json.Marshal(a2a.AgentCard{Name: name, Version: "1", Capabilities: a2a.AgentCapabilities{Streaming: true},
+			SupportedInterfaces: []*a2a.AgentInterface{{URL: "http://card.invalid/", ProtocolBinding: a2a.TransportProtocolJSONRPC, ProtocolVersion: a2a.ProtocolVersion(version)}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fmt.Sprintf("HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n%s", len(data), data)
+	}
+	files := configFiles(t, githubRecipe)
+	for _, tc := range []struct {
+		name   string
+		answer string
+		want   string // in the report's name or cause, or in the error of a failure the check cannot place
+	}{
+		{"the card's name", card("agent "+value, "1.0"), "agent [redacted]"},
+		{"a protocol version nothing speaks", card("agent", value), "binding " + githubBinding + ": create agent client: agent card is invalid: "},
+		{"a value the cut goes through", card("agent", strings.Repeat("9", 145)+value+strings.Repeat("9 ", 90)), "(truncated)"},
+		{"an answer that is no HTTP", value + "\r\n\r\n", `malformed HTTP response "[redacted]"`},
+		{"a trailer that is none", "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\n{}\r\n0\r\n" + value + "\r\n\r\n", "[redacted]"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			url := rawAgent(t, tc.answer)
+			got, err := tryout.CheckAgent(t.Context(), tryout.AgentRequest{Config: files, Binding: githubBinding,
+				Secrets: &secrets{values: map[string]string{githubToken: value}}, AgentURL: url})
+			text := fmt.Sprint(err)
+			if err == nil {
+				text = got.Cause
+				if got.Card != nil {
+					text = got.Card.Name
+				}
+			}
+			if !strings.Contains(text, tc.want) || strings.Contains(text, "probe") || strings.Contains(text, "value-41") {
+				t.Errorf("the report says %q; want %q in it, and nothing of the token", text, tc.want)
+			}
+		})
+	}
+}
+
+// rawAgent is the URL of a server that answers each connection with answer, byte for byte, and closes it.
+func rawAgent(t *testing.T, answer string) string {
+	t.Helper()
+	l, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			_, _ = http.ReadRequest(bufio.NewReader(c))
+			_, _ = c.Write([]byte(answer))
+			_ = c.Close()
+		}
+	}()
+	return "http://" + l.Addr().String()
 }

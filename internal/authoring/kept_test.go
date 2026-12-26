@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -189,7 +190,7 @@ func TestKeepRefuses(t *testing.T) {
 			"what the event is: at most 120 bytes, and it has 121"},
 		{"a description of two lines", "webhook-github", webhook(t, opened), githubBindingID, "a\nb",
 			"what the event is: one line, with no control or format character"},
-		{"no such Binding", "webhook-github", webhook(t, opened), "Binding/acme-webhooks/nothing", "x", "the set has no Binding Binding/acme-webhooks/nothing"},
+		{"no such Binding", "webhook-github", webhook(t, opened), "Binding/acme-webhooks/nothing", "x", `the set has no Binding "Binding/acme-webhooks/nothing"`},
 		{"a case on a webhook Binding", "webhook-github", webhook(t, firingCase(t)), githubBindingID, "x", "the event does not run on the Binding acme-webhooks/github-reviews"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -272,7 +273,7 @@ func TestRekeepAndUnkeep(t *testing.T) {
 				t.Error("a removed event is still listed")
 			}
 			for _, c := range []Change{{Unkeep: &Unkeep{Name: name}}, {Rekeep: &Rekeep{Name: name}}} {
-				if _, err := s.Apply(t.Context(), revisionOf(t, s), c); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "there is no kept example event "+name) {
+				if _, err := s.Apply(t.Context(), revisionOf(t, s), c); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "there is no kept example event "+strconv.Quote(name)) {
 					t.Errorf("%+v of an event not kept: %v", c, err)
 				}
 			}
