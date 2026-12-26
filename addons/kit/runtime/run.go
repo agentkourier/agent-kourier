@@ -34,6 +34,10 @@ type Options struct {
 	Telemetry *telemetry.Telemetry
 	// Routes, if set, adds routes to the server's mux before it serves (a test's).
 	Routes func(*http.ServeMux)
+	// Listener, if set, is what the add-on serves on in place of listening on its LISTEN_ADDR, whose value it should have
+	// (a test's: it holds the port from the moment it picks one). Run closes it once it has served on it; if Run
+	// returns before that, it is the caller's to close.
+	Listener net.Listener
 	// Listening, if set, is told the address the add-on listens on, once it does: before its takeover, if it leads, is
 	// done.
 	Listening func(net.Addr)
@@ -201,10 +205,12 @@ func Run[S Store](ctx context.Context, a Addon[S], cfg settings.Config, own sett
 		}
 	}
 
-	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", cfg.ListenAddr)
-	if err != nil {
-		release()
-		return fmt.Errorf("listen on %s: %w", cfg.ListenAddr, err)
+	ln := opts.Listener
+	if ln == nil {
+		if ln, err = (&net.ListenConfig{}).Listen(ctx, "tcp", cfg.ListenAddr); err != nil {
+			release()
+			return fmt.Errorf("listen on %s: %w", cfg.ListenAddr, err)
+		}
 	}
 	httpSrv := &http.Server{Handler: mux, ReadHeaderTimeout: ReadHeaderTimeout, ErrorLog: slog.NewLogLogger(log.Handler(), slog.LevelWarn)}
 	served := make(chan error, 1)

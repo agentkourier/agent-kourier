@@ -1485,7 +1485,22 @@ making the prefix optional breaks multi-turn context.
   replacement keeps the steps: Slack drops a stream's cards from a message it updates, so every update
   of a stream taken over, and the update that corrects a stream whose text diverged, carries the turn's
   steps as cards before the text, a step with no result ended as a stop ends it. If Slack refuses the
-  update for its cards, it is sent again without them, so the steps never cost the answer.
+  update for its cards, or as too long, it is sent again without them, so the steps never cost the answer.
+- A stream that Slack refuses to add text to for good (`msg_too_long`: a turn with many cards fills its message)
+  is stopped with nothing added and keeps its cards, and the whole reply is posted through the outbox under a row
+  of its own, which a later run of the turn goes on with. So is a final text that failed on its stream, or on
+  the update of a stream taken over, for good or as many times as a write is tried, and one whose stream could not
+  be started in as many tries. What the stream had shown of
+  the text is then in the thread twice, which is accepted: a finished answer that never shows is worse. A final
+  refused for its footer alone is sent without it. A stream found ended at its stop is updated to the whole reply.
+  Slack documents 12,000 characters of text and 10 minutes for a whole stream (chat.startStream, read 2026-12-26) and
+  gives no figure for its cards together, so Agent Kourier acts on the refusal and counts nothing beforehand;
+  Slack takes the empty stop of a full stream (probed 2026-12-26 in a sandbox workspace, on a stream filled with text and on
+  one filled with cards: `TestLiveFullStream`), and the reply is posted if it does not. In that probe Slack took 45 cards
+  with 3,000 characters of details each, and then refused a text of about 2,700 characters.
+  A turn that ends after a restart with no final event and nothing of its own leaves such a post as it is, since what
+  it says is not known and an update would replace it: it may keep its status line, and Agent Kourier logs a WARN.
+  One whose final event comes with nothing to show updates the post to "(no output)", as it does any message left.
 
 ### 8.4 Interactions
 

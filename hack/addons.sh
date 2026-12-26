@@ -26,7 +26,7 @@ FILE=${ADDONS_FILE:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/addons.txt}
 # match.
 TAKEN='addon addons analyze assets binaries binary-versions browser build cache-prune chart codeql-go crd-corpus
 deploy-preview deploy-production docs docs-agent docs-build echo-agent gate gitleaks govulncheck image label links lint
-prompt-agent publish released-image-rescan root secrets sign verify'
+prompt-agent publish released-image-rescan rerun root secrets sign verify'
 
 awk -v file="${FILE}" -v taken="${TAKEN//$'\n'/ }" '
   function refuse(msg) { printf "addons.sh: %s line %d: %s\n", file, FNR, msg >"/dev/stderr"; bad = 1 }

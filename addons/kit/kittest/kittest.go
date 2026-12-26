@@ -129,7 +129,8 @@ type Instance struct {
 // The test fails if it read a setting it did not declare.
 func Start[S runtime.Store](t *testing.T, s Subject[S], pod string, env map[string]string, opts runtime.Options) *Instance {
 	t.Helper()
-	addr := FreeAddr(t)
+	ln := listen(t)
+	addr := ln.Addr().String()
 	all := map[string]string{"LISTEN_ADDR": addr, "AUTH_TOKEN_FILE": TokenFile(t), "POD_NAME": pod}
 	if env["STORE"] == "postgres" {
 		all["ADVERTISE_URL"] = "http://" + addr
@@ -149,6 +150,7 @@ func Start[S runtime.Store](t *testing.T, s Subject[S], pod string, env map[stri
 	if opts.Log == nil {
 		opts.Log = discard()
 	}
+	opts.Listener = ln
 	opts.Telemetry = tel
 	opts.Exit = func(code int) { in.Exits <- code }
 	listening := make(chan struct{})
@@ -262,16 +264,16 @@ func TokenFile(t *testing.T) string {
 	return path
 }
 
-// FreeAddr is a loopback address no listener holds now.
-func FreeAddr(t *testing.T) string {
+// listen listens on a free loopback port until the test ends. The replica serves on the listener itself: a port that
+// was released for the replica to take again could go to another process in between.
+func listen(t *testing.T) net.Listener {
 	t.Helper()
 	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	addr := ln.Addr().String()
-	_ = ln.Close()
-	return addr
+	t.Cleanup(func() { _ = ln.Close() }) // for a Run that returns before it serves
+	return ln
 }
 
 // prober asks as the kubelet does: a connection of its own for each request, so that none is left open to hold back

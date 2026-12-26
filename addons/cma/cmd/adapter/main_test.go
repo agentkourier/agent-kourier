@@ -197,7 +197,7 @@ func TestAnEarlierStoreStopsTheStart(t *testing.T) {
 	t.Setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:1")
 	t.Setenv("ANTHROPIC_API_KEY", "fake-api-key-for-tests")
 	env := map[string]string{"CMA_AGENT_ID": "agent_test", "CMA_ENVIRONMENT_ID": "env_test", "AUTH_DISABLED": "true",
-		"LISTEN_ADDR": freeAddr(t), "SQLITE_PATH": path}
+		"LISTEN_ADDR": "127.0.0.1:0", "SQLITE_PATH": path}
 	var errOut bytes.Buffer
 	if code := run(nil, io.Discard, &errOut, func(k string) string { return env[k] }); code != runtime.ExitFailure {
 		t.Fatalf("exit %d, want %d; stderr %s", code, runtime.ExitFailure, errOut.String())

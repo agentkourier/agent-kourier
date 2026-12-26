@@ -79,8 +79,8 @@ func definedAgent(t *testing.T, cma *fakecma.Server, owner string) fakecma.Agent
 // runDefining runs the adapter with defineTimings.
 func runDefining(t *testing.T, env map[string]string, cma *fakecma.Server, cluster *fakeCluster) *managed {
 	t.Helper()
-	m := &managed{base: "http://" + env["LISTEN_ADDR"], cma: cma, cluster: cluster, log: &logSink{}}
-	startManagedWith(t, env, cluster, m.log, defineTimings)
+	m := &managed{cma: cma, cluster: cluster, log: &logSink{}}
+	m.base = startManagedWith(t, env, cluster, m.log, defineTimings)
 	newProber().waitFor(t, m.base+"/readyz", http.StatusOK)
 	return m
 }
@@ -299,9 +299,8 @@ func TestAStandbyCallsNoWorkspace(t *testing.T) {
 	dsn := pgtest.DSN(t)
 	allowlist := writeFile(t, "allowlist.json", definingAllowlist)
 	replica := func(pod string) (map[string]string, *fakeCluster) {
-		addr := freeAddr(t)
-		return map[string]string{"CMA_ALLOWLIST_FILE": allowlist, "LISTEN_ADDR": addr, "STORE": "postgres", "POSTGRES_DSN": dsn,
-				"ADVERTISE_URL": "http://" + addr, "POD_NAME": pod},
+		return map[string]string{"CMA_ALLOWLIST_FILE": allowlist, "STORE": "postgres", "POSTGRES_DSN": dsn,
+				"POD_NAME": pod},
 			newFakeCluster(t, definedObject("team-a", "one", t0, "claude-opus-5-5", "env_a", tokenA))
 	}
 	leaderEnv, leaderCluster := replica("cma-0")
@@ -310,8 +309,7 @@ func TestAStandbyCallsNoWorkspace(t *testing.T) {
 	before := agentCalls.Load()
 
 	standbyEnv, standbyCluster := replica("cma-1")
-	startManaged(t, standbyEnv, standbyCluster, io.Discard)
-	standby := "http://" + standbyEnv["LISTEN_ADDR"]
+	standby := startManaged(t, standbyEnv, standbyCluster, io.Discard)
 	newProber().waitFor(t, standby+"/healthz", http.StatusOK)
 	eventually(t, "the standby to forward the agent's card", func() bool {
 		code, _, _ := get(t, standby+runtime.AgentsPath+"team-a/one"+runtime.CardPath, http.Header{"Authorization": {"Bearer " + tokenA}})
