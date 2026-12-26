@@ -280,9 +280,8 @@ func TestAnUnsyncedTakeoverWithNoAgentListsNothing(t *testing.T) {
 	cluster.failLists(apierrors.NewServiceUnavailable("the API server is starting"))
 	timings := testTimings
 	timings.SyncWait = 200 * time.Millisecond
-	env := managedEnv(t, teamsAllowlist)
-	startManagedWith(t, env, cluster, io.Discard, timings)
-	newProber().waitFor(t, "http://"+env["LISTEN_ADDR"]+"/readyz", http.StatusOK)
+	base := startManagedWith(t, managedEnv(t, teamsAllowlist), cluster, io.Discard, timings)
+	newProber().waitFor(t, base+"/readyz", http.StatusOK)
 	if n := lists.Load(); n != 0 {
 		t.Fatalf("%d listings at a takeover with no agent read, want none", n)
 	}
