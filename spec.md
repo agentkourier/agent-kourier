@@ -1494,6 +1494,9 @@ making the prefix optional breaks multi-turn context.
   refused for its footer alone is sent without it. A stream found ended at its stop is updated to the whole reply.
   Slack's limit on a stream is not documented, so Agent Kourier acts on the refusal and counts nothing beforehand;
   that Slack takes an empty stop of a full stream is not confirmed, and the reply is posted if it does not.
+  A turn that ends after a restart with no final event and nothing of its own leaves such a post as it is, since what
+  it says is not known and an update would replace it: it may keep its status line, and Agent Kourier logs a WARN.
+  One whose final event comes with nothing to show updates the post to "(no output)", as it does any message left.
 
 ### 8.4 Interactions
 

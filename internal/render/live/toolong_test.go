@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/agentkourier/agent-kourier/api/v1alpha1"
 	"github.com/agentkourier/agent-kourier/internal/agent"
@@ -18,6 +19,7 @@ import (
 	"github.com/agentkourier/agent-kourier/internal/outbox"
 	"github.com/agentkourier/agent-kourier/internal/render/live"
 	"github.com/agentkourier/agent-kourier/internal/secret"
+	"github.com/agentkourier/agent-kourier/internal/store"
 	"github.com/agentkourier/agent-kourier/internal/testutil"
 	"github.com/agentkourier/agent-kourier/test/fakeslack"
 
@@ -121,8 +123,8 @@ func TestAnAnswerThatAFullStreamRefusesIsPosted(t *testing.T) {
 			if got[1].Text != "the whole answer" || strings.Count(string(got[1].Blocks), "rate it") != 1 {
 				t.Errorf("the post %+v; want the whole answer, with the footer", got[1])
 			}
-			if n := f.refused.Load(); n != 1 {
-				t.Errorf("%d refusals; want one: what is refused for good is not tried again", n)
+			if n := f.refused.Load(); n != 2 {
+				t.Errorf("%d refusals; want two: the stop, and the stop without its footer", n)
 			}
 			if o := outcome(); o != "delivered" {
 				t.Errorf("outcome %q; want delivered", o)
@@ -200,6 +202,91 @@ func TestAStreamRefusedForItsFooterAloneIsNotPostedAgain(t *testing.T) {
 	}
 	if o := outcome(); o != "delivered" || !strings.Contains(e.logs.String(), "without its footer") {
 		t.Errorf("outcome %q, logs:\n%s\nwant delivered, and a warning that the footer was left off", o, e.logs)
+	}
+}
+
+// The last of the text comes with the stop when it and the final arrive together. A stop refused for its footer alone is made again
+// with that text and no footer, so the end of the answer is neither lost nor posted beside the stream.
+func TestTheLastTextIsKeptWhenItsStopIsRefusedForTheFooter(t *testing.T) {
+	for _, code := range []string{"invalid_blocks", "msg_too_long"} {
+		t.Run(code, func(t *testing.T) {
+			e := setup(t)
+			e.fills(t, code).footer.Store(true)
+			run, _, outcome := e.observed(t, rated)
+			run.Handle(text("a", "Hel"))
+			testutil.Eventually(t, "the stream to start", func() bool { return len(e.bot()) == 1 })
+			release := e.hold()
+			t.Cleanup(release)
+			run.Handle(text("a", "Hello, `x`"))
+			run.Handle(agent.FinalEvent{})
+			release()
+			e.finish(t, run)
+			if got := e.bot(); len(got) != 1 || got[0].Streaming || !strings.HasPrefix(got[0].Text, "Hello") || !strings.Contains(got[0].Text, "x") {
+				t.Fatalf("messages %+v; want the one stream, stopped, with the whole reply", got)
+			}
+			if o := outcome(); o != "delivered" || !strings.Contains(e.logs.String(), "without its footer") {
+				t.Errorf("outcome %q, logs:\n%s\nwant delivered, and a warning that the footer was left off", o, e.logs)
+			}
+		})
+	}
+}
+
+// A reply that moved off its stream is still the turn's: the people it names are recorded under the turn, so that a question of the
+// same turn does not notify them again, and counts them towards the cap.
+func TestAReplyThatLeftItsStreamNotifiesAPersonOnce(t *testing.T) {
+	e := setup(t)
+	f := e.fills(t, "msg_too_long")
+	run, _, outcome := e.observed(t, mentionTurn(v1alpha1.OutputLive, "U1"))
+	run.Handle(text("a", "ask "))
+	testutil.Eventually(t, "the stream to start", func() bool { return len(e.bot()) == 1 })
+	f.full.Store(true)
+	run.Handle(text("a", "ask @sam"))
+	run.Handle(agent.FinalEvent{})
+	e.finish(t, run)
+	if o := outcome(); o != "delivered" || len(e.bot()) < 2 {
+		t.Fatalf("outcome %q, messages %+v; want the reply posted", o, e.bot())
+	}
+	e.live.NotifyQuestionMentions(t.Context(), live.MentionTarget{Source: "turn-1", Binding: "ns/b", Channel: "C1", Thread: e.root, Mentions: declaredPeople, MaxMentions: 2}, []string{"@sam ok?"})
+	for source, want := range map[string]bool{"turn-1": true, outbox.RepostedSource("turn-1"): false} {
+		_, err := e.store.GetOutbox(t.Context(), outbox.ID(outbox.MentionSource(source, "U0SAM"), store.OutboxNotice))
+		if got := err == nil; got != want {
+			t.Errorf("a mention under %s: %v (%v); want %v", source, got, err, want)
+		}
+	}
+}
+
+// After a restart, a turn that ends with nothing of its own cannot know what the post in place of its stream says, so it leaves the
+// post, with its text, and says so in the log.
+func TestAPostLeftByAnEarlierProcessIsReported(t *testing.T) {
+	for name, tc := range map[string]struct {
+		earlier func(e *env, t *testing.T)
+		n       int
+	}{
+		"a stream given up": {func(e *env, t *testing.T) { e.leftOpen(t, "Hel") }, 2},
+		"a stream never started": {func(e *env, t *testing.T) {
+			if _, err := e.store.CreateOutbox(t.Context(), store.OutboxEntry{ID: outbox.ID("turn-1", "reply"), EventID: "turn-1", Role: "reply", Channel: "C1", Thread: e.root, CreatedAt: time.Now()}); err != nil {
+				t.Fatal(err)
+			}
+		}, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := setup(t)
+			tc.earlier(e, t)
+			post := chat.Message{Fallback: "Hello", Parts: []chat.Part{chat.Body{Markdown: "Hello"}, chat.Context{Text: "Calling search"}}}
+			if _, err := e.cfg.Sender.Send(t.Context(), outbox.Post{Source: outbox.RepostedSource("turn-1"), Role: "reply", Channel: "C1", Thread: e.root, Out: chat.Say(post)}); err != nil {
+				t.Fatal(err)
+			}
+			again, cancel := e.startFor(t, live.Turn{Mode: v1alpha1.OutputLive, Recipient: "U1", Recovered: true})
+			cancel()
+			e.finish(t, again)
+			got := e.bot()
+			if len(got) != tc.n || got[0].Streaming || got[len(got)-1].Text != "Hello" {
+				t.Fatalf("messages %+v; want no open stream, and the post with its text", got)
+			}
+			if !strings.Contains(e.logs.String(), "may still show the agent as working") {
+				t.Errorf("logs:\n%s\nwant a warning about the post", e.logs)
+			}
+		})
 	}
 }
 

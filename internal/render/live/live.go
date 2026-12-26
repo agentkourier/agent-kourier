@@ -249,8 +249,11 @@ type Run struct {
 	platform runPlatform
 	caps     chat.Caps
 	turn     Turn
-	wake     chan struct{} // a slot: the state changed
-	done     chan struct{}
+	// source names the outbox row of the turn's reply: the turn's own Source, until the reply is posted in place of its stream
+	// (giveUpStream). Whatever is counted, kept or told by turn goes by turn.Source, which stays. It is the goroutine's.
+	source string
+	wake   chan struct{} // a slot: the state changed
+	done   chan struct{}
 	// settled is closed once the run's writes are over, the final's included, and before what follows them (the mentions, the
 	// thread's busy mark): Cards waits on it. settle closes it, once, since a run that a later one ends runs its loop again (endLeft).
 	settled chan struct{}
@@ -363,7 +366,7 @@ func (r *Renderer) Start(ctx context.Context, t Turn) *Run {
 		platform, caps = p, p.Capabilities()
 	}
 	streaming := t.Mode == v1alpha1.OutputLive && t.Recipient != "" && caps.Streams
-	u := &Run{cfg: r.cfg, platform: platform, caps: caps, owner: r, turn: t, streaming: streaming, wake: make(chan struct{}, 1), done: make(chan struct{}), settled: make(chan struct{}), texts: map[a2a.ArtifactID]string{}, progress: v1alpha1.ProgressSteps}
+	u := &Run{cfg: r.cfg, platform: platform, caps: caps, owner: r, turn: t, source: t.Source, streaming: streaming, wake: make(chan struct{}, 1), done: make(chan struct{}), settled: make(chan struct{}), texts: map[a2a.ArtifactID]string{}, progress: v1alpha1.ProgressSteps}
 	if t.Mode == v1alpha1.OutputLive && (t.Progress == v1alpha1.ProgressStepsAndActivity || t.Progress == v1alpha1.ProgressActivity) {
 		u.progress = t.Progress
 	}
@@ -811,10 +814,18 @@ func (u *Run) endLeft(ctx context.Context) {
 // went on. Its state is not known here, so the stop carries nothing: the stream keeps its text, and the platform shows a card that
 // was under way as ended (Slack shows it as an error). A message that has stopped already answers ErrNotStreaming. A turn with no
 // Recipient never streams, and its message, such as an alert thread's, is left as it is (endLeft), since an update would have to
-// replace what it says. It is tried once: a stream that cannot be stopped now is left to the platform. It is the goroutine's.
+// replace what it says. So is the post of a reply that the earlier process moved off its stream, which may keep a status line or a
+// button of a task that is over: the log says so. It is tried once: a stream that cannot be stopped now is left to the platform.
+// It is the goroutine's.
 func (u *Run) stopEarlier(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), u.cfg.WriteTimeout)
 	defer cancel()
+	switch post, reposted, err := u.repostedRow(ctx); { // first: the stream's own row may record no message
+	case err != nil:
+		u.cfg.Logger.WarnContext(ctx, "live: the earlier message of a recovered turn could not be read; it is left as it is", "channel", u.turn.Channel, "err", err)
+	case reposted && post.AbandonedAt.IsZero(): // an abandoned one never showed; one with no message yet is the outbox's to post
+		u.cfg.Logger.WarnContext(ctx, "live: the reply an earlier process moved off its stream is left as it is; it may still show the agent as working", "channel", u.turn.Channel, "message", post.MessageRef, "posted", post.MessageRef != "")
+	}
 	id := outbox.ID(u.turn.Source, store.OutboxReply)
 	row, err := u.cfg.Store.GetOutbox(ctx, id)
 	switch {
@@ -844,7 +855,7 @@ func (u *Run) adopt(ctx context.Context, ref *chat.Ref) bool {
 	defer cancel()
 	row, reposted, err := u.repostedRow(ctx)
 	if err == nil && !reposted {
-		row, err = u.cfg.Store.GetOutbox(ctx, outbox.ID(u.turn.Source, store.OutboxReply))
+		row, err = u.cfg.Store.GetOutbox(ctx, outbox.ID(u.source, store.OutboxReply))
 	}
 	switch {
 	case errors.Is(err, store.ErrNotFound):
@@ -856,7 +867,7 @@ func (u *Run) adopt(ctx context.Context, ref *chat.Ref) bool {
 		return false
 	}
 	if reposted {
-		u.turn.Source = outbox.RepostedSource(u.turn.Source)
+		u.source = outbox.RepostedSource(u.turn.Source)
 	}
 	u.streaming = false
 	*ref, u.adoptStop = u.platform.RefAt(u.turn.Channel, u.turn.Thread, row.MessageRef), true

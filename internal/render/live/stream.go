@@ -96,14 +96,16 @@ func (u *Run) writeStream(ctx context.Context, ref *chat.Ref, v view) error {
 // stopped with nothing added, which keeps its text and its cards (one still under way in the state it has: sendStep), and the whole
 // reply is posted as a message of its own, so what the stream showed of the text is there twice.
 //
-// A final with a footer may have been refused for the footer alone, so the stop is tried once more without it. It is the stream's
+// A final with a footer may have been refused for the footer alone, so the stop is tried once more without it, with the text the
+// refused one carried (what was not streamed before it: no step that was not begun is waited for). It is the stream's
 // own stop that is tried, for an adapter may hold back text it was given (Slack's does, from a backtick to the end of its line),
 // which that stop sends: only if it is taken does the message hold the whole reply, and nothing is posted.
 //
 // A turn that was cut short has no answer to post: its stream is stopped, and stands.
 func (u *Run) leaveStream(ctx context.Context, ref *chat.Ref, id string, v view, cause error) error {
-	if v.final && !u.stopped && !u.diverged && u.streamed == v.body && len(u.stopFooter(v).Parts) > 0 {
-		err := u.stream.Stop(ctx, "", chat.Message{}, id)
+	rest, prefix := strings.CutPrefix(v.body, u.streamed)
+	if v.final && !u.stopped && prefix && len(u.stopFooter(v).Parts) > 0 {
+		err := u.stream.Stop(ctx, rest, chat.Message{}, id)
 		if err == nil {
 			u.cfg.Logger.WarnContext(ctx, "live: the platform refused the end of the stream for good; the reply stands without its footer", "channel", u.turn.Channel, "err", cause)
 			u.stopped, u.sent = true, u.want(v)
@@ -158,7 +160,7 @@ func (u *Run) postFinal(ctx context.Context, ref *chat.Ref, v view, cause error)
 	if (own && !u.stopped) || u.adoptStop {
 		stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), u.cfg.WriteTimeout)
 		defer cancel()
-		if err := u.endStream(stopCtx, at, outbox.ID(u.turn.Source, store.OutboxReply)); err != nil {
+		if err := u.endStream(stopCtx, at, outbox.ID(u.source, store.OutboxReply)); err != nil {
 			u.cfg.Logger.WarnContext(ctx, "live: the stream could not be stopped; it is left to the platform", "channel", u.turn.Channel, "err", err)
 		}
 	}
@@ -386,7 +388,7 @@ func (u *Run) postInstead(ctx context.Context, ref *chat.Ref) error {
 func (u *Run) giveUpStream() {
 	u.streaming = false
 	u.carry(true) // a post carries no steps, and the stream that showed them is given up
-	u.turn.Source = outbox.RepostedSource(u.turn.Source)
+	u.source = outbox.RepostedSource(u.turn.Source)
 }
 
 // writeMoved writes a turn that has just moved from the stream to the update path. The view it was given was the stream's,

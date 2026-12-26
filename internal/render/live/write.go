@@ -138,7 +138,7 @@ func (u *Run) write(ctx context.Context, ref *chat.Ref, v view) (telemetryErr er
 	}
 	if ref.ID != "" {
 		if u.adoptStop { // an earlier run's stream: end it, or the platform refuses the update
-			if err := u.endStream(ctx, *ref, outbox.ID(u.turn.Source, store.OutboxReply)); err != nil {
+			if err := u.endStream(ctx, *ref, outbox.ID(u.source, store.OutboxReply)); err != nil {
 				return err
 			}
 			u.adoptStop = false
@@ -156,7 +156,7 @@ func (u *Run) write(ctx context.Context, ref *chat.Ref, v view) (telemetryErr er
 	u.sends++
 	earlier := u.sends == 1 && u.rowMadeBefore(ctx)
 	posted := v.posted()
-	got, err := u.cfg.Sender.Send(ctx, outbox.Post{Source: u.turn.Source, Role: store.OutboxReply, Connection: u.turn.Connection, Channel: u.turn.Channel, Thread: u.turn.Thread, Out: chat.Say(posted)})
+	got, err := u.cfg.Sender.Send(ctx, outbox.Post{Source: u.source, Role: store.OutboxReply, Connection: u.turn.Connection, Channel: u.turn.Channel, Thread: u.turn.Thread, Out: chat.Say(posted)})
 	if err == nil {
 		*ref = got
 		u.carry(true) // a post carries no steps
@@ -174,6 +174,6 @@ func (u *Run) write(ctx context.Context, ref *chat.Ref, v view) (telemetryErr er
 // rowMadeBefore says whether the outbox row this turn posts under is there before its first post: an earlier attempt at the turn
 // made it, and may have posted a message that the post then returns. A read that fails says so too: at worst one more write.
 func (u *Run) rowMadeBefore(ctx context.Context) bool {
-	_, err := u.cfg.Store.GetOutbox(ctx, outbox.ID(u.turn.Source, store.OutboxReply))
+	_, err := u.cfg.Store.GetOutbox(ctx, outbox.ID(u.source, store.OutboxReply))
 	return !errors.Is(err, store.ErrNotFound)
 }
