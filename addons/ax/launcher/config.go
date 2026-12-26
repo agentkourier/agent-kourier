@@ -18,6 +18,7 @@ import (
 
 	ax "github.com/google/ax/pkg/apis/v1alpha1"
 	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/structpb"
 	"gopkg.in/yaml.v3"
@@ -27,8 +28,8 @@ import (
 )
 
 const (
-	maxTaskSize   = (32 << 10) - (1 << 10) // rc.2 MaxTaskYAMLSize
-	maxConfigSize = 16 << 10               // rc.2 MaxTaskConfigSize
+	maxTaskSize   = (32 << 10) - (1 << 10) // AX MaxTaskYAMLSize
+	maxConfigSize = 16 << 10               // AX MaxTaskConfigSize
 	maxDeadline   = 24 * time.Hour
 	nameLabel     = "agentkourier.dev/launcher"
 	turnLabel     = "agentkourier.dev/turn"
@@ -148,8 +149,8 @@ func readTemplate(ctx context.Context, cfg config, client ax.AXClient) (*ax.Task
 		return nil, errors.New("AX_TASK_TEMPLATE must contain one AX v1alpha1 Task")
 	}
 	spec := task.Spec
-	if spec.Debug || spec.Retry != nil || !isLabel(spec.GetGateway().GetName()) {
-		return nil, errors.New("AX Task template requires a Gateway, debug disabled, and no retry")
+	if spec.Debug || !isLabel(spec.GetGateway().GetName()) {
+		return nil, errors.New("AX Task template requires a Gateway and debug disabled")
 	}
 	if ws := spec.GetWorkspace(); ws != nil &&
 		(!isLabel(ws.GetName()) || (ws.GetPath() != "" && !path.IsAbs(ws.GetPath()))) {
@@ -240,6 +241,46 @@ func fingerprint(spec *ax.TaskSpec) string {
 	if err != nil {
 		return ""
 	}
-	sum := sha256.Sum256(b)
+	return hashSpec(b)
+}
+
+func hashSpec(encoded []byte) string {
+	sum := sha256.Sum256(encoded)
 	return hex.EncodeToString(sum[:])
+}
+
+// sameSpec reports whether spec is the one that a stored fingerprint was taken
+// of, by this launcher or by one built on AX v0.4.0-rc.2.
+func sameSpec(spec *ax.TaskSpec, stored string) bool {
+	return fingerprint(spec) == stored || rc2Fingerprint(spec) == stored
+}
+
+// rc2Fingerprint is the fingerprint that a launcher built on AX v0.4.0-rc.2
+// stored for spec. AX v0.4.0 renumbered two fields of TaskSpec, gateway from 9
+// to 8 and session_id from 10 to 9, which changes the encoding of an equal
+// spec. Without it, an upgrade would disown the Tasks launched before it and
+// never delete them.
+func rc2Fingerprint(spec *ax.TaskSpec) string {
+	b, err := proto.MarshalOptions{Deterministic: true}.Marshal(spec)
+	if err != nil {
+		return ""
+	}
+	var old []byte
+	for len(b) > 0 {
+		number, kind, tag := protowire.ConsumeTag(b)
+		if tag < 0 {
+			return ""
+		}
+		value := protowire.ConsumeFieldValue(number, kind, b[tag:])
+		if value < 0 {
+			return ""
+		}
+		if number == 8 || number == 9 {
+			number++
+		}
+		old = protowire.AppendTag(old, number, kind)
+		old = append(old, b[tag:tag+value]...)
+		b = b[tag+value:]
+	}
+	return hashSpec(old)
 }

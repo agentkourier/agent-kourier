@@ -111,6 +111,12 @@ func (e *launcher) cleanLaunch(ctx context.Context, l store.Launch, now int64) {
 		return
 	}
 	if l.CleanupAt > now {
+		if missingActor(task) {
+			// AX refuses to suspend a Task whose actor is gone, and nothing of
+			// it runs. Keep the Task until its inspection window ends.
+			e.recordCleanup(ctx, l, "actor_absent", e.st.MarkSuspended(ctx, l.TaskID))
+			return
+		}
 		_, err := call(ctx, e, "suspend", func(ctx context.Context) (*ax.Task, error) {
 			return e.client.SuspendTask(ctx, &ax.SuspendTaskRequest{Atespace: e.cfg.atespace, Name: l.Name})
 		})

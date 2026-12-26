@@ -4,7 +4,7 @@ The AX add-on accepts A2A turns from Agent Kourier and starts an AX Task for eac
 
 ## Prepare AX and the image
 
-The launcher is built and tested against AX v0.4.0-rc.2, a pre-release of AX v0.4.0. Keep the AX gRPC service private and use dedicated launcher ownership and a dedicated Gateway for each deployment. The Gateway can inject credentials into any matching HTTPS request from its Tasks. Give its atespace access only to the Secrets it needs.
+The launcher is built against AX v0.4.0 and needs that version of the AX control plane. Releases 0.8.0 to 0.14.0 of Agent Kourier need AX v0.4.0-rc.2 instead: the two AX versions number the fields of a Task differently. [Upgrade the AX add-on to AX v0.4.0](upgrade.md#upgrade-the-ax-add-on-to-ax-v040) has the order for moving both. Keep the AX gRPC service private and use dedicated launcher ownership and a dedicated Gateway for each deployment. The Gateway can inject credentials into any matching HTTPS request from its Tasks. Give its atespace access only to the Secrets it needs.
 
 Copy the result wrapper into the agent image using the AX add-on image for your release as a build stage. For an existing AX image that supplies `/usr/local/bin/ax-launcher`, use this pattern. Substitute your actual image references at build time.
 
@@ -16,7 +16,7 @@ FROM ${AX_AGENT_IMAGE}
 COPY --from=wrapper /usr/local/bin/agent-kourier-ax-result /usr/local/bin/agent-kourier-ax-result
 ```
 
-Provide the normal AX runner through the image or the AX runner volume. Keep your existing launcher configuration in the Workspace and Gateway. Set the Task command to the wrapper, `--`, and the agent's command and arguments. AX supplies the current prompt in `AX_GOAL_FILE` and the configured prompt key in `AX_CONFIG_FILE`. Place `AX_OUTPUT_FILE` within the wrapper’s working directory. The wrapper reads a regular file there and falls back to the tail of stdout and stderr if the file is missing or unusable. Use a digest for the resulting agent image.
+AX mounts its runner into every Task from the runner volume image that `ax install` configures, and does not run a runner that the agent image carries. Keep your existing launcher configuration in the Workspace and Gateway. Set the Task command to the wrapper, `--`, and the agent's command and arguments. AX supplies the current prompt in `AX_GOAL_FILE` and the configured prompt key in `AX_CONFIG_FILE`. Place `AX_OUTPUT_FILE` within the wrapper’s working directory. The wrapper reads a regular file there and falls back to the tail of stdout and stderr if the file is missing or unusable. Use a digest for the resulting agent image.
 
 ## Configure credentials and the callback
 

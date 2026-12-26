@@ -7,12 +7,9 @@ ROOT=$(cd "${HERE}/../.." && pwd)
 . "${HERE}/lib.sh"
 use_tier ax
 [ "${E2E_SLACK_MODE:-socket}" = socket ] || die "the AX tier runs Socket Mode"
-AX_VERSION=${AX_E2E_VERSION:-v0.4.0-rc.2}
+AX_VERSION=${AX_E2E_VERSION:-v0.4.0}
+# Empty leaves the choice to the release's CLI, which names its own runner volume image by digest.
 AX_RUNNER_VOLUME=${AX_E2E_RUNNER_VOLUME:-}
-if [ -z "${AX_RUNNER_VOLUME}" ]; then
-  [ "${AX_VERSION}" = v0.4.0-rc.2 ] || die "AX_E2E_RUNNER_VOLUME is required with a different AX release"
-  AX_RUNNER_VOLUME=ghcr.io/google/ax/ax-runner-volume@sha256:b9c3410f6a99bbf436b49af0912c84b00671c91f97a31d7356efc635343ed3ff
-fi
 REGISTRY=kind-registry # Substrate's pinned local profile uses this name inside kind.
 FIXTURE=localhost:5003/ax-launcher-fixture:local
 LAUNCHER=agent-kourier-e2e/ax-launcher:local
@@ -66,12 +63,12 @@ esac
 asset=ax_$(uname -s | tr '[:upper:]' '[:lower:]')_${host_arch}.tar.gz
 base="https://github.com/google/ax/releases/download/${AX_VERSION}"
 curl -fsSL "${base}/${asset}" -o "${scratch}/${asset}"
-if [ "${AX_VERSION}" = v0.4.0-rc.2 ]; then
+if [ "${AX_VERSION}" = v0.4.0 ]; then
   case "${asset}" in
-    ax_linux_amd64.tar.gz) checksum=9ec0357239ee49ec2ec471dce853983acc8ce2b73c862693b6689f1e6dd88839 ;;
-    ax_linux_arm64.tar.gz) checksum=5d8483e4ce7823706346e87ce93948238ab8d98ddc01b3593c79c1d9b362a5a6 ;;
-    ax_darwin_amd64.tar.gz) checksum=b1780ce556a1121340b045173cf4bf048dacaab808afd5ce31ed4bea16012372 ;;
-    ax_darwin_arm64.tar.gz) checksum=72a454ec6ff929a1c08b8169db1f7e349b2347147c1ac555ae8f2d433f671a95 ;;
+    ax_linux_amd64.tar.gz) checksum=2c7fffd28178332419234d68aceb54db4ac271564890a7d7917e7432bfab7cd1 ;;
+    ax_linux_arm64.tar.gz) checksum=7d04c095732109990b09096e6ca5a54dbb0a44012d6789d1d19b5dcdce6cf802 ;;
+    ax_darwin_amd64.tar.gz) checksum=ec03a2c3f57ecd6e06a79347b38a836cc4013356f8e6a9f628f0583a92188c3d ;;
+    ax_darwin_arm64.tar.gz) checksum=8e0424c80cfb1735069be0a3c922688ca4ea0375b45b5634bdfc02a14c96908e ;;
     *) die "unsupported AX release archive ${asset}" ;;
   esac
   printf '%s  %s\n' "${checksum}" "${asset}" >"${scratch}/checksums.txt"
@@ -80,7 +77,8 @@ else
 fi
 (cd "${scratch}" && awk -v asset="${asset}" '$2 == asset { print }' checksums.txt | shasum -a 256 -c && tar xzf "${asset}")
 kind export kubeconfig --name "${CLUSTER}" --kubeconfig "${scratch}/bootstrap" >/dev/null
-KUBECONFIG="${scratch}/bootstrap" "${scratch}/ax" local start --name "${CLUSTER}" --runner-volume-image "${AX_RUNNER_VOLUME}"
+KUBECONFIG="${scratch}/bootstrap" "${scratch}/ax" local start --name "${CLUSTER}" \
+  ${AX_RUNNER_VOLUME:+--runner-volume-image "${AX_RUNNER_VOLUME}"}
 
 for ns in e2e agent-kourier; do
   "${K[@]}" create namespace "${ns}" --dry-run=client -o yaml | "${K[@]}" apply -f - >/dev/null

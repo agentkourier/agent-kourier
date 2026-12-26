@@ -279,7 +279,7 @@ func TestObservedProgressIsAnnouncedOnce(t *testing.T) {
 		t.Fatalf("claim: %d, %v", got, err)
 	}
 	states := []ax.TaskState{
-		ax.TaskState_TASK_STATE_RESUMING, ax.TaskState_TASK_STATE_QUEUED, ax.TaskState_TASK_STATE_QUEUED,
+		ax.TaskState_TASK_STATE_RESUMING, ax.TaskState_TASK_STATE_RESUMING,
 		ax.TaskState_TASK_STATE_RUNNING, ax.TaskState_TASK_STATE_RUNNING,
 	}
 	next := 0
@@ -309,17 +309,16 @@ func TestObservedProgressIsAnnouncedOnce(t *testing.T) {
 		}
 		switch ev := ev.(type) {
 		case *a2a.TaskStatusUpdateEvent:
-			text := ev.Status.Message.Parts[0].Text()
-			if text == "AX sandbox queued." && runner.Status.State != ax.TaskState_TASK_STATE_QUEUED {
-				t.Fatalf("announced queued while AX reported %s", runner.Status.State)
+			if runner.Status.State != ax.TaskState_TASK_STATE_RUNNING {
+				t.Fatalf("announced progress while AX reported %s", runner.Status.State)
 			}
-			notices = append(notices, text)
+			notices = append(notices, ev.Status.Message.Parts[0].Text())
 		case *a2a.Task:
 			terminal = ev
 		}
 		return true
 	})
-	if strings.Join(notices, "|") != "AX sandbox queued.|AX sandbox running." || terminal == nil || terminal.Status.State != a2a.TaskStateCompleted ||
+	if strings.Join(notices, "|") != "AX sandbox running." || terminal == nil || terminal.Status.State != a2a.TaskStateCompleted ||
 		len(terminal.Artifacts) != 1 || terminal.Artifacts[0].Parts[0].Text() != "done" {
 		t.Fatalf("progress %q, terminal %v", notices, terminal)
 	}
@@ -446,25 +445,6 @@ func TestLaunchFailsAfterBoundedCreateAttempts(t *testing.T) {
 	got, err := e.st.Launch(ctx, launch.TaskID)
 	if err != nil || got.Decision != store.Failed || calls != maxCreateAttempts {
 		t.Fatalf("attempts=%d decision=%q err=%v", calls, got.Decision, err)
-	}
-}
-
-func TestProvisioningFailureDoesNotWaitForAnActor(t *testing.T) {
-	e, ctx := testLauncher(t)
-	intent, task := seedLaunch(ctx, t, e, "provisioning")
-	task = controlledTask(task)
-	task.Status.ActorUid = ""
-	task.Status.Conditions = []*ax.Condition{{Type: ax.ConditionReady, Status: "False", Reason: ax.ReasonTemplateCreationFailed}}
-	e.client = fakeAX{
-		create: func(context.Context, *ax.Task) (*ax.Task, error) { return task, nil },
-		get:    func(context.Context, string) (*ax.Task, error) { return task, nil },
-	}
-	ctx, cancel := context.WithTimeout(ctx, time.Second)
-	defer cancel()
-	e.launch(ctx, intent, task)
-	got, err := e.st.Launch(ctx, intent.TaskID)
-	if err != nil || got.Decision != store.Failed {
-		t.Fatalf("decision=%q err=%v", got.Decision, err)
 	}
 }
 
