@@ -107,6 +107,27 @@ func startListening[S Store](t *testing.T, a Addon[S], env map[string]string, op
 	return r
 }
 
+// Run serves on the listener it is given, and does not listen on LISTEN_ADDR: it runs though that address is taken. It
+// closes the listener as it stops.
+func TestRunServesOnTheListenerItIsGiven(t *testing.T) {
+	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	r := startRun(t, testAddon(newFakeStore(), &scripted{}), map[string]string{"LISTEN_ADDR": ln.Addr().String()}, Options{Listener: ln})
+	if want := "http://" + ln.Addr().String(); r.base != want {
+		t.Fatalf("Run listens at %s, want the listener's %s", r.base, want)
+	}
+	r.cancel()
+	if err := <-r.wait(t); err != nil {
+		t.Fatalf("Run = %v", err)
+	}
+	if _, err := ln.Accept(); !errors.Is(err, net.ErrClosed) {
+		t.Fatalf("Accept on the listener after Run returned = %v, want it closed", err)
+	}
+}
+
 // wait returns a channel that gets what Run returned, failing the test if it takes over 30 s.
 func (r *running) wait(t *testing.T) <-chan error {
 	t.Helper()
