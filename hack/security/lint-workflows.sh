@@ -53,6 +53,7 @@ cd "${ROOT}"
 # annotation); add a line here only with the ignore comment and its reason. This run uses the same mode as the audit
 # above (online when a token is set), so an ignore of an online audit is counted too.
 expected_ignored=$(sort <<'EXPECTED'
+dangerous-triggers	./.github/workflows/rerun-unstarted.yml	workflow_run is almost always used insecurely
 dangerous-triggers	./.github/workflows/security.yml	workflow_run is almost always used insecurely
 EXPECTED
 )

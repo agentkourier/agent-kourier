@@ -9,7 +9,8 @@
 # when a cross-build most likely breaks), and is started by hand (workflow_dispatch) on the release commit before its
 # tag, as RELEASING.md's "Cut a release" says. It is a workflow of its own, not a job of ci.yml, security.yml or codeql.yml: the release gate
 # (hack/release/check-ci.sh) requires every job of those to succeed on main's push run, and this one runs on neither a
-# push nor every pull request. It is not a required check.
+# push nor every pull request. It is not a required check. When GitHub has no free runner for a leg of binary-versions,
+# rerun-unstarted.yml runs that leg again.
 name: host-binaries
 
 on:
