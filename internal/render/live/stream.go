@@ -145,12 +145,13 @@ func (u *Run) endStream(ctx context.Context, ref chat.Ref, id string) error {
 }
 
 // postFinal makes the next write of the run a post of the whole reply, for a final that could not be written to the message of a
-// stream, this run's or one it took over, and says whether it did. The outbox has the reply from then on, and goes on trying after
+// stream, this run's or one it took over, or whose stream never started, and says whether it did. The outbox has the reply from then on, and goes on trying after
 // this run. The stream is stopped first, tried once, whether or not there is something to post: a turn with no text and one that was
 // cut short have nothing, nor has a turn on the update path from its start. It happens once in a run, for what it posts is no stream's message.
 func (u *Run) postFinal(ctx context.Context, ref *chat.Ref, v view, cause error) bool {
 	own := u.streaming && u.stream != nil
-	if !own && !u.adopted {
+	unstarted := u.streaming && u.stream == nil && u.rowMade // this run made the stream's row, and every start failed
+	if !own && !unstarted && !u.adopted {
 		return false
 	}
 	at := *ref
