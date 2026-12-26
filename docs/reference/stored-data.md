@@ -9,8 +9,10 @@ store.
 Both stores (SQLite and Postgres) keep the same promises: the store conformance suite (`internal/store/storetest`) holds each to
 them. What Agent Kourier logs is a separate matter, covered with the telemetry in [Logs and traces](logs-and-traces.md).
 
-Agent text that streams to a thread is never stored. Spans, metric labels and the trace context sent to the agent
-(`traceparent` and `tracestate`, baggage removed) carry no content.
+Agent text that streams to a thread is not stored while it streams. When the reply cannot go on or end as a stream (the chat
+platform refuses it, its final text keeps failing, or a restart lost it), the reply as it stands then, with the text already
+streamed, is posted through the outbox and is kept in `outbox.payload` as any other post is (below). Spans, metric
+labels and the trace context sent to the agent (`traceparent` and `tracestate`, baggage removed) carry no content.
 
 ## Content, and how long it is kept
 

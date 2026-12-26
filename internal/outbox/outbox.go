@@ -146,8 +146,9 @@ type Post struct {
 	Out chat.Outgoing
 }
 
-// RepostedSource is the source a reply is posted under when it is posted again, under a row of its own, because the row of the
-// first attempt cannot be found on the platform (a stream whose message was never recorded): the source of the first attempt,
+// RepostedSource is the source a reply is posted under when it is posted again, under a row of its own, because the first
+// attempt's message cannot be found on the platform (a stream whose message was never recorded) or takes no more (a stream that
+// the platform refuses to add to): the source of the first attempt,
 // and the mark. The rating of such a reply names the first source, and finds the row by this one too.
 func RepostedSource(source string) string { return source + "/recovered" }
 

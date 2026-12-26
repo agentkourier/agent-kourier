@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
+	slackgo "github.com/slack-go/slack"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 
 	"github.com/agentkourier/agent-kourier/api/v1alpha1"
@@ -187,29 +188,32 @@ type refusesAll struct {
 
 func (p refusesAll) Update(context.Context, chat.Ref, chat.Outgoing) error {
 	p.refused.Add(1)
-	return fmt.Errorf("refused: %w", chat.ErrWouldDropText)
+	return fmt.Errorf("refused: %w: %w", chat.ErrWouldDropText, slackgo.SlackErrorResponse{Err: "block_mismatch"}) // as the adapter says it
 }
 
-// An update that carries the reply's text and is refused has lost the reply: it is a failed write, tried and given up on in the
-// open, and never a reply delivered.
-func TestAnUpdateWithTextThatIsRefusedIsAFailedWrite(t *testing.T) {
+// An update that carries the reply's text and is refused for good would lose the reply: at the final it is not tried again, and
+// the reply is posted.
+func TestAFinalUpdateThatIsRefusedForGoodIsPostedInstead(t *testing.T) {
 	e := setup(t)
 	e.leftOpen(t, "partial")
 	refused := new(atomic.Int32)
 	e.use(refusesAll{Platform: e.platform, refused: refused})
 	e.live = newRenderer(t, e.cfg)
+	release := e.hold()
+	t.Cleanup(release)
 	again, _, outcome := e.observed(t, live.Turn{Mode: v1alpha1.OutputLive, Recipient: "U1", Recovered: true})
 	again.Handle(text("a", "the whole answer"))
 	again.Handle(agent.FinalEvent{})
+	release()
 	e.finish(t, again)
-	if got := outcome(); got != "retry_exhausted" {
-		t.Errorf("final outcome %q; want retry_exhausted", got)
+	if got := outcome(); got != "delivered" || e.reply().Text != "the whole answer" {
+		t.Errorf("final outcome %q, reply %q; want the whole answer, delivered", got, e.reply().Text)
 	}
-	if n := refused.Load(); n != 5 {
-		t.Errorf("%d updates; want the 5 attempts of a failed write", n)
+	if n := refused.Load(); n != 1 {
+		t.Errorf("%d updates; want one: what is refused for good is not tried again", n)
 	}
-	if l := e.logs.String(); !strings.Contains(l, "giving up") || strings.Contains(l, "it stands until") {
-		t.Errorf("logs:\n%s\nwant a failed write given up on, not a message left standing", l)
+	if l := e.logs.String(); !strings.Contains(l, "posted instead") || strings.Contains(l, "it stands until") {
+		t.Errorf("logs:\n%s\nwant the reply posted, not a message left standing", l)
 	}
 }
 
