@@ -180,7 +180,11 @@ release asset's states, and says that an upload that fails can leave an asset in
 Release in any other state, or with none, stops `assets` before it uploads anything.
 
 If a leg of `binary-versions` does not succeed, because its runner label gets no runner or for any other reason,
-`publish` does not run: the images are pushed and signed, and no GitHub Release is published. GitHub documents that a
+`publish` does not run: the images are pushed and signed, and no GitHub Release is published. When the only jobs of the
+run that did not succeed are legs that got no runner, `.github/workflows/rerun-unstarted.yml` re-runs them and the jobs
+that need them (`hack/ci/rerun-unstarted.sh`), up to 8 attempts in all; past that, or for any other failure, re-run the
+failed jobs by hand. GitHub was short of arm64 macOS runners in December 2026 and cancelled such a leg after about 15
+minutes, so a release can wait up to about two hours for one. It does the same for `host-binaries`. GitHub documents that a
 re-run uses the same commit and ref (`GITHUB_SHA`, `GITHUB_REF`) as the run it repeats, so a re-run runs the tagged
 commit's `release.yml` again: a wrong label takes a fix on `main` and a new tag. The `host-binaries` workflow
 (`.github/workflows/host-binaries.yml`) tries the same pieces before a tag: on a pull request that changes `go.mod`,

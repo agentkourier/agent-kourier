@@ -50,7 +50,7 @@ else
 		go test $(TESTHOOKS_BUILD_FLAGS) -timeout 20m -tags testhooks $$pkgs
 endif
 
-test-scripts: ## Run add-on list, kind, security policy, release gate, PR label, Slack HTTP-mode probe, CI tool installers, testhooks package selection, test leg split, Actions cache upkeep and docs-only classification tests (no cluster)
+test-scripts: ## Run add-on list, kind, security policy, release gate, PR label, Slack HTTP-mode probe, CI tool installers, testhooks package selection, test leg split, Actions cache upkeep, docs-only classification and unstarted check re-run tests (no cluster)
 	hack/addons_test.sh
 	hack/kind/netpol_test.sh
 	hack/kind/wait_test.sh
@@ -64,6 +64,7 @@ test-scripts: ## Run add-on list, kind, security policy, release gate, PR label,
 	hack/ci/test-shard_test.sh
 	hack/ci/actions-cache_test.sh
 	hack/ci/docs-only_test.sh
+	hack/ci/rerun-unstarted_test.sh
 
 lint-workflows: ## Lint .github/workflows with zizmor after proving its policy fails each unsafe fixture (installs the pinned zizmor unless ZIZMOR_BIN is set; needs jq)
 	hack/security/lint-workflows.sh

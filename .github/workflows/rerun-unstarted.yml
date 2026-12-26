@@ -1,0 +1,43 @@
+# Tries again a host binary's check that GitHub gave no runner. release.yml and host-binaries.yml run each host binary
+# on a runner of its platform, and GitHub cancels a job when it finds no free runner for it, as it often did for macos-26
+# in December 2026 (issue 576). The run then fails though nothing was checked, and in a release publish does not run.
+# hack/ci/rerun-unstarted.sh re-runs those jobs, up to a cap, and leaves any other failure for a person.
+# The re-run of a release is of the same run, so it publishes only once every binary has printed the tag, as before.
+#
+# zizmor flags every workflow_run trigger (dangerous-triggers): it runs in this repository's context, and a pull
+# request's run can start it. The job checks out the default branch, never the triggering run's commit, takes nothing
+# from the triggering run but its numeric ID, reads the rest through the API, and downloads no artifact. It must stay
+# that way: its token can re-run and cancel workflow runs.
+name: rerun-unstarted
+
+on:
+  workflow_run: # zizmor: ignore[dangerous-triggers] runs main's script on the run's ID and nothing else of that run
+    workflows: [host-binaries, release]
+    types: [completed]
+
+permissions: {}
+
+concurrency:
+  group: rerun-unstarted-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  rerun:
+    if: ${{ github.event.workflow_run.conclusion == 'failure' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      actions: write # read the run and its jobs, and re-run the failed ones
+      contents: read # checkout
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: hack/ci
+      - name: Re-run the checks that got no runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: hack/ci/rerun-unstarted.sh "${REPOSITORY}" "${RUN_ID}"
