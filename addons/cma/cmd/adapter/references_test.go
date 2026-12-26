@@ -76,7 +76,7 @@ func (c *fakeCluster) installProvider(t *testing.T) {
 var bothStores = map[string]func(t *testing.T, env map[string]string){
 	"sqlite": func(*testing.T, map[string]string) {},
 	"postgres": func(t *testing.T, env map[string]string) {
-		maps.Copy(env, map[string]string{"STORE": "postgres", "POSTGRES_DSN": pgtest.DSN(t), "ADVERTISE_URL": "http://" + env["LISTEN_ADDR"], "POD_NAME": "cma-0"})
+		maps.Copy(env, map[string]string{"STORE": "postgres", "POSTGRES_DSN": pgtest.DSN(t), "POD_NAME": "cma-0"})
 		delete(env, "SQLITE_PATH")
 	},
 }
@@ -134,10 +134,10 @@ func TestAReferencedAgentAcrossARestart(t *testing.T) {
 			}
 
 			down.Store(true)
-			m := &managed{base: "http://" + env["LISTEN_ADDR"], cma: cma, cluster: cluster, log: &logSink{}}
+			m := &managed{cma: cma, cluster: cluster, log: &logSink{}}
 			timings := testTimings
 			timings.SyncWait = 200 * time.Millisecond
-			startManagedWith(t, env, cluster, m.log, timings)
+			m.base = startManagedWith(t, env, cluster, m.log, timings)
 			newProber().waitFor(t, m.base+"/readyz", http.StatusOK)
 			cluster.waitCondition(t, "team-a", "one", agents.ConditionAccepted, "False", agents.ReasonReferenceNotReady)
 			if s, _ := cma.Session(first.ID); s.Archived {
@@ -239,10 +239,10 @@ func TestAReferencedAgentIsCheckedInTheWorkspace(t *testing.T) {
 			}
 
 			hanging.Store(true)
-			m := &managed{base: "http://" + env["LISTEN_ADDR"], cma: cma, cluster: cluster, log: &logSink{}}
+			m := &managed{cma: cma, cluster: cluster, log: &logSink{}}
 			timings := defineTimings
 			timings.SyncWait = 300 * time.Millisecond
-			startManagedWith(t, env, cluster, m.log, timings)
+			m.base = startManagedWith(t, env, cluster, m.log, timings)
 			newProber().waitFor(t, m.base+"/readyz", http.StatusOK)
 			waiting := cluster.waitCondition(t, "team-a", "one", agents.ConditionAccepted, "False", agents.ReasonReferenceNotReady)
 			if msg, _ := waiting["message"].(string); !strings.Contains(msg, "checking") {

@@ -35,7 +35,7 @@ func TestTheAdaptersOwnMetricsAreServed(t *testing.T) {
 	t.Setenv("ANTHROPIC_API_KEY", "fake-api-key-for-tests")
 
 	env := map[string]string{"CMA_AGENT_ID": "agent_test", "CMA_ENVIRONMENT_ID": "env_test", "AUTH_DISABLED": "true",
-		"LISTEN_ADDR": freeAddr(t), "SQLITE_PATH": path}
+		"SQLITE_PATH": path}
 	base, p := start(t, env, io.Discard), newProber()
 	p.waitFor(t, base+"/readyz", http.StatusOK)
 
