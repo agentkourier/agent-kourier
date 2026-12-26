@@ -310,7 +310,7 @@ func writeFile(t *testing.T, name, content string) string {
 // managedEnv are the settings of an adapter that serves the ClaudeManagedAgents the allowlist allows, alone, on SQLite.
 func managedEnv(t *testing.T, allowlist string) map[string]string {
 	t.Helper()
-	return map[string]string{"CMA_ALLOWLIST_FILE": writeFile(t, "allowlist.json", allowlist), "LISTEN_ADDR": freeAddr(t),
+	return map[string]string{"CMA_ALLOWLIST_FILE": writeFile(t, "allowlist.json", allowlist),
 		"SQLITE_PATH": filepath.Join(t.TempDir(), "cma.db")}
 }
 
@@ -318,21 +318,22 @@ func managedEnv(t *testing.T, allowlist string) map[string]string {
 // ends, and returns once it is ready.
 func runManaged(t *testing.T, env map[string]string, cma *fakecma.Server, cluster *fakeCluster) *managed {
 	t.Helper()
-	m := &managed{base: "http://" + env["LISTEN_ADDR"], cma: cma, cluster: cluster, log: &logSink{}}
-	startManaged(t, env, cluster, m.log)
+	m := &managed{cma: cma, cluster: cluster, log: &logSink{}}
+	m.base = startManaged(t, env, cluster, m.log)
 	newProber().waitFor(t, m.base+"/readyz", http.StatusOK)
 	return m
 }
 
-// startManaged runs the adapter, and returns at once.
-func startManaged(t *testing.T, env map[string]string, cluster *fakeCluster, log io.Writer) {
+// startManaged runs the adapter on a port of its own, and returns its base URL at once.
+func startManaged(t *testing.T, env map[string]string, cluster *fakeCluster, log io.Writer) string {
 	t.Helper()
-	startManagedWith(t, env, cluster, log, testTimings)
+	return startManagedWith(t, env, cluster, log, testTimings)
 }
 
-// startManagedWith runs the adapter with the managed agents' timings, and returns at once.
-func startManagedWith(t *testing.T, env map[string]string, cluster *fakeCluster, log io.Writer, timings agents.Timings) {
+// startManagedWith runs the adapter with the managed agents' timings, as startManaged does.
+func startManagedWith(t *testing.T, env map[string]string, cluster *fakeCluster, log io.Writer, timings agents.Timings) string {
 	t.Helper()
+	env, ln := listen(t, env)
 	getenv := func(k string) string { return env[k] }
 	a := addon(getenv, adapter.API{NewBackend: newBackend, Kubernetes: cluster.kubernetes, NewWorkspace: newWorkspace, Timings: timings})
 	cfg, own, err := runtime.Parse(a, getenv)
@@ -342,7 +343,7 @@ func startManagedWith(t *testing.T, env map[string]string, cluster *fakeCluster,
 	ctx, cancel := context.WithCancel(context.Background())
 	served := make(chan error, 1)
 	go func() {
-		served <- runtime.Run(ctx, a, cfg, own, runtime.Options{Log: slog.New(slog.NewJSONHandler(log, nil)),
+		served <- runtime.Run(ctx, a, cfg, own, runtime.Options{Log: slog.New(slog.NewJSONHandler(log, nil)), Listener: ln,
 			Exit: func(code int) { t.Errorf("the adapter exited %d", code) }})
 	}()
 	t.Cleanup(func() {
@@ -356,6 +357,7 @@ func startManagedWith(t *testing.T, env map[string]string, cluster *fakeCluster,
 			t.Error("Run did not return after its context ended")
 		}
 	})
+	return "http://" + env["LISTEN_ADDR"]
 }
 
 func (m *managed) url(key string) string { return m.base + runtime.AgentsPath + key }
@@ -801,6 +803,7 @@ func TestAgentsUnreadableAtStartExit(t *testing.T) {
 			cluster := newFakeCluster(t)
 			tc.react(cluster)
 			env := managedEnv(t, teamsAllowlist)
+			env["LISTEN_ADDR"] = "127.0.0.1:0"
 			getenv := func(k string) string { return env[k] }
 			var errOut bytes.Buffer
 			code := runtime.Command(addon(getenv, adapter.API{NewBackend: newBackend, Kubernetes: cluster.kubernetes, NewWorkspace: newWorkspace, Timings: testTimings}),
@@ -872,6 +875,7 @@ func TestRestoreTimeoutServesTheSingleAgentAlone(t *testing.T) {
 	seedSession(t, env["SQLITE_PATH"], cma, owner, "c1", "sesn_kept", "agent_a1", "env_a")
 	seedSession(t, env["SQLITE_PATH"], cma, auth.Caller, "c-legacy", "sesn_legacy", "agent_legacy", "env_legacy")
 
+	env, ln := listen(t, env)
 	getenv := func(k string) string { return env[k] }
 	timings := testTimings
 	timings.SyncWait = 200 * time.Millisecond
@@ -884,7 +888,7 @@ func TestRestoreTimeoutServesTheSingleAgentAlone(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	served := make(chan error, 1)
 	go func() {
-		served <- runtime.Run(ctx, a, cfg, own, runtime.Options{Log: slog.New(slog.NewJSONHandler(log, nil)),
+		served <- runtime.Run(ctx, a, cfg, own, runtime.Options{Log: slog.New(slog.NewJSONHandler(log, nil)), Listener: ln,
 			Exit: func(code int) { t.Errorf("the adapter exited %d", code) }})
 	}()
 	t.Cleanup(func() {
@@ -945,17 +949,15 @@ func TestAStandbyWritesNoStatus(t *testing.T) {
 	}
 	allowlist := writeFile(t, "allowlist.json", teamsAllowlist)
 	replica := func(pod string) (map[string]string, *fakeCluster) {
-		addr := freeAddr(t)
-		return map[string]string{"CMA_ALLOWLIST_FILE": allowlist, "LISTEN_ADDR": addr, "STORE": "postgres", "POSTGRES_DSN": dsn,
-			"ADVERTISE_URL": "http://" + addr, "POD_NAME": pod}, newFakeCluster(t, objs()...)
+		return map[string]string{"CMA_ALLOWLIST_FILE": allowlist, "STORE": "postgres", "POSTGRES_DSN": dsn,
+			"POD_NAME": pod}, newFakeCluster(t, objs()...)
 	}
 	leaderEnv, leaderCluster := replica("cma-0")
 	runManaged(t, leaderEnv, cma, leaderCluster)
 	leaderCluster.waitCondition(t, "team-a", "one", agents.ConditionReady, "True", agents.ReasonServed)
 
 	standbyEnv, standbyCluster := replica("cma-1")
-	startManaged(t, standbyEnv, standbyCluster, io.Discard)
-	standby := "http://" + standbyEnv["LISTEN_ADDR"]
+	standby := startManaged(t, standbyEnv, standbyCluster, io.Discard)
 	newProber().waitFor(t, standby+"/healthz", http.StatusOK)
 	// The standby reads the agents, and forwards a request for one to the leader.
 	eventually(t, "the standby to forward the agent's card", func() bool {
@@ -977,9 +979,8 @@ func TestTheSingleAgentAloneIsUnchanged(t *testing.T) {
 	newCMA(t)
 	cluster := newFakeCluster(t)
 	env := map[string]string{"CMA_AGENT_ID": "agent_legacy", "CMA_ENVIRONMENT_ID": "env_legacy", "AUTH_DISABLED": "true",
-		"LISTEN_ADDR": freeAddr(t), "SQLITE_PATH": filepath.Join(t.TempDir(), "cma.db")}
-	startManaged(t, env, cluster, io.Discard)
-	base := "http://" + env["LISTEN_ADDR"]
+		"SQLITE_PATH": filepath.Join(t.TempDir(), "cma.db")}
+	base := startManaged(t, env, cluster, io.Discard)
 	newProber().waitFor(t, base+"/readyz", http.StatusOK)
 	if got := wait(t, send(agentClientAt(t, base+runtime.A2APath), "c1", "hello")); got.state != a2a.TaskStateCompleted || got.text != "echo: hello" {
 		t.Fatalf("the single agent's turn = %+v, want completed", got)

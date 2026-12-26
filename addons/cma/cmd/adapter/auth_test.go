@@ -49,7 +49,7 @@ func startServing(t *testing.T, more map[string]string, log io.Writer) string {
 	t.Cleanup(api.Close)
 	t.Setenv("ANTHROPIC_BASE_URL", api.URL)
 	t.Setenv("ANTHROPIC_API_KEY", "fake-api-key-for-tests")
-	env := map[string]string{"CMA_AGENT_ID": "agent_test", "CMA_ENVIRONMENT_ID": "env_test", "LISTEN_ADDR": freeAddr(t),
+	env := map[string]string{"CMA_AGENT_ID": "agent_test", "CMA_ENVIRONMENT_ID": "env_test",
 		"SQLITE_PATH": filepath.Join(t.TempDir(), "cma.db")}
 	maps.Copy(env, more)
 	base := start(t, env, log)

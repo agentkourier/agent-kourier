@@ -37,16 +37,22 @@ func (f *fakeCMA) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (f *fakeCMA) release() { f.once.Do(func() { close(f.released) }) }
 
-// freeAddr is a loopback address no listener holds now.
-func freeAddr(t *testing.T) string {
+// listen is env with the address of a free loopback port as its LISTEN_ADDR, and in its ADVERTISE_URL if it is on
+// Postgres and has none, and the listener that holds the port until the test ends. The adapter serves on the listener
+// itself: a port that was released for the adapter to take again could go to another process in between.
+func listen(t *testing.T, env map[string]string) (map[string]string, net.Listener) {
 	t.Helper()
 	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	addr := ln.Addr().String()
-	_ = ln.Close()
-	return addr
+	t.Cleanup(func() { _ = ln.Close() }) // for a Run that returns before it serves
+	env = maps.Clone(env)
+	env["LISTEN_ADDR"] = ln.Addr().String()
+	if env["STORE"] == "postgres" && env["ADVERTISE_URL"] == "" {
+		env["ADVERTISE_URL"] = "http://" + env["LISTEN_ADDR"]
+	}
+	return env, ln
 }
 
 // prober asks like the kubelet does: a connection of its own for each request, so that none is left open to hold back
@@ -99,10 +105,12 @@ func (p prober) waitFor(t *testing.T, url string, want int) {
 	}
 }
 
-// start runs the adapter as main does, on the kit's runtime, with the settings in env, until the test ends, and
-// returns its base URL at once: it does not wait for the adapter to listen. The adapter logs to log, as JSON.
+// start runs the adapter as main does, on the kit's runtime, with the settings in env, on a port of its own, until the
+// test ends, and returns its base URL at once: it does not wait for the adapter to serve. The adapter logs to log, as
+// JSON.
 func start(t *testing.T, env map[string]string, log io.Writer) string {
 	t.Helper()
+	env, ln := listen(t, env)
 	a := addon(func(k string) string { return env[k] }, productionAPI())
 	cfg, own, err := runtime.Parse(a, func(k string) string { return env[k] })
 	if err != nil {
@@ -111,7 +119,7 @@ func start(t *testing.T, env map[string]string, log io.Writer) string {
 	ctx, cancel := context.WithCancel(context.Background())
 	served := make(chan error, 1)
 	go func() {
-		served <- runtime.Run(ctx, a, cfg, own, runtime.Options{Log: slog.New(slog.NewJSONHandler(log, nil)),
+		served <- runtime.Run(ctx, a, cfg, own, runtime.Options{Log: slog.New(slog.NewJSONHandler(log, nil)), Listener: ln,
 			Exit: func(code int) { t.Errorf("the adapter exited %d", code) }})
 	}()
 	t.Cleanup(func() {
@@ -153,13 +161,9 @@ func readyOnlyAfterStartUpWork(t *testing.T, more map[string]string) {
 	t.Setenv("ANTHROPIC_BASE_URL", api.URL)
 	t.Setenv("ANTHROPIC_API_KEY", "fake-api-key-for-tests")
 
-	addr := freeAddr(t)
-	env := map[string]string{"CMA_AGENT_ID": "agent_test", "CMA_ENVIRONMENT_ID": "env_test", "AUTH_DISABLED": "true",
-		"LISTEN_ADDR": addr}
+	env := map[string]string{"CMA_AGENT_ID": "agent_test", "CMA_ENVIRONMENT_ID": "env_test", "AUTH_DISABLED": "true"}
 	maps.Copy(env, more)
-	start(t, env, io.Discard)
-
-	base, p := "http://"+addr, newProber()
+	base, p := start(t, env, io.Discard), newProber()
 	// The first answer /readyz gives, as early as the replica can give one, is 503.
 	deadline := time.Now().Add(5 * time.Second)
 	got := p.status(base + "/readyz")
