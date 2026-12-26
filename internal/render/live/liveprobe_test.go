@@ -266,21 +266,23 @@ func probeFullStream(t *testing.T, s probeSlack, with string) (posted bool) {
 }
 
 // TestLiveFullStream is a manual probe of Slack itself: what it answers to the stop of a stream that holds all it can. Run it only
-// with the owner's authorization for the workspace and channel. LIVE_SLACK_ENV names the sandbox env file, and LIVE_SLACK_TEAM and
-// LIVE_SLACK_CHANNEL_NAME the workspace and the channel, which are checked before anything is posted:
+// with the owner's authorization for the workspace and channel. LIVE_SLACK_ENV names the sandbox env file, and LIVE_SLACK_TEAM the
+// workspace. The channel is the public one that LIVE_SLACK_CHANNEL_NAME names, or the env file's own SLACK_CHANNEL_ID if that is not
+// set. The workspace, and that the bot is in the channel, are checked before anything is posted:
 //
 //	go test -tags liveprobe -count=1 -v -timeout 15m -run '^TestLiveFullStream$' ./internal/render/live/
 func TestLiveFullStream(t *testing.T) {
 	envFile, team, channel := os.Getenv("LIVE_SLACK_ENV"), os.Getenv("LIVE_SLACK_TEAM"), os.Getenv("LIVE_SLACK_CHANNEL_NAME")
-	if envFile == "" || team == "" || channel == "" {
-		t.Fatal("set LIVE_SLACK_ENV, LIVE_SLACK_TEAM and LIVE_SLACK_CHANNEL_NAME")
+	if envFile == "" || team == "" {
+		t.Fatal("set LIVE_SLACK_ENV and LIVE_SLACK_TEAM")
 	}
 	// The parser never runs the file, and its output is read only here, in memory.
-	bot, err := exec.CommandContext(t.Context(), "bash", "-c", `. "$1"; sandbox_env_load "$2"; printf %s "$SLACK_BOT_TOKEN"`, "bash", filepath.Join("..", "..", "..", "hack", "kind", "sandbox", "env.sh"), envFile).Output()
-	if err != nil || len(bot) == 0 {
+	raw, err := exec.CommandContext(t.Context(), "bash", "-c", `. "$1"; sandbox_env_load "$2"; printf '%s %s' "$SLACK_BOT_TOKEN" "$SLACK_CHANNEL_ID"`, "bash", filepath.Join("..", "..", "..", "hack", "kind", "sandbox", "env.sh"), envFile).Output()
+	bot, ownChannel, ok := strings.Cut(string(raw), " ")
+	if err != nil || !ok || bot == "" || ownChannel == "" {
 		t.Fatal("the sandbox env file failed its checks: run hack/kind/sandbox/check-env.sh")
 	}
-	s := probeSlack{api: "https://slack.com/api/", bot: string(bot)}
+	s := probeSlack{api: "https://slack.com/api/", bot: bot}
 	var who struct {
 		Team string `json:"team"`
 		URL  string `json:"url"`
@@ -290,6 +292,22 @@ func TestLiveFullStream(t *testing.T) {
 	}
 	if host, _ := url.Parse(who.URL); !strings.EqualFold(who.Team, team) && (host == nil || host.Host != team+".slack.com") {
 		t.Fatalf("the token is of workspace %q (%s), not %q: nothing was posted", who.Team, who.URL, team)
+	}
+	if channel == "" {
+		var info struct {
+			Channel struct {
+				Name     string `json:"name"`
+				IsMember bool   `json:"is_member"`
+			} `json:"channel"`
+		}
+		if err := s.call(t.Context(), "conversations.info", url.Values{"channel": {ownChannel}}, &info); err != nil {
+			t.Fatalf("the env file's channel: %v: nothing was posted", err)
+		}
+		if !info.Channel.IsMember {
+			t.Fatalf("the bot is not in #%s: nothing was posted", info.Channel.Name)
+		}
+		t.Logf("posting in #%s", info.Channel.Name)
+		s.channel = ownChannel
 	}
 	for cursor := ""; s.channel == ""; {
 		var page struct {
