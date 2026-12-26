@@ -1495,7 +1495,9 @@ making the prefix optional breaks multi-turn context.
   refused for its footer alone is sent without it. A stream found ended at its stop is updated to the whole reply.
   Slack documents 12,000 characters of text and 10 minutes for a whole stream (chat.startStream, read 2026-12-26) and
   gives no figure for its cards together, so Agent Kourier acts on the refusal and counts nothing beforehand;
-  that Slack takes an empty stop of a full stream is not confirmed, and the reply is posted if it does not.
+  Slack takes the empty stop of a full stream (probed 2026-12-26 in a sandbox workspace, on a stream filled with text and on
+  one filled with cards: `TestLiveFullStream`), and the reply is posted if it does not. In that probe Slack took 45 cards
+  with 3,000 characters of details each, and then refused a text of about 2,700 characters.
   A turn that ends after a restart with no final event and nothing of its own leaves such a post as it is, since what
   it says is not known and an update would replace it: it may keep its status line, and Agent Kourier logs a WARN.
   One whose final event comes with nothing to show updates the post to "(no output)", as it does any message left.
