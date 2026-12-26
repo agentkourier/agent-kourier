@@ -35,10 +35,10 @@ type fullSlack struct {
 	// full refuses, with code, a call that adds content to a stream: text, a card or blocks. A stop that adds none is let through.
 	full atomic.Bool
 	code string
-	// footer refuses blocks alone; stops refuses every stop.
-	footer, stops atomic.Bool
-	refused       atomic.Int32 // the calls that carried content and were refused
-	lose          atomic.Int32 // how many stops are applied and their answer lost
+	// footer refuses blocks alone; stops refuses every stop; starts refuses every start.
+	footer, stops, starts atomic.Bool
+	refused               atomic.Int32 // the calls that carried content, and the starts, that were refused
+	lose                  atomic.Int32 // how many stops are applied and their answer lost
 }
 
 func (f *fullSlack) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -54,6 +54,9 @@ func (f *fullSlack) RoundTrip(r *http.Request) (*http.Response, error) {
 	stop := r.URL.Path == "/chat.stopStream"
 	text, blocks := form.Get("chunks") != "" || form.Get("markdown_text") != "", form.Get("blocks") != ""
 	switch {
+	case f.starts.Load() && r.URL.Path == "/chat.startStream":
+		f.refused.Add(1)
+		return refusal(r, f.code), nil
 	case !stop && r.URL.Path != "/chat.appendStream":
 	case f.full.Load() && (text || blocks), f.footer.Load() && blocks:
 		f.refused.Add(1)
@@ -307,6 +310,40 @@ func TestAFinalThatKeepsFailingOnTheStreamIsPosted(t *testing.T) {
 	}
 	if n, o := f.refused.Load(), outcome(); n < 5 || o != "delivered" {
 		t.Errorf("%d tries, outcome %q; want the 5 attempts, then delivered", n, o)
+	}
+}
+
+// A stream that never starts, refused each time in a way that may pass, costs the turn no answer either: once the attempts are used
+// up, the reply is handed to the outbox. A turn that was cut short has none to post.
+func TestAFinalWhoseStreamNeverStartsIsPosted(t *testing.T) {
+	for name, cut := range map[string]bool{"an answer": false, "cut short": true} {
+		t.Run(name, func(t *testing.T) {
+			e := setup(t)
+			f := e.fills(t, "internal_error")
+			f.starts.Store(true)
+			run, cancel, outcome := e.observed(t, rated)
+			run.Handle(text("a", "the whole answer"))
+			if cut {
+				testutil.Eventually(t, "a refused start", func() bool { return f.refused.Load() > 0 })
+				cancel()
+			} else {
+				run.Handle(agent.FinalEvent{})
+			}
+			e.finish(t, run)
+			got := e.bot()
+			if cut {
+				if len(got) != 0 {
+					t.Fatalf("messages %+v; want none for a turn with no answer", got)
+				}
+				return
+			}
+			if len(got) != 1 || got[0].Text != "the whole answer" || strings.Count(string(got[0].Blocks), "rate it") != 1 {
+				t.Fatalf("messages %+v; want the whole answer posted once, with its footer", got)
+			}
+			if n, o := f.refused.Load(), outcome(); n != 5 || o != "delivered" {
+				t.Errorf("%d starts, outcome %q; want the 5 attempts, then delivered", n, o)
+			}
+		})
 	}
 }
 

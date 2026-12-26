@@ -1489,10 +1489,12 @@ making the prefix optional breaks multi-turn context.
 - A stream that Slack refuses to add text to for good (`msg_too_long`: a turn with many cards fills its message)
   is stopped with nothing added and keeps its cards, and the whole reply is posted through the outbox under a row
   of its own, which a later run of the turn goes on with. So is a final text that failed on its stream, or on
-  the update of a stream taken over, for good or as many times as a write is tried. What the stream had shown of
+  the update of a stream taken over, for good or as many times as a write is tried, and one whose stream could not
+  be started in as many tries. What the stream had shown of
   the text is then in the thread twice, which is accepted: a finished answer that never shows is worse. A final
   refused for its footer alone is sent without it. A stream found ended at its stop is updated to the whole reply.
-  Slack's limit on a stream is not documented, so Agent Kourier acts on the refusal and counts nothing beforehand;
+  Slack documents 12,000 characters of text and 10 minutes for a whole stream (chat.startStream, read 2026-12-26) and
+  gives no figure for its cards together, so Agent Kourier acts on the refusal and counts nothing beforehand;
   that Slack takes an empty stop of a full stream is not confirmed, and the reply is posted if it does not.
   A turn that ends after a restart with no final event and nothing of its own leaves such a post as it is, since what
   it says is not known and an update would replace it: it may keep its status line, and Agent Kourier logs a WARN.
