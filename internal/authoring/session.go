@@ -278,7 +278,7 @@ func applied(files []config.File, c Change, replace bool) ([]config.File, error)
 	case c.ReplaceFile != nil:
 		i := slices.IndexFunc(files, func(f config.File) bool { return f.Name == c.ReplaceFile.Name })
 		if i < 0 {
-			return nil, fmt.Errorf("%w: the set has no file %s", ErrRefused, c.ReplaceFile.Name)
+			return nil, fmt.Errorf("%w: the set has no file %s", ErrRefused, quoted(c.ReplaceFile.Name))
 		}
 		out := slices.Clone(files)
 		out[i] = config.File{Name: c.ReplaceFile.Name, Data: []byte(c.ReplaceFile.Text)}
@@ -294,7 +294,7 @@ func applied(files []config.File, c Change, replace bool) ([]config.File, error)
 	}
 	r, ok := recipes.Lookup(c.UseRecipe)
 	if !ok {
-		return nil, fmt.Errorf("%w: there is no recipe %s", ErrRefused, c.UseRecipe)
+		return nil, fmt.Errorf("%w: there is no recipe %s", ErrRefused, quoted(c.UseRecipe))
 	}
 	return r.Files, nil // sorted by name, and a copy of their own
 }
@@ -336,7 +336,7 @@ func edited(files []config.File, e EditChange) ([]config.File, error) {
 	i := slices.IndexFunc(objects, func(o Object) bool { return o.ID == e.Object })
 	switch {
 	case i < 0:
-		return nil, fmt.Errorf("%w: the set has no object %s", ErrBadEdit, e.Object)
+		return nil, fmt.Errorf("%w: the set has no object %s", ErrBadEdit, quoted(e.Object))
 	case e.Edit.Path == "":
 		return nil, fmt.Errorf("%w: the form names no value at the document's root", ErrBadEdit)
 	}
@@ -347,7 +347,7 @@ func edited(files []config.File, e EditChange) ([]config.File, error) {
 		if e.Edit.Op == MoveItem {
 			which = "only a Binding's triggers move"
 		}
-		return nil, fmt.Errorf("%w: %s at %s is in no form: %s", ErrBadEdit, e.Object, e.Edit.Path, which)
+		return nil, fmt.Errorf("%w: %s at %s is in no form: %s", ErrBadEdit, e.Object, quoted(e.Edit.Path), which)
 	}
 	edit := e.Edit
 	edit.Document = o.Document
@@ -444,7 +444,7 @@ func (s *Session) SetEvent(e Event) error {
 		limit = tryout.MaxCaseBytes
 	case EventWebhook, EventSlackJSON:
 	default:
-		return fmt.Errorf("set the event: %w: the kind is %q, not %s, %s or %s", ErrRefused, e.Kind, EventWebhook, EventCase, EventSlackJSON)
+		return fmt.Errorf("set the event: %w: the kind is %s, not %s, %s or %s", ErrRefused, quoted(e.Kind), EventWebhook, EventCase, EventSlackJSON)
 	}
 	own := Event{Kind: e.Kind, Body: e.Body[:min(len(e.Body), limit+1)], Headers: slices.Clone(e.Headers)}
 	s.mu.Lock()

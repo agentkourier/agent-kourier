@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -414,7 +415,7 @@ func TestRekeepABuiltinSample(t *testing.T) {
 	s := newSession(t, recipeFiles(t, "webhook-github"))
 	for _, name := range []string{"alertmanager/firing", "github/nope"} {
 		if _, err := s.Apply(t.Context(), revisionOf(t, s), Change{Rekeep: &Rekeep{Name: name}}); !errors.Is(err, ErrRefused) ||
-			!strings.Contains(err.Error(), "there is no kept example event "+name) {
+			!strings.Contains(err.Error(), "there is no kept example event "+strconv.Quote(name)) {
 			t.Errorf("Keep what it comes to now of %s: %v", name, err)
 		}
 	}

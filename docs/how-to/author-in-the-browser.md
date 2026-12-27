@@ -747,12 +747,12 @@ Of the agent's own words the page shows two:
 
 - the name on its card, with every value the check read from a Secret, and any text shaped like a credential, replaced
   with `[redacted]`;
-- the cause of a failure, with text shaped like a credential replaced with `[redacted]`. The cause is not checked
-  against the values read, because it also names the Binding, the Secrets and the headers that the page's files chose.
+- the cause of a failure, which can quote what the agent answered, with the same replaced in the part that can quote it.
+  The rest of a cause can name the Binding, the Secrets and the headers that the page's files chose, and there only text
+  shaped like a credential is replaced: replacing a value the check read would tell the page that a name it chose is one.
 
-A known limit follows: an agent that puts a credential the check sent it (the Binding's token, or the value of one of
-the AgentBackend's headers) into an error can have it shown in the cause, on the page, when the value has no shape the
-redaction knows.
+A known limit follows: an agent that rewrites a credential the check sent it, such as by encoding it or sending it in
+parts, can have the rewritten text shown, when it has no shape the redaction knows.
 
 Without both flags, the page does not offer the check and says which flags it needs.
 

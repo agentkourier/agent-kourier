@@ -854,3 +854,29 @@ func TestTryWarningsKeepTheExitCode(t *testing.T) {
 		})
 	}
 }
+
+// An agent that names itself after the token it was sent gets it into neither form of try's report.
+func TestTryAgentClearsTheCardsName(t *testing.T) {
+	const value = "probe-value-41" // a fake token with no shape the redaction knows
+	secrets := t.TempDir()
+	writeSecret(t, secrets, tokenFile, 0o600, value)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(a2a.AgentCard{Name: "agent " + strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "), Version: "1",
+			Capabilities:        a2a.AgentCapabilities{Streaming: true},
+			SupportedInterfaces: []*a2a.AgentInterface{a2a.NewAgentInterface("http://card.invalid/", a2a.TransportProtocolJSONRPC)}})
+	}))
+	t.Cleanup(srv.Close)
+	for _, form := range []string{"text", "json"} {
+		t.Run(form, func(t *testing.T) {
+			args := []string{"try", "--config", githubConfig, "--sample", "github/pull_request.opened", "--agent", "--secrets", secrets, "--agent-url", srv.URL}
+			if form == "json" {
+				args = append(args, "--json")
+			}
+			var stdout, stderr bytes.Buffer
+			code := run(args, "dev", &stdout, &stderr, env{}.get)
+			if code != exitOK || !strings.Contains(stdout.String(), "agent [redacted]") || strings.Contains(stdout.String()+stderr.String(), value) {
+				t.Errorf("run = %d, stdout\n%s\nstderr %q; want %d and the name \"agent [redacted]\"", code, stdout.String(), stderr.String(), exitOK)
+			}
+		})
+	}
+}

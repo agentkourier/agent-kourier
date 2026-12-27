@@ -15,6 +15,7 @@ import (
 	"github.com/agentkourier/agent-kourier/internal/broker"
 	"github.com/agentkourier/agent-kourier/internal/config"
 	"github.com/agentkourier/agent-kourier/internal/identity"
+	"github.com/agentkourier/agent-kourier/internal/redact"
 	"github.com/agentkourier/agent-kourier/internal/secret"
 )
 
@@ -48,6 +49,12 @@ var loopbackHosts = []string{"127.0.0.1", "::1", "localhost"}
 // CredentialsUnreadable. A request it cannot run (the config, the Binding, an AgentURL that is not a loopback URL, a Secret that is
 // needed with no reader) is an *InputError. Any other error is a cancellation, or a failure the check cannot place. It is safe to call
 // from several goroutines at once.
+//
+// An agent can put a credential it was sent in what it answers, in any shape. So the agent's own words, the card's name and the part of a
+// Cause that can quote its answer, are cleared of every value the check read (readSecrets.clear), and then redacted by shape. The
+// rest of the report is not cleared of those values, because it holds names the config chose: a caller that shows the report to whoever
+// wrote the config, as the authoring page does, would tell them whether a name they chose is a Secret's value, a guess at a time. The
+// text of an error the check cannot place is cleared whole, so it is for the person who runs the command, not for the page.
 func CheckAgent(ctx context.Context, req AgentRequest) (*AgentReport, error) {
 	var problems []Problem
 	if req.AgentURL != "" {
@@ -79,17 +86,19 @@ func CheckAgent(ctx context.Context, req AgentRequest) (*AgentReport, error) {
 	if err != nil {
 		return nil, err
 	}
+	read := &readSecrets{SecretReader: reader}
+	reader = read
 	name := nameOf(rb.Binding.Namespace, rb.Binding.Name)
-	outcome, card, err := broker.CheckAgentCard(ctx, staticSnapshot{snap}, reader, name)
+	outcome, card, err := broker.CheckAgentCard(ctx, staticSnapshot{snap}, reader, name, read.clear)
 	if err != nil {
-		return nil, fmt.Errorf("check the agent of Binding %s: %w", name, err)
+		return nil, fmt.Errorf("check the agent of Binding %s: %w", name, clearedError{text: redact.FreeTextLine(read.clear(err.Error())), err: err})
 	}
 	out.Reason, out.Message, out.Cause = string(outcome.Reason), outcome.Message, outcome.Cause
 	if outcome.Reason == bindingcheck.ReasonCredentialsUnreadable {
 		out.UnreadableFile = unreadableFile(ctx, rb, reader)
 	}
 	if card != nil {
-		out.Card = &CardReport{Name: card.Name}
+		out.Card = &CardReport{Name: redact.FreeTextLine(read.clear(card.Name))}
 		if len(card.SupportedInterfaces) > 0 && card.SupportedInterfaces[0] != nil {
 			out.Card.URL = card.SupportedInterfaces[0].URL // the dialect points it at the endpoint it connected to
 		}

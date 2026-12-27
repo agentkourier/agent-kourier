@@ -7,14 +7,12 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"sync"
 
 	"k8s.io/apimachinery/pkg/util/validation"
 
 	"github.com/agentkourier/agent-kourier/internal/broker/tryout"
 	"github.com/agentkourier/agent-kourier/internal/identity"
 	"github.com/agentkourier/agent-kourier/internal/redact"
-	"github.com/agentkourier/agent-kourier/internal/secret"
 )
 
 // MaxAgentChecks is how many agent checks run at once, each of another AgentBackend: a check asked for past it is
@@ -81,12 +79,12 @@ type AgentPlan struct {
 // AgentCheck is the answer of an agent check: the revision of the set it checked, the Binding whose credentials were sent, and the
 // engine's report, which names the files of the Secrets it read and never what they hold.
 //
-// The card's name is the agent's own text, and an agent that was sent a token can put it there in any shape: the name is cleared of
-// every value the check read (readSecrets.clear), redacted as free text, put on one line and cut at AgentTextWidth. Nothing else is
-// cleared of those values, because the rest holds text the set chose, and the page writes the set: the cause of a failure names the
-// Binding, a Secret or a header, and clearing it would tell the page whether a name it chose is a Secret's value, a guess at a time.
-// The cause is redacted by the shape of a credential, as the log has it, put on one line and cut at AgentCauseWidth. The Binding, the
-// URLs, the files and the message are the engine's words and the set's names, and are shown as they are.
+// An agent that was sent a token can put it in what it answers, in any shape: the engine clears the agent's own words, the card's name
+// and the part of a cause that can quote its answer, of every value the check read (tryout.CheckAgent). Nothing else is cleared of those
+// values, because the rest holds text the set chose, and the page writes the set: a cause can name the Binding, a Secret or a header,
+// and clearing that would tell the page whether a name it chose is a Secret's value, a guess at a time. The name and the cause are
+// redacted by the shape of a credential too, put on one line and cut, at AgentTextWidth and AgentCauseWidth. The Binding, the URLs, the
+// files and the message are the engine's words and the set's names, and are shown as they are.
 type AgentCheck struct {
 	Revision int64               `json:"revision"`
 	Binding  string              `json:"binding"`
@@ -168,8 +166,7 @@ func (s *Session) CheckAgent(ctx context.Context, backend string) (*AgentCheck, 
 	if !ok {
 		return nil, fmt.Errorf("check the agent: %w: no Binding uses this backend, and the check sends the credentials of one that does", ErrRefused)
 	}
-	secrets := &readSecrets{SecretReader: agent.Secrets}
-	report, err := tryout.CheckAgent(ctx, tryout.AgentRequest{Config: files, Binding: b.Name, Secrets: secrets, AgentURL: agent.URL})
+	report, err := tryout.CheckAgent(ctx, tryout.AgentRequest{Config: files, Binding: b.Name, Secrets: agent.Secrets, AgentURL: agent.URL})
 	switch {
 	case errors.As(err, &ie):
 		return nil, fmt.Errorf("check the agent of Binding %s: %w: %s", b.Name, ErrRefused, ie.Error())
@@ -178,8 +175,7 @@ func (s *Session) CheckAgent(ctx context.Context, backend string) (*AgentCheck, 
 	}
 	report.Cause = redact.FreeTextCutLine(report.Cause, AgentCauseWidth)
 	if report.Card != nil {
-		// Cleared again once normalized: normalizing deletes characters, such as a zero-width space, that can split a value.
-		report.Card.Name = redact.FreeTextCutLine(secrets.clear(redact.Normalize(secrets.clear(report.Card.Name))), AgentTextWidth)
+		report.Card.Name = redact.FreeTextCutLine(report.Card.Name, AgentTextWidth)
 	}
 	return &AgentCheck{Revision: revision, Binding: b.Name, Report: report}, nil
 }
@@ -188,45 +184,6 @@ func (s *Session) CheckAgent(ctx context.Context, backend string) (*AgentCheck, 
 func objectName(s string) bool {
 	ns, name, ok := strings.Cut(s, "/")
 	return ok && len(validation.IsDNS1123Label(ns)) == 0 && len(validation.IsDNS1123Subdomain(name)) == 0
-}
-
-// readSecrets is a SecretReader that keeps the distinct values it read, so that a text the agent chose can be cleared of them, whatever
-// their shape: an agent that was sent a token can put it, bare, in its card.
-type readSecrets struct {
-	identity.SecretReader
-	mu   sync.Mutex
-	read []secret.Value
-}
-
-// Value implements identity.SecretReader.
-func (r *readSecrets) Value(ctx context.Context, namespace, name, key string) (secret.Value, error) {
-	v, err := r.SecretReader.Value(ctx, namespace, name, key)
-	if err == nil && !v.IsEmpty() {
-		r.mu.Lock()
-		if !slices.ContainsFunc(r.read, func(w secret.Value) bool { return w.Reveal() == v.Reveal() }) {
-			r.read = append(r.read, v)
-		}
-		r.mu.Unlock()
-	}
-	return v, err
-}
-
-// clear is s with every value r read replaced with "[redacted]", in one pass that tries the longest value first, so that a value inside
-// another is not left beside the other's mark and no mark is rewritten. It is only for text the agent chose: run over text the set chose,
-// it would tell whether that text is a Secret's value (AgentCheck).
-func (r *readSecrets) clear(s string) string {
-	r.mu.Lock()
-	values := make([]string, 0, len(r.read))
-	for _, v := range r.read {
-		values = append(values, v.Reveal())
-	}
-	r.mu.Unlock()
-	slices.SortStableFunc(values, func(a, b string) int { return cmp.Compare(len(b), len(a)) })
-	pairs := make([]string, 0, 2*len(values))
-	for _, v := range values {
-		pairs = append(pairs, v, "[redacted]")
-	}
-	return strings.NewReplacer(pairs...).Replace(s)
 }
 
 // claimAgentCheck makes backend's agent one being checked, and returns the function that ends that. A backend being checked already is

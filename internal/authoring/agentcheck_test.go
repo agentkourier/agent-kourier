@@ -502,6 +502,9 @@ func TestCheckAgentShapesWhatTheAgentSays(t *testing.T) {
 		{"the token in the endpoint", hexToken, func(c *a2a.AgentCard, r *http.Request) {
 			c.SupportedInterfaces[0] = a2a.NewAgentInterface("http://card.invalid/"+bare(r), a2a.TransportProtocolJSONRPC)
 		}},
+		{"a bare token of no known shape in a protocol version nothing speaks", "probe-value-41", func(c *a2a.AgentCard, r *http.Request) {
+			c.SupportedInterfaces[0].ProtocolVersion = a2a.ProtocolVersion(bare(r))
+		}},
 		{"the header in a protocol version nothing speaks", hexToken, func(c *a2a.AgentCard, r *http.Request) {
 			c.SupportedInterfaces[0].ProtocolVersion = a2a.ProtocolVersion(bearer(r)) // the cause quotes it
 		}},
@@ -614,37 +617,6 @@ func closedURL(t *testing.T) string {
 	u := "http://" + l.Addr().String()
 	_ = l.Close()
 	return u
-}
-
-// clear replaces each value read once, in one pass, the longest first: a short value does not rewrite the mark a longer one left, nor
-// the mark of its own, and a value read twice is kept once.
-func TestClearReplacesEachValueOnce(t *testing.T) {
-	for _, tc := range []struct {
-		name   string
-		values []string
-		in     string
-		want   string
-	}{
-		{"a one-byte value", []string{"e"}, "review agent here", "r[redacted]vi[redacted]w ag[redacted]nt h[redacted]r[redacted]"},
-		{"a value that starts another", []string{"abc", "abcdef"}, "name abcdef and abc", "name [redacted] and [redacted]"},
-		{"a value inside another", []string{"abc", "xxabcyy"}, "xxabcyy abc", "[redacted] [redacted]"},
-		{"a value read twice", []string{"abc", "abc"}, "abc", "[redacted]"},
-		{"a value of the mark's own letters", []string{"d", "redacted"}, "redacted d", "[redacted] [redacted]"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			secrets := mapSecrets{}
-			r := &readSecrets{SecretReader: secrets}
-			for i, v := range tc.values {
-				secrets[fmt.Sprintf("ns/s%d/token", i)] = v
-				if _, err := r.Value(t.Context(), "ns", fmt.Sprintf("s%d", i), "token"); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if got := r.clear(tc.in); got != tc.want {
-				t.Errorf("clear(%q) = %q; want %q", tc.in, got, tc.want)
-			}
-		})
-	}
 }
 
 // A value split by a character that normalizing deletes, such as a zero-width space, is cleared once the name is normalized, and is not

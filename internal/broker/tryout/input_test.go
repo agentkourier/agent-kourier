@@ -12,6 +12,7 @@ import (
 	"github.com/agentkourier/agent-kourier/internal/broker/tryout"
 	"github.com/agentkourier/agent-kourier/internal/config"
 	"github.com/agentkourier/agent-kourier/internal/limitsdoc"
+	"github.com/agentkourier/agent-kourier/internal/redact"
 	"github.com/agentkourier/agent-kourier/internal/samples"
 )
 
@@ -19,6 +20,7 @@ import (
 func TestLimitsPage(t *testing.T) {
 	limitsdoc.Bytes(t, "chatBody", tryout.MaxBody)
 	limitsdoc.Bytes(t, "tryCase", tryout.MaxCaseBytes)
+	limitsdoc.Bytes(t, "tryAgentName", redact.MaxBytes)
 	limitsdoc.Count(t, "tryHeaders", tryout.MaxHeaders)
 	limitsdoc.Bytes(t, "tryHeaderValue", tryout.MaxHeaderValue)
 	limitsdoc.Count(t, "tryConfigFiles", tryout.MaxConfigFiles)

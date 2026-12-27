@@ -398,7 +398,13 @@ go nowhere but this machine or the URL the AgentBackend names.
 A failure prints the reason and message that the Binding's `BackendReachable` condition will show after you apply it,
 and the cause behind it, when there is one, which the condition leaves out. Where the condition's message ends
 "; the operator's log has the cause", the report leaves that clause out, since it prints the cause. A failed check
-exits `6` when the expect holds or, with none, when a turn would start:
+exits `6` when the expect holds or, with none, when a turn would start.
+
+What the agent itself said, the name on its card and what a cause quotes of its answer, is printed with every value the
+check read from a Secret, and any text shaped like a credential, replaced with `[redacted]`. An agent that rewrites a
+credential it was sent, such as by encoding it, can have the rewritten text printed.
+
+A failed check looks like this:
 
 ```text
 --8<-- "13-agent-rejected.txt"

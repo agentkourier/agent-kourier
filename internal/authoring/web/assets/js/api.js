@@ -195,8 +195,8 @@ async function exchange(req) {
 }
 
 // refusal is the reason in the server's error for a refused change, event or agent check: the error wraps the session's word "refused",
-// and what follows its first "refused: " is the reason ("apply a change: refused: the set has no file x.yaml" is "the set has no file
-// x.yaml"), which may itself hold the word.
+// and what follows its first "refused: " is the reason ('apply a change: refused: the set has no file "x.yaml"' is 'the set has no
+// file "x.yaml"'), which may itself hold the word.
 export function refusal(error) {
   const at = error.indexOf('refused: ');
   return at < 0 ? error : error.slice(at + 'refused: '.length);

@@ -214,14 +214,14 @@ The words are those of `--expect`:
 | `unreadableFile` | On `CredentialsUnreadable`, the file of the Secret that could not be read, laid out as `tokenFile`: the token's, or an AgentBackend header's. `null` on any other reason, and when what failed is no Secret. |
 | `reason` | The reason the Binding's `BackendReachable` condition will have: `OK`, or one such as `CredentialsRejected`, `CredentialsUnreadable`, `Unreachable` or `StreamingUnsupported` ([Binding status](binding-status.md)). |
 | `message` | The condition's message, word for word, less the clause "; the operator's log has the cause" that ends some of them: `cause` has it. |
-| `cause` | The cause behind a failure, redacted, which the condition leaves out. Empty when there is none. |
+| `cause` | The cause behind a failure, which the condition leaves out. Text shaped like a credential is replaced with `[redacted]`, and so is every value the check read from a Secret in the part that can quote the agent's answer. Empty when there is none. |
 | `card` | The card fetched, on `OK` (below). `null` otherwise. |
 
 `card`:
 
 | Field | Meaning |
 |---|---|
-| `name` | The card's name. |
+| `name` | The card's name, on one line, with every value the check read from a Secret, and any text shaped like a credential, replaced with `[redacted]`. A name longer than `4 KiB`<!--limit:tryAgentName--> is cut and marked `… (truncated)`. |
 | `url` | The agent's endpoint the card was fetched under. |
 
 ## `expect`
