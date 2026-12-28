@@ -6,7 +6,7 @@ require (
 	github.com/a2aproject/a2a-go/v2 v2.9.0
 	github.com/agentkourier/agent-kourier/addons/kit v0.0.0-00010101000000-000000000000
 	github.com/google/ax v0.4.0
-	github.com/jackc/pgx/v5 v5.14.0
+	github.com/jackc/pgx/v5 v5.14.1
 	github.com/prometheus/client_golang v1.25.0
 	golang.org/x/sys v0.51.0
 	google.golang.org/grpc v1.86.0
