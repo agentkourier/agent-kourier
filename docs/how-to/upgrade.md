@@ -1960,6 +1960,6 @@ What changes with it:
 
 <!-- name-check: off -->
 **Roll back.** Stop the launcher in the same way, and move AX and the chart back together. The earlier launcher does not
-recognize the Tasks that this release launched and leaves them in AX: delete those with `ax delete task <name>`. Their names
-start with `kourier-`.
+recognize the Tasks that this release launched and leaves them in AX: delete those with
+`ax delete task <name> -a <atespace>`, with the value of `addons.ax.atespace`. Their names start with `kourier-`.
 <!-- name-check: on -->

@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/a2aproject/a2a-go/v2/a2a"
+	"github.com/a2aproject/a2a-go/v2/a2asrv"
 	ax "github.com/google/ax/pkg/apis/v1alpha1"
 	"github.com/prometheus/client_golang/prometheus"
 	"google.golang.org/grpc/codes"
@@ -122,34 +124,77 @@ func TestCleanupSuspendsRetainedTasksAndProtectsOwnership(t *testing.T) {
 	}
 }
 
-func TestCleanupKeepsAFailedTaskWhoseActorIsGoneUntilExpiry(t *testing.T) {
-	e, ctx := testLauncher(t)
-	intent, task := seedLaunch(ctx, t, e, "actor-gone")
-	task = controlledTask(task)
-	if ok, err := e.st.Bind(ctx, intent.TaskID, task.GetMetadata().GetUid(), task.GetStatus().GetActorUid()); !ok || err != nil {
-		t.Fatalf("bind = %v, %v", ok, err)
+func TestCleanupKeepsAFailedTaskThatCannotBeSuspendedUntilExpiry(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		status *ax.TaskStatus
+	}{
+		{"actor gone", &ax.TaskStatus{Conditions: []*ax.Condition{{Type: ax.ConditionReady, Status: "False", Reason: ax.ReasonActorNotFound}}}},
+		{"actor crashed", &ax.TaskStatus{ActorUid: "ax-actor-uid", State: ax.TaskState_TASK_STATE_CRASHED}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			e, ctx := testLauncher(t)
+			intent, task := seedLaunch(ctx, t, e, "not-suspendable")
+			task = controlledTask(task)
+			if ok, err := e.st.Bind(ctx, intent.TaskID, task.GetMetadata().GetUid(), task.GetStatus().GetActorUid()); !ok || err != nil {
+				t.Fatalf("bind = %v, %v", ok, err)
+			}
+			if err := e.st.ScheduleCleanup(ctx, intent.TaskID, e.now().Add(time.Hour)); err != nil {
+				t.Fatal(err)
+			}
+			task.Status = test.status
+			deleted := 0
+			e.client = fakeAX{
+				get: func(context.Context, string) (*ax.Task, error) { return task, nil },
+				suspend: func(context.Context, string) (*ax.Task, error) {
+					t.Error("asked AX to suspend a Task that it cannot suspend")
+					return nil, status.Error(codes.Internal, "suspending task on substrate")
+				},
+				delete: func(context.Context, string) error { deleted++; return nil },
+			}
+			e.cleanPending(ctx)
+			retained, err := e.st.Launch(ctx, intent.TaskID)
+			if err != nil || retained.Suspended == 0 || deleted != 0 {
+				t.Fatalf("suspended = %d, deletions = %d, error = %v", retained.Suspended, deleted, err)
+			}
+			e.now = func() time.Time { return time.Unix(0, retained.CleanupAt) }
+			e.cleanPending(ctx)
+			if deleted != 1 {
+				t.Fatalf("deletions = %d after the inspection window, want one", deleted)
+			}
+		})
 	}
-	if err := e.st.ScheduleCleanup(ctx, intent.TaskID, e.now().Add(time.Hour)); err != nil {
+}
+
+func TestCleanupDeletesATaskLaunchedOnAXReleaseCandidate2(t *testing.T) {
+	e, ctx := testLauncher(t)
+	const id = "before-upgrade"
+	info := &a2asrv.ExecutorContext{TaskID: id, ContextID: "thread"}
+	turn := a2a.NewSubmittedTask(info, a2a.NewMessage(a2a.MessageRoleUser, a2a.NewTextPart("prompt")))
+	if _, err := e.st.Create(ctx, turn); err != nil {
 		t.Fatal(err)
 	}
-	task.Status = &ax.TaskStatus{Conditions: []*ax.Condition{{Type: ax.ConditionReady, Status: "False", Reason: ax.ReasonActorNotFound}}}
+	rid, deadline := result.NewID(), e.now().Add(time.Minute)
+	task, err := fillTask(e.cfg, e.template, shortHash(id), shortHash("thread"), rid, deadline, "prompt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored := store.Launch{TaskID: id, Name: task.Metadata.Name, ResultID: rid, Deadline: deadline.UnixNano(), Fingerprint: rc2Fingerprint(task.Spec)}
+	if ok, err := e.st.Register(ctx, stored); !ok || err != nil {
+		t.Fatalf("register = %t, %v", ok, err)
+	}
+	if err := e.st.ScheduleCleanup(ctx, id, e.now()); err != nil {
+		t.Fatal(err)
+	}
+	task = controlledTask(task)
 	deleted := 0
 	e.client = fakeAX{
-		get: func(context.Context, string) (*ax.Task, error) { return task, nil },
-		suspend: func(context.Context, string) (*ax.Task, error) {
-			t.Error("asked AX to suspend a Task that has no actor")
-			return nil, status.Error(codes.FailedPrecondition, "the task's actor no longer exists on Substrate")
-		},
+		get:    func(context.Context, string) (*ax.Task, error) { return task, nil },
 		delete: func(context.Context, string) error { deleted++; return nil },
 	}
 	e.cleanPending(ctx)
-	retained, err := e.st.Launch(ctx, intent.TaskID)
-	if err != nil || retained.Suspended == 0 || deleted != 0 {
-		t.Fatalf("suspended = %d, deletions = %d, error = %v", retained.Suspended, deleted, err)
-	}
-	e.now = func() time.Time { return time.Unix(0, retained.CleanupAt) }
-	e.cleanPending(ctx)
-	if deleted != 1 {
-		t.Fatalf("deletions = %d after the inspection window, want one", deleted)
+	got, err := e.st.Launch(ctx, id)
+	if err != nil || deleted != 1 || got.Clean == store.CleanForeign {
+		t.Fatalf("deletions = %d, clean = %v, error = %v", deleted, got.Clean, err)
 	}
 }
