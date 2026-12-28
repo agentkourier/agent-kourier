@@ -108,7 +108,7 @@ func (e *launcher) register(ctx context.Context, l store.Launch) (bool, error) {
 
 func (e *launcher) follow(ctx context.Context, task *a2a.Task, record store.Launch, deadline time.Time, wakeup <-chan struct{}, yield func(a2a.Event, error) bool) {
 	pollAt := e.now()
-	var queued, running bool
+	var running bool
 	for ctx.Err() == nil {
 		now := e.now()
 		if !now.Before(deadline) {
@@ -140,18 +140,12 @@ func (e *launcher) follow(ctx context.Context, task *a2a.Task, record store.Laun
 				_, _ = e.st.Decide(ctx, l.TaskID, store.Failed)
 				continue
 			}
-			var progress string
-			switch {
-			case state == ax.TaskState_TASK_STATE_QUEUED && !queued:
-				queued = true
-				progress = "AX sandbox queued."
-			case state == ax.TaskState_TASK_STATE_RUNNING && !running:
+			if state == ax.TaskState_TASK_STATE_RUNNING && !running {
 				running = true
-				progress = "AX sandbox running."
-			}
-			if progress != "" && !yield(a2a.NewStatusUpdateEvent(task, a2a.TaskStateWorking,
-				a2a.NewMessageForTask(a2a.MessageRoleAgent, task, a2a.NewTextPart(progress))), nil) {
-				return
+				if !yield(a2a.NewStatusUpdateEvent(task, a2a.TaskStateWorking,
+					a2a.NewMessageForTask(a2a.MessageRoleAgent, task, a2a.NewTextPart("AX sandbox running."))), nil) {
+					return
+				}
 			}
 		}
 		timer := time.NewTimer(minTime(pollAt, deadline).Sub(e.now()))
@@ -175,7 +169,7 @@ func (e *launcher) pollTask(ctx context.Context, launch store.Launch, deadline t
 		return ax.TaskState_TASK_STATE_UNSPECIFIED, code(err) == codes.NotFound
 	}
 	state := task.GetStatus().GetState()
-	failed := !e.owns(task, launch) || missingActor(task) || provisioningFailed(task) || stoppedWithoutResult(task, launch) ||
+	failed := !e.owns(task, launch) || missingActor(task) || stoppedWithoutResult(task, launch) ||
 		state == ax.TaskState_TASK_STATE_CRASHED || state == ax.TaskState_TASK_STATE_DELETING
 	return state, failed
 }

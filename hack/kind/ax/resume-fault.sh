@@ -138,20 +138,19 @@ done
 if ! "${running}" || ! "${failed}"; then
   die "did not observe a running actor and an unsuccessful initial Resume"
 fi
-for notice in 'AX sandbox queued.' 'AX sandbox running.'; do
-  visible=false
-  for _ in {1..30}; do
-    if thread | jq -e --arg notice "${notice}" '
-      [ .[] | select(.bot_id and .streaming) | .chunks[]? | .. | strings |
-        select(contains($notice)) ] | length == 1
-    ' >/dev/null; then
-      visible=true
-      break
-    fi
-    sleep 0.2
-  done
-  "${visible}" || die "the live Slack thread must announce ${notice} once"
+notice='AX sandbox running.'
+visible=false
+for _ in {1..30}; do
+  if thread | jq -e --arg notice "${notice}" '
+    [ .[] | select(.bot_id and .streaming) | .chunks[]? | .. | strings |
+      select(contains($notice)) ] | length == 1
+  ' >/dev/null; then
+    visible=true
+    break
+  fi
+  sleep 0.2
 done
+"${visible}" || die "the live Slack thread must announce ${notice} once"
 restore_router
 changed_router=false
 completed=false
@@ -169,6 +168,6 @@ done
 "${completed}" || die "the original Slack thread did not receive one final fixture response"
 attempts=$(logs | jq -r --arg name "${name}" 'select(.actor==$name and .msg=="resuming actor on Substrate worker")|.actor' | wc -l)
 [ "${attempts}" -ge 2 ] || die "the original AX Task did not record a Resume retry"
-created=$(logs | jq -r --arg name "${name}" 'select(.name==$name and .msg=="task successfully suspended")|.name' | wc -l)
+created=$(logs | jq -r --arg name "${name}" 'select(.name==$name and .msg=="task successfully created")|.name' | wc -l)
 [ "${created}" -eq 1 ] || die "the retry did not reuse the original AX Task"
 echo "The original AX Task completed after ${attempts// /} Resume attempts."

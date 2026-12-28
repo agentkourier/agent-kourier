@@ -1932,3 +1932,34 @@ An ordinary upgrade: no values key, metric or label is removed or renamed, and A
   again.
 - **The kept example events stay where they are.** 0.13.0's `try` does not read `examples/`, and the broker of either
   release never reads it.
+
+## Upgrade the AX add-on to AX v0.4.0
+
+This section is for releases of the experimental AX add-on up to 0.14.0, which build on AX v0.4.0-rc.2, when the add-on
+moves to AX v0.4.0. If `addons.ax.enabled` is off, there is nothing to do.
+
+AX v0.4.0 numbers two fields of a Task differently from v0.4.0-rc.2, the Gateway binding and the session ID. A launcher and
+an AX control plane of different versions misread each other's Tasks, so a turn that starts while they differ fails. Move both
+with the launcher stopped:
+
+1. Let running AX turns finish. The launcher fails the turns that it finds unfinished when it starts again.
+2. Set `addons.ax.replicaCount: 0` and run `helm upgrade` with the chart version you have. Agent Kourier cannot reach the
+   add-on until step 4.
+3. Upgrade the AX control plane to v0.4.0 with that release's `ax install`.
+4. Restore `replicaCount` and run `helm upgrade` to the new chart version.
+
+What changes with it:
+
+- **AX's own runner runs every Task.** AX v0.4.0 always mounts the runner volume image that `ax install` configures, by
+  default the one of its release, and ignores a runner inside the agent image.
+- **`AX_SESSION_FILE` is gone.** AX sets `AX_SESSION_ID` to the session ID itself. An agent image that reads the file needs
+  the change; the result wrapper reads neither.
+- **`AX sandbox queued.` is no longer posted.** AX v0.4.0 has no queued state. `AX sandbox running.` is posted as before.
+- **Failed Tasks kept for inspection stay under the launcher's control.** It recognizes the Tasks that the earlier release
+  launched, and deletes them when `addons.ax.keepFailed` ends.
+
+<!-- name-check: off -->
+**Roll back.** Stop the launcher in the same way, and move AX and the chart back together. The earlier launcher does not
+recognize the Tasks that this release launched and leaves them in AX: delete those with
+`ax delete task <name> -a <atespace>`, with the value of `addons.ax.atespace`. Their names start with `kourier-`.
+<!-- name-check: on -->

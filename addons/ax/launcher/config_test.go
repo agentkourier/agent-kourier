@@ -11,6 +11,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/structpb"
 )
 
 type workspaceAX struct {
@@ -43,7 +44,7 @@ spec:
 		{"mutable tag", template + "  profile: {image: 'registry.test/agent:latest'}\n", "digest-pinned"},
 		{"reserved environment", template + "  env: [{name: AGENT_KOURIER_AX_RESULT_ID, value: bogus}]\n", "reserved"},
 		{"debug", template + "  debug: true\n", "debug disabled"},
-		{"retry", template + "  retry: {}\n", "no retry"},
+		{"retry", template + "  retry: {}\n", "one AX v1alpha1 Task"},
 		{"wrapper", strings.Replace(template, "agent-kourier-ax-result", "other", 1), "must begin"},
 		{"relative wrapper", strings.Replace(template, "/usr/local/bin/", "", 1), "absolute path"},
 		{"relative workspace path", strings.Replace(template, "name: test-workspace}", "name: test-workspace, path: relative}", 1), "invalid AX Workspace binding"},
@@ -70,5 +71,32 @@ spec:
 				t.Fatalf("resolved profile = %v, error = %v", task.GetSpec().GetProfile(), err)
 			}
 		})
+	}
+}
+
+// The stored hash is the fingerprint that the launcher built on AX v0.4.0-rc.2
+// gives this spec, computed with that release's Go module.
+func TestSameSpecKnowsTheFingerprintsOfAXReleaseCandidate2(t *testing.T) {
+	const stored = "e99c545e5c634220ee6c95be55a9c5202227ca8109531254c74df7a7c3778630"
+	config, err := structpb.NewStruct(map[string]any{"prompt": "hello", "model": "small"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := &ax.TaskSpec{
+		Profile: &ax.Profile{Image: "registry.test/agent@sha256:abc", Resources: &ax.ResourcesSpec{
+			Limits: &ax.ResourceList{Cpu: "1", Memory: "1Gi"}}},
+		Commands: []string{"/wrapper", "--", "agent"}, Env: []*ax.EnvVar{{Name: "A", Value: "b"}},
+		Workspace: &ax.WorkspaceRef{Name: "ws", Path: "/work"}, Config: config, Goal: &ax.Goal{Text: "hello"},
+		Gateway: &ax.GatewayRef{Name: "results"}, SessionId: "session",
+	}
+	if fingerprint(spec) == stored {
+		t.Fatal("AX encodes a Task spec as v0.4.0-rc.2 did: rc2Fingerprint is not needed")
+	}
+	if !sameSpec(spec, stored) || !sameSpec(spec, fingerprint(spec)) {
+		t.Fatal("a stored fingerprint of this spec was not recognized")
+	}
+	spec.SessionId = "another"
+	if sameSpec(spec, stored) {
+		t.Fatal("a different spec was taken for the stored one")
 	}
 }

@@ -111,6 +111,16 @@ func (e *launcher) cleanLaunch(ctx context.Context, l store.Launch, now int64) {
 		return
 	}
 	if l.CleanupAt > now {
+		// AX refuses to suspend a Task whose actor is gone or has crashed, and
+		// nothing of it runs. Keep the Task until its inspection window ends.
+		switch {
+		case missingActor(task):
+			e.recordCleanup(ctx, l, "actor_absent", e.st.MarkSuspended(ctx, l.TaskID))
+			return
+		case task.GetStatus().GetState() == ax.TaskState_TASK_STATE_CRASHED:
+			e.recordCleanup(ctx, l, "actor_crashed", e.st.MarkSuspended(ctx, l.TaskID))
+			return
+		}
 		_, err := call(ctx, e, "suspend", func(ctx context.Context) (*ax.Task, error) {
 			return e.client.SuspendTask(ctx, &ax.SuspendTaskRequest{Atespace: e.cfg.atespace, Name: l.Name})
 		})

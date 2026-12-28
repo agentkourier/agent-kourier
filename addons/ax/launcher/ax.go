@@ -83,7 +83,7 @@ func (e *launcher) resume(ctx context.Context, intent store.Launch) bool {
 			}
 			return false
 		}
-		if !e.owns(observed, l) || missingActor(observed) || provisioningFailed(observed) {
+		if !e.owns(observed, l) || missingActor(observed) {
 			return false
 		}
 		actor := observed.GetStatus().GetActorUid()
@@ -122,20 +122,6 @@ func (e *launcher) resume(ctx context.Context, intent store.Launch) bool {
 	return false
 }
 
-func provisioningFailed(task *ax.Task) bool {
-	for _, condition := range task.GetStatus().GetConditions() {
-		if condition.GetType() != ax.ConditionReady || condition.GetStatus() != "False" {
-			continue
-		}
-		switch condition.GetReason() {
-		case ax.ReasonAtespaceCreationFailed, ax.ReasonInvalidResources, ax.ReasonTemplateCreationFailed,
-			ax.ReasonActorCreationFailed, ax.ReasonGatewayBindingFailed, ax.ReasonActorResumeFailed:
-			return true
-		}
-	}
-	return false
-}
-
 func (e *launcher) get(ctx context.Context, name string) (*ax.Task, error) {
 	return call(ctx, e, "get", func(ctx context.Context) (*ax.Task, error) {
 		return e.client.GetTask(ctx, &ax.GetTaskRequest{Atespace: e.cfg.atespace, Name: name})
@@ -150,7 +136,7 @@ func (e *launcher) scoped(task *ax.Task) bool {
 }
 
 func (e *launcher) owns(task *ax.Task, l store.Launch) bool {
-	if !e.scoped(task) || task.GetMetadata().GetName() != l.Name || fingerprint(task.GetSpec()) != l.Fingerprint {
+	if !e.scoped(task) || task.GetMetadata().GetName() != l.Name || !sameSpec(task.GetSpec(), l.Fingerprint) {
 		return false
 	}
 	uid, actor := task.GetMetadata().GetUid(), task.GetStatus().GetActorUid()
@@ -176,7 +162,7 @@ func code(err error) codes.Code {
 func unknown(err error) bool {
 	switch code(err) {
 	case codes.Canceled, codes.DeadlineExceeded, codes.Unavailable, codes.Aborted, codes.ResourceExhausted, codes.Internal, codes.Unknown:
-		// rc.2 can wrap the runner's 409 inside an internal gRPC error.
+		// AX can wrap the runner's 409 inside an internal gRPC error.
 		return !strings.Contains(status.Convert(err).Message(), "runner is running another task")
 	default:
 		return false
