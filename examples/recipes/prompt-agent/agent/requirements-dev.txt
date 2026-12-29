@@ -974,9 +974,9 @@ pydantic==2.14.4 \
     #   pydantic-graph
     #   pydantic-handlebars
     #   pydantic-settings
-pydantic-ai-slim==2.84.0 \
-    --hash=sha256:4207244c0dd502b7119f932ce43035ce1b2dffbdf613f1332385fe74410ae8a7 \
-    --hash=sha256:5e5b06f30effe07c188737d3b11086a74d6a5b4c2c180a8392d0d6ba78c5cc93
+pydantic-ai-slim==2.85.0 \
+    --hash=sha256:0e5d6321082aa17c92404c34187dbd286133859a0975a75670e9e07718057f49 \
+    --hash=sha256:b03de27f6aa1c9962ff20221fd23a10f8c4fbf6f71cd917f0441f38f30f5ca57
     # via -r examples/recipes/prompt-agent/agent/requirements.in
 pydantic-core==2.50.5 \
     --hash=sha256:004c784d4642bd1112a9fa9a022543aa17793fd32004f7e903ee97df2086bad4 \
@@ -1120,9 +1120,9 @@ pydantic-core==2.50.5 \
     --hash=sha256:fa66340c6d3e08a276803812e7665312dfc75dd24eedfa8e09f18a0f8e3e0e8f \
     --hash=sha256:feb8c87dbc4684777ddafbf37c922d9e2748272ba61e362ebf85db73ebda6234
     # via pydantic
-pydantic-graph==2.84.0 \
-    --hash=sha256:e4d833c4206e65aa948062d3ea739d22dd7002394133582c2fb24e1f928d02ca \
-    --hash=sha256:ed98271d58b0c881f45f18ce1981dc9f086db7a511cd18dccb1a0415f06f4e2d
+pydantic-graph==2.85.0 \
+    --hash=sha256:832a077f0726f984261374422c228412c1aa5ac8699cbdbc5ba7aed2c29339bd \
+    --hash=sha256:8382b0a6eab63171615039ab5a8a98f83ce795853ff89aac946c24a4332191ad
     # via pydantic-ai-slim
 pydantic-handlebars==0.2.1 \
     --hash=sha256:c713427d6498cf4b66814447d54753a2748f8a8d3a9f00c194192ddb3df61e52 \
