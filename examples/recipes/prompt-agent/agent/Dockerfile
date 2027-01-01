@@ -11,7 +11,7 @@
 # image: no high or critical vulnerability, fixed or not. Hence Wolfi rather than a Debian-based Python image, and no pip
 # in the final image. The base is pinned by digest; Wolfi's python-3.14 and py3.14-pip packages take their current
 # releases when the image is built.
-FROM cgr.dev/chainguard/wolfi-base:latest@sha256:0832f44406b8c9adac5783a829e2cae1daa7a7f32f56e61135f13151995385fc AS python
+FROM cgr.dev/chainguard/wolfi-base:latest@sha256:b21adfae7b9dbb0d111b082ad484b38ec007d86b3bdc5b67b2bdeafbeebb82d1 AS python
 # python-3.14 (python-3.14-base too) depends on py3-pip-wheel, pip as a wheel for ensurepip. Its files are deleted in
 # the same layer, so no layer of the final image holds pip; apk still lists the package, so the SBOM and Trivy name it,
 # and a high or critical advisory against it fails the release scan until a rebuild takes Wolfi's fix.
